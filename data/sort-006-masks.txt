@@ -1,0 +1,32 @@
+# Sorting network for 6 inputs, 15 CEs, 5 layers.
+# Second network of 6 inputs, beside data/sort-006.txt (12 CEs, 5 layers).
+# Both sort every input in the fewest layers possible, which is 5.
+# This one has 3 more compares and 2 different select masks instead of 4.
+# Why that is better for six 64-bit values at AVX-512:
+# A layer runs as one shuffle, one minimum, one maximum and one select.
+# The select needs a mask that names the positions which take the minimum.
+# Writing a mask is one operation on port 5 of the CPU. The 64-bit minimum,
+# the 64-bit maximum and the shuffles run on that port too, so it limits the
+# call: 19 operations with the plain network (10 minimum or maximum, 5
+# shuffles and 4 mask writes) and 17 with this one (2 mask writes).
+# A compare inside a layer costs nothing beyond the shuffle of that layer.
+# So this network adds compares to make the masks of its layers equal.
+# Layers 1, 3 and 4 share one mask, layers 2 and 5 share the other, and
+# layers 4 and 5 repeat layers 1 and 2.
+# Result for six u64 or i64 values: llvm-mca models 17.38 cycles a call
+# instead of 19.34, and 26 instructions instead of 31. A timed run on one
+# core took 4.382 ns instead of 4.895 ns, which is 10.5 % less. For f64,
+# llvm-mca models 17.45 cycles instead of 19.41.
+# The generator offers this network only for six values of 64 bits at
+# AVX-512 (u64, i64 and f64), and llvm-mca keeps it there. Elsewhere it gains
+# nothing: six 32-bit values write five masks with either network, and the
+# 128-bit feature sets compare 64-bit values without a minimum or a maximum.
+# It is not from Dobbelaere's list. A search of all five-layer networks of
+# six values found 20 that share two masks, all with 15 compares. The three
+# that were lowered and timed differ by less than 0.3 %.
+# It sorts all 64 inputs of 0s and 1s, so the zero-one principle proves it.
+[(0,5),(1,2),(3,4)]
+[(0,1),(2,3),(4,5)]
+[(0,2),(1,4),(3,5)]
+[(0,5),(1,2),(3,4)]
+[(0,1),(2,3),(4,5)]

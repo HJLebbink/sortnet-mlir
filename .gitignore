@@ -1,0 +1,31 @@
+# Build output of CMake and Cargo
+/build/
+/target/
+
+# The local settings and notes of coding agents
+/.claude/
+
+# `cargo xtask gen` makes everything in generated/, and only one listing is
+# checked in: it shows in review how a change alters the code (design decision
+# D7). The rest is made again locally.
+/generated/*
+!/generated/asm/
+/generated/asm/*
+!/generated/asm/avx512/
+/generated/asm/avx512/*
+!/generated/asm/avx512/sortnet_sort_u32_32_asc_avx512.s
+
+# `cargo xtask package` copies the generated files into a crate for the package
+# on crates.io, and removes them again (design decision D20).
+/crates/sort-functions/sortnet-mlir/generated/
+/crates/sort-functions/sortnet-mlir/LICENSE-*
+/crates/sort-functions/sortnet-mlir-*/generated/
+/crates/sort-functions/sortnet-mlir-*/LICENSE-*
+
+# A checkout of Google Highway that the `highway-vqsort` rows of the benchmark
+# build against stands in this folder and is not vendored (`bench/README.md`).
+# `third_party/x86-simd-sort`, which the x86 rows build against, stays tracked.
+/third_party/highway/
+
+# Editor settings
+/.vscode/

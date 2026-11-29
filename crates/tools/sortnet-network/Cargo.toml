@@ -1,0 +1,18 @@
+[package]
+name = "sortnet-network"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "MIT"
+
+[dependencies]
+thiserror = "2"
+
+# The shared random input, the timing loop and the readers of `data/`. The crate
+# depends on this one, and cargo accepts the dev-dependency back.
+[dev-dependencies]
+sortnet-testkit = { path = "../sortnet-testkit" }
+
+[lints]
+workspace = true

@@ -1,0 +1,40 @@
+# Normalize line endings for people who have not set core.autocrlf.
+* text=auto
+
+*.td text
+*.cpp text
+*.h text
+*.rs text
+*.md text
+
+# MLIR, the generated code and the network data keep LF line endings on every
+# checkout, so the listing tests and the data tests compare them byte for
+# byte.
+*.mlir text eol=lf
+*.ll text eol=lf
+*.s text eol=lf
+*.ptx text eol=lf
+data/*.txt text eol=lf
+
+# The input files of the ssort tests keep their bytes on every checkout.
+crates/ssort/ssort/tests/fixtures/** -text
+
+# The generator reads these programs into the build scripts it writes, and a
+# test compares those scripts byte for byte. The written script keeps the same
+# line endings, so a checkout hands back exactly what the generator wrote.
+xtask/src/build_script/*.rs text eol=lf
+crates/*/*/build.rs text eol=lf
+
+# cargo xtask bench writes the table of README.md with LF line endings, so a run
+# that changes no value writes the bytes the checkout holds.
+/README.md text eol=lf
+
+# Windows batch files need CRLF line endings.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Shell scripts need LF line endings.
+*.sh text eol=lf
+
+# Awk programs run on Linux, like the shell scripts that call them.
+*.awk text eol=lf
