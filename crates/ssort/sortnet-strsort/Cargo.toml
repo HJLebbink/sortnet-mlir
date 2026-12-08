@@ -1,0 +1,17 @@
+[package]
+name = "sortnet-strsort"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "MIT"
+
+[dependencies]
+sortnet-mlir = { path = "../../sort-functions/sortnet-mlir" }
+memchr = "2"
+
+[dev-dependencies]
+sortnet-testkit = { path = "../../tools/sortnet-testkit" }
+
+[lints]
+workspace = true

@@ -1,0 +1,39 @@
+# `ssort` for a sandbox: no `std`, no C library, no memory request. Linux on
+# AArch64 only. Build:
+#   cargo build -p ssort-box --features box --profile box
+# The `box` feature keeps the program out of every workspace build, as `required-features`
+# on the binary and on the tests does besides.
+[package]
+name = "ssort-box"
+version = "0.1.0"
+edition = "2024"
+publish = false
+autotests = false
+
+[[bin]]
+name = "ssort-box"
+path = "src/main.rs"
+required-features = ["box"]
+test = false
+
+[[test]]
+name = "drawn"
+path = "tests/drawn.rs"
+required-features = ["box"]
+
+[[test]]
+name = "refusals"
+path = "tests/refusals.rs"
+required-features = ["box"]
+
+[[test]]
+name = "calls"
+path = "tests/calls.rs"
+required-features = ["box"]
+
+[features]
+# The build of the sandbox: the binary, its memory and its tests.
+box = []
+
+[lints]
+workspace = true

@@ -1,0 +1,47 @@
+[package]
+name = "sortnet-textorder"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "MIT"
+description = "Keys whose byte order is the order of uutils sort."
+
+# The collation, the two bytes of a number and the month names come from the same
+# crates and the same versions of their data that the `sort` of uutils 0.10.0 builds
+# with, so that one locale name gives one order in both programs. The `=` of the
+# versions keeps the data versions of `icu_collator` and `icu_decimal` pinned too.
+[dependencies]
+# The two crates that read a hexadecimal number of `-g` are the two the `sort` of uutils
+# 0.10.0 reads it with: `construct_extended_big_decimal` divides the digits of the number
+# by 16 to the count of its fractional digits and multiplies the quotient by 2 to its
+# exponent, both at the default precision of `bigdecimal`, which is the rounding the
+# order of `-g` answers by. The `=` of the versions keeps that rounding the one the
+# installed reference resolved.
+bigdecimal = "=0.4.10"
+num-bigint = "=0.4.8"
+# The `unstable` feature of the collator opens the sink of `write_sort_key_utf8_to`,
+# which writes a sort key behind the bytes of a key instead of into a buffer of its own,
+# so that a line costs no allocation of its own. The `=` of the version keeps the shape
+# of that trait fixed.
+icu_collator = { version = "=2.2.1", default-features = false, features = [
+    "compiled_data",
+    "unstable",
+] }
+icu_decimal = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+icu_locale = { version = "=2.2.0", default-features = false, features = ["compiled_data"] }
+icu_provider = { version = "=2.2.0", default-features = false }
+# The quoting rules of the words of a run about a name, which are those of the sort of
+# uutils: it writes them through the same crate (`uucore::display` is `os_display`).
+# The `unix` feature gives the shell style of the reference, which the bytes of a name
+# read from the command line are put in.
+os_display = { version = "0.1.4", features = ["unix"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+sortnet-testkit = { path = "../../tools/sortnet-testkit" }
+
+[lints]
+workspace = true

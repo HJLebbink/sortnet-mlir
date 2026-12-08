@@ -1,0 +1,23 @@
+[package]
+name = "sortnet-extsort"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "MIT"
+description = "Merge of sorted files and sort of more data than memory holds."
+
+[dependencies]
+memchr = "2"
+
+# std cannot wait for a signal, and the temporary files must also go when the program
+# is killed.
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.3"
+
+[dev-dependencies]
+sortnet-testkit = { path = "../../tools/sortnet-testkit" }
+sortnet-strsort = { path = "../sortnet-strsort" }
+
+[lints]
+workspace = true

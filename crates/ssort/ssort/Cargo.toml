@@ -1,0 +1,23 @@
+[package]
+name = "ssort"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "MIT"
+description = "A replacement for the sort of uutils."
+readme = "README.md"
+
+[dependencies]
+sortnet-cli = { path = "../../tools/sortnet-cli" }
+sortnet-extsort = { path = "../sortnet-extsort" }
+sortnet-mlir = { path = "../../sort-functions/sortnet-mlir" }
+sortnet-strsort = { path = "../sortnet-strsort" }
+sortnet-textorder = { path = "../sortnet-textorder" }
+clap = { version = "4.5", features = ["derive"] }
+
+[dev-dependencies]
+sortnet-testkit = { path = "../../tools/sortnet-testkit" }
+
+[lints]
+workspace = true
