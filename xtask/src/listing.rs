@@ -1,0 +1,1334 @@
+//! Turns an `llc` listing into one that assembles inside Rust's `global_asm!`
+//! on Windows and on Linux, for x86-64 and for AArch64 (design decision D6,
+//! steps 2 and 3, and design decision D23 for the Arm feature sets).
+//!
+//! Every function of a listing gets a section of its own, because the linker
+//! keeps and discards a section. Many listings share one `global_asm!` unit, so
+//! a listing that stayed in the plain `.text` of `llc` would hold its code in
+//! the same section as every other listing of the unit, and a program that calls
+//! one function would pay for all of them.
+//!
+//! Every rule that edits the text of a listing lives here. `cargo xtask gen`
+//! applies [`clean_for`], and `cargo xtask package` also applies
+//! [`strip_comments`] to the files it copies.
+
+use crate::generation::Arch;
+
+/// `clean` returns the listing of one x86 function, renamed from `symbol` to
+/// `renamed`, for the COFF unit of the Windows build. This is the form the
+/// timing program of `crates/tools/sortnet-select` assembles on this machine.
+pub(crate) fn clean(raw: &str, symbol: &str, renamed: &str) -> String {
+    clean_for(raw, symbol, renamed, Arch::X86)
+}
+
+/// `clean_for` returns the listing of one function, renamed from `symbol` to
+/// `renamed`, for the `global_asm!` unit of `arch`. It removes the directives
+/// the assembler of that target rejects or does not need, and gives every local
+/// label the function name as a prefix. Many listings share one `global_asm!`
+/// unit, so without the prefix two listings would both define a label such as
+/// `.LCPI0_0`. At the x86 feature sets it also zeroes a vector register in front of
+/// an instruction that builds all ones by reading that register. Each function it
+/// writes opens a section of its own, named after the function, so that the linker
+/// of the program that uses the listing can drop the functions it never calls.
+pub(crate) fn clean_for(raw: &str, symbol: &str, renamed: &str, arch: Arch) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut written: u32 = 0;
+    // The eight strings of the COFF constant renamings belong to the listing, not
+    // to its lines, so the loop reads them instead of building them again.
+    let constants = comdat_names(renamed);
+    let functions = Functions::of(raw, symbol, renamed);
+    let mut text = Line::default();
+    for (at, line) in raw.lines().enumerate() {
+        let directive = line.trim_start();
+        if is_coff_only(directive) || is_unneeded(directive) {
+            continue;
+        }
+        if arch == Arch::X86 {
+            if is_function_label(line) {
+                written = 0;
+            }
+            // The all-ones instruction reads the register it also writes. When
+            // no earlier instruction of the function wrote that register, the
+            // first instruction that needs the padding waits for the last write
+            // of the register by the previous call, and two calls cannot
+            // overlap. A zeroing of the register in front of the instruction
+            // writes the register here, so the read has nothing to wait for.
+            if let Some(number) = all_ones_reads_own_destination(line)
+                && written & (1u32 << u32::from(number)) == 0
+            {
+                out.push_str(&zeroing(number));
+            }
+            if let Some(number) = written_register(line) {
+                written |= 1u32 << u32::from(number);
+            }
+        }
+        // A listing puts the bytes below a text line into a section of the
+        // function's own, named after that function, so that the linker drops a
+        // function no program calls and takes its constants with it. The COFF
+        // constant section of `llc` becomes such a line too, because a constant
+        // that stayed in a section of its own would outlive the code that reads
+        // it. An ELF constant section names a section of the target, which the
+        // assembler of the target reads as it is, so an ELF listing keeps it and
+        // its constants stay mergeable with those of any other listing. The line
+        // holds no symbol to rename, so it goes straight into the output and not
+        // through the buffer, whose text comes from a line of the raw listing.
+        if is_text(directive) || (arch == Arch::X86 && is_coff_rdata(directive)) {
+            out.push_str(&section_line(functions.owner(at), arch));
+            out.push('\n');
+            continue;
+        }
+        text.begin(line);
+        // A renaming of a line that holds none of its needles leaves the line
+        // unchanged, so the step is skipped and the line keeps its own text.
+        if text.holds(symbol) {
+            text.rewrite(|line, buffer| replace_word_into(line, symbol, renamed, buffer));
+        }
+        if text.holds(LOCAL_PREFIX) {
+            text.rewrite(|line, buffer| prefix_local_labels_into(line, renamed, buffer));
+        }
+        if text.holds(COMDAT_PREFIX) {
+            for (needle, replacement) in &constants {
+                if text.holds(needle) {
+                    text.rewrite(|line, buffer| {
+                        replace_all_into(line, needle, replacement, buffer)
+                    });
+                }
+            }
+        }
+        let line = text.text();
+        // A COFF constant was global so that the linker could fold copies. A
+        // local label cannot be global.
+        let global_local = line
+            .trim_start()
+            .strip_prefix(".globl")
+            .is_some_and(|rest| rest.trim_start().starts_with(".L"));
+        if !global_local {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// `is_function_label` is true for the line that opens a function: a label in
+/// the first column, whose name is a plain word and not a local label (`.L…`)
+/// nor a COFF constant name (`__…`). The registers one function writes are
+/// counted for that function alone, so the count starts again here.
+fn is_function_label(line: &str) -> bool {
+    line.starts_with(|c: char| !c.is_whitespace())
+        && line.ends_with(':')
+        && line.starts_with(|c: char| c.is_ascii_alphabetic())
+        && !line.contains([' ', '\t', ','])
+}
+
+/// `all_ones_reads_own_destination` returns the number of the vector register
+/// when `line` holds `vpternlogd zmmN, zmmN, zmmN, 255`, the instruction a
+/// compiler uses to build an all-ones vector. The instruction reads the
+/// register it also writes, which is why `clean_for` zeroes the register in
+/// front of it. Only a feature set with AVX-512 has `zmm` registers, so the listings
+/// of the other feature sets hold no such instruction.
+fn all_ones_reads_own_destination(line: &str) -> Option<u8> {
+    let (mnemonic, operands) = split_instruction(line)?;
+    if mnemonic != "vpternlogd" {
+        return None;
+    }
+    let mut operands = operands.split(',').map(str::trim);
+    let (Some(first), Some(second), Some(third), Some(fourth), None) = (
+        operands.next(),
+        operands.next(),
+        operands.next(),
+        operands.next(),
+        operands.next(),
+    ) else {
+        return None;
+    };
+    if first != second || second != third || fourth != "255" {
+        return None;
+    }
+    first
+        .strip_prefix("zmm")
+        .and_then(|number| number.parse::<u8>().ok())
+        .filter(|number| *number < 32)
+}
+
+/// `written_register` returns the number of the vector register an instruction
+/// writes, which its first operand names when that operand is a vector register
+/// and not memory, a mask or a scalar. A write of `xmmN` or `ymmN` writes all
+/// of `zmmN` too, because a vector write clears the bits above its width.
+fn written_register(line: &str) -> Option<u8> {
+    let (_, operands) = split_instruction(line)?;
+    let first = operands.split(',').next()?.trim();
+    let first = first.split([' ', '\t', '{']).next()?;
+    ["zmm", "ymm", "xmm"]
+        .iter()
+        .find_map(|width| first.strip_prefix(*width))
+        .and_then(|number| number.parse::<u8>().ok())
+        .filter(|number| *number < 32)
+}
+
+/// `split_instruction` splits an assembly line into its mnemonic and its
+/// operand text with the trailing comment removed. It returns `None` for
+/// anything that is not an instruction: a line that does not start indented,
+/// an empty line, a directive, a comment or a label.
+fn split_instruction(line: &str) -> Option<(&str, &str)> {
+    if !line.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.ends_with(':') {
+        return None;
+    }
+    let (mnemonic, operands) = trimmed.split_once(char::is_whitespace)?;
+    if mnemonic.starts_with(['.', '#']) {
+        return None;
+    }
+    Some((mnemonic, operands.split('#').next()?))
+}
+
+/// `zeroing` returns the listing lines that write a fresh value into a vector
+/// register, so that the instruction behind them no longer waits for the value
+/// the previous call left in it. `vpxor xmmN, xmmN, xmmN`, the zeroing idiom a
+/// compiler itself uses, does that for a register below 16 and clears the bits
+/// above 128 of `zmmN` along with the rest. The encoding of `vpxor` names only
+/// the first sixteen registers, and the assembler built into rustc rejects the
+/// four-register 512-bit form that would cover the rest, so a register from 16
+/// on takes an unaligned load of its own width from the stack: the value it
+/// brings is whatever the stack holds, and no instruction reads that value, so
+/// only the write, which is what breaks the wait, ever matters.
+fn zeroing(number: u8) -> String {
+    if number < 16 {
+        format!("\tvpxor\txmm{number}, xmm{number}, xmm{number}\n")
+    } else {
+        format!("\tvmovdqu64\tzmm{number}, zmmword ptr [rsp]\n")
+    }
+}
+
+/// `is_unneeded` is true for the directive that carries nothing a `global_asm!`
+/// unit needs: the note that marks the stack non-executable, which every object
+/// file of an ELF target already carries, and the alignment padding hint, which
+/// only the AArch64 output of `llc` writes and which only its assembler names.
+fn is_unneeded(directive: &str) -> bool {
+    directive.starts_with(".prefalign") || directive.contains(r#"".note.GNU-stack""#)
+}
+
+/// `is_coff_only` is true for the directives that the ELF assembler rejects or
+/// that carry nothing a `global_asm!` unit needs.
+fn is_coff_only(directive: &str) -> bool {
+    const WHOLE: [&str; 4] = [".file", ".intel_syntax", ".endef", ".ident"];
+    const WITH_OPERAND: [&str; 3] = [".def", ".scl", ".type"];
+    WHOLE.iter().any(|name| directive.starts_with(name))
+        || WITH_OPERAND.iter().any(|name| {
+            directive
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with([' ', '\t']))
+        })
+        || directive.contains("@feat.00")
+}
+
+/// `is_text` is true for the line that puts the bytes below it in the text
+/// section of the whole unit. `llc` writes one above the code of each function,
+/// and one above the constants it leaves in the text rather than in a constant
+/// section of their own.
+fn is_text(directive: &str) -> bool {
+    directive
+        .strip_prefix(".text")
+        .is_some_and(|rest| rest.trim().is_empty())
+}
+
+/// `is_coff_rdata` is true for a COFF constant section line, such as
+/// `.section .rdata,"dr",discard,__ymm@...` or `.section .rdata,"dr"`.
+fn is_coff_rdata(directive: &str) -> bool {
+    directive
+        .strip_prefix(".section")
+        .filter(|rest| rest.starts_with([' ', '\t']))
+        .and_then(|rest| rest.trim_start().strip_prefix(".rdata"))
+        .is_some_and(|rest| rest.trim_start().starts_with(','))
+}
+
+fn is_identifier_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.' | '@')
+}
+
+/// The start of a local label.
+const LOCAL_PREFIX: &str = ".L";
+/// The start of every COFF constant name of `llc`, which is what tells a line
+/// that no constant renaming applies to it.
+const COMDAT_PREFIX: &str = "__";
+/// The kinds a COFF constant name carries after its two underscores.
+const COMDAT_KINDS: [&str; 4] = ["real", "xmm", "ymm", "zmm"];
+
+/// `comdat_names` returns the COFF constant name of each kind with the local label
+/// that replaces it. The `@` in such a name is a symbol version separator to the
+/// ELF assembler, and the name has to become local because a global label cannot
+/// carry the prefix that keeps the labels of many listings apart.
+fn comdat_names(function: &str) -> Vec<(String, String)> {
+    COMDAT_KINDS
+        .iter()
+        .map(|kind| (format!("__{kind}@"), format!(".L{function}_{kind}_")))
+        .collect()
+}
+
+/// `section_line` returns the line that opens the section of one function. The
+/// COFF form names the section after the function and asks for a COMDAT group of
+/// it, which is the unit the linker of Windows discards when nothing reaches the
+/// function and folds when two listings hold the same bytes. Its flag string is
+/// `xr`: the assembler built into rustc knows `x` and `r` and refuses `e`, so the
+/// `er` that `llc` writes for its own text sections cannot be used. The ELF form
+/// names the section after the function, which is the unit the linker of Linux
+/// discards under `--gc-sections`.
+pub(crate) fn section_line(function: &str, arch: Arch) -> String {
+    match arch {
+        Arch::X86 => format!("\t{COFF_SECTION}{function},\"xr\",discard,{function}"),
+        Arch::Arm => format!("\t{ELF_SECTION}{function}{ELF_SECTION_TAIL}"),
+    }
+}
+
+/// The start of the line that opens one function in a section of its own, as the
+/// COFF assembler spells it. `llc` lowers for Windows, so that is the spelling a
+/// listing of an x86 feature set carries.
+pub(crate) const COFF_SECTION: &str = ".section .text$";
+
+/// The start of the same line in the spelling an ELF assembler reads. The name of
+/// the function follows it.
+pub(crate) const ELF_SECTION: &str = ".section .text.";
+
+/// The flags an ELF assembler reads behind the name of the section.
+pub(crate) const ELF_SECTION_TAIL: &str = ",\"ax\",@progbits";
+
+/// `elf_section` returns the line that opens the same section as the COFF line
+/// `line`, in the spelling an ELF assembler reads, and `None` for a line that
+/// opens no section. The build script of a feature set crate turns the same COFF
+/// line into the same ELF line, because the crate it publishes carries no copy of
+/// this module. `cargo xtask gen` quotes [`COFF_SECTION`], [`ELF_SECTION`] and
+/// [`ELF_SECTION_TAIL`] into the script, and a test of `crate::build_script` checks
+/// the checked-in script against the text the run writes, so the two cannot drift
+/// apart without a test failing.
+pub(crate) fn elf_section(line: &str) -> Option<String> {
+    let name = line
+        .trim_start()
+        .strip_prefix(COFF_SECTION)?
+        .split(',')
+        .next()
+        .filter(|name| !name.is_empty())?;
+    Some(format!("{}\n", section_line(name, Arch::Arm)))
+}
+
+/// `strip_comments` returns a listing without the assembler comments `llc`
+/// writes, whose marker [`Arch::comment`] names. `cargo xtask package` runs it on
+/// the file `cargo xtask gen` wrote, and `cargo xtask gen` does not: the bytes
+/// under `generated/` keep what `llc` printed beside every instruction, and the
+/// bytes a package ships leave it out. A comment goes together with the spaces and
+/// the tabs in front of it, and a line that held nothing else goes with it. The
+/// first line keeps its marker: it names the run of `cargo xtask gen` that made the
+/// listing, so every copy still says where it came from. A marker inside a quoted
+/// string belongs to the text of the line, so `strip_comments` reads a quoted
+/// string as one piece and finds no comment inside it.
+pub(crate) fn strip_comments(listing: &str, arch: Arch) -> String {
+    let marker = arch.comment().marker();
+    let mut text = String::with_capacity(listing.len());
+    for (number, line) in listing.lines().enumerate() {
+        let comment = if number == 0 {
+            None
+        } else {
+            comment_at(line, marker)
+        };
+        match comment {
+            Some(at) => {
+                let kept = line[..at].trim_end_matches([' ', '\t']);
+                if !kept.is_empty() {
+                    text.push_str(kept);
+                    text.push('\n');
+                }
+            }
+            None => {
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+    }
+    text
+}
+
+/// `comment_at` returns where the comment of `line` starts, past its marker, or
+/// `None` when the line holds no comment. The scan skips a quoted string whole,
+/// and a backslash keeps the character behind it part of that string, so a
+/// marker in a string is never the start of a comment.
+fn comment_at(line: &str, marker: &str) -> Option<usize> {
+    let mut inside_string = false;
+    let mut escaped = false;
+    for (at, character) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match character {
+            '"' => inside_string = !inside_string,
+            '\\' if inside_string => escaped = true,
+            _ if !inside_string && line[at..].starts_with(marker) => return Some(at),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The functions of a listing whose names the sections of the listing carry.
+struct Functions {
+    /// The line number of each global directive of the listing, with the symbol it
+    /// declares as [`clean_for`] writes it.
+    declared: Vec<(usize, String)>,
+    /// The name of the listing's own function, for the listing that declares no
+    /// symbol of its own.
+    listing: String,
+}
+
+impl Functions {
+    /// `of` reads the global directives of the listing as `llc` wrote it. Only a
+    /// global symbol names a function a program can reach, and the linker takes
+    /// such a symbol as the root of the section it discards, so a section of a
+    /// listing is named after one of them.
+    fn of(raw: &str, symbol: &str, renamed: &str) -> Self {
+        Self {
+            declared: raw
+                .lines()
+                .enumerate()
+                .filter_map(|(at, line)| global_symbol(line, at, symbol, renamed))
+                .collect(),
+            listing: renamed.to_string(),
+        }
+    }
+
+    /// `owner` returns the function the bytes below line `at` belong to: the one
+    /// its own or the next global directive declares, the last one of the listing
+    /// when none follows, and the listing's own name when it declares none.
+    fn owner(&self, at: usize) -> &str {
+        self.declared
+            .iter()
+            .find(|(line, _)| *line >= at)
+            .or_else(|| self.declared.last())
+            .map_or(self.listing.as_str(), |(_, name)| name)
+    }
+}
+
+/// `global_symbol` returns the line `at` and the symbol of a global directive,
+/// renamed as [`clean_for`] renames it. The directive of a COFF constant names no
+/// function, and [`clean_for`] drops it, because a constant cannot be global once
+/// it carries the prefix that keeps the labels of many listings apart. The name
+/// ends where a word character does, because `llc` writes the comment that names
+/// the function it is about behind the first directive of that function, and a
+/// comment of a name is no name.
+fn global_symbol(line: &str, at: usize, symbol: &str, renamed: &str) -> Option<(usize, String)> {
+    let rest = line
+        .trim_start()
+        .strip_prefix(".globl")
+        .filter(|rest| rest.starts_with([' ', '\t']))?
+        .trim_start();
+    let name = rest
+        .find(|c: char| !is_identifier_char(c))
+        .map_or(rest, |end| &rest[..end]);
+    if name.is_empty() || name.starts_with(LOCAL_PREFIX) || name.starts_with(COMDAT_PREFIX) {
+        return None;
+    }
+    let name = if name == symbol { renamed } else { name };
+    Some((at, name.to_string()))
+}
+
+/// The text of one line while its renamings are applied. Each step writes into
+/// the buffer that does not hold the current text, so the lines of one listing
+/// share the two allocations the steps need.
+#[derive(Default)]
+struct Line<'a> {
+    /// The text as the last step left it, and the text as the step before that
+    /// left it.
+    buffers: [String; 2],
+    /// Which of `buffers` holds the current text, or `None` while the line still
+    /// stands for the text its caller passed to [`Line::begin`].
+    at: Option<usize>,
+    /// The text the caller passed to [`Line::begin`].
+    source: &'a str,
+}
+
+impl<'a> Line<'a> {
+    /// `begin` makes `text` the current line without copying it.
+    fn begin(&mut self, text: &'a str) {
+        self.source = text;
+        self.at = None;
+    }
+
+    /// `text` is the current text of the line.
+    fn text(&self) -> &str {
+        match self.at {
+            None => self.source,
+            Some(0) => &self.buffers[0],
+            Some(_) => &self.buffers[1],
+        }
+    }
+
+    /// `holds` tells whether the current text holds `needle`.
+    fn holds(&self, needle: &str) -> bool {
+        self.text().contains(needle)
+    }
+
+    /// `rewrite` lets `step` write the new text of the line into the buffer that
+    /// does not hold the current one, and makes that buffer the current text.
+    fn rewrite(&mut self, step: impl FnOnce(&str, &mut String)) {
+        let source = self.source;
+        let [first, second] = &mut self.buffers;
+        let (line, buffer, at) = match self.at {
+            None => (source, first, 0),
+            Some(0) => (&first[..], second, 1),
+            Some(_) => (&second[..], first, 0),
+        };
+        buffer.clear();
+        step(line, buffer);
+        self.at = Some(at);
+    }
+}
+
+/// `replace_word_into` writes `line` with every occurrence of `word` that is not
+/// part of a longer identifier replaced by `replacement`.
+fn replace_word_into(line: &str, word: &str, replacement: &str, out: &mut String) {
+    out.reserve(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(word) {
+        let before = rest[..at].chars().next_back();
+        let after = rest[at + word.len()..].chars().next();
+        out.push_str(&rest[..at]);
+        if before.is_some_and(is_identifier_char) || after.is_some_and(is_identifier_char) {
+            out.push_str(word);
+        } else {
+            out.push_str(replacement);
+        }
+        rest = &rest[at + word.len()..];
+    }
+    out.push_str(rest);
+}
+
+/// `prefix_local_labels_into` writes `line` with every local label `.Lxyz` turned
+/// into `.L<function>_xyz`.
+fn prefix_local_labels_into(line: &str, function: &str, out: &mut String) {
+    out.reserve(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(".L") {
+        let before = rest[..at].chars().next_back();
+        let after = rest[at + 2..].chars().next();
+        out.push_str(&rest[..at + 2]);
+        let starts_label = !before.is_some_and(is_identifier_char)
+            && after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        if starts_label {
+            out.push_str(function);
+            out.push('_');
+        }
+        rest = &rest[at + 2..];
+    }
+    out.push_str(rest);
+}
+
+/// `replace_all_into` writes `line` with every occurrence of `needle` replaced by
+/// `replacement`.
+fn replace_all_into(line: &str, needle: &str, replacement: &str, out: &mut String) {
+    out.reserve(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(needle) {
+        out.push_str(&rest[..at]);
+        out.push_str(replacement);
+        rest = &rest[at + needle.len()..];
+    }
+    out.push_str(rest);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::generation::FEATURE_SETS;
+
+    /// The name one listing defines, which holds the part of the crate version
+    /// that two listings of the same function differ by.
+    const RENAMED: &str = "sortnet_sort_u64_16_asc_neon_v0_1";
+
+    /// The AArch64 output of `llc` for one small function: a constant in
+    /// `.rodata.cst16`, the code that reads it, and the directives an ELF object
+    /// file carries beside the code.
+    const ARM_FUNCTION: &str = "\t.file\t\"LLVMDialectModule\"\n\
+                                \t.section\t.rodata.cst16,\"aM\",@progbits,16\n\
+                                \t.p2align\t4, 0x0\n\
+                                .LCPI0_0:\n\
+                                \t.xword\t-1\n\
+                                \t.text\n\
+                                \t.globl\tsortnet_sort_u64_16_asc\n\
+                                \t.p2align\t2\n\
+                                \t.prefalign\t4, .Lfunc_end0, nop\n\
+                                \t.type\tsortnet_sort_u64_16_asc,@function\n\
+                                sortnet_sort_u64_16_asc:\n\
+                                \t.cfi_startproc\n\
+                                \tadrp\tx8, .LCPI0_0\n\
+                                \tldr\tq8, [x8, :lo12:.LCPI0_0]\n\
+                                \tsmax\tv0.2d, v0.2d, v1.2d\n\
+                                \tret\n\
+                                .Lfunc_end0:\n\
+                                \t.size\tsortnet_sort_u64_16_asc, \
+                                .Lfunc_end0-sortnet_sort_u64_16_asc\n\
+                                \t.cfi_endproc\n\
+                                \t.section\t\".note.GNU-stack\",\"\",@progbits\n";
+
+    /// An AArch64 listing keeps the code, the constant section, the call symbol
+    /// and the unwind lines, because `global_asm!` on AArch64 Linux needs them.
+    #[test]
+    fn an_arm_listing_keeps_its_code_its_constants_and_its_symbol() {
+        let clean = clean_for(ARM_FUNCTION, "sortnet_sort_u64_16_asc", RENAMED, Arch::Arm);
+        assert!(clean.contains("\t.section\t.rodata.cst16,\"aM\",@progbits,16\n"));
+        assert!(clean.contains("\t.xword\t-1\n"));
+        assert!(clean.contains("\tldr\tq8, [x8, :lo12:"));
+        assert!(clean.contains("\tsmax\tv0.2d, v0.2d, v1.2d\n"));
+        assert!(clean.contains(&format!("\t.globl\t{RENAMED}\n")));
+        assert!(clean.contains(&format!("{RENAMED}:\n")));
+        assert!(clean.contains("\t.cfi_startproc\n"));
+        assert!(clean.contains("\t.cfi_endproc\n"));
+    }
+
+    /// An AArch64 listing loses the directives of the object file that a
+    /// `global_asm!` unit does not need, and the name the feature set gave the function,
+    /// so that the listings of two feature sets of one function cannot both define it.
+    #[test]
+    fn an_arm_listing_loses_the_object_directives_and_the_old_name() {
+        let clean = clean_for(ARM_FUNCTION, "sortnet_sort_u64_16_asc", RENAMED, Arch::Arm);
+        assert!(!clean.contains(".note.GNU-stack"), "{clean}");
+        assert!(!clean.contains(".prefalign"), "{clean}");
+        assert!(!clean.contains(".type"), "{clean}");
+        assert!(!clean.contains(".file"), "{clean}");
+        assert!(
+            !clean.contains("sortnet_sort_u64_16_asc\n"),
+            "the listing still defines the name of the feature set: {clean}"
+        );
+    }
+
+    /// Every local label of an AArch64 listing carries the name of the listing,
+    /// its definition and every place that reads it alike. Many listings share one
+    /// `global_asm!` unit, so a bare `.LCPI0_0` in two of them would not assemble.
+    #[test]
+    fn every_local_label_of_an_arm_listing_carries_its_name() {
+        let clean = clean_for(ARM_FUNCTION, "sortnet_sort_u64_16_asc", RENAMED, Arch::Arm);
+        let prefixed = clean
+            .match_indices(".L")
+            .all(|(at, _)| clean[at + 2..].starts_with(RENAMED));
+        assert!(prefixed, "{clean}");
+        assert!(clean.contains(".L"), "the listing holds no local label");
+    }
+
+    /// A COFF listing carries its constants and its code in a section of its own,
+    /// which is what lets the linker of Windows drop a listing no program calls,
+    /// constants and code together. An ELF listing keeps its mergeable constant
+    /// sections and opens a section of its own for its code alone.
+    #[test]
+    fn a_coff_listing_opens_a_section_of_its_own_above_its_constants() {
+        let raw = "\t.section\t.rdata,\"dr\"\n\t__ymm@0f0f0f0f0f0f0f0f:\n\t.text\n";
+        let coff = clean(
+            raw,
+            "sortnet_sort_u32_16_asc",
+            "sortnet_sort_u32_16_asc_avx2_v0_1",
+        );
+        let section = "\t.section .text$sortnet_sort_u32_16_asc_avx2_v0_1,\
+                       \"xr\",discard,sortnet_sort_u32_16_asc_avx2_v0_1\n";
+        assert_eq!(
+            coff,
+            format!(
+                "{section}\t.Lsortnet_sort_u32_16_asc_avx2_v0_1_ymm_0f0f0f0f0f0f0f0f:\n{section}"
+            ),
+            "the constant and the code of a listing stand in its own section, and no \
+             line leaves them in the text of the whole unit"
+        );
+    }
+
+    /// The listing of `llc` for two functions that both answer to a caller: a
+    /// constant above them and one below them.
+    const TWO_FUNCTIONS: &str = "\t.text\n\
+                                 \t.p2align\t6, 0x0\n\
+                                 .LCPI0_0:\n\
+                                 \t.long\t7\n\
+                                 \t.text\n\
+                                 \t.globl\tsortnet_sort_u64_20_asc_multi\n\
+                                 \t.p2align\t4\n\
+                                 sortnet_sort_u64_20_asc_multi:\n\
+                                 \t.cfi_startproc\n\
+                                 \tret\n\
+                                 \t.cfi_endproc\n\
+                                 \t.globl\tsortnet_sort_u64_20_asc_ptr\n\
+                                 \t.p2align\t4\n\
+                                 sortnet_sort_u64_20_asc_ptr:\n\
+                                 \t.cfi_startproc\n\
+                                 \tret\n\
+                                 \t.cfi_endproc\n\
+                                 \t.text\n\
+                                 \t.quad\t7\n";
+
+    /// A listing of more than one function gives every function a section of its
+    /// own, because the linker discards one section at a time. The bytes above the
+    /// first function go with it, and the bytes below the last go with the last.
+    #[test]
+    fn a_listing_gives_every_function_a_section_of_its_own() {
+        let clean = clean(
+            TWO_FUNCTIONS,
+            "sortnet_sort_u64_20_asc_multi",
+            "sortnet_sort_u64_20_asc_multi_avx512_v0_1",
+        );
+        assert_eq!(
+            clean
+                .lines()
+                .filter_map(coff_section_of)
+                .collect::<Vec<_>>(),
+            [
+                "sortnet_sort_u64_20_asc_multi_avx512_v0_1",
+                "sortnet_sort_u64_20_asc_multi_avx512_v0_1",
+                "sortnet_sort_u64_20_asc_ptr",
+            ],
+            "the sections of a listing of two functions, in the order they open: {clean}"
+        );
+        assert!(
+            !clean.lines().any(|line| line.trim() == ".text"),
+            "the listing still holds the section of the whole unit: {clean}"
+        );
+    }
+
+    /// An AArch64 listing names its section after the function it holds and keeps
+    /// the mergeable constant section of `llc`, which the linker folds with those of
+    /// every other listing that needs the same bytes.
+    #[test]
+    fn an_arm_listing_names_its_section_after_its_function() {
+        let clean = clean_for(ARM_FUNCTION, "sortnet_sort_u64_16_asc", RENAMED, Arch::Arm);
+        assert!(
+            clean.contains(&format!("\t.section .text.{RENAMED},\"ax\",@progbits\n")),
+            "{clean}"
+        );
+        assert!(
+            !clean.lines().any(|line| line.trim() == ".text"),
+            "the listing still holds the section of the whole unit: {clean}"
+        );
+        let section = clean
+            .find(&format!(".text.{RENAMED}"))
+            .expect("the section of the function");
+        let constant = clean.find(".xword").expect("the constant");
+        assert!(
+            section > constant,
+            "the constants of an Arm listing stay in their own section: {clean}"
+        );
+    }
+
+    /// A COFF constant is global so that the linker can fold copies of it, and
+    /// [`clean_for`] makes it local, which drops its global directive. Such a name
+    /// reaches no caller, so it names no section either: the listing's own function
+    /// does.
+    #[test]
+    fn the_section_of_a_listing_names_a_function_and_not_a_constant() {
+        const FUNCTION: &str = "sortnet_sort_f64_8_asc_avx512_v0_1";
+        let raw = "\t.globl\t__real@7ff0000000000000\n\
+                   __real@7ff0000000000000:\n\
+                   \t.quad\t0x7ff0000000000000\n\
+                   \t.text\n";
+        let clean = clean(raw, "sortnet_sort_f64_8_asc", FUNCTION);
+        assert_eq!(
+            clean
+                .lines()
+                .filter_map(coff_section_of)
+                .collect::<Vec<_>>(),
+            [FUNCTION],
+            "the section of a listing whose only global symbol is a constant: {clean}"
+        );
+    }
+
+    /// `llc` writes the comment that names a function behind the first directive of
+    /// that function, so the name of a global symbol is the part of the line that
+    /// spells a word and nothing below it. A section named after the whole line
+    /// would hold no symbol of the listing, and the linker would drop the code of a
+    /// program that calls the function.
+    #[test]
+    fn a_comment_behind_a_global_directive_names_no_section() {
+        const COFF: &str = "sortnet_sort_f32_2_asc_avx512_v0_1";
+        let raw = "\t.text\n\
+                   \t.globl\tsortnet_sort_f32_2_asc\t# -- Begin function sortnet_sort_f32_2_asc\n\
+                   \t.p2align\t4\n\
+                   sortnet_sort_f32_2_asc:                 # @sortnet_sort_f32_2_asc\n\
+                   \tvpxor\txmm0, xmm0, xmm0\n";
+        let clean = clean(raw, "sortnet_sort_f32_2_asc", COFF);
+        assert_eq!(
+            clean
+                .lines()
+                .filter_map(coff_section_of)
+                .collect::<Vec<_>>(),
+            [COFF],
+            "the section of a listing whose global directive carries a comment: {clean}"
+        );
+
+        const ELF: &str = "sortnet_sort_f32_2_asc_multi_neon_v0_1";
+        let raw = "\t.text\n\
+                   \t.globl\tsortnet_sort_f32_2_asc_multi\t// -- Begin function sortnet_sort_f32_2_asc_multi\n\
+                   \t.p2align\t2\n\
+                   sortnet_sort_f32_2_asc_multi:           // @sortnet_sort_f32_2_asc_multi\n\
+                   \tmovi\td0, #0x0\n";
+        let clean = clean_for(raw, "sortnet_sort_f32_2_asc_multi", ELF, Arch::Arm);
+        assert_eq!(
+            clean.lines().filter_map(elf_section_of).collect::<Vec<_>>(),
+            [ELF],
+            "the section of an Arm listing whose global directive carries a comment: {clean}"
+        );
+    }
+
+    /// The function one section line names, in the COFF form of the x86 feature
+    /// sets. A line spelled any other way is a line the assembler of rustc rejects,
+    /// so only the line [`section_line`] writes for x86 answers here.
+    fn coff_section_of(line: &str) -> Option<&str> {
+        let rest = line.trim_start().strip_prefix(".section .text$")?;
+        let (function, group) = rest.split_once(",\"xr\",discard,")?;
+        (function == group).then_some(function)
+    }
+
+    /// The function one section line names, in the ELF form of the Arm feature sets.
+    fn elf_section_of(line: &str) -> Option<&str> {
+        let function = line
+            .trim_start()
+            .strip_prefix(".section .text.")?
+            .strip_suffix(",\"ax\",@progbits")?;
+        (!function.is_empty()).then_some(function)
+    }
+
+    /// The symbol one global directive of a cleaned listing declares, as
+    /// [`global_symbol`] reads it. The listing is renamed already, so no name changes.
+    fn global_of(line: &str) -> Option<String> {
+        global_symbol(line, 0, "", "").map(|(_, name)| name)
+    }
+
+    /// The start of an ascending sort that pads its spare lanes: the all-ones
+    /// instruction reads `zmm3`, and no earlier instruction of the function
+    /// writes that register.
+    const PADDING_FIRST: &str = "\t.text\n\
+                                \t.globl\tsortnet_sort_u64_20_asc\n\
+                                \t.p2align\t6, 0x0\n\
+                                sortnet_sort_u64_20_asc:\n\
+                                \t.cfi_startproc\n\
+                                \tvmovdqa64\tzmm0, zmmword ptr [rcx]\n\
+                                \tvmovdqa64\tzmm1, zmmword ptr [rcx + 64]\n\
+                                \tvpternlogd\tzmm3, zmm3, zmm3, 255   # zmm3 = -1\n\
+                                \tvshufi64x2\tzmm1, zmm1, zmm3, 228   # zmm1 = zmm1[0,1,2,3],zmm3[4,5,6,7]\n\
+                                \tret\n\
+                                \t.cfi_endproc\n";
+
+    /// An AVX-512 listing zeroes the vector register in front of the all-ones
+    /// instruction that reads it, so the read cannot wait for a write of the
+    /// previous call.
+    #[test]
+    fn an_avx512_listing_zeroes_the_register_its_all_ones_instruction_reads() {
+        let clean = clean(
+            PADDING_FIRST,
+            "sortnet_sort_u64_20_asc",
+            "sortnet_sort_u64_20_asc_avx512_v0_1",
+        );
+        assert!(
+            clean.contains("\tvpxor\txmm3, xmm3, xmm3\n\tvpternlogd\tzmm3, zmm3, zmm3, 255"),
+            "{clean}"
+        );
+        assert_eq!(clean.matches("vpxor").count(), 1, "{clean}");
+    }
+
+    /// The same start, with an instruction that writes `zmm3` before the
+    /// all-ones instruction reads it.
+    const WRITTEN_BEFORE: &str = "\t.text\n\
+                                  \t.globl\tsortnet_sort_u64_20_asc\n\
+                                  sortnet_sort_u64_20_asc:\n\
+                                  \t.cfi_startproc\n\
+                                  \tvmovdqa64\tzmm0, zmmword ptr [rcx]\n\
+                                  \tvmovdqa64\tzmm1, zmmword ptr [rcx + 64]\n\
+                                  \tvpminuq\tzmm3, zmm0, zmm1\n\
+                                  \tvpternlogd\tzmm3, zmm3, zmm3, 255   # zmm3 = -1\n\
+                                  \tvshufi64x2\tzmm1, zmm1, zmm3, 228\n\
+                                  \tret\n\
+                                  \t.cfi_endproc\n";
+
+    /// A listing carries no zeroing when an earlier instruction already wrote
+    /// the register the all-ones instruction reads.
+    #[test]
+    fn a_listing_needs_no_zeroing_when_an_earlier_instruction_wrote_the_register() {
+        let clean = clean(
+            WRITTEN_BEFORE,
+            "sortnet_sort_u64_20_asc",
+            "sortnet_sort_u64_20_asc_avx512_v0_1",
+        );
+        assert!(!clean.contains("vpxor"), "{clean}");
+        assert_eq!(clean.matches("vpternlogd").count(), 1, "{clean}");
+    }
+
+    /// The multi function writes `zmm2` before its all-ones instruction. The
+    /// pointer function reads `zmm2` with its own all-ones instruction, with no
+    /// write of the register before it inside that function.
+    const MULTI_AND_POINTER: &str = "\t.text\n\
+                                     sortnet_sort_u64_20_asc_multi:\n\
+                                     \tvpminuq\tzmm2, zmm0, zmm1\n\
+                                     \tvpternlogd\tzmm2, zmm2, zmm2, 255   # zmm2 = -1\n\
+                                     \tret\n\
+                                     sortnet_sort_u64_20_asc_ptr:\n\
+                                     \tvmovdqa64\tzmm0, zmmword ptr [rdx]\n\
+                                     \tvpternlogd\tzmm2, zmm2, zmm2, 255   # zmm2 = -1\n\
+                                     \tret\n";
+
+    /// The zeroing judges every function of a listing on its own: the pointer
+    /// function of a multi listing gets its zeroing although the multi function
+    /// wrote the register.
+    #[test]
+    fn the_zeroing_judges_each_function_of_a_pointer_or_multi_listing_on_its_own() {
+        let clean = clean(
+            MULTI_AND_POINTER,
+            "sortnet_sort_u64_20_asc_multi",
+            "sortnet_sort_u64_20_asc_multi_avx512_v0_1",
+        );
+        assert_eq!(clean.matches("vpternlogd").count(), 2, "{clean}");
+        assert_eq!(
+            clean.matches("\tvpxor\txmm2, xmm2, xmm2\n").count(),
+            1,
+            "{clean}"
+        );
+        let pointer_read = clean
+            .rfind("\tvpternlogd\tzmm2, zmm2, zmm2, 255")
+            .expect("the pointer function keeps its all-ones instruction");
+        assert!(
+            clean[..pointer_read].ends_with("\tvpxor\txmm2, xmm2, xmm2\n"),
+            "{clean}"
+        );
+    }
+
+    /// The folder of the cleaned AVX-512 listings, under the repository root.
+    const AVX512_ASM: &str = "generated/asm/avx512";
+
+    /// The folder of the cleaned NEON listings, under the repository root.
+    const NEON_ASM: &str = "generated/asm/neon";
+
+    /// The fewest cleaned AVX-512 listings that a run of `cargo xtask gen` leaves in
+    /// [`AVX512_ASM`]. A folder with fewer means that `gen` has not run.
+    const FEWEST_KEPT_LISTINGS: usize = 300;
+
+    /// The fewest cleaned NEON listings that a run of `cargo xtask gen` leaves in
+    /// [`NEON_ASM`].
+    const FEWEST_KEPT_NEON_LISTINGS: usize = 300;
+
+    /// `waiting_and_zeroed` counts, for one cleaned listing: the all-ones
+    /// `vpternlogd` instructions that read a register no earlier instruction of
+    /// the same function wrote, and the ones a zeroing of that register
+    /// immediately precedes.
+    fn waiting_and_zeroed(listing: &str) -> (usize, usize) {
+        let mut waiting = 0;
+        let mut zeroed = 0;
+        let mut written: u32 = 0;
+        let mut last = "";
+        for line in listing.lines() {
+            if is_function_label(line) {
+                written = 0;
+                last = "";
+                continue;
+            }
+            if split_instruction(line).is_none() {
+                continue;
+            }
+            if let Some(number) = all_ones_reads_own_destination(line) {
+                if written & (1u32 << u32::from(number)) == 0 {
+                    waiting += 1;
+                }
+                if last == zeroing(number).trim_end() {
+                    zeroed += 1;
+                }
+            }
+            if let Some(number) = written_register(line) {
+                written |= 1u32 << u32::from(number);
+            }
+            last = line;
+        }
+        (waiting, zeroed)
+    }
+
+    /// `kept_names` returns the folder `dir` below the repository root and the file
+    /// names of the cleaned listings it holds, sorted. It stops with a message that
+    /// names `cargo xtask gen` when the folder holds `fewest` or fewer, because the
+    /// tests that read the listings mean nothing before `gen` has written them.
+    fn kept_names(dir: &str, fewest: usize) -> (PathBuf, Vec<String>) {
+        let dir = crate::fixtures::root().join(dir);
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap_or_else(|e| panic!("{}: {e}\nrun `cargo xtask gen` first", dir.display()))
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".s"))
+            .collect();
+        assert!(
+            names.len() > fewest,
+            "only {} listings in {}\nrun `cargo xtask gen` first",
+            names.len(),
+            dir.display()
+        );
+        names.sort();
+        (dir, names)
+    }
+
+    /// `for_each_kept_listing` hands `check` the file name and the text of every
+    /// cleaned listing of `dir`, one file at a time in file name order, so a test
+    /// never holds a whole folder of listings. `fewest` is the count of
+    /// [`kept_names`].
+    fn for_each_kept_listing(dir: &str, fewest: usize, mut check: impl FnMut(&str, &str)) {
+        let (dir, names) = kept_names(dir, fewest);
+        for name in &names {
+            let text = crate::read_file(&dir.join(name)).unwrap_or_else(|e| panic!("{e}"));
+            check(name, &text);
+        }
+    }
+
+    /// No kept AVX-512 listing reads the register of its all-ones padding
+    /// before some instruction of its own function has written it.
+    #[test]
+    fn no_kept_avx512_listing_reads_a_register_no_earlier_instruction_wrote() {
+        for_each_kept_listing(AVX512_ASM, FEWEST_KEPT_LISTINGS, |name, text| {
+            let (waiting, _) = waiting_and_zeroed(text);
+            assert_eq!(waiting, 0, "{name} reads its all-ones register");
+        });
+    }
+
+    /// The kept AVX-512 listings that build all ones by reading the register
+    /// carry the zeroing in front of the instruction. The selection of this
+    /// processor keeps such a listing in 174 of its AVX-512 files: 38 of the
+    /// plain sort family, 10 of its aligned form, 10 of its multi form and 18 of
+    /// its pointer form; 110 of the pointer form of the key-value family of design
+    /// decision D18 (a fill of all ones behind the mask, design decision D21); and
+    /// 26 of the pointer form of the top-k family of design decision D24. The
+    /// aligned and multi listings of a sort carry it together, so those two
+    /// groups name the same ten functions. The masked move of the top-k family
+    /// builds the value the lanes beside the count of values take. That value
+    /// sorts last in the order the function reads its answer from, so it is all
+    /// ones for the smallest form of an unsigned type and for the largest form of
+    /// a float; the pointer listings of every other shape build a fill that is
+    /// not all ones. Every other padded function keeps a listing that builds the
+    /// padding in another way and so carries no zeroing.
+    ///
+    /// Five more masked sort listings carried the zeroing behind a size no drop-in arm
+    /// calls, and none of them stands in the folder to count: the run writes none of the
+    /// files of such a listing, which the check below of the folder holds. Every one of
+    /// the 18 pointer listings of the plain sort family therefore answers to an arm.
+    #[test]
+    fn the_kept_avx512_listings_with_a_waiting_all_ones_padding_carry_the_zeroing() {
+        let mut carriers: Vec<String> = Vec::new();
+        for_each_kept_listing(AVX512_ASM, FEWEST_KEPT_LISTINGS, |name, text| {
+            if waiting_and_zeroed(text).1 > 0 {
+                carriers.push(name.to_string());
+            }
+        });
+        assert_eq!(
+            carriers.len(),
+            174,
+            "the listings that carry the zeroing: {}",
+            carriers.join(", "),
+        );
+    }
+
+    /// The folder of the feature set with the masked move holds the masked listing of a
+    /// plain sort exactly where an arm of a drop-in dispatcher calls it: every size that
+    /// answer names has both of its listings there, and the folder holds no masked listing
+    /// of another size. The picker of design decision D21 sends a length to the size of the
+    /// fewest modelled cycles among the sizes that hold it, so a size no length reaches
+    /// stands behind no call, and its file would be assembly no program runs (design
+    /// decision D25). The answer the check reads is the one `cargo xtask gen` wrote its
+    /// dispatchers from and `cargo xtask package` keeps its listings by, so the folder, the
+    /// dispatchers and a package cannot drift apart. The check reads the folder of a full
+    /// run: a run narrowed with `--filter` writes the listings of its own functions alone.
+    #[test]
+    fn the_folder_holds_a_masked_sort_listing_exactly_where_a_drop_in_arm_calls_it() {
+        use crate::catalog::{Form, ListingId};
+        let plan = crate::fixtures::drop_in_plan();
+        let feature_set = crate::bindings::drop_in_feature_set();
+        let held: std::collections::BTreeSet<String> = kept_names(AVX512_ASM, FEWEST_KEPT_LISTINGS)
+            .1
+            .into_iter()
+            .filter(|name| name.starts_with("sortnet_sort_") && name.ends_with("_ptr_avx512.s"))
+            .collect();
+        let called: std::collections::BTreeSet<String> = crate::fixtures::sorts()
+            .iter()
+            .filter(|function| function.forms(feature_set).contains(&Form::Pointer))
+            .map(|function| ListingId::of_form(function, Form::Pointer, feature_set))
+            .filter(|listing| {
+                let crate::catalog::ListingKind::Sort { element, length } = &listing.kind else {
+                    return false;
+                };
+                plan.calls(*element, *length)
+            })
+            .map(|listing| format!("{}.s", listing.stem()))
+            .collect();
+        assert!(
+            !called.is_empty(),
+            "no masked sort listing stands behind an arm, so this test checks nothing"
+        );
+        assert_eq!(
+            held, called,
+            "the folder and the drop-in pickers do not call for the same masked listings"
+        );
+    }
+
+    /// `assert_own_sections` checks that every kept listing of `dir` stands in sections
+    /// of its own: no line leaves it in the text of the whole unit, every function it
+    /// declares global opens a section of that name, every section it opens names a
+    /// function it declares, and every such name starts with the name of the listing.
+    /// `section_of` reads the function a section line names, in the spelling of the
+    /// feature set of `dir`, and `fewest` is the count of [`kept_names`].
+    fn assert_own_sections(dir: &str, fewest: usize, section_of: fn(&str) -> Option<&str>) {
+        for_each_kept_listing(dir, fewest, |name, text| {
+            let stem = name.trim_end_matches(".s");
+            assert!(
+                !text.lines().any(|line| line.trim() == ".text"),
+                "{name} still lands in the section of the whole unit"
+            );
+            let opened: Vec<&str> = text.lines().filter_map(section_of).collect();
+            let declared: Vec<String> = text.lines().filter_map(global_of).collect();
+            assert!(!opened.is_empty(), "{name} opens no section of its own");
+            for opened in &opened {
+                assert!(
+                    declared.iter().any(|declared| declared == opened),
+                    "{name} opens a section of {opened}, which it does not declare"
+                );
+                assert!(
+                    opened.starts_with(stem),
+                    "{name} opens a section that does not carry its own name: {opened}"
+                );
+            }
+            for declared in &declared {
+                assert!(
+                    opened.contains(&declared.as_str()),
+                    "{name} declares {declared} in no section of its own"
+                );
+            }
+        });
+    }
+
+    /// Every kept AVX-512 listing stands in a section of its own, which opens the
+    /// COMDAT group of its function. The linker of Windows discards a COMDAT group
+    /// no program reaches and folds two that hold the same bytes, so a listing that
+    /// stayed in the text of the unit would reach every program that calls any
+    /// listing of that unit.
+    #[test]
+    fn every_kept_avx512_listing_opens_a_comdat_group_of_its_own() {
+        assert_own_sections(AVX512_ASM, FEWEST_KEPT_LISTINGS, coff_section_of);
+    }
+
+    /// Every kept NEON listing opens an executable section named after its own
+    /// function and leaves no line in the text of the whole unit. Its constants
+    /// stay in the mergeable section of `llc`, which the linker of Linux folds with
+    /// those of every other listing of the same bytes, so the code alone is what a
+    /// listing gives up when nothing reaches it.
+    #[test]
+    fn every_kept_neon_listing_opens_a_section_named_after_its_function() {
+        assert_own_sections(NEON_ASM, FEWEST_KEPT_NEON_LISTINGS, elf_section_of);
+    }
+
+    /// The fewest cleaned x86 listings, over all five feature sets, that a run of
+    /// `cargo xtask gen` leaves in `generated/asm`.
+    const FEWEST_KEPT_X86_LISTINGS: usize = 1000;
+
+    /// `elf_section` answers with the line that opens the same section as the COFF
+    /// line of a function, named after that function, and with `None` for a line
+    /// that opens no section or names none.
+    #[test]
+    fn the_elf_line_of_a_section_names_the_function_the_coff_line_names() {
+        const ONE_FUNCTION: &str = "sortnet_sort_u32_16_asc_avx2_v0_1";
+        let coff = format!("\t{COFF_SECTION}{ONE_FUNCTION},\"xr\",discard,{ONE_FUNCTION}");
+        assert_eq!(
+            elf_section(&coff),
+            Some(format!("{}\n", section_line(ONE_FUNCTION, Arch::Arm))),
+            "the ELF line names the same function as the COFF line, indents with one \
+             tab, and ends with the line's end"
+        );
+        assert_eq!(elf_section("\t.text"), None, "a line that opens no section");
+        assert_eq!(
+            elf_section("\t.section .text$,\"ax\""),
+            None,
+            "a section line that names no function"
+        );
+    }
+
+    /// A listing of an x86 feature set reaches the assembler of the target through
+    /// the build script of its crate, which writes the line that opens a function
+    /// in a section of its own in the spelling that assembler reads. The listings
+    /// are COFF, because `llc` lowers for Windows, so a section line that a build
+    /// script leaves alone stops a build for a target whose objects are ELF with
+    /// `error: unknown flag`. The script quotes the constants [`section_line`] writes
+    /// with, and this check takes from the kept listings themselves that no listing
+    /// asks for more than the line [`section_line`] writes.
+    #[test]
+    fn every_section_line_of_an_x86_listing_is_one_the_build_scripts_translate() {
+        let mut kept = 0;
+        for feature_set in FEATURE_SETS.iter().filter(|row| row.arch == Arch::X86) {
+            let dir = format!("generated/asm/{}", feature_set.name);
+            for_each_kept_listing(&dir, 0, |name, text| {
+                kept += 1;
+                for line in text
+                    .lines()
+                    .filter(|line| line.trim_start().starts_with(".section"))
+                {
+                    let opened = coff_section_of(line).unwrap_or_else(|| {
+                        panic!("{}: the section line {line} stands in no rule", name)
+                    });
+                    assert_eq!(
+                        section_line(opened, Arch::X86),
+                        line,
+                        "{name} spells a section line other than the one xtask writes"
+                    );
+                }
+            });
+        }
+        assert!(
+            kept > FEWEST_KEPT_X86_LISTINGS,
+            "only {kept} cleaned x86 listings\nrun `cargo xtask gen` first"
+        );
+    }
+
+    /// The zeroing of a register from 16 on is a load from the stack, because
+    /// the encoding of `vpxor` names only the first sixteen registers and the
+    /// four-register 512-bit form is rejected by the assembler.
+    #[test]
+    fn a_high_register_gets_the_wide_zeroing() {
+        let raw = "\t.text\n\
+                   sortnet_sort_f32_256_desc_ptr:\n\
+                   \tvmovups\tzmm5, zmmword ptr [rcx]\n\
+                   \tvpternlogd\tzmm30, zmm30, zmm30, 255   # zmm30 = -1\n\
+                   \tvshufi64x2\tzmm5, zmm5, zmm30, 228\n\
+                   \tret\n";
+        let clean = clean(
+            raw,
+            "sortnet_sort_f32_256_desc_ptr",
+            "sortnet_sort_f32_256_desc_ptr_avx512_v0_1",
+        );
+        assert!(
+            clean.contains("\tvmovdqu64\tzmm30, zmmword ptr [rsp]\n\tvpternlogd\tzmm30"),
+            "{clean}"
+        );
+    }
+
+    /// The line `cargo xtask gen` writes at the top of every listing, which the
+    /// copy a package ships keeps so that it still names its origin.
+    const HEADER: &str = "# Generated by cargo xtask gen from a stage 1 file. \
+                          Do not edit by hand.";
+
+    /// The first line of a listing keeps its marker, because it tells the reader
+    /// of the package where the listing came from.
+    #[test]
+    fn the_first_line_of_a_listing_keeps_its_marker() {
+        for arch in [Arch::X86, Arch::Arm] {
+            let stripped = strip_comments(&format!("{HEADER}\n\t.ret\n"), arch);
+            assert_eq!(stripped, format!("{HEADER}\n\t.ret\n"));
+        }
+    }
+
+    /// An x86 listing loses the `#` comment `llc` aligns behind an instruction,
+    /// together with the spaces that align it.
+    #[test]
+    fn an_x86_listing_loses_its_trailing_comment_and_the_spaces_before_it() {
+        let listing = format!(
+            "{HEADER}\n\tmovaps\txmmword ptr [rsp + 416], xmm15  # 16-byte Spill\n\
+             \tvpshufd\tzmm1, zmm2, 177                 # zmm1 = zmm2[1,0,3,2]\n"
+        );
+        let stripped = strip_comments(&listing, Arch::X86);
+        assert_eq!(
+            stripped,
+            format!(
+                "{HEADER}\n\tmovaps\txmmword ptr [rsp + 416], xmm15\n\
+                 \tvpshufd\tzmm1, zmm2, 177\n"
+            )
+        );
+    }
+
+    /// An Arm listing loses the `//` comment `llc` aligns behind an instruction,
+    /// together with the spaces that align it.
+    #[test]
+    fn an_arm_listing_loses_its_trailing_comment_and_the_spaces_before_it() {
+        let listing = format!(
+            "{HEADER}\n\t.word\t4294967295                      // 0xffffffff\n\
+             \t.xword\t-1                              // 0xffffffffffffffff\n"
+        );
+        let stripped = strip_comments(&listing, Arch::Arm);
+        assert_eq!(
+            stripped,
+            format!("{HEADER}\n\t.word\t4294967295\n\t.xword\t-1\n")
+        );
+    }
+
+    /// A line that held nothing but a comment leaves no empty line behind, of
+    /// either family, and the lines about it keep their order. The header on the
+    /// first line is a comment of the same shape and stays.
+    #[test]
+    fn a_line_that_held_only_a_comment_is_dropped() {
+        let arm = format!(
+            "{HEADER}\n// %bb.0:\n\tcmlt\tv5.4s, v0.4s, #0\n\t.ret\n\
+             \t\t                          // -- End function\n"
+        );
+        assert_eq!(
+            strip_comments(&arm, Arch::Arm),
+            format!("{HEADER}\n\tcmlt\tv5.4s, v0.4s, #0\n\t.ret\n")
+        );
+        let x86 = format!(
+            "{HEADER}\n# %bb.0:\n\tvpshufd\tzmm1, zmm2, 177\n\t.ret\n\
+             \t\t                            # -- End function\n"
+        );
+        assert_eq!(
+            strip_comments(&x86, Arch::X86),
+            format!("{HEADER}\n\tvpshufd\tzmm1, zmm2, 177\n\t.ret\n")
+        );
+    }
+
+    /// A marker inside a quoted string is text of the line, not a comment, so a
+    /// line whose only marker sits inside a string stays exactly as it is.
+    #[test]
+    fn a_marker_inside_a_quoted_string_is_not_a_comment() {
+        let x86 = format!("{HEADER}\n\t.ascii\t\"a#b\"\n\t.ret\n");
+        assert_eq!(strip_comments(&x86, Arch::X86), x86);
+        let arm = format!("{HEADER}\n\t.asciz\t\"two slashes: // here\"\n\t.ret\n");
+        assert_eq!(strip_comments(&arm, Arch::Arm), arm);
+    }
+
+    /// The `#` of an Arm immediate is not a marker, and the `//` of an x86
+    /// listing is not one either: each family reads only its own marker.
+    #[test]
+    fn each_family_reads_only_its_own_marker() {
+        let arm = format!("{HEADER}\n\tmvni\tv3.4s, #128, lsl #24\n\t.ret\n");
+        assert_eq!(strip_comments(&arm, Arch::Arm), arm);
+        let x86 = format!("{HEADER}\n\t.long\t0x2f2f2f2f  // not a marker\n");
+        assert_eq!(strip_comments(&x86, Arch::X86), x86);
+    }
+
+    /// A packaged listing is the bytes a build script hands to the assembler of
+    /// the target, so every `llc` comment that survived the stripping would ship
+    /// in every package of the family. Below the line that opens the file, no
+    /// line of a stripped listing holds a comment of its own family: not the one
+    /// that stood behind an instruction, not the one that filled a line of its
+    /// own. A marker that is text, as in an immediate or a quoted string, is not
+    /// a comment and stays.
+    #[test]
+    fn a_stripped_listing_holds_no_comment_below_the_line_that_opens_it() {
+        let x86 = format!(
+            "{HEADER}\n\
+             \t.text\n\
+             \t.globl\tsortnet_sort_u32_16_asc\t# @sortnet_sort_u32_16_asc\n\
+             sortnet_sort_u32_16_asc:                 # @sortnet_sort_u32_16_asc\n\
+             \tmovaps\txmmword ptr [rsp + 416], xmm15  # 16-byte Spill\n\
+             \t.long\t0x2f2f2f2f  // the marker of the other family\n\
+             \t.ascii\t\"a#b\"\n\
+             \t\t                            # -- End function\n"
+        );
+        let arm = format!(
+            "{HEADER}\n\
+             \t.text\n\
+             \t.globl\tsortnet_sort_u64_16_asc  // @sortnet_sort_u64_16_asc\n\
+             \tmvni\tv3.4s, #128, lsl #24\n\
+             \t.asciz\t\"two slashes: // here\"\n\
+             \t.word\t4294967295                      // 0xffffffff\n\
+             \t\t                          // -- End function\n"
+        );
+        for (listing, arch) in [(x86, Arch::X86), (arm, Arch::Arm)] {
+            let marker = arch.comment().marker();
+            for line in strip_comments(&listing, arch).lines().skip(1) {
+                assert!(
+                    comment_at(line, marker).is_none(),
+                    "{} listing still holds a comment: {line}",
+                    arch.word()
+                );
+            }
+        }
+    }
+}
