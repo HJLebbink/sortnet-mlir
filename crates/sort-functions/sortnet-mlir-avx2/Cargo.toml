@@ -1,0 +1,30 @@
+[package]
+name = "sortnet-mlir-avx2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The AVX2 sorting networks of sortnet-mlir, with the capability token that proves the CPU runs them."
+license = "MIT"
+readme = "README.md"
+documentation = "https://docs.rs/sortnet-mlir-avx2"
+keywords = ["sort", "sorting-network", "simd", "mlir", "avx2"]
+categories = ["algorithms"]
+# The generated files are not checked in here: `cargo xtask package` copies
+# this feature set's listings, its bindings and the stamp beside them into
+# `generated/` before it packages the crate (design decision D20).
+include = [
+    "Cargo.toml",
+    "README.md",
+    "LICENSE-MIT",
+    "build.rs",
+    "src/**/*.rs",
+    "generated/asm/avx2/**/*.s",
+    "generated/rust/avx2.rs",
+    "generated/rust/version.txt",
+]
+
+[dependencies]
+sortnet-mlir-core = { workspace = true }
+
+[lints]
+workspace = true

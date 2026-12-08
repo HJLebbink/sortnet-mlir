@@ -1,0 +1,60 @@
+[package]
+name = "sortnet-mlir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The drop-in sorts of sortnet-mlir: a slice of any length sorted by a network written once in an MLIR dialect and lowered to AVX-512 code, plain or with a value beside each key."
+license = "MIT"
+readme = "README.md"
+documentation = "https://docs.rs/sortnet-mlir"
+keywords = ["sort", "sorting-network", "simd", "mlir", "avx512"]
+categories = ["algorithms"]
+# The generated files are not checked in here: `cargo xtask package` copies the
+# dispatcher of the drop-in sort, the element list beside it, the dispatcher of
+# the key-value drop-in sort with its pair list, and the stamp of the run that
+# wrote them into `generated/` before it packages the crate. The listings those
+# dispatchers call go into the crate of their own CPU level (design decisions D20
+# and D25).
+include = [
+    "Cargo.toml",
+    "README.md",
+    "LICENSE-MIT",
+    "build.rs",
+    "src/**/*.rs",
+    "generated/rust/dispatch.rs",
+    "generated/rust/dispatch_stub.rs",
+    "generated/rust/kv_dispatch.rs",
+    "generated/rust/kv_dispatch_stub.rs",
+    "generated/rust/version.txt",
+]
+
+[dependencies]
+sortnet-mlir-core = { workspace = true }
+
+# The level crates hold the listings, the tokens and their methods. A build
+# depends on the levels of its own instruction set only, because a level crate
+# assembles no listing elsewhere (design decision D20).
+#
+# The package of this crate holds the level of the one CPU feature set whose
+# masked listings the drop-in sort runs, so `cargo xtask package` writes this
+# manifest down to the crates of the release before it packages the crate: a
+# program that depends on the released crate resolves every dependency this
+# manifest names, published or not, and an unpublished name there stops that
+# resolution (design decision D25).
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+sortnet-mlir-avx512 = { workspace = true }
+sortnet-mlir-avx512fp16 = { workspace = true }
+sortnet-mlir-avx102 = { workspace = true }
+sortnet-mlir-avx2 = { workspace = true }
+sortnet-mlir-sse42 = { workspace = true }
+
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+sortnet-mlir-neon = { workspace = true }
+sortnet-mlir-sve2 = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+sortnet-network = { path = "../../tools/sortnet-network" }
+sortnet-testkit = { path = "../../tools/sortnet-testkit" }

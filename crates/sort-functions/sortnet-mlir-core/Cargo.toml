@@ -1,0 +1,26 @@
+[package]
+name = "sortnet-mlir-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The 64-byte alignment that the sort functions of sortnet-mlir take for every array they sort."
+license = "MIT"
+readme = "README.md"
+documentation = "https://docs.rs/sortnet-mlir-core"
+keywords = ["sort", "sorting-network", "simd", "mlir", "avx512"]
+categories = ["algorithms"]
+# The package holds no generated file: the crate reads no listing, and the
+# listings of a CPU level go into that level's crate (design decision D20). Its
+# build script holds its half of the target rule as code, so it ships alone.
+include = [
+    "Cargo.toml",
+    "README.md",
+    "LICENSE-MIT",
+    "build.rs",
+    "src/**/*.rs",
+]
+
+[dependencies]
+
+[lints]
+workspace = true

@@ -1,0 +1,33 @@
+[package]
+name = "sortnet-mlir-sve2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The SVE2 sorting networks of sortnet-mlir, with the capability token that proves the CPU runs them."
+license = "MIT"
+readme = "README.md"
+documentation = "https://docs.rs/sortnet-mlir-sve2"
+keywords = ["sort", "sorting-network", "simd", "mlir", "sve2"]
+categories = ["algorithms"]
+# The generated files are not checked in here: `cargo xtask package` copies
+# this level's listings, its bindings and the stamp beside them into
+# `generated/` before it packages the crate (design decision D20). The folder
+# `generated/asm/neon` holds the listings of the forms that have no SVE2
+# listing of their own, which the `Sve2` methods call (design decision D23).
+include = [
+    "Cargo.toml",
+    "README.md",
+    "LICENSE-MIT",
+    "build.rs",
+    "src/**/*.rs",
+    "generated/asm/sve2/**/*.s",
+    "generated/asm/neon/**/*.s",
+    "generated/rust/sve2.rs",
+    "generated/rust/version.txt",
+]
+
+[dependencies]
+sortnet-mlir-core = { workspace = true }
+
+[lints]
+workspace = true

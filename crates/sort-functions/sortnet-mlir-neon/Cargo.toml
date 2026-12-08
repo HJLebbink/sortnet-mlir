@@ -1,0 +1,30 @@
+[package]
+name = "sortnet-mlir-neon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The NEON sorting networks of sortnet-mlir, with the capability token that proves the CPU runs them."
+license = "MIT"
+readme = "README.md"
+documentation = "https://docs.rs/sortnet-mlir-neon"
+keywords = ["sort", "sorting-network", "simd", "mlir", "neon"]
+categories = ["algorithms"]
+# The generated files are not checked in here: `cargo xtask package` copies
+# this level's listings, its bindings and the stamp beside them into
+# `generated/` before it packages the crate (design decision D20).
+include = [
+    "Cargo.toml",
+    "README.md",
+    "LICENSE-MIT",
+    "build.rs",
+    "src/**/*.rs",
+    "generated/asm/neon/**/*.s",
+    "generated/rust/neon.rs",
+    "generated/rust/version.txt",
+]
+
+[dependencies]
+sortnet-mlir-core = { workspace = true }
+
+[lints]
+workspace = true

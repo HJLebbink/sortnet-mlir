@@ -1,0 +1,30 @@
+[package]
+name = "sortnet-mlir-sse42"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The SSE4.2 sorting networks of sortnet-mlir, with the capability token that proves the CPU runs them."
+license = "MIT"
+readme = "README.md"
+documentation = "https://docs.rs/sortnet-mlir-sse42"
+keywords = ["sort", "sorting-network", "simd", "mlir", "sse42"]
+categories = ["algorithms"]
+# The generated files are not checked in here: `cargo xtask package` copies
+# this level's listings, its bindings and the stamp beside them into
+# `generated/` before it packages the crate (design decision D20).
+include = [
+    "Cargo.toml",
+    "README.md",
+    "LICENSE-MIT",
+    "build.rs",
+    "src/**/*.rs",
+    "generated/asm/sse42/**/*.s",
+    "generated/rust/sse42.rs",
+    "generated/rust/version.txt",
+]
+
+[dependencies]
+sortnet-mlir-core = { workspace = true }
+
+[lints]
+workspace = true
