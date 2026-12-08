@@ -1,0 +1,2041 @@
+function,feature_set,candidate,min_ns,kept,fingerprint,network
+sortnet_sort_f32_10_asc,avx2,0,8.813,,a08de62a1230d1de,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_f32_10_asc,avx2,1,7.568,yes,a08de62a1230d1de,data/sort-010.txt
+sortnet_sort_f32_10_asc,avx512,0,4.736,yes,91e1edac3fd1f851,data/sort-010.txt
+sortnet_sort_f32_10_asc,avx512,1,6.482,,91e1edac3fd1f851,bitonic sorter of 16 values
+sortnet_sort_f32_10_asc,sse42,0,7.715,yes,0396a6abd867d326,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_f32_10_asc,sse42,1,10.461,,0396a6abd867d326,data/sort-010.txt
+sortnet_sort_f32_10_desc,avx2,0,8.838,,a3d5ceb42f7b332b,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_f32_10_desc,avx2,1,7.910,yes,a3d5ceb42f7b332b,data/sort-010.txt
+sortnet_sort_f32_10_desc,avx512,0,4.736,yes,08166b42805f3676,data/sort-010.txt
+sortnet_sort_f32_10_desc,avx512,1,6.506,,08166b42805f3676,bitonic sorter of 16 values
+sortnet_sort_f32_10_desc,sse42,0,8.044,yes,47f9b6ce8eadda7b,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_f32_10_desc,sse42,1,11.414,,47f9b6ce8eadda7b,data/sort-010.txt
+sortnet_sort_f32_128_asc,avx2,0,86.523,yes,b5b17461ad152dfc,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_f32_128_asc,avx2,1,228.125,,b5b17461ad152dfc,data/sort-128.txt
+sortnet_sort_f32_128_asc,avx512,0,85.059,yes,d336131ee9eacd3e,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_f32_128_asc,avx512,1,132.227,,d336131ee9eacd3e,data/sort-128.txt
+sortnet_sort_f32_128_asc,sse42,0,148.047,yes,2c49b24f64b9abbe,matrix of 32 registers of 4 values from data/sort-032.txt
+sortnet_sort_f32_128_asc,sse42,1,837.500,,2c49b24f64b9abbe,data/sort-128.txt
+sortnet_sort_f32_128_desc,avx2,0,86.328,yes,5796e1d5142974ca,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_f32_128_desc,avx2,1,228.516,,5796e1d5142974ca,data/sort-128.txt
+sortnet_sort_f32_128_desc,avx512,0,84.766,yes,9cb89b3628853269,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_f32_128_desc,avx512,1,132.227,,9cb89b3628853269,data/sort-128.txt
+sortnet_sort_f32_128_desc,sse42,0,145.508,yes,5a51dd74e0bd4153,matrix of 32 registers of 4 values from data/sort-032.txt
+sortnet_sort_f32_128_desc,sse42,1,840.625,,5a51dd74e0bd4153,data/sort-128.txt
+sortnet_sort_f32_12_asc,avx2,0,8.704,yes,23af442d2cd98957,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_f32_12_asc,avx2,1,12.305,,23af442d2cd98957,data/sort-012.txt
+sortnet_sort_f32_12_asc,avx512,0,5.273,yes,bd12b4241a312f16,data/sort-012.txt
+sortnet_sort_f32_12_asc,avx512,1,6.348,,bd12b4241a312f16,bitonic sorter of 16 values
+sortnet_sort_f32_12_asc,sse42,0,7.983,yes,f32f4de96abe19ae,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_f32_12_asc,sse42,1,15.283,,f32f4de96abe19ae,data/sort-012.txt
+sortnet_sort_f32_12_desc,avx2,0,8.679,yes,c441a48b3cdb9efd,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_f32_12_desc,avx2,1,12.476,,c441a48b3cdb9efd,data/sort-012.txt
+sortnet_sort_f32_12_desc,avx512,0,5.261,yes,00cad5bf612fdfaa,data/sort-012.txt
+sortnet_sort_f32_12_desc,avx512,1,6.335,,00cad5bf612fdfaa,bitonic sorter of 16 values
+sortnet_sort_f32_12_desc,sse42,0,8.008,yes,b7b741f7c0c91a10,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_f32_12_desc,sse42,1,15.356,,b7b741f7c0c91a10,data/sort-012.txt
+sortnet_sort_f32_16_asc,avx2,0,8.618,yes,e7192275b8b0d436,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_f32_16_asc,avx2,1,15.186,,e7192275b8b0d436,data/sort-016.txt
+sortnet_sort_f32_16_asc,avx512,0,5.798,yes,eedac6a4975f33bd,data/sort-016.txt
+sortnet_sort_f32_16_asc,avx512,1,6.299,,eedac6a4975f33bd,bitonic sorter of 16 values
+sortnet_sort_f32_16_asc,sse42,0,11.719,yes,25e61921a91ad35e,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_f32_16_asc,sse42,1,20.923,,25e61921a91ad35e,data/sort-016.txt
+sortnet_sort_f32_16_desc,avx2,0,8.252,yes,5bc19a99d6dc39fb,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_f32_16_desc,avx2,1,15.259,,5bc19a99d6dc39fb,data/sort-016.txt
+sortnet_sort_f32_16_desc,avx512,0,5.505,yes,3343361794329bb7,data/sort-016.txt
+sortnet_sort_f32_16_desc,avx512,1,6.299,,3343361794329bb7,bitonic sorter of 16 values
+sortnet_sort_f32_16_desc,sse42,0,11.731,yes,ebfc0af11dc8002e,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_f32_16_desc,sse42,1,20.850,,ebfc0af11dc8002e,data/sort-016.txt
+sortnet_sort_f32_17_asc,avx2,0,14.087,yes,eb3e6731ff5563f4,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f32_17_asc,avx2,1,20.142,,eb3e6731ff5563f4,data/sort-017.txt
+sortnet_sort_f32_17_asc,avx512,0,14.380,,f7226a4af20608da,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_f32_17_asc,avx512,1,8.826,yes,f7226a4af20608da,data/sort-017.txt
+sortnet_sort_f32_17_asc,sse42,0,13.989,yes,05d359d92c3f77d9,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f32_17_asc,sse42,1,27.100,,05d359d92c3f77d9,data/sort-017.txt
+sortnet_sort_f32_17_desc,avx2,0,14.014,yes,037a8bb02ced421e,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f32_17_desc,avx2,1,20.068,,037a8bb02ced421e,data/sort-017.txt
+sortnet_sort_f32_17_desc,avx512,0,15.039,,6492316df0335189,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_f32_17_desc,avx512,1,8.862,yes,6492316df0335189,data/sort-017.txt
+sortnet_sort_f32_17_desc,sse42,0,13.916,yes,357d22bc265b9b5f,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f32_17_desc,sse42,1,26.270,,357d22bc265b9b5f,data/sort-017.txt
+sortnet_sort_f32_20_asc,avx2,0,13.501,yes,5a76d5edaaab4a46,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f32_20_asc,avx2,1,23.096,,5a76d5edaaab4a46,data/sort-020.txt
+sortnet_sort_f32_20_asc,avx512,0,15.088,,5b237e48dd8d517d,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_f32_20_asc,avx512,1,12.817,yes,5b237e48dd8d517d,data/sort-020.txt
+sortnet_sort_f32_20_asc,sse42,0,14.282,yes,63248868e6aa2752,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f32_20_asc,sse42,1,28.271,,63248868e6aa2752,data/sort-020.txt
+sortnet_sort_f32_20_desc,avx2,0,13.989,yes,930e6758b6d99881,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f32_20_desc,avx2,1,25.293,,930e6758b6d99881,data/sort-020.txt
+sortnet_sort_f32_20_desc,avx512,0,15.063,,2f7bf4c315162b33,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_f32_20_desc,avx512,1,14.233,yes,2f7bf4c315162b33,data/sort-020.txt
+sortnet_sort_f32_20_desc,sse42,0,14.185,yes,1259070e111f3286,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f32_20_desc,sse42,1,27.344,,1259070e111f3286,data/sort-020.txt
+sortnet_sort_f32_24_asc,avx2,0,13.013,yes,1092406b82d2ec3d,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f32_24_asc,avx2,1,26.318,,1092406b82d2ec3d,data/sort-024.txt
+sortnet_sort_f32_24_asc,avx512,0,15.601,,a95567b4b13d0291,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_f32_24_asc,avx512,1,14.746,yes,a95567b4b13d0291,data/sort-024.txt
+sortnet_sort_f32_24_asc,sse42,0,18.506,yes,6ead9776575e2252,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f32_24_asc,sse42,1,33.154,,6ead9776575e2252,data/sort-024.txt
+sortnet_sort_f32_24_desc,avx2,0,13.794,yes,fde08291ea4e26ef,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f32_24_desc,avx2,1,26.172,,fde08291ea4e26ef,data/sort-024.txt
+sortnet_sort_f32_24_desc,avx512,0,14.844,,6f2601cb9a704bae,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_f32_24_desc,avx512,1,15.210,yes,6f2601cb9a704bae,data/sort-024.txt
+sortnet_sort_f32_24_desc,sse42,0,17.725,yes,2ec1933dd91baa46,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f32_24_desc,sse42,1,33.496,,2ec1933dd91baa46,data/sort-024.txt
+sortnet_sort_f32_26_asc,avx2,0,18.896,yes,747198726b9fafa5,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f32_26_asc,avx2,1,35.059,,747198726b9fafa5,data/sort-026.txt
+sortnet_sort_f32_26_asc,avx512,0,15.454,yes,82186e4688cd05b8,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_f32_26_asc,avx512,1,16.943,,82186e4688cd05b8,data/sort-026.txt
+sortnet_sort_f32_26_asc,sse42,0,22.217,yes,c3a3a8f8dd0c9929,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f32_26_asc,sse42,1,41.992,,c3a3a8f8dd0c9929,data/sort-026.txt
+sortnet_sort_f32_26_desc,avx2,0,19.702,yes,a632e95c096e5c14,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f32_26_desc,avx2,1,35.449,,a632e95c096e5c14,data/sort-026.txt
+sortnet_sort_f32_26_desc,avx512,0,15.454,yes,b8770820b4a5ee63,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_f32_26_desc,avx512,1,16.699,,b8770820b4a5ee63,data/sort-026.txt
+sortnet_sort_f32_26_desc,sse42,0,21.387,yes,986fe522ad300eb6,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f32_26_desc,sse42,1,42.920,,986fe522ad300eb6,data/sort-026.txt
+sortnet_sort_f32_2_asc,avx2,0,1.575,yes,3bccfdc12773fc6d,data/sort-002.txt
+sortnet_sort_f32_2_asc,avx2,1,1.501,,3bccfdc12773fc6d,bitonic sorter of 2 values
+sortnet_sort_f32_2_asc,avx512,0,1.575,yes,3bccfdc12773fc6d,data/sort-002.txt
+sortnet_sort_f32_2_asc,avx512,1,1.575,,3bccfdc12773fc6d,bitonic sorter of 2 values
+sortnet_sort_f32_2_asc,sse42,0,1.501,yes,97678b99cde2ca31,data/sort-002.txt
+sortnet_sort_f32_2_asc,sse42,1,1.575,,97678b99cde2ca31,bitonic sorter of 2 values
+sortnet_sort_f32_2_desc,avx2,0,1.578,yes,c160de4f54bccd65,data/sort-002.txt
+sortnet_sort_f32_2_desc,avx2,1,1.517,,c160de4f54bccd65,bitonic sorter of 2 values
+sortnet_sort_f32_2_desc,avx512,0,1.575,yes,c160de4f54bccd65,data/sort-002.txt
+sortnet_sort_f32_2_desc,avx512,1,1.575,,c160de4f54bccd65,bitonic sorter of 2 values
+sortnet_sort_f32_2_desc,sse42,0,1.575,yes,a80f4e183672a2fd,data/sort-002.txt
+sortnet_sort_f32_2_desc,sse42,1,1.575,,a80f4e183672a2fd,bitonic sorter of 2 values
+sortnet_sort_f32_32_asc,avx2,0,20.020,yes,2dcdc160fde64307,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f32_32_asc,avx2,1,40.869,,2dcdc160fde64307,data/sort-032.txt
+sortnet_sort_f32_32_asc,avx512,0,15.405,yes,79298bc4f3e18554,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_f32_32_asc,avx512,1,17.383,,79298bc4f3e18554,data/sort-032.txt
+sortnet_sort_f32_32_asc,sse42,0,25.928,yes,d8996f1e0e87fc39,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f32_32_asc,sse42,1,53.320,,d8996f1e0e87fc39,data/sort-032.txt
+sortnet_sort_f32_32_desc,avx2,0,19.946,yes,0c8aca40d59a5b5d,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f32_32_desc,avx2,1,41.211,,0c8aca40d59a5b5d,data/sort-032.txt
+sortnet_sort_f32_32_desc,avx512,0,15.356,yes,6c8304b6690602f2,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_f32_32_desc,avx512,1,17.163,,6c8304b6690602f2,data/sort-032.txt
+sortnet_sort_f32_32_desc,sse42,0,25.928,yes,02cfd4d29c2a8a54,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f32_32_desc,sse42,1,53.125,,02cfd4d29c2a8a54,data/sort-032.txt
+sortnet_sort_f32_48_asc,avx2,0,28.320,yes,0eb0cd941397d60d,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f32_48_asc,avx2,1,68.848,,0eb0cd941397d60d,data/sort-048.txt
+sortnet_sort_f32_48_asc,avx512,0,25.879,yes,7322605841f4f9a4,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_f32_48_asc,avx512,1,36.426,,7322605841f4f9a4,data/sort-048.txt
+sortnet_sort_f32_48_asc,sse42,0,41.406,yes,780141b36ca585c5,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f32_48_asc,sse42,1,86.426,,780141b36ca585c5,data/sort-048.txt
+sortnet_sort_f32_48_desc,avx2,0,27.295,yes,77f0e8d5588f30bb,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f32_48_desc,avx2,1,69.629,,77f0e8d5588f30bb,data/sort-048.txt
+sortnet_sort_f32_48_desc,avx512,0,26.025,yes,fa8907a850300cf1,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_f32_48_desc,avx512,1,35.791,,fa8907a850300cf1,data/sort-048.txt
+sortnet_sort_f32_48_desc,sse42,0,41.309,yes,4bf71a7e4922b80f,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f32_48_desc,sse42,1,87.305,,4bf71a7e4922b80f,data/sort-048.txt
+sortnet_sort_f32_4_asc,avx2,0,1.746,yes,1a031cea6f69e63e,data/sort-004.txt
+sortnet_sort_f32_4_asc,avx2,1,1.749,,1a031cea6f69e63e,bitonic sorter of 4 values
+sortnet_sort_f32_4_asc,avx512,0,1.743,yes,1a031cea6f69e63e,data/sort-004.txt
+sortnet_sort_f32_4_asc,avx512,1,1.749,,1a031cea6f69e63e,bitonic sorter of 4 values
+sortnet_sort_f32_4_asc,sse42,0,1.746,yes,313c8b0ddee1396e,data/sort-004.txt
+sortnet_sort_f32_4_asc,sse42,1,1.746,,313c8b0ddee1396e,bitonic sorter of 4 values
+sortnet_sort_f32_4_desc,avx2,0,1.749,yes,91ee54a35c33cdaa,data/sort-004.txt
+sortnet_sort_f32_4_desc,avx2,1,1.752,,91ee54a35c33cdaa,bitonic sorter of 4 values
+sortnet_sort_f32_4_desc,avx512,0,1.746,yes,91ee54a35c33cdaa,data/sort-004.txt
+sortnet_sort_f32_4_desc,avx512,1,1.758,,91ee54a35c33cdaa,bitonic sorter of 4 values
+sortnet_sort_f32_4_desc,sse42,0,1.767,yes,8aa8611d100c4a45,data/sort-004.txt
+sortnet_sort_f32_4_desc,sse42,1,1.752,,8aa8611d100c4a45,bitonic sorter of 4 values
+sortnet_sort_f32_52_asc,avx2,0,33.447,yes,46a2a25f640070fb,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f32_52_asc,avx2,1,88.184,,46a2a25f640070fb,data/sort-052.txt
+sortnet_sort_f32_52_asc,avx512,0,35.938,yes,bd83e73a89cf8982,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_f32_52_asc,avx512,1,46.924,,bd83e73a89cf8982,data/sort-052.txt
+sortnet_sort_f32_52_asc,sse42,0,44.922,yes,822a8004a11fe6eb,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f32_52_asc,sse42,1,113.672,,822a8004a11fe6eb,data/sort-052.txt
+sortnet_sort_f32_52_desc,avx2,0,32.910,yes,e1a69f73fc92b7df,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f32_52_desc,avx2,1,89.551,,e1a69f73fc92b7df,data/sort-052.txt
+sortnet_sort_f32_52_desc,avx512,0,35.938,yes,5fe79c592dab0d84,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_f32_52_desc,avx512,1,48.828,,5fe79c592dab0d84,data/sort-052.txt
+sortnet_sort_f32_52_desc,sse42,0,44.922,yes,711f9c71f0a6106a,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f32_52_desc,sse42,1,113.867,,711f9c71f0a6106a,data/sort-052.txt
+sortnet_sort_f32_56_asc,avx2,0,33.691,yes,d080ef940cb5d9a5,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f32_56_asc,avx2,1,104.102,,d080ef940cb5d9a5,data/sort-056.txt
+sortnet_sort_f32_56_asc,avx512,0,36.523,yes,4026ee92f2ff474e,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_f32_56_asc,avx512,1,56.152,,4026ee92f2ff474e,data/sort-056.txt
+sortnet_sort_f32_56_asc,sse42,0,49.902,yes,708bce127be78130,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f32_56_asc,sse42,1,115.234,,708bce127be78130,data/sort-056.txt
+sortnet_sort_f32_56_desc,avx2,0,32.031,yes,a80c58d3eb57eb04,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f32_56_desc,avx2,1,100.000,,a80c58d3eb57eb04,data/sort-056.txt
+sortnet_sort_f32_56_desc,avx512,0,36.426,yes,2d013bdb21566298,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_f32_56_desc,avx512,1,56.348,,2d013bdb21566298,data/sort-056.txt
+sortnet_sort_f32_56_desc,sse42,0,46.875,yes,a83f2fd50b4212c7,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f32_56_desc,sse42,1,119.531,,a83f2fd50b4212c7,data/sort-056.txt
+sortnet_sort_f32_64_asc,avx2,0,38.232,yes,8fd8e7656657a456,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f32_64_asc,avx2,1,98.242,,8fd8e7656657a456,data/sort-064.txt
+sortnet_sort_f32_64_asc,avx512,0,36.230,yes,20d58274f52fcbf7,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_f32_64_asc,avx512,1,56.738,,20d58274f52fcbf7,data/sort-064.txt
+sortnet_sort_f32_64_asc,sse42,0,59.180,yes,040c6bc78ef0065a,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f32_64_asc,sse42,1,129.883,,040c6bc78ef0065a,data/sort-064.txt
+sortnet_sort_f32_64_desc,avx2,0,37.354,yes,efa1e4ead1c16f83,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f32_64_desc,avx2,1,98.828,,efa1e4ead1c16f83,data/sort-064.txt
+sortnet_sort_f32_64_desc,avx512,0,36.182,yes,a863bd6b142934e4,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_f32_64_desc,avx512,1,58.691,,a863bd6b142934e4,data/sort-064.txt
+sortnet_sort_f32_64_desc,sse42,0,57.617,yes,b51d948509451747,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f32_64_desc,sse42,1,131.641,,b51d948509451747,data/sort-064.txt
+sortnet_sort_f32_6_asc,avx2,0,2.853,yes,dbec380d8f89a7d4,data/sort-006.txt
+sortnet_sort_f32_6_asc,avx2,1,3.479,,dbec380d8f89a7d4,bitonic sorter of 8 values
+sortnet_sort_f32_6_asc,avx512,0,2.847,yes,b5e49813b9d3e8de,data/sort-006.txt
+sortnet_sort_f32_6_asc,avx512,1,3.485,,b5e49813b9d3e8de,bitonic sorter of 8 values
+sortnet_sort_f32_6_asc,sse42,0,4.706,yes,f87848385f1e7134,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_f32_6_asc,sse42,1,5.731,,f87848385f1e7134,data/sort-006.txt
+sortnet_sort_f32_6_desc,avx2,0,2.820,yes,784f97ace9f54dad,data/sort-006.txt
+sortnet_sort_f32_6_desc,avx2,1,3.479,,784f97ace9f54dad,bitonic sorter of 8 values
+sortnet_sort_f32_6_desc,avx512,0,2.951,yes,7175e716d33377ab,data/sort-006.txt
+sortnet_sort_f32_6_desc,avx512,1,3.644,,7175e716d33377ab,bitonic sorter of 8 values
+sortnet_sort_f32_6_desc,sse42,0,4.639,yes,4124fc4fbe7cdf11,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_f32_6_desc,sse42,1,6.128,,4124fc4fbe7cdf11,data/sort-006.txt
+sortnet_sort_f32_8_asc,avx2,0,3.302,,51eb4f2b4cfe7128,data/sort-008.txt
+sortnet_sort_f32_8_asc,avx2,1,3.284,yes,51eb4f2b4cfe7128,bitonic sorter of 8 values
+sortnet_sort_f32_8_asc,avx512,0,3.204,,17672277992c325e,data/sort-008.txt
+sortnet_sort_f32_8_asc,avx512,1,3.131,yes,17672277992c325e,bitonic sorter of 8 values
+sortnet_sort_f32_8_asc,sse42,0,4.736,yes,911a4eebbb6510dc,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_f32_8_asc,sse42,1,5.939,,911a4eebbb6510dc,data/sort-008.txt
+sortnet_sort_f32_8_desc,avx2,0,3.296,,0a6ebe976b537002,data/sort-008.txt
+sortnet_sort_f32_8_desc,avx2,1,3.284,yes,0a6ebe976b537002,bitonic sorter of 8 values
+sortnet_sort_f32_8_desc,avx512,0,3.363,,6a9353c1a2857a88,data/sort-008.txt
+sortnet_sort_f32_8_desc,avx512,1,3.284,yes,6a9353c1a2857a88,bitonic sorter of 8 values
+sortnet_sort_f32_8_desc,sse42,0,4.730,yes,52e710f6de290487,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_f32_8_desc,sse42,1,5.963,,52e710f6de290487,data/sort-008.txt
+sortnet_sort_f64_10_asc,avx2,0,22.412,yes,55541c63f773baf8,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_f64_10_asc,avx2,1,23.877,,55541c63f773baf8,data/sort-010.txt
+sortnet_sort_f64_10_asc,avx512,0,12.183,,a5bb1fe1858d1a9e,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_f64_10_asc,avx512,1,10.510,yes,a5bb1fe1858d1a9e,data/sort-010.txt
+sortnet_sort_f64_10_asc,sse42,0,11.694,yes,b08cdb5da552b8c9,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_f64_10_asc,sse42,1,17.896,,b08cdb5da552b8c9,data/sort-010.txt
+sortnet_sort_f64_10_desc,avx2,0,22.681,yes,c5efb46bba6fc56e,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_f64_10_desc,avx2,1,26.172,,c5efb46bba6fc56e,data/sort-010.txt
+sortnet_sort_f64_10_desc,avx512,0,12.183,,98738a82498d3d14,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_f64_10_desc,avx512,1,10.486,yes,98738a82498d3d14,data/sort-010.txt
+sortnet_sort_f64_10_desc,sse42,0,11.157,yes,c1edaa73fbb4df4c,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_f64_10_desc,sse42,1,18.945,,c1edaa73fbb4df4c,data/sort-010.txt
+sortnet_sort_f64_128_asc,avx2,0,345.312,yes,35d46fb7a5a21e1f,matrix of 32 registers of 4 values from data/sort-032.txt
+sortnet_sort_f64_128_asc,avx2,1,898.438,,35d46fb7a5a21e1f,data/sort-128.txt
+sortnet_sort_f64_128_asc,avx512,0,188.281,yes,8e3c2e3f1641ef97,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_f64_128_asc,avx512,1,366.797,,8e3c2e3f1641ef97,data/sort-128.txt
+sortnet_sort_f64_128_asc,sse42,0,946.875,yes,c4507c52b41a3023,matrix of 64 registers of 2 values from data/sort-064.txt
+sortnet_sort_f64_128_asc,sse42,1,1721.875,,c4507c52b41a3023,data/sort-128.txt
+sortnet_sort_f64_128_desc,avx2,0,326.562,yes,38b072fe2e5c4a6d,matrix of 32 registers of 4 values from data/sort-032.txt
+sortnet_sort_f64_128_desc,avx2,1,900.000,,38b072fe2e5c4a6d,data/sort-128.txt
+sortnet_sort_f64_128_desc,avx512,0,188.281,yes,3af0777d58ff5d91,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_f64_128_desc,avx512,1,365.625,,3af0777d58ff5d91,data/sort-128.txt
+sortnet_sort_f64_128_desc,sse42,0,950.000,yes,9030f478efe0392b,matrix of 64 registers of 2 values from data/sort-064.txt
+sortnet_sort_f64_128_desc,sse42,1,1725.000,,9030f478efe0392b,data/sort-128.txt
+sortnet_sort_f64_12_asc,avx2,0,22.168,yes,ca66fb4ea38ff789,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_f64_12_asc,avx2,1,33.057,,ca66fb4ea38ff789,data/sort-012.txt
+sortnet_sort_f64_12_asc,avx512,0,13.062,yes,f95fcbe0e1be0254,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_f64_12_asc,avx512,1,12.939,,f95fcbe0e1be0254,data/sort-012.txt
+sortnet_sort_f64_12_asc,sse42,0,15.186,yes,75c5822f90247344,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_f64_12_asc,sse42,1,28.271,,75c5822f90247344,data/sort-012.txt
+sortnet_sort_f64_12_desc,avx2,0,22.095,yes,0705b1ab6405f6a4,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_f64_12_desc,avx2,1,32.373,,0705b1ab6405f6a4,data/sort-012.txt
+sortnet_sort_f64_12_desc,avx512,0,12.939,yes,d22fcbb3ee1380d0,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_f64_12_desc,avx512,1,13.403,,d22fcbb3ee1380d0,data/sort-012.txt
+sortnet_sort_f64_12_desc,sse42,0,15.186,yes,635d7cdf4bc21397,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_f64_12_desc,sse42,1,27.295,,635d7cdf4bc21397,data/sort-012.txt
+sortnet_sort_f64_16_asc,avx2,0,31.738,yes,7bfc3c5bb6e4d580,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_f64_16_asc,avx2,1,43.799,,7bfc3c5bb6e4d580,data/sort-016.txt
+sortnet_sort_f64_16_asc,avx512,0,12.817,yes,9ee1d2cd309b659b,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_f64_16_asc,avx512,1,18.701,,9ee1d2cd309b659b,data/sort-016.txt
+sortnet_sort_f64_16_asc,sse42,0,22.705,yes,76fc0755ed1ae7dc,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_f64_16_asc,sse42,1,31.543,,76fc0755ed1ae7dc,data/sort-016.txt
+sortnet_sort_f64_16_desc,avx2,0,31.934,yes,9564c09e41ca4e0d,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_f64_16_desc,avx2,1,43.506,,9564c09e41ca4e0d,data/sort-016.txt
+sortnet_sort_f64_16_desc,avx512,0,12.817,yes,a27c2502b0f90445,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_f64_16_desc,avx512,1,17.554,,a27c2502b0f90445,data/sort-016.txt
+sortnet_sort_f64_16_desc,sse42,0,22.705,yes,d9323af8d18b7412,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_f64_16_desc,sse42,1,31.787,,d9323af8d18b7412,data/sort-016.txt
+sortnet_sort_f64_17_asc,avx2,0,38.574,yes,ded33e4b1509f3d2,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f64_17_asc,avx2,1,53.613,,ded33e4b1509f3d2,data/sort-017.txt
+sortnet_sort_f64_17_asc,avx512,0,21.289,yes,e90f2379bb6bba6c,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f64_17_asc,avx512,1,26.709,,e90f2379bb6bba6c,data/sort-017.txt
+sortnet_sort_f64_17_asc,sse42,0,28.223,yes,3eb670aa2a7c44bf,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_f64_17_asc,sse42,1,41.016,,3eb670aa2a7c44bf,data/sort-017.txt
+sortnet_sort_f64_17_desc,avx2,0,38.623,yes,75417ed8c547fb5b,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f64_17_desc,avx2,1,52.734,,75417ed8c547fb5b,data/sort-017.txt
+sortnet_sort_f64_17_desc,avx512,0,21.216,yes,cb35a2074c9ad0c1,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f64_17_desc,avx512,1,26.367,,cb35a2074c9ad0c1,data/sort-017.txt
+sortnet_sort_f64_17_desc,sse42,0,28.125,yes,6e1fa35a87f89103,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_f64_17_desc,sse42,1,38.477,,6e1fa35a87f89103,data/sort-017.txt
+sortnet_sort_f64_20_asc,avx2,0,38.672,yes,5e8a8cf6e1e27ebc,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f64_20_asc,avx2,1,58.594,,5e8a8cf6e1e27ebc,data/sort-020.txt
+sortnet_sort_f64_20_asc,avx512,0,21.899,yes,a13fc66958ef872b,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f64_20_asc,avx512,1,28.027,,a13fc66958ef872b,data/sort-020.txt
+sortnet_sort_f64_20_asc,sse42,0,29.688,yes,fb9b23f5b05f385d,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_f64_20_asc,sse42,1,43.945,,fb9b23f5b05f385d,data/sort-020.txt
+sortnet_sort_f64_20_desc,avx2,0,39.062,yes,75a5ac7c13e58ef3,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f64_20_desc,avx2,1,58.984,,75a5ac7c13e58ef3,data/sort-020.txt
+sortnet_sort_f64_20_desc,avx512,0,21.924,yes,bc2ae2b743882319,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f64_20_desc,avx512,1,30.908,,bc2ae2b743882319,data/sort-020.txt
+sortnet_sort_f64_20_desc,sse42,0,29.639,yes,4c726331d108bf29,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_f64_20_desc,sse42,1,44.336,,4c726331d108bf29,data/sort-020.txt
+sortnet_sort_f64_24_asc,avx2,0,46.680,yes,42d600943edbe133,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f64_24_asc,avx2,1,68.652,,42d600943edbe133,data/sort-024.txt
+sortnet_sort_f64_24_asc,avx512,0,21.167,yes,b5fcfab62079c8b0,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f64_24_asc,avx512,1,32.568,,b5fcfab62079c8b0,data/sort-024.txt
+sortnet_sort_f64_24_asc,sse42,0,35.254,yes,e6af5f5ba282e1d2,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_f64_24_asc,sse42,1,53.125,,e6af5f5ba282e1d2,data/sort-024.txt
+sortnet_sort_f64_24_desc,avx2,0,46.826,yes,6d99800820832440,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f64_24_desc,avx2,1,72.363,,6d99800820832440,data/sort-024.txt
+sortnet_sort_f64_24_desc,avx512,0,21.387,yes,2a8f8b4cb63f6fc7,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f64_24_desc,avx512,1,32.812,,2a8f8b4cb63f6fc7,data/sort-024.txt
+sortnet_sort_f64_24_desc,sse42,0,35.498,yes,9fbf664d7312f09b,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_f64_24_desc,sse42,1,54.395,,9fbf664d7312f09b,data/sort-024.txt
+sortnet_sort_f64_26_asc,avx2,0,54.004,yes,aa14b66b64001e13,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f64_26_asc,avx2,1,84.570,,aa14b66b64001e13,data/sort-026.txt
+sortnet_sort_f64_26_asc,avx512,0,31.299,yes,6391cfcf32e3fde1,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f64_26_asc,avx512,1,46.094,,6391cfcf32e3fde1,data/sort-026.txt
+sortnet_sort_f64_26_asc,sse42,0,38.379,yes,a83448d159bc147f,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_f64_26_asc,sse42,1,66.699,,a83448d159bc147f,data/sort-026.txt
+sortnet_sort_f64_26_desc,avx2,0,54.395,yes,650159a18786c31d,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f64_26_desc,avx2,1,84.180,,650159a18786c31d,data/sort-026.txt
+sortnet_sort_f64_26_desc,avx512,0,31.201,yes,87a3c17bc71f42f6,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f64_26_desc,avx512,1,46.387,,87a3c17bc71f42f6,data/sort-026.txt
+sortnet_sort_f64_26_desc,sse42,0,38.574,yes,3c24ce7692b79f54,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_f64_26_desc,sse42,1,66.504,,3c24ce7692b79f54,data/sort-026.txt
+sortnet_sort_f64_2_asc,avx2,0,1.468,yes,b14df8db73be3275,data/sort-002.txt
+sortnet_sort_f64_2_asc,avx2,1,1.538,,b14df8db73be3275,bitonic sorter of 2 values
+sortnet_sort_f64_2_asc,avx512,0,1.505,yes,f60b8757c4514dc1,data/sort-002.txt
+sortnet_sort_f64_2_asc,avx512,1,1.538,,f60b8757c4514dc1,bitonic sorter of 2 values
+sortnet_sort_f64_2_asc,sse42,0,1.538,yes,f9755f4603bfb10d,data/sort-002.txt
+sortnet_sort_f64_2_asc,sse42,1,1.538,,f9755f4603bfb10d,bitonic sorter of 2 values
+sortnet_sort_f64_2_desc,avx2,0,1.465,yes,7f4c18b71be524ad,data/sort-002.txt
+sortnet_sort_f64_2_desc,avx2,1,1.538,,7f4c18b71be524ad,bitonic sorter of 2 values
+sortnet_sort_f64_2_desc,avx512,0,1.538,yes,4cd09861e347103f,data/sort-002.txt
+sortnet_sort_f64_2_desc,avx512,1,1.465,,4cd09861e347103f,bitonic sorter of 2 values
+sortnet_sort_f64_2_desc,sse42,0,1.538,yes,50fbc945a5e04f93,data/sort-002.txt
+sortnet_sort_f64_2_desc,sse42,1,1.538,,50fbc945a5e04f93,bitonic sorter of 2 values
+sortnet_sort_f64_32_asc,avx2,0,62.695,yes,e5569e616992cbc6,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f64_32_asc,avx2,1,103.125,,e5569e616992cbc6,data/sort-032.txt
+sortnet_sort_f64_32_asc,avx512,0,31.152,yes,65ffd63b214a4a78,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f64_32_asc,avx512,1,55.566,,65ffd63b214a4a78,data/sort-032.txt
+sortnet_sort_f64_32_asc,sse42,0,48.047,yes,84d9797d23e313bc,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_f64_32_asc,sse42,1,81.445,,84d9797d23e313bc,data/sort-032.txt
+sortnet_sort_f64_32_desc,avx2,0,59.668,yes,7c535f329ad5aa88,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_f64_32_desc,avx2,1,97.461,,7c535f329ad5aa88,data/sort-032.txt
+sortnet_sort_f64_32_desc,avx512,0,31.543,yes,112005c3cea32517,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_f64_32_desc,avx512,1,55.078,,112005c3cea32517,data/sort-032.txt
+sortnet_sort_f64_32_desc,sse42,0,48.438,yes,877ff8fb22399870,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_f64_32_desc,sse42,1,80.762,,877ff8fb22399870,data/sort-032.txt
+sortnet_sort_f64_48_asc,avx2,0,101.758,yes,27a05ceb1c9194e0,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f64_48_asc,avx2,1,172.656,,27a05ceb1c9194e0,data/sort-048.txt
+sortnet_sort_f64_48_asc,avx512,0,47.754,yes,4d7e7370dd3cfeaf,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f64_48_asc,avx512,1,104.102,,4d7e7370dd3cfeaf,data/sort-048.txt
+sortnet_sort_f64_48_asc,sse42,0,79.883,yes,2cc033bafcc46fd9,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_f64_48_asc,sse42,1,138.867,,2cc033bafcc46fd9,data/sort-048.txt
+sortnet_sort_f64_48_desc,avx2,0,98.047,yes,2b4042c9c19a3ff8,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f64_48_desc,avx2,1,172.266,,2b4042c9c19a3ff8,data/sort-048.txt
+sortnet_sort_f64_48_desc,avx512,0,50.195,yes,babfe4f53378a4d5,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f64_48_desc,avx512,1,103.320,,babfe4f53378a4d5,data/sort-048.txt
+sortnet_sort_f64_48_desc,sse42,0,83.398,yes,c72b99b66c8b3fe6,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_f64_48_desc,sse42,1,137.891,,c72b99b66c8b3fe6,data/sort-048.txt
+sortnet_sort_f64_4_asc,avx2,0,3.687,,856ea607c6d8696e,data/sort-004.txt
+sortnet_sort_f64_4_asc,avx2,1,3.680,yes,856ea607c6d8696e,bitonic sorter of 4 values
+sortnet_sort_f64_4_asc,avx512,0,2.057,,f125ac301fa87f39,data/sort-004.txt
+sortnet_sort_f64_4_asc,avx512,1,1.855,yes,f125ac301fa87f39,bitonic sorter of 4 values
+sortnet_sort_f64_4_asc,sse42,0,3.290,yes,8abe8859e873e56e,matrix of 2 registers of 2 values from data/sort-002.txt
+sortnet_sort_f64_4_asc,sse42,1,3.503,,8abe8859e873e56e,data/sort-004.txt
+sortnet_sort_f64_4_desc,avx2,0,3.687,,a01eaa7bce26519e,data/sort-004.txt
+sortnet_sort_f64_4_desc,avx2,1,3.680,yes,a01eaa7bce26519e,bitonic sorter of 4 values
+sortnet_sort_f64_4_desc,avx512,0,1.965,,58cf52547a914104,data/sort-004.txt
+sortnet_sort_f64_4_desc,avx512,1,1.855,yes,58cf52547a914104,bitonic sorter of 4 values
+sortnet_sort_f64_4_desc,sse42,0,3.284,yes,6fca49349d366927,matrix of 2 registers of 2 values from data/sort-002.txt
+sortnet_sort_f64_4_desc,sse42,1,3.497,,6fca49349d366927,data/sort-004.txt
+sortnet_sort_f64_52_asc,avx2,0,107.227,yes,a7ae2e90402e0cd7,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f64_52_asc,avx2,1,214.844,,a7ae2e90402e0cd7,data/sort-052.txt
+sortnet_sort_f64_52_asc,avx512,0,61.230,yes,efe98186f813a51c,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f64_52_asc,avx512,1,127.344,,efe98186f813a51c,data/sort-052.txt
+sortnet_sort_f64_52_asc,sse42,0,92.383,yes,cfb14ef463ef33c7,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_f64_52_asc,sse42,1,178.906,,cfb14ef463ef33c7,data/sort-052.txt
+sortnet_sort_f64_52_desc,avx2,0,107.031,yes,51aa75c9022b4ab6,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f64_52_desc,avx2,1,214.844,,51aa75c9022b4ab6,data/sort-052.txt
+sortnet_sort_f64_52_desc,avx512,0,61.230,yes,24e25d8e3f9c8e1d,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f64_52_desc,avx512,1,129.688,,24e25d8e3f9c8e1d,data/sort-052.txt
+sortnet_sort_f64_52_desc,sse42,0,88.379,yes,4789f47eee57bd29,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_f64_52_desc,sse42,1,177.344,,4789f47eee57bd29,data/sort-052.txt
+sortnet_sort_f64_56_asc,avx2,0,121.484,yes,f8a04c8ebf234cfb,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f64_56_asc,avx2,1,243.750,,f8a04c8ebf234cfb,data/sort-056.txt
+sortnet_sort_f64_56_asc,avx512,0,61.035,yes,ba6288e999d5b819,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f64_56_asc,avx512,1,144.336,,ba6288e999d5b819,data/sort-056.txt
+sortnet_sort_f64_56_asc,sse42,0,102.734,yes,87bfec5805db0450,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_f64_56_asc,sse42,1,193.750,,87bfec5805db0450,data/sort-056.txt
+sortnet_sort_f64_56_desc,avx2,0,122.070,yes,7b3815276f7ee499,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f64_56_desc,avx2,1,246.094,,7b3815276f7ee499,data/sort-056.txt
+sortnet_sort_f64_56_desc,avx512,0,61.035,yes,83d254bde2c7f1ff,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f64_56_desc,avx512,1,142.188,,83d254bde2c7f1ff,data/sort-056.txt
+sortnet_sort_f64_56_desc,sse42,0,102.344,yes,a386493d406690e0,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_f64_56_desc,sse42,1,192.578,,a386493d406690e0,data/sort-056.txt
+sortnet_sort_f64_64_asc,avx2,0,138.672,yes,ba0096c9523a8373,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f64_64_asc,avx2,1,266.406,,ba0096c9523a8373,data/sort-064.txt
+sortnet_sort_f64_64_asc,avx512,0,73.242,yes,36cdcfebc5cefd03,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f64_64_asc,avx512,1,150.977,,36cdcfebc5cefd03,data/sort-064.txt
+sortnet_sort_f64_64_asc,sse42,0,130.469,yes,d9e686803a76cbbd,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_f64_64_asc,sse42,1,429.688,,d9e686803a76cbbd,data/sort-064.txt
+sortnet_sort_f64_64_desc,avx2,0,138.281,yes,e8d97b2264ceed3f,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_f64_64_desc,avx2,1,267.188,,e8d97b2264ceed3f,data/sort-064.txt
+sortnet_sort_f64_64_desc,avx512,0,73.535,yes,9c4600416bf021ba,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_f64_64_desc,avx512,1,150.195,,9c4600416bf021ba,data/sort-064.txt
+sortnet_sort_f64_64_desc,sse42,0,129.492,yes,eed92f15aba53f29,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_f64_64_desc,sse42,1,438.281,,eed92f15aba53f29,data/sort-064.txt
+sortnet_sort_f64_6_asc,avx2,0,11.597,yes,fb2899e89c5a66d5,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_f64_6_asc,avx2,1,12.061,,fb2899e89c5a66d5,data/sort-006.txt
+sortnet_sort_f64_6_asc,avx512,0,4.871,yes,81db724bedd89eac,data/sort-006.txt
+sortnet_sort_f64_6_asc,avx512,1,5.896,,81db724bedd89eac,bitonic sorter of 8 values
+sortnet_sort_f64_6_asc,sse42,0,6.201,yes,4694b583868dd92d,matrix of 4 registers of 2 values from data/sort-004.txt
+sortnet_sort_f64_6_asc,sse42,1,9.424,,4694b583868dd92d,data/sort-006.txt
+sortnet_sort_f64_6_desc,avx2,0,11.047,yes,fce591daa5dac211,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_f64_6_desc,avx2,1,13.013,,fce591daa5dac211,data/sort-006.txt
+sortnet_sort_f64_6_desc,avx512,0,4.639,yes,005b446e4e971b9f,data/sort-006.txt
+sortnet_sort_f64_6_desc,avx512,1,5.896,,005b446e4e971b9f,bitonic sorter of 8 values
+sortnet_sort_f64_6_desc,sse42,0,6.226,yes,7e258120f07ee78f,matrix of 4 registers of 2 values from data/sort-004.txt
+sortnet_sort_f64_6_desc,sse42,1,9.424,,7e258120f07ee78f,data/sort-006.txt
+sortnet_sort_f64_8_asc,avx2,0,11.768,yes,b5c37d103aac62cb,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_f64_8_asc,avx2,1,13.208,,b5c37d103aac62cb,data/sort-008.txt
+sortnet_sort_f64_8_asc,avx512,0,6.152,,db445a59de4aac3a,data/sort-008.txt
+sortnet_sort_f64_8_asc,avx512,1,5.371,yes,db445a59de4aac3a,bitonic sorter of 8 values
+sortnet_sort_f64_8_asc,sse42,0,9.241,yes,be9cdcc7a4f2e3d3,matrix of 4 registers of 2 values from data/sort-004.txt
+sortnet_sort_f64_8_asc,sse42,1,11.206,,be9cdcc7a4f2e3d3,data/sort-008.txt
+sortnet_sort_f64_8_desc,avx2,0,11.768,yes,20251f085e8781aa,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_f64_8_desc,avx2,1,13.208,,20251f085e8781aa,data/sort-008.txt
+sortnet_sort_f64_8_desc,avx512,0,5.847,,57fa5fdbffcf178a,data/sort-008.txt
+sortnet_sort_f64_8_desc,avx512,1,5.383,yes,57fa5fdbffcf178a,bitonic sorter of 8 values
+sortnet_sort_f64_8_desc,sse42,0,9.241,yes,1d289441690b5fec,matrix of 4 registers of 2 values from data/sort-004.txt
+sortnet_sort_f64_8_desc,sse42,1,11.194,,1d289441690b5fec,data/sort-008.txt
+sortnet_sort_i16_10_asc,avx2,0,5.542,,24eeb3c81ddca141,data/sort-010.txt
+sortnet_sort_i16_10_asc,avx2,1,5.170,yes,24eeb3c81ddca141,bitonic sorter of 16 values
+sortnet_sort_i16_10_asc,avx512,0,3.455,yes,dbbd141dd131f402,data/sort-010.txt
+sortnet_sort_i16_10_asc,avx512,1,4.730,,dbbd141dd131f402,bitonic sorter of 16 values
+sortnet_sort_i16_10_asc,sse42,0,8.289,,6de181b8e217d7a4,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i16_10_asc,sse42,1,6.091,yes,6de181b8e217d7a4,data/sort-010.txt
+sortnet_sort_i16_10_desc,avx2,0,5.634,,d484f999262b0a02,data/sort-010.txt
+sortnet_sort_i16_10_desc,avx2,1,5.170,yes,d484f999262b0a02,bitonic sorter of 16 values
+sortnet_sort_i16_10_desc,avx512,0,3.015,yes,ad6708a9dda70472,data/sort-010.txt
+sortnet_sort_i16_10_desc,avx512,1,4.926,,ad6708a9dda70472,bitonic sorter of 16 values
+sortnet_sort_i16_10_desc,sse42,0,8.276,,173ef74c8e3f98dd,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i16_10_desc,sse42,1,6.616,yes,173ef74c8e3f98dd,data/sort-010.txt
+sortnet_sort_i16_128_asc,avx2,0,50.488,yes,c3e2c7ae92401c5d,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_i16_128_asc,avx2,1,214.453,,c3e2c7ae92401c5d,data/sort-128.txt
+sortnet_sort_i16_128_asc,avx512,0,50.293,yes,4c030314ed5a8872,matrix of 4 registers of 32 values from data/sort-004.txt
+sortnet_sort_i16_128_asc,avx512,1,95.410,,4c030314ed5a8872,data/sort-128.txt
+sortnet_sort_i16_128_asc,sse42,0,88.574,yes,b0edd50527bc02af,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_i16_128_asc,sse42,1,225.781,,b0edd50527bc02af,data/sort-128.txt
+sortnet_sort_i16_128_desc,avx2,0,50.488,yes,917faa273a7a5d35,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_i16_128_desc,avx2,1,211.719,,917faa273a7a5d35,data/sort-128.txt
+sortnet_sort_i16_128_desc,avx512,0,52.832,yes,e86962cdf1f66e65,matrix of 4 registers of 32 values from data/sort-004.txt
+sortnet_sort_i16_128_desc,avx512,1,90.820,,e86962cdf1f66e65,data/sort-128.txt
+sortnet_sort_i16_128_desc,sse42,0,88.477,yes,c678ca255bfe5d12,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_i16_128_desc,sse42,1,225.000,,c678ca255bfe5d12,data/sort-128.txt
+sortnet_sort_i16_12_asc,avx2,0,8.630,,ad3471e2d9fbb6e3,data/sort-012.txt
+sortnet_sort_i16_12_asc,avx2,1,5.164,yes,ad3471e2d9fbb6e3,bitonic sorter of 16 values
+sortnet_sort_i16_12_asc,avx512,0,3.735,yes,cc02d5bfe7a9eee8,data/sort-012.txt
+sortnet_sort_i16_12_asc,avx512,1,4.736,,cc02d5bfe7a9eee8,bitonic sorter of 16 values
+sortnet_sort_i16_12_asc,sse42,0,7.874,yes,79c9ffc84390fc91,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i16_12_asc,sse42,1,9.399,,79c9ffc84390fc91,data/sort-012.txt
+sortnet_sort_i16_12_desc,avx2,0,8.801,,e3e9b70b13dc1d26,data/sort-012.txt
+sortnet_sort_i16_12_desc,avx2,1,5.170,yes,e3e9b70b13dc1d26,bitonic sorter of 16 values
+sortnet_sort_i16_12_desc,avx512,0,3.839,yes,d7f3393d124e6078,data/sort-012.txt
+sortnet_sort_i16_12_desc,avx512,1,4.932,,d7f3393d124e6078,bitonic sorter of 16 values
+sortnet_sort_i16_12_desc,sse42,0,8.289,yes,22e559e1cd9f964f,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i16_12_desc,sse42,1,9.900,,22e559e1cd9f964f,data/sort-012.txt
+sortnet_sort_i16_16_asc,avx2,0,9.216,,0e7d98555873ff07,data/sort-016.txt
+sortnet_sort_i16_16_asc,avx2,1,4.840,yes,0e7d98555873ff07,bitonic sorter of 16 values
+sortnet_sort_i16_16_asc,avx512,0,4.309,yes,f256ba0df5f297c3,data/sort-016.txt
+sortnet_sort_i16_16_asc,avx512,1,4.645,,f256ba0df5f297c3,bitonic sorter of 16 values
+sortnet_sort_i16_16_asc,sse42,0,8.093,yes,d6f37f1781ba2a50,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i16_16_asc,sse42,1,11.780,,d6f37f1781ba2a50,data/sort-016.txt
+sortnet_sort_i16_16_desc,avx2,0,9.216,,820cbc8c38cdbaeb,data/sort-016.txt
+sortnet_sort_i16_16_desc,avx2,1,4.840,yes,820cbc8c38cdbaeb,bitonic sorter of 16 values
+sortnet_sort_i16_16_desc,avx512,0,4.114,yes,d40bb4855bfbf041,data/sort-016.txt
+sortnet_sort_i16_16_desc,avx512,1,4.645,,d40bb4855bfbf041,bitonic sorter of 16 values
+sortnet_sort_i16_16_desc,sse42,0,8.081,yes,3127f73b13dcc9fb,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i16_16_desc,sse42,1,11.816,,3127f73b13dcc9fb,data/sort-016.txt
+sortnet_sort_i16_17_asc,avx2,0,12.549,yes,296d7108fb24d811,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i16_17_asc,avx2,1,14.868,,296d7108fb24d811,data/sort-017.txt
+sortnet_sort_i16_17_asc,avx512,0,5.792,yes,d14dd3abb62b91c8,data/sort-017.txt
+sortnet_sort_i16_17_asc,avx512,1,9.412,,d14dd3abb62b91c8,bitonic sorter of 32 values
+sortnet_sort_i16_17_asc,sse42,0,13.501,yes,5efe305f147b6f11,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i16_17_asc,sse42,1,16.333,,5efe305f147b6f11,data/sort-017.txt
+sortnet_sort_i16_17_desc,avx2,0,12.573,yes,a3fe494fb20ef04d,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i16_17_desc,avx2,1,16.406,,a3fe494fb20ef04d,data/sort-017.txt
+sortnet_sort_i16_17_desc,avx512,0,6.055,yes,888b3a04300bf7e0,data/sort-017.txt
+sortnet_sort_i16_17_desc,avx512,1,9.412,,888b3a04300bf7e0,bitonic sorter of 32 values
+sortnet_sort_i16_17_desc,sse42,0,13.623,yes,4289cad7330b2458,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i16_17_desc,sse42,1,16.138,,4289cad7330b2458,data/sort-017.txt
+sortnet_sort_i16_20_asc,avx2,0,12.573,yes,8fda5dfb40abbf1f,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i16_20_asc,avx2,1,20.020,,8fda5dfb40abbf1f,data/sort-020.txt
+sortnet_sort_i16_20_asc,avx512,0,6.079,yes,176e6e5569fa95a0,data/sort-020.txt
+sortnet_sort_i16_20_asc,avx512,1,8.911,,176e6e5569fa95a0,bitonic sorter of 32 values
+sortnet_sort_i16_20_asc,sse42,0,13.623,yes,210ff1ad300a9df3,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i16_20_asc,sse42,1,19.580,,210ff1ad300a9df3,data/sort-020.txt
+sortnet_sort_i16_20_desc,avx2,0,12.573,yes,e233d9680cd2dd2a,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i16_20_desc,avx2,1,21.387,,e233d9680cd2dd2a,data/sort-020.txt
+sortnet_sort_i16_20_desc,avx512,0,6.079,yes,2aff6ffd73b7b9f0,data/sort-020.txt
+sortnet_sort_i16_20_desc,avx512,1,9.277,,2aff6ffd73b7b9f0,bitonic sorter of 32 values
+sortnet_sort_i16_20_desc,sse42,0,13.770,yes,23b5fc8359719b01,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i16_20_desc,sse42,1,20.972,,23b5fc8359719b01,data/sort-020.txt
+sortnet_sort_i16_24_asc,avx2,0,12.549,yes,b2fc90ea399aab73,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i16_24_asc,avx2,1,24.756,,b2fc90ea399aab73,data/sort-024.txt
+sortnet_sort_i16_24_asc,avx512,0,6.250,yes,a22e069772eef2f9,data/sort-024.txt
+sortnet_sort_i16_24_asc,avx512,1,9.167,,a22e069772eef2f9,bitonic sorter of 32 values
+sortnet_sort_i16_24_asc,sse42,0,12.671,yes,14049e34ac9d6c89,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i16_24_asc,sse42,1,22.852,,14049e34ac9d6c89,data/sort-024.txt
+sortnet_sort_i16_24_desc,avx2,0,12.598,yes,64e81b437c04dd27,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i16_24_desc,avx2,1,24.048,,64e81b437c04dd27,data/sort-024.txt
+sortnet_sort_i16_24_desc,avx512,0,6.543,yes,25961493064263bf,data/sort-024.txt
+sortnet_sort_i16_24_desc,avx512,1,9.253,,25961493064263bf,bitonic sorter of 32 values
+sortnet_sort_i16_24_desc,sse42,0,12.939,yes,4912820a44596a37,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i16_24_desc,sse42,1,22.559,,4912820a44596a37,data/sort-024.txt
+sortnet_sort_i16_26_asc,avx2,0,12.866,yes,4d257f9d1825a926,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i16_26_asc,avx2,1,34.473,,4d257f9d1825a926,data/sort-026.txt
+sortnet_sort_i16_26_asc,avx512,0,7.532,yes,480dc7c3fc4d90d5,data/sort-026.txt
+sortnet_sort_i16_26_asc,avx512,1,9.375,,480dc7c3fc4d90d5,bitonic sorter of 32 values
+sortnet_sort_i16_26_asc,sse42,0,19.946,yes,163a70e96904d46a,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i16_26_asc,sse42,1,29.736,,163a70e96904d46a,data/sort-026.txt
+sortnet_sort_i16_26_desc,avx2,0,12.817,yes,0642ee6751661e7b,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i16_26_desc,avx2,1,33.594,,0642ee6751661e7b,data/sort-026.txt
+sortnet_sort_i16_26_desc,avx512,0,7.532,yes,e8b8f26900e8af45,data/sort-026.txt
+sortnet_sort_i16_26_desc,avx512,1,9.375,,e8b8f26900e8af45,bitonic sorter of 32 values
+sortnet_sort_i16_26_desc,sse42,0,19.995,yes,16125e09c59b767c,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i16_26_desc,sse42,1,29.834,,16125e09c59b767c,data/sort-026.txt
+sortnet_sort_i16_2_asc,avx2,0,1.315,yes,5b575b89e7d1bd71,data/sort-002.txt
+sortnet_sort_i16_2_asc,avx2,1,1.578,,5b575b89e7d1bd71,bitonic sorter of 2 values
+sortnet_sort_i16_2_asc,avx512,0,1.315,yes,3633772db455f3fb,data/sort-002.txt
+sortnet_sort_i16_2_asc,avx512,1,1.575,,3633772db455f3fb,bitonic sorter of 2 values
+sortnet_sort_i16_2_asc,sse42,0,1.315,yes,0a4f594f54bf2031,data/sort-002.txt
+sortnet_sort_i16_2_asc,sse42,1,1.501,,0a4f594f54bf2031,bitonic sorter of 2 values
+sortnet_sort_i16_2_desc,avx2,0,1.315,yes,d5bae8e93092f7c1,data/sort-002.txt
+sortnet_sort_i16_2_desc,avx2,1,1.575,,d5bae8e93092f7c1,bitonic sorter of 2 values
+sortnet_sort_i16_2_desc,avx512,0,1.318,yes,e3add977c7b56edd,data/sort-002.txt
+sortnet_sort_i16_2_desc,avx512,1,1.578,,e3add977c7b56edd,bitonic sorter of 2 values
+sortnet_sort_i16_2_desc,sse42,0,1.843,,00e8e667d2bb430d,data/sort-002.txt
+sortnet_sort_i16_2_desc,sse42,1,1.575,yes,00e8e667d2bb430d,bitonic sorter of 2 values
+sortnet_sort_i16_32_asc,avx2,0,12.036,yes,3d77197f8c49c224,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i16_32_asc,avx2,1,37.109,,3d77197f8c49c224,data/sort-032.txt
+sortnet_sort_i16_32_asc,avx512,0,7.849,yes,c5679c339544d81c,data/sort-032.txt
+sortnet_sort_i16_32_asc,avx512,1,8.752,,c5679c339544d81c,bitonic sorter of 32 values
+sortnet_sort_i16_32_asc,sse42,0,19.873,yes,570ef03ed334a5a3,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i16_32_asc,sse42,1,32.568,,570ef03ed334a5a3,data/sort-032.txt
+sortnet_sort_i16_32_desc,avx2,0,12.305,yes,8875cc95d082c665,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i16_32_desc,avx2,1,35.010,,8875cc95d082c665,data/sort-032.txt
+sortnet_sort_i16_32_desc,avx512,0,7.507,yes,a518afcc85810491,data/sort-032.txt
+sortnet_sort_i16_32_desc,avx512,1,9.204,,a518afcc85810491,bitonic sorter of 32 values
+sortnet_sort_i16_32_desc,sse42,0,19.849,yes,ed008de811e8bd5a,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i16_32_desc,sse42,1,33.301,,ed008de811e8bd5a,data/sort-032.txt
+sortnet_sort_i16_48_asc,avx2,0,18.262,yes,47f977c7eca4f9ad,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i16_48_asc,avx2,1,61.035,,47f977c7eca4f9ad,data/sort-048.txt
+sortnet_sort_i16_48_asc,avx512,0,23.877,yes,5c05312a02101d34,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i16_48_asc,avx512,1,34.375,,5c05312a02101d34,data/sort-048.txt
+sortnet_sort_i16_48_asc,sse42,0,28.467,yes,56a26e8edd852801,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i16_48_asc,sse42,1,62.500,,56a26e8edd852801,data/sort-048.txt
+sortnet_sort_i16_48_desc,avx2,0,17.554,yes,eddf5478cd0cb503,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i16_48_desc,avx2,1,58.301,,eddf5478cd0cb503,data/sort-048.txt
+sortnet_sort_i16_48_desc,avx512,0,22.998,yes,baef92eba13bbce8,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i16_48_desc,avx512,1,35.156,,baef92eba13bbce8,data/sort-048.txt
+sortnet_sort_i16_48_desc,sse42,0,27.148,yes,8afc3bbad4a5afce,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i16_48_desc,sse42,1,59.082,,8afc3bbad4a5afce,data/sort-048.txt
+sortnet_sort_i16_4_asc,avx2,0,1.538,yes,25552c8816c83f31,data/sort-004.txt
+sortnet_sort_i16_4_asc,avx2,1,1.538,,25552c8816c83f31,bitonic sorter of 4 values
+sortnet_sort_i16_4_asc,avx512,0,1.538,,81875133a4dda330,data/sort-004.txt
+sortnet_sort_i16_4_asc,avx512,1,1.538,yes,81875133a4dda330,bitonic sorter of 4 values
+sortnet_sort_i16_4_asc,sse42,0,1.538,yes,e624d957b26bd42f,data/sort-004.txt
+sortnet_sort_i16_4_asc,sse42,1,1.538,,e624d957b26bd42f,bitonic sorter of 4 values
+sortnet_sort_i16_4_desc,avx2,0,1.538,yes,e0383383a56bd435,data/sort-004.txt
+sortnet_sort_i16_4_desc,avx2,1,1.538,,e0383383a56bd435,bitonic sorter of 4 values
+sortnet_sort_i16_4_desc,avx512,0,1.523,,ea8f99d5396a9abe,data/sort-004.txt
+sortnet_sort_i16_4_desc,avx512,1,1.538,yes,ea8f99d5396a9abe,bitonic sorter of 4 values
+sortnet_sort_i16_4_desc,sse42,0,1.538,yes,df260d277bb190b9,data/sort-004.txt
+sortnet_sort_i16_4_desc,sse42,1,1.538,,df260d277bb190b9,bitonic sorter of 4 values
+sortnet_sort_i16_52_asc,avx2,0,24.609,yes,28e5faa51306a50f,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i16_52_asc,avx2,1,76.953,,28e5faa51306a50f,data/sort-052.txt
+sortnet_sort_i16_52_asc,avx512,0,23.877,yes,14a3356cc32817b3,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i16_52_asc,avx512,1,36.865,,14a3356cc32817b3,data/sort-052.txt
+sortnet_sort_i16_52_asc,sse42,0,33.594,yes,f86e6d77bea23a36,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i16_52_asc,sse42,1,79.004,,f86e6d77bea23a36,data/sort-052.txt
+sortnet_sort_i16_52_desc,avx2,0,24.561,yes,64f25c838bf321e1,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i16_52_desc,avx2,1,78.320,,64f25c838bf321e1,data/sort-052.txt
+sortnet_sort_i16_52_desc,avx512,0,23.877,yes,737f0594a0c611ce,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i16_52_desc,avx512,1,37.695,,737f0594a0c611ce,data/sort-052.txt
+sortnet_sort_i16_52_desc,sse42,0,33.594,yes,756770da7464f54b,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i16_52_desc,sse42,1,78.809,,756770da7464f54b,data/sort-052.txt
+sortnet_sort_i16_56_asc,avx2,0,24.902,yes,cf9cf1ddc27c3476,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i16_56_asc,avx2,1,92.188,,cf9cf1ddc27c3476,data/sort-056.txt
+sortnet_sort_i16_56_asc,avx512,0,23.877,yes,867ba0046758a802,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i16_56_asc,avx512,1,46.191,,867ba0046758a802,data/sort-056.txt
+sortnet_sort_i16_56_asc,sse42,0,33.350,yes,1c41dfed23403714,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i16_56_asc,sse42,1,88.281,,1c41dfed23403714,data/sort-056.txt
+sortnet_sort_i16_56_desc,avx2,0,24.854,yes,8cb047ee280ed773,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i16_56_desc,avx2,1,92.969,,8cb047ee280ed773,data/sort-056.txt
+sortnet_sort_i16_56_desc,avx512,0,23.877,yes,2eb3de36f736fda7,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i16_56_desc,avx512,1,46.777,,2eb3de36f736fda7,data/sort-056.txt
+sortnet_sort_i16_56_desc,sse42,0,32.031,yes,3cd630438896bc1e,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i16_56_desc,sse42,1,90.430,,3cd630438896bc1e,data/sort-056.txt
+sortnet_sort_i16_64_asc,avx2,0,24.902,yes,345cd277d48dd65e,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i16_64_asc,avx2,1,92.383,,345cd277d48dd65e,data/sort-064.txt
+sortnet_sort_i16_64_asc,avx512,0,23.877,yes,c30da66f0921be46,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i16_64_asc,avx512,1,43.604,,c30da66f0921be46,data/sort-064.txt
+sortnet_sort_i16_64_asc,sse42,0,40.332,yes,47795a89e644fa28,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i16_64_asc,sse42,1,95.801,,47795a89e644fa28,data/sort-064.txt
+sortnet_sort_i16_64_desc,avx2,0,24.805,yes,9a05c36ec4862c97,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i16_64_desc,avx2,1,93.945,,9a05c36ec4862c97,data/sort-064.txt
+sortnet_sort_i16_64_desc,avx512,0,23.877,yes,02884e88940ca30d,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i16_64_desc,avx512,1,43.457,,02884e88940ca30d,data/sort-064.txt
+sortnet_sort_i16_64_desc,sse42,0,41.016,yes,a243c72581b4b856,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i16_64_desc,sse42,1,95.703,,a243c72581b4b856,data/sort-064.txt
+sortnet_sort_i16_6_asc,avx2,0,2.081,yes,391d200218e9c34a,data/sort-006.txt
+sortnet_sort_i16_6_asc,avx2,1,2.615,,391d200218e9c34a,bitonic sorter of 8 values
+sortnet_sort_i16_6_asc,avx512,0,2.060,yes,0031bce3e972c0ad,data/sort-006.txt
+sortnet_sort_i16_6_asc,avx512,1,2.652,,0031bce3e972c0ad,bitonic sorter of 8 values
+sortnet_sort_i16_6_asc,sse42,0,2.225,yes,2173d40f16273d98,data/sort-006.txt
+sortnet_sort_i16_6_asc,sse42,1,3.241,,2173d40f16273d98,bitonic sorter of 8 values
+sortnet_sort_i16_6_desc,avx2,0,2.057,yes,05c83d1236d7d300,data/sort-006.txt
+sortnet_sort_i16_6_desc,avx2,1,2.621,,05c83d1236d7d300,bitonic sorter of 8 values
+sortnet_sort_i16_6_desc,avx512,0,2.057,yes,febee0e3e7939194,data/sort-006.txt
+sortnet_sort_i16_6_desc,avx512,1,2.652,,febee0e3e7939194,bitonic sorter of 8 values
+sortnet_sort_i16_6_desc,sse42,0,2.213,yes,2aef76e7b851a810,data/sort-006.txt
+sortnet_sort_i16_6_desc,sse42,1,3.235,,2aef76e7b851a810,bitonic sorter of 8 values
+sortnet_sort_i16_8_asc,avx2,0,2.350,yes,2aa3329b5028cd12,data/sort-008.txt
+sortnet_sort_i16_8_asc,avx2,1,2.377,,2aa3329b5028cd12,bitonic sorter of 8 values
+sortnet_sort_i16_8_asc,avx512,0,2.417,yes,f3a1220f8f305a45,data/sort-008.txt
+sortnet_sort_i16_8_asc,avx512,1,2.484,,f3a1220f8f305a45,bitonic sorter of 8 values
+sortnet_sort_i16_8_asc,sse42,0,2.539,yes,c592d28ccac9ea31,data/sort-008.txt
+sortnet_sort_i16_8_asc,sse42,1,2.921,,c592d28ccac9ea31,bitonic sorter of 8 values
+sortnet_sort_i16_8_desc,avx2,0,2.350,yes,a8d1e28b6adb90cf,data/sort-008.txt
+sortnet_sort_i16_8_desc,avx2,1,2.386,,a8d1e28b6adb90cf,bitonic sorter of 8 values
+sortnet_sort_i16_8_desc,avx512,0,2.411,yes,5cf4dee03137ff9e,data/sort-008.txt
+sortnet_sort_i16_8_desc,avx512,1,2.484,,5cf4dee03137ff9e,bitonic sorter of 8 values
+sortnet_sort_i16_8_desc,sse42,0,2.539,yes,22d0d9b4e4396caf,data/sort-008.txt
+sortnet_sort_i16_8_desc,sse42,1,2.930,,22d0d9b4e4396caf,bitonic sorter of 8 values
+sortnet_sort_i32_10_asc,avx2,0,7.056,,834fd5cea4c3eeed,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i32_10_asc,avx2,1,5.804,yes,834fd5cea4c3eeed,data/sort-010.txt
+sortnet_sort_i32_10_asc,avx512,0,3.784,yes,a5e8126c9c4b1dfd,data/sort-010.txt
+sortnet_sort_i32_10_asc,avx512,1,5.273,,a5e8126c9c4b1dfd,bitonic sorter of 16 values
+sortnet_sort_i32_10_asc,sse42,0,5.920,yes,e0b4f3b55f7890de,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_i32_10_asc,sse42,1,8.569,,e0b4f3b55f7890de,data/sort-010.txt
+sortnet_sort_i32_10_desc,avx2,0,7.056,,cf052d07ef156dcc,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i32_10_desc,avx2,1,6.360,yes,cf052d07ef156dcc,data/sort-010.txt
+sortnet_sort_i32_10_desc,avx512,0,3.784,yes,459d2e7d5d331b64,data/sort-010.txt
+sortnet_sort_i32_10_desc,avx512,1,5.273,,459d2e7d5d331b64,bitonic sorter of 16 values
+sortnet_sort_i32_10_desc,sse42,0,6.226,yes,073744a6eef4bed6,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_i32_10_desc,sse42,1,9.033,,073744a6eef4bed6,data/sort-010.txt
+sortnet_sort_i32_128_asc,avx2,0,77.344,yes,e57ce6806e512dad,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_i32_128_asc,avx2,1,218.750,,e57ce6806e512dad,data/sort-128.txt
+sortnet_sort_i32_128_asc,avx512,0,76.855,yes,217cba6f2d6e47b6,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_i32_128_asc,avx512,1,123.633,,217cba6f2d6e47b6,data/sort-128.txt
+sortnet_sort_i32_128_asc,sse42,0,126.172,yes,11d271f6bfafe5e7,matrix of 32 registers of 4 values from data/sort-032.txt
+sortnet_sort_i32_128_asc,sse42,1,821.875,,11d271f6bfafe5e7,data/sort-128.txt
+sortnet_sort_i32_128_desc,avx2,0,77.051,yes,39eefd0efbd1bb5a,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_i32_128_desc,avx2,1,218.750,,39eefd0efbd1bb5a,data/sort-128.txt
+sortnet_sort_i32_128_desc,avx512,0,73.438,yes,92053da2cc19f1f2,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_i32_128_desc,avx512,1,123.047,,92053da2cc19f1f2,data/sort-128.txt
+sortnet_sort_i32_128_desc,sse42,0,125.977,yes,ad188ebbaf882b61,matrix of 32 registers of 4 values from data/sort-032.txt
+sortnet_sort_i32_128_desc,sse42,1,812.500,,ad188ebbaf882b61,data/sort-128.txt
+sortnet_sort_i32_12_asc,avx2,0,7.080,yes,fb57a0e2149b4a65,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i32_12_asc,avx2,1,9.888,,fb57a0e2149b4a65,data/sort-012.txt
+sortnet_sort_i32_12_asc,avx512,0,4.211,yes,cf83bb050fdef733,data/sort-012.txt
+sortnet_sort_i32_12_asc,avx512,1,5.127,,cf83bb050fdef733,bitonic sorter of 16 values
+sortnet_sort_i32_12_asc,sse42,0,5.853,yes,1787a9300da4c8bc,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_i32_12_asc,sse42,1,12.305,,1787a9300da4c8bc,data/sort-012.txt
+sortnet_sort_i32_12_desc,avx2,0,7.092,yes,35a3f11e0f6886fe,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i32_12_desc,avx2,1,10.327,,35a3f11e0f6886fe,data/sort-012.txt
+sortnet_sort_i32_12_desc,avx512,0,4.211,yes,62e6f0f9f2518449,data/sort-012.txt
+sortnet_sort_i32_12_desc,avx512,1,5.267,,62e6f0f9f2518449,bitonic sorter of 16 values
+sortnet_sort_i32_12_desc,sse42,0,5.743,yes,a3bcf81a57537c03,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_i32_12_desc,sse42,1,12.451,,a3bcf81a57537c03,data/sort-012.txt
+sortnet_sort_i32_16_asc,avx2,0,6.860,yes,3f6e0eba36e0cf72,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i32_16_asc,avx2,1,12.524,,3f6e0eba36e0cf72,data/sort-016.txt
+sortnet_sort_i32_16_asc,avx512,0,4.736,yes,918c1ad2de0b82f7,data/sort-016.txt
+sortnet_sort_i32_16_asc,avx512,1,5.200,,918c1ad2de0b82f7,bitonic sorter of 16 values
+sortnet_sort_i32_16_asc,sse42,0,8.984,yes,19c96b13a6e7aa9b,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_i32_16_asc,sse42,1,17.700,,19c96b13a6e7aa9b,data/sort-016.txt
+sortnet_sort_i32_16_desc,avx2,0,6.873,yes,a73cea42ebe698fb,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i32_16_desc,avx2,1,12.573,,a73cea42ebe698fb,data/sort-016.txt
+sortnet_sort_i32_16_desc,avx512,0,4.736,yes,0a5b9fe89125c3d9,data/sort-016.txt
+sortnet_sort_i32_16_desc,avx512,1,5.261,,0a5b9fe89125c3d9,bitonic sorter of 16 values
+sortnet_sort_i32_16_desc,sse42,0,8.899,yes,cd2f8a0845250c4a,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_i32_16_desc,sse42,1,17.554,,cd2f8a0845250c4a,data/sort-016.txt
+sortnet_sort_i32_17_asc,avx2,0,10.681,yes,c9b9f51ad1ad83fe,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i32_17_asc,avx2,1,16.406,,c9b9f51ad1ad83fe,data/sort-017.txt
+sortnet_sort_i32_17_asc,avx512,0,12.793,,9f7cfd4ae2bc5e5e,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i32_17_asc,avx512,1,6.592,yes,9f7cfd4ae2bc5e5e,data/sort-017.txt
+sortnet_sort_i32_17_asc,sse42,0,10.522,yes,61e89a9f8d5fbe34,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i32_17_asc,sse42,1,22.534,,61e89a9f8d5fbe34,data/sort-017.txt
+sortnet_sort_i32_17_desc,avx2,0,11.133,yes,23ed934cc71d6704,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i32_17_desc,avx2,1,16.577,,23ed934cc71d6704,data/sort-017.txt
+sortnet_sort_i32_17_desc,avx512,0,12.817,,268db1a2b7e87a95,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i32_17_desc,avx512,1,6.506,yes,268db1a2b7e87a95,data/sort-017.txt
+sortnet_sort_i32_17_desc,sse42,0,10.522,yes,e70689da0b11fd09,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i32_17_desc,sse42,1,21.997,,e70689da0b11fd09,data/sort-017.txt
+sortnet_sort_i32_20_asc,avx2,0,10.974,yes,a70acc3e9e0a4eaf,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i32_20_asc,avx2,1,20.337,,a70acc3e9e0a4eaf,data/sort-020.txt
+sortnet_sort_i32_20_asc,avx512,0,13.110,,5830672aa2486c9e,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i32_20_asc,avx512,1,9.900,yes,5830672aa2486c9e,data/sort-020.txt
+sortnet_sort_i32_20_asc,sse42,0,10.486,yes,78b89808c180ac95,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i32_20_asc,sse42,1,23.511,,78b89808c180ac95,data/sort-020.txt
+sortnet_sort_i32_20_desc,avx2,0,11.609,yes,808a5a0a69a6405c,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i32_20_desc,avx2,1,21.240,,808a5a0a69a6405c,data/sort-020.txt
+sortnet_sort_i32_20_desc,avx512,0,13.110,,63ec5ed9e78c7547,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i32_20_desc,avx512,1,11.609,yes,63ec5ed9e78c7547,data/sort-020.txt
+sortnet_sort_i32_20_desc,sse42,0,10.425,yes,7e49513fa4611197,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i32_20_desc,sse42,1,23.682,,7e49513fa4611197,data/sort-020.txt
+sortnet_sort_i32_24_asc,avx2,0,11.548,yes,b1ddb2703db8ebe4,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i32_24_asc,avx2,1,23.462,,b1ddb2703db8ebe4,data/sort-024.txt
+sortnet_sort_i32_24_asc,avx512,0,13.159,,826c428bb4e62f74,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i32_24_asc,avx512,1,11.890,yes,826c428bb4e62f74,data/sort-024.txt
+sortnet_sort_i32_24_asc,sse42,0,14.258,yes,603e951662d194a9,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i32_24_asc,sse42,1,29.736,,603e951662d194a9,data/sort-024.txt
+sortnet_sort_i32_24_desc,avx2,0,11.597,yes,4063b81e7befba79,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i32_24_desc,avx2,1,22.388,,4063b81e7befba79,data/sort-024.txt
+sortnet_sort_i32_24_desc,avx512,0,13.086,,3c8884af66e5845e,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i32_24_desc,avx512,1,13.184,yes,3c8884af66e5845e,data/sort-024.txt
+sortnet_sort_i32_24_desc,sse42,0,14.404,yes,a6f75ecaa892dd68,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i32_24_desc,sse42,1,29.492,,a6f75ecaa892dd68,data/sort-024.txt
+sortnet_sort_i32_26_asc,avx2,0,18.188,yes,a0ed90d4bb2d9973,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i32_26_asc,avx2,1,31.836,,a0ed90d4bb2d9973,data/sort-026.txt
+sortnet_sort_i32_26_asc,avx512,0,13.501,yes,697d4d0f79572432,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i32_26_asc,avx512,1,14.819,,697d4d0f79572432,data/sort-026.txt
+sortnet_sort_i32_26_asc,sse42,0,17.993,yes,384ec24e411b30d6,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i32_26_asc,sse42,1,38.770,,384ec24e411b30d6,data/sort-026.txt
+sortnet_sort_i32_26_desc,avx2,0,18.164,yes,6053a8d65faf08d1,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i32_26_desc,avx2,1,32.373,,6053a8d65faf08d1,data/sort-026.txt
+sortnet_sort_i32_26_desc,avx512,0,12.598,yes,d0bd850f80e13d42,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i32_26_desc,avx512,1,14.746,,d0bd850f80e13d42,data/sort-026.txt
+sortnet_sort_i32_26_desc,sse42,0,17.920,yes,fdb7f4eedc34e8f3,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i32_26_desc,sse42,1,38.135,,fdb7f4eedc34e8f3,data/sort-026.txt
+sortnet_sort_i32_2_asc,avx2,0,1.318,yes,e6d9c1e7023cad2b,data/sort-002.txt
+sortnet_sort_i32_2_asc,avx2,1,1.578,,e6d9c1e7023cad2b,bitonic sorter of 2 values
+sortnet_sort_i32_2_asc,avx512,0,1.849,,e6d9c1e7023cad2b,data/sort-002.txt
+sortnet_sort_i32_2_asc,avx512,1,1.501,yes,e6d9c1e7023cad2b,bitonic sorter of 2 values
+sortnet_sort_i32_2_asc,sse42,0,1.315,yes,71d9d0f820821a7d,data/sort-002.txt
+sortnet_sort_i32_2_asc,sse42,1,1.315,,71d9d0f820821a7d,bitonic sorter of 2 values
+sortnet_sort_i32_2_desc,avx2,0,1.578,,14c5809162cc4159,data/sort-002.txt
+sortnet_sort_i32_2_desc,avx2,1,1.315,yes,14c5809162cc4159,bitonic sorter of 2 values
+sortnet_sort_i32_2_desc,avx512,0,1.578,,14c5809162cc4159,data/sort-002.txt
+sortnet_sort_i32_2_desc,avx512,1,1.315,yes,14c5809162cc4159,bitonic sorter of 2 values
+sortnet_sort_i32_2_desc,sse42,0,1.578,yes,2d74acec1a76731b,data/sort-002.txt
+sortnet_sort_i32_2_desc,sse42,1,1.578,,2d74acec1a76731b,bitonic sorter of 2 values
+sortnet_sort_i32_32_asc,avx2,0,17.236,yes,1e321630ce84f6a6,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i32_32_asc,avx2,1,37.500,,1e321630ce84f6a6,data/sort-032.txt
+sortnet_sort_i32_32_asc,avx512,0,13.110,yes,8cea3a83ee70d896,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i32_32_asc,avx512,1,15.405,,8cea3a83ee70d896,data/sort-032.txt
+sortnet_sort_i32_32_asc,sse42,0,20.898,yes,8f63c5599c5408c3,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i32_32_asc,sse42,1,46.680,,8f63c5599c5408c3,data/sort-032.txt
+sortnet_sort_i32_32_desc,avx2,0,17.188,yes,250e151161d534c9,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i32_32_desc,avx2,1,37.744,,250e151161d534c9,data/sort-032.txt
+sortnet_sort_i32_32_desc,avx512,0,13.477,yes,674dc91c41d06921,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i32_32_desc,avx512,1,15.283,,674dc91c41d06921,data/sort-032.txt
+sortnet_sort_i32_32_desc,sse42,0,20.337,yes,88fde8da9d588563,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i32_32_desc,sse42,1,48.926,,88fde8da9d588563,data/sort-032.txt
+sortnet_sort_i32_48_asc,avx2,0,23.828,yes,234f6e34fc4b8be6,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i32_48_asc,avx2,1,62.891,,234f6e34fc4b8be6,data/sort-048.txt
+sortnet_sort_i32_48_asc,avx512,0,21.924,yes,3d02b009080c19e9,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i32_48_asc,avx512,1,33.447,,3d02b009080c19e9,data/sort-048.txt
+sortnet_sort_i32_48_asc,sse42,0,34.570,yes,a8596dac0afbf98e,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i32_48_asc,sse42,1,80.078,,a8596dac0afbf98e,data/sort-048.txt
+sortnet_sort_i32_48_desc,avx2,0,23.901,yes,a770e967cd487039,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i32_48_desc,avx2,1,66.406,,a770e967cd487039,data/sort-048.txt
+sortnet_sort_i32_48_desc,avx512,0,21.924,yes,22812c51f2d3e78c,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i32_48_desc,avx512,1,32.715,,22812c51f2d3e78c,data/sort-048.txt
+sortnet_sort_i32_48_desc,sse42,0,34.473,yes,8d094f65bcebd8b9,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i32_48_desc,sse42,1,80.078,,8d094f65bcebd8b9,data/sort-048.txt
+sortnet_sort_i32_4_asc,avx2,0,1.575,yes,6d66bf1312bfe98c,data/sort-004.txt
+sortnet_sort_i32_4_asc,avx2,1,1.575,,6d66bf1312bfe98c,bitonic sorter of 4 values
+sortnet_sort_i32_4_asc,avx512,0,1.575,yes,6d66bf1312bfe98c,data/sort-004.txt
+sortnet_sort_i32_4_asc,avx512,1,1.575,,6d66bf1312bfe98c,bitonic sorter of 4 values
+sortnet_sort_i32_4_asc,sse42,0,1.575,yes,24690a7ddb1abab4,data/sort-004.txt
+sortnet_sort_i32_4_asc,sse42,1,1.575,,24690a7ddb1abab4,bitonic sorter of 4 values
+sortnet_sort_i32_4_desc,avx2,0,1.575,yes,770cf5057194975e,data/sort-004.txt
+sortnet_sort_i32_4_desc,avx2,1,1.575,,770cf5057194975e,bitonic sorter of 4 values
+sortnet_sort_i32_4_desc,avx512,0,1.575,yes,770cf5057194975e,data/sort-004.txt
+sortnet_sort_i32_4_desc,avx512,1,1.575,,770cf5057194975e,bitonic sorter of 4 values
+sortnet_sort_i32_4_desc,sse42,0,1.575,yes,650c8dcbc609b675,data/sort-004.txt
+sortnet_sort_i32_4_desc,sse42,1,1.575,,650c8dcbc609b675,bitonic sorter of 4 values
+sortnet_sort_i32_52_asc,avx2,0,28.076,yes,8f0205352da96757,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i32_52_asc,avx2,1,83.301,,8f0205352da96757,data/sort-052.txt
+sortnet_sort_i32_52_asc,avx512,0,32.373,yes,a3688d3fe0a41eb4,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i32_52_asc,avx512,1,43.262,,a3688d3fe0a41eb4,data/sort-052.txt
+sortnet_sort_i32_52_asc,sse42,0,37.646,yes,a018748fe966da72,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i32_52_asc,sse42,1,103.125,,a018748fe966da72,data/sort-052.txt
+sortnet_sort_i32_52_desc,avx2,0,28.271,yes,a261034545f325b2,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i32_52_desc,avx2,1,83.496,,a261034545f325b2,data/sort-052.txt
+sortnet_sort_i32_52_desc,avx512,0,32.080,yes,a1bccb1eefca6801,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i32_52_desc,avx512,1,44.678,,a1bccb1eefca6801,data/sort-052.txt
+sortnet_sort_i32_52_desc,sse42,0,37.549,yes,7de41141af33dbff,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i32_52_desc,sse42,1,106.055,,7de41141af33dbff,data/sort-052.txt
+sortnet_sort_i32_56_asc,avx2,0,28.760,yes,67e4b9963f9011d0,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i32_56_asc,avx2,1,97.656,,67e4b9963f9011d0,data/sort-056.txt
+sortnet_sort_i32_56_asc,avx512,0,32.129,yes,127d29e7335263fc,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i32_56_asc,avx512,1,52.832,,127d29e7335263fc,data/sort-056.txt
+sortnet_sort_i32_56_asc,sse42,0,41.504,yes,d4a21df5a3f2c0ad,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i32_56_asc,sse42,1,112.500,,d4a21df5a3f2c0ad,data/sort-056.txt
+sortnet_sort_i32_56_desc,avx2,0,28.564,yes,039a110c2e2ec376,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i32_56_desc,avx2,1,95.898,,039a110c2e2ec376,data/sort-056.txt
+sortnet_sort_i32_56_desc,avx512,0,32.080,yes,a672251202a5db8b,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i32_56_desc,avx512,1,55.078,,a672251202a5db8b,data/sort-056.txt
+sortnet_sort_i32_56_desc,sse42,0,41.748,yes,71c67b832ba67097,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i32_56_desc,sse42,1,111.719,,71c67b832ba67097,data/sort-056.txt
+sortnet_sort_i32_64_asc,avx2,0,33.740,yes,0a1bbeb8fd972cda,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i32_64_asc,avx2,1,93.164,,0a1bbeb8fd972cda,data/sort-064.txt
+sortnet_sort_i32_64_asc,avx512,0,32.178,yes,55127c7b6c434104,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i32_64_asc,avx512,1,53.320,,55127c7b6c434104,data/sort-064.txt
+sortnet_sort_i32_64_asc,sse42,0,50.293,yes,9300498cec95b98e,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i32_64_asc,sse42,1,121.875,,9300498cec95b98e,data/sort-064.txt
+sortnet_sort_i32_64_desc,avx2,0,33.887,yes,6f96a94057b49eb2,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i32_64_desc,avx2,1,93.066,,6f96a94057b49eb2,data/sort-064.txt
+sortnet_sort_i32_64_desc,avx512,0,32.129,yes,0ee1827930a60190,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i32_64_desc,avx512,1,56.152,,0ee1827930a60190,data/sort-064.txt
+sortnet_sort_i32_64_desc,sse42,0,50.293,yes,451e99574655184d,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i32_64_desc,sse42,1,123.047,,451e99574655184d,data/sort-064.txt
+sortnet_sort_i32_6_asc,avx2,0,2.182,yes,0bd003371820b961,data/sort-006.txt
+sortnet_sort_i32_6_asc,avx2,1,2.783,,0bd003371820b961,bitonic sorter of 8 values
+sortnet_sort_i32_6_asc,avx512,0,2.182,yes,78f8b7961e797f0d,data/sort-006.txt
+sortnet_sort_i32_6_asc,avx512,1,2.795,,78f8b7961e797f0d,bitonic sorter of 8 values
+sortnet_sort_i32_6_asc,sse42,0,3.406,yes,35e4b84a545011a1,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_i32_6_asc,sse42,1,4.144,,35e4b84a545011a1,data/sort-006.txt
+sortnet_sort_i32_6_desc,avx2,0,2.167,yes,a234fc685346faa4,data/sort-006.txt
+sortnet_sort_i32_6_desc,avx2,1,2.789,,a234fc685346faa4,bitonic sorter of 8 values
+sortnet_sort_i32_6_desc,avx512,0,2.176,yes,dac1ef9c19fe4d88,data/sort-006.txt
+sortnet_sort_i32_6_desc,avx512,1,2.792,,dac1ef9c19fe4d88,bitonic sorter of 8 values
+sortnet_sort_i32_6_desc,sse42,0,3.406,yes,d24b888f62debf55,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_i32_6_desc,sse42,1,4.584,,d24b888f62debf55,data/sort-006.txt
+sortnet_sort_i32_8_asc,avx2,0,2.567,,8f0ea6bb78e5407c,data/sort-008.txt
+sortnet_sort_i32_8_asc,avx2,1,2.484,yes,8f0ea6bb78e5407c,bitonic sorter of 8 values
+sortnet_sort_i32_8_asc,avx512,0,2.576,,cacece27bc505816,data/sort-008.txt
+sortnet_sort_i32_8_asc,avx512,1,2.484,yes,cacece27bc505816,bitonic sorter of 8 values
+sortnet_sort_i32_8_asc,sse42,0,3.247,yes,01c1988fef24ff77,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_i32_8_asc,sse42,1,4.474,,01c1988fef24ff77,data/sort-008.txt
+sortnet_sort_i32_8_desc,avx2,0,2.567,,df1c395af43293c6,data/sort-008.txt
+sortnet_sort_i32_8_desc,avx2,1,2.484,yes,df1c395af43293c6,bitonic sorter of 8 values
+sortnet_sort_i32_8_desc,avx512,0,2.579,,5c4452d1ec847930,data/sort-008.txt
+sortnet_sort_i32_8_desc,avx512,1,2.484,yes,5c4452d1ec847930,bitonic sorter of 8 values
+sortnet_sort_i32_8_desc,sse42,0,3.247,yes,0dbceb430ee11adc,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_i32_8_desc,sse42,1,4.474,,0dbceb430ee11adc,data/sort-008.txt
+sortnet_sort_i64_10_asc,avx2,0,19.824,yes,2459351292acdb0a,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_i64_10_asc,avx2,1,22.046,,2459351292acdb0a,data/sort-010.txt
+sortnet_sort_i64_10_asc,avx512,0,12.549,,862d141683139627,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i64_10_asc,avx512,1,10.510,yes,862d141683139627,data/sort-010.txt
+sortnet_sort_i64_10_asc,sse42,0,8.167,yes,2db875582b7a48d1,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_i64_10_asc,sse42,1,14.893,,2db875582b7a48d1,data/sort-010.txt
+sortnet_sort_i64_10_desc,avx2,0,18.823,yes,05446703d3642025,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_i64_10_desc,avx2,1,21.533,,05446703d3642025,data/sort-010.txt
+sortnet_sort_i64_10_desc,avx512,0,12.549,,268591cfcab5848a,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i64_10_desc,avx512,1,11.023,yes,268591cfcab5848a,data/sort-010.txt
+sortnet_sort_i64_10_desc,sse42,0,8.167,yes,88776b5ef0f75bad,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_i64_10_desc,sse42,1,15.039,,88776b5ef0f75bad,data/sort-010.txt
+sortnet_sort_i64_128_asc,avx2,0,328.125,yes,7f92c5b8515aedb4,matrix of 32 registers of 4 values from data/sort-032.txt
+sortnet_sort_i64_128_asc,avx2,1,851.562,,7f92c5b8515aedb4,data/sort-128.txt
+sortnet_sort_i64_128_asc,avx512,0,177.734,yes,e986038fe29a9bc6,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_i64_128_asc,avx512,1,360.156,,e986038fe29a9bc6,data/sort-128.txt
+sortnet_sort_i64_128_asc,sse42,0,878.125,yes,c0a8f32fde7804b3,matrix of 64 registers of 2 values from data/sort-064.txt
+sortnet_sort_i64_128_asc,sse42,1,1656.250,,c0a8f32fde7804b3,data/sort-128.txt
+sortnet_sort_i64_128_desc,avx2,0,315.625,yes,4303cc54ed37ae8d,matrix of 32 registers of 4 values from data/sort-032.txt
+sortnet_sort_i64_128_desc,avx2,1,875.000,,4303cc54ed37ae8d,data/sort-128.txt
+sortnet_sort_i64_128_desc,avx512,0,177.734,yes,b60fb68ebfd00271,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_i64_128_desc,avx512,1,356.250,,b60fb68ebfd00271,data/sort-128.txt
+sortnet_sort_i64_128_desc,sse42,0,884.375,yes,144f2efac7e3fd4c,matrix of 64 registers of 2 values from data/sort-064.txt
+sortnet_sort_i64_128_desc,sse42,1,1653.125,,144f2efac7e3fd4c,data/sort-128.txt
+sortnet_sort_i64_12_asc,avx2,0,20.020,yes,84bb19d47e520737,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_i64_12_asc,avx2,1,29.004,,84bb19d47e520737,data/sort-012.txt
+sortnet_sort_i64_12_asc,avx512,0,12.476,yes,c91a810830d7b7d0,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i64_12_asc,avx512,1,13.574,,c91a810830d7b7d0,data/sort-012.txt
+sortnet_sort_i64_12_asc,sse42,0,10.596,yes,c1b40864db474191,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_i64_12_asc,sse42,1,21.338,,c1b40864db474191,data/sort-012.txt
+sortnet_sort_i64_12_desc,avx2,0,20.386,yes,cec72579407cd5c7,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_i64_12_desc,avx2,1,28.906,,cec72579407cd5c7,data/sort-012.txt
+sortnet_sort_i64_12_desc,avx512,0,13.062,yes,568859c7a80ac0fe,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i64_12_desc,avx512,1,14.087,,568859c7a80ac0fe,data/sort-012.txt
+sortnet_sort_i64_12_desc,sse42,0,10.608,yes,f51a2eda4cdfd8bd,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_i64_12_desc,sse42,1,22.290,,f51a2eda4cdfd8bd,data/sort-012.txt
+sortnet_sort_i64_16_asc,avx2,0,27.930,yes,57c815cd9c0286f6,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_i64_16_asc,avx2,1,39.404,,57c815cd9c0286f6,data/sort-016.txt
+sortnet_sort_i64_16_asc,avx512,0,12.817,yes,322ad531fef577ca,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i64_16_asc,avx512,1,18.701,,322ad531fef577ca,data/sort-016.txt
+sortnet_sort_i64_16_asc,sse42,0,17.065,yes,92d1119034a0bc51,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_i64_16_asc,sse42,1,25.635,,92d1119034a0bc51,data/sort-016.txt
+sortnet_sort_i64_16_desc,avx2,0,27.930,yes,64fa6818edf7f30c,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_i64_16_desc,avx2,1,39.062,,64fa6818edf7f30c,data/sort-016.txt
+sortnet_sort_i64_16_desc,avx512,0,12.183,yes,6f56d5a483002a1d,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_i64_16_desc,avx512,1,18.457,,6f56d5a483002a1d,data/sort-016.txt
+sortnet_sort_i64_16_desc,sse42,0,17.065,yes,c2e7a0d9325ad8fe,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_i64_16_desc,sse42,1,26.025,,c2e7a0d9325ad8fe,data/sort-016.txt
+sortnet_sort_i64_17_asc,avx2,0,33.936,yes,9a240ff054d4df19,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i64_17_asc,avx2,1,49.121,,9a240ff054d4df19,data/sort-017.txt
+sortnet_sort_i64_17_asc,avx512,0,21.265,yes,ec1c57d6301560e0,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i64_17_asc,avx512,1,28.369,,ec1c57d6301560e0,data/sort-017.txt
+sortnet_sort_i64_17_asc,sse42,0,21.509,yes,e0fdcb08a53d91ef,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_i64_17_asc,sse42,1,33.447,,e0fdcb08a53d91ef,data/sort-017.txt
+sortnet_sort_i64_17_desc,avx2,0,35.547,yes,6ac844223e25edd5,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i64_17_desc,avx2,1,50.293,,6ac844223e25edd5,data/sort-017.txt
+sortnet_sort_i64_17_desc,avx512,0,21.265,yes,77bb6e0f5ef03df6,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i64_17_desc,avx512,1,28.906,,77bb6e0f5ef03df6,data/sort-017.txt
+sortnet_sort_i64_17_desc,sse42,0,20.654,yes,067b35db005b3079,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_i64_17_desc,sse42,1,33.398,,067b35db005b3079,data/sort-017.txt
+sortnet_sort_i64_20_asc,avx2,0,34.473,yes,e499f339d7c9a988,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i64_20_asc,avx2,1,52.344,,e499f339d7c9a988,data/sort-020.txt
+sortnet_sort_i64_20_asc,avx512,0,21.533,yes,b900e7a26bddb8a1,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i64_20_asc,avx512,1,28.955,,b900e7a26bddb8a1,data/sort-020.txt
+sortnet_sort_i64_20_asc,sse42,0,23.438,yes,527a22d31a307d1f,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_i64_20_asc,sse42,1,38.428,,527a22d31a307d1f,data/sort-020.txt
+sortnet_sort_i64_20_desc,avx2,0,35.742,yes,642e9023e89764c1,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i64_20_desc,avx2,1,54.883,,642e9023e89764c1,data/sort-020.txt
+sortnet_sort_i64_20_desc,avx512,0,21.533,yes,91e17bd59efc62cc,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i64_20_desc,avx512,1,30.762,,91e17bd59efc62cc,data/sort-020.txt
+sortnet_sort_i64_20_desc,sse42,0,23.608,yes,bb3f4cc8cb44029f,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_i64_20_desc,sse42,1,38.623,,bb3f4cc8cb44029f,data/sort-020.txt
+sortnet_sort_i64_24_asc,avx2,0,42.090,yes,de3f54e66c3bad9f,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i64_24_asc,avx2,1,66.504,,de3f54e66c3bad9f,data/sort-024.txt
+sortnet_sort_i64_24_asc,avx512,0,21.265,yes,6c64fd87e79b41c2,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i64_24_asc,avx512,1,32.520,,6c64fd87e79b41c2,data/sort-024.txt
+sortnet_sort_i64_24_asc,sse42,0,28.076,yes,48c17c7854e2d375,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_i64_24_asc,sse42,1,43.945,,48c17c7854e2d375,data/sort-024.txt
+sortnet_sort_i64_24_desc,avx2,0,42.139,yes,4ce9861db444fc19,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i64_24_desc,avx2,1,66.016,,4ce9861db444fc19,data/sort-024.txt
+sortnet_sort_i64_24_desc,avx512,0,21.265,yes,a80ef3da4ccd4230,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i64_24_desc,avx512,1,32.812,,a80ef3da4ccd4230,data/sort-024.txt
+sortnet_sort_i64_24_desc,sse42,0,28.174,yes,2ecf1c3caf023567,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_i64_24_desc,sse42,1,46.826,,2ecf1c3caf023567,data/sort-024.txt
+sortnet_sort_i64_26_asc,avx2,0,49.219,yes,76601dfff8a62a84,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i64_26_asc,avx2,1,82.715,,76601dfff8a62a84,data/sort-026.txt
+sortnet_sort_i64_26_asc,avx512,0,29.248,yes,0195193fe8d833ed,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i64_26_asc,avx512,1,46.143,,0195193fe8d833ed,data/sort-026.txt
+sortnet_sort_i64_26_asc,sse42,0,30.273,yes,8f868a42bfac4b8b,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_i64_26_asc,sse42,1,58.984,,8f868a42bfac4b8b,data/sort-026.txt
+sortnet_sort_i64_26_desc,avx2,0,49.512,yes,00dc55847b285806,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i64_26_desc,avx2,1,81.250,,00dc55847b285806,data/sort-026.txt
+sortnet_sort_i64_26_desc,avx512,0,30.762,yes,1d9b09ae83946872,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i64_26_desc,avx512,1,44.141,,1d9b09ae83946872,data/sort-026.txt
+sortnet_sort_i64_26_desc,sse42,0,29.053,yes,d161de9639da307a,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_i64_26_desc,sse42,1,57.031,,d161de9639da307a,data/sort-026.txt
+sortnet_sort_i64_2_asc,avx2,0,1.538,yes,9794e966cf9a2b37,data/sort-002.txt
+sortnet_sort_i64_2_asc,avx2,1,1.813,,9794e966cf9a2b37,bitonic sorter of 2 values
+sortnet_sort_i64_2_asc,avx512,0,1.826,yes,a38923c81a432f15,data/sort-002.txt
+sortnet_sort_i64_2_asc,avx512,1,1.785,,a38923c81a432f15,bitonic sorter of 2 values
+sortnet_sort_i64_2_asc,sse42,0,1.788,,54714b9f42f90975,data/sort-002.txt
+sortnet_sort_i64_2_asc,sse42,1,1.465,yes,54714b9f42f90975,bitonic sorter of 2 values
+sortnet_sort_i64_2_desc,avx2,0,1.462,yes,fc921cc8c1f6a2c9,data/sort-002.txt
+sortnet_sort_i64_2_desc,avx2,1,1.761,,fc921cc8c1f6a2c9,bitonic sorter of 2 values
+sortnet_sort_i64_2_desc,avx512,0,1.831,yes,57d79f995479d9d5,data/sort-002.txt
+sortnet_sort_i64_2_desc,avx512,1,1.831,,57d79f995479d9d5,bitonic sorter of 2 values
+sortnet_sort_i64_2_desc,sse42,0,1.828,,ea9526222d9b99f3,data/sort-002.txt
+sortnet_sort_i64_2_desc,sse42,1,1.483,yes,ea9526222d9b99f3,bitonic sorter of 2 values
+sortnet_sort_i64_32_asc,avx2,0,54.199,yes,5e042f46d98dad94,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i64_32_asc,avx2,1,93.164,,5e042f46d98dad94,data/sort-032.txt
+sortnet_sort_i64_32_asc,avx512,0,31.104,yes,afcaaf1d6fa1004c,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i64_32_asc,avx512,1,52.832,,afcaaf1d6fa1004c,data/sort-032.txt
+sortnet_sort_i64_32_asc,sse42,0,39.062,yes,245d30f4c39e72f4,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_i64_32_asc,sse42,1,69.434,,245d30f4c39e72f4,data/sort-032.txt
+sortnet_sort_i64_32_desc,avx2,0,54.199,yes,17e0a92d979a6d0d,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_i64_32_desc,avx2,1,92.578,,17e0a92d979a6d0d,data/sort-032.txt
+sortnet_sort_i64_32_desc,avx512,0,29.639,yes,1d2dc27062ba3d15,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_i64_32_desc,avx512,1,52.441,,1d2dc27062ba3d15,data/sort-032.txt
+sortnet_sort_i64_32_desc,sse42,0,39.355,yes,58a624bc72ca8a50,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_i64_32_desc,sse42,1,70.215,,58a624bc72ca8a50,data/sort-032.txt
+sortnet_sort_i64_48_asc,avx2,0,86.621,yes,88f2e47c45e671f2,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i64_48_asc,avx2,1,157.227,,88f2e47c45e671f2,data/sort-048.txt
+sortnet_sort_i64_48_asc,avx512,0,50.195,yes,e65c581ac77ab4cb,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i64_48_asc,avx512,1,99.023,,e65c581ac77ab4cb,data/sort-048.txt
+sortnet_sort_i64_48_asc,sse42,0,71.191,yes,0a771cb62bbfdcaa,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_i64_48_asc,sse42,1,123.633,,0a771cb62bbfdcaa,data/sort-048.txt
+sortnet_sort_i64_48_desc,avx2,0,87.109,yes,ef21137bf30b44e2,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i64_48_desc,avx2,1,157.422,,ef21137bf30b44e2,data/sort-048.txt
+sortnet_sort_i64_48_desc,avx512,0,50.195,yes,365d2f00af99ca2b,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i64_48_desc,avx512,1,103.320,,365d2f00af99ca2b,data/sort-048.txt
+sortnet_sort_i64_48_desc,sse42,0,70.117,yes,26320d88cfd2c552,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_i64_48_desc,sse42,1,127.148,,26320d88cfd2c552,data/sort-048.txt
+sortnet_sort_i64_4_asc,avx2,0,2.728,yes,81b4500717985763,data/sort-004.txt
+sortnet_sort_i64_4_asc,avx2,1,2.884,,81b4500717985763,bitonic sorter of 4 values
+sortnet_sort_i64_4_asc,avx512,0,2.051,,f072039780daacc8,data/sort-004.txt
+sortnet_sort_i64_4_asc,avx512,1,1.794,yes,f072039780daacc8,bitonic sorter of 4 values
+sortnet_sort_i64_4_asc,sse42,0,2.045,yes,115e2d934231425d,matrix of 2 registers of 2 values from data/sort-002.txt
+sortnet_sort_i64_4_asc,sse42,1,2.289,,115e2d934231425d,data/sort-004.txt
+sortnet_sort_i64_4_desc,avx2,0,2.728,,4d6d3d618cd2066f,data/sort-004.txt
+sortnet_sort_i64_4_desc,avx2,1,2.744,yes,4d6d3d618cd2066f,bitonic sorter of 4 values
+sortnet_sort_i64_4_desc,avx512,0,1.950,,eb2c759e77bca21f,data/sort-004.txt
+sortnet_sort_i64_4_desc,avx512,1,1.794,yes,eb2c759e77bca21f,bitonic sorter of 4 values
+sortnet_sort_i64_4_desc,sse42,0,2.145,yes,efd6586ad52ff54a,matrix of 2 registers of 2 values from data/sort-002.txt
+sortnet_sort_i64_4_desc,sse42,1,2.399,,efd6586ad52ff54a,data/sort-004.txt
+sortnet_sort_i64_52_asc,avx2,0,99.023,yes,8ae662e14d3a3913,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i64_52_asc,avx2,1,207.031,,8ae662e14d3a3913,data/sort-052.txt
+sortnet_sort_i64_52_asc,avx512,0,58.301,yes,54bfa1caa8ea823a,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i64_52_asc,avx512,1,121.289,,54bfa1caa8ea823a,data/sort-052.txt
+sortnet_sort_i64_52_asc,sse42,0,80.957,yes,0a9b102b71a8ad4c,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_i64_52_asc,sse42,1,165.625,,0a9b102b71a8ad4c,data/sort-052.txt
+sortnet_sort_i64_52_desc,avx2,0,94.922,yes,99877a5011e67202,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i64_52_desc,avx2,1,201.953,,99877a5011e67202,data/sort-052.txt
+sortnet_sort_i64_52_desc,avx512,0,58.301,yes,8eda34f70523edf2,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i64_52_desc,avx512,1,125.195,,8eda34f70523edf2,data/sort-052.txt
+sortnet_sort_i64_52_desc,sse42,0,78.027,yes,1cd8c93ec42cfad7,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_i64_52_desc,sse42,1,161.328,,1cd8c93ec42cfad7,data/sort-052.txt
+sortnet_sort_i64_56_asc,avx2,0,111.133,yes,fad3bdabd812f23b,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i64_56_asc,avx2,1,233.203,,fad3bdabd812f23b,data/sort-056.txt
+sortnet_sort_i64_56_asc,avx512,0,58.008,yes,19a22243ff7e0370,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i64_56_asc,avx512,1,137.305,,19a22243ff7e0370,data/sort-056.txt
+sortnet_sort_i64_56_asc,sse42,0,90.820,yes,fc90e996071ad812,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_i64_56_asc,sse42,1,174.414,,fc90e996071ad812,data/sort-056.txt
+sortnet_sort_i64_56_desc,avx2,0,108.008,yes,1c5d7bdaccbd7328,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i64_56_desc,avx2,1,230.078,,1c5d7bdaccbd7328,data/sort-056.txt
+sortnet_sort_i64_56_desc,avx512,0,58.008,yes,bc15ff5b78f8e469,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i64_56_desc,avx512,1,134.961,,bc15ff5b78f8e469,data/sort-056.txt
+sortnet_sort_i64_56_desc,sse42,0,86.035,yes,5ed0c5d3b0ffdd0a,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_i64_56_desc,sse42,1,177.930,,5ed0c5d3b0ffdd0a,data/sort-056.txt
+sortnet_sort_i64_64_asc,avx2,0,124.219,yes,5434545e24939f26,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i64_64_asc,avx2,1,244.922,,5434545e24939f26,data/sort-064.txt
+sortnet_sort_i64_64_asc,avx512,0,69.922,yes,0f6e9476ec1f028f,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i64_64_asc,avx512,1,143.555,,0f6e9476ec1f028f,data/sort-064.txt
+sortnet_sort_i64_64_asc,sse42,0,112.891,yes,23f3cecd497e99d0,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_i64_64_asc,sse42,1,285.156,,23f3cecd497e99d0,data/sort-064.txt
+sortnet_sort_i64_64_desc,avx2,0,124.609,yes,1482c000dc299620,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_i64_64_desc,avx2,1,244.922,,1482c000dc299620,data/sort-064.txt
+sortnet_sort_i64_64_desc,avx512,0,71.973,yes,c53b961eb73d96fc,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_i64_64_desc,avx512,1,142.969,,c53b961eb73d96fc,data/sort-064.txt
+sortnet_sort_i64_64_desc,sse42,0,107.812,yes,0094028c1d29dbb1,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_i64_64_desc,sse42,1,264.062,,0094028c1d29dbb1,data/sort-064.txt
+sortnet_sort_i64_6_asc,avx2,0,9.570,yes,f84df7a879055e40,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_i64_6_asc,avx2,1,9.558,,f84df7a879055e40,data/sort-006.txt
+sortnet_sort_i64_6_asc,avx512,0,4.633,yes,63d695f1502db6d4,data/sort-006.txt
+sortnet_sort_i64_6_asc,avx512,1,5.609,,63d695f1502db6d4,bitonic sorter of 8 values
+sortnet_sort_i64_6_asc,sse42,0,3.827,yes,7604d069ff8379bf,matrix of 4 registers of 2 values from data/sort-004.txt
+sortnet_sort_i64_6_asc,sse42,1,6.836,,7604d069ff8379bf,data/sort-006.txt
+sortnet_sort_i64_6_desc,avx2,0,9.558,yes,9874c86e8582765e,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_i64_6_desc,avx2,1,10.742,,9874c86e8582765e,data/sort-006.txt
+sortnet_sort_i64_6_desc,avx512,0,4.633,yes,0d2e9373ce8b97f3,data/sort-006.txt
+sortnet_sort_i64_6_desc,avx512,1,5.609,,0d2e9373ce8b97f3,bitonic sorter of 8 values
+sortnet_sort_i64_6_desc,sse42,0,3.821,yes,72218139a2f0cc28,matrix of 4 registers of 2 values from data/sort-004.txt
+sortnet_sort_i64_6_desc,sse42,1,6.824,,72218139a2f0cc28,data/sort-006.txt
+sortnet_sort_i64_8_asc,avx2,0,9.863,yes,f12a8cc4379d3f68,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_i64_8_asc,avx2,1,10.742,,f12a8cc4379d3f68,data/sort-008.txt
+sortnet_sort_i64_8_asc,avx512,0,5.847,,9618f7e65a36a3b0,data/sort-008.txt
+sortnet_sort_i64_8_asc,avx512,1,5.121,yes,9618f7e65a36a3b0,bitonic sorter of 8 values
+sortnet_sort_i64_8_asc,sse42,0,6.348,yes,45ca48b56ee85fd8,matrix of 4 registers of 2 values from data/sort-004.txt
+sortnet_sort_i64_8_asc,sse42,1,7.776,,45ca48b56ee85fd8,data/sort-008.txt
+sortnet_sort_i64_8_desc,avx2,0,9.888,yes,177f0e57dc0b4fc5,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_i64_8_desc,avx2,1,10.730,,177f0e57dc0b4fc5,data/sort-008.txt
+sortnet_sort_i64_8_desc,avx512,0,5.847,,29927bed7e62a9a0,data/sort-008.txt
+sortnet_sort_i64_8_desc,avx512,1,5.121,yes,29927bed7e62a9a0,bitonic sorter of 8 values
+sortnet_sort_i64_8_desc,sse42,0,6.311,yes,ac75cd8c6ab41205,matrix of 4 registers of 2 values from data/sort-004.txt
+sortnet_sort_i64_8_desc,sse42,1,7.703,,ac75cd8c6ab41205,data/sort-008.txt
+sortnet_sort_i8_10_asc,avx2,0,4.169,yes,d71a738aee85f483,data/sort-010.txt
+sortnet_sort_i8_10_asc,avx2,1,5.200,,d71a738aee85f483,bitonic sorter of 16 values
+sortnet_sort_i8_10_asc,avx512,0,2.716,yes,8863d1ac242f3580,data/sort-010.txt
+sortnet_sort_i8_10_asc,avx512,1,4.187,,8863d1ac242f3580,bitonic sorter of 16 values
+sortnet_sort_i8_10_asc,sse42,0,3.058,yes,7b88f9fabcddf9a4,data/sort-010.txt
+sortnet_sort_i8_10_asc,sse42,1,4.718,,7b88f9fabcddf9a4,bitonic sorter of 16 values
+sortnet_sort_i8_10_desc,avx2,0,3.967,yes,06b82ae844abc9c6,data/sort-010.txt
+sortnet_sort_i8_10_desc,avx2,1,5.139,,06b82ae844abc9c6,bitonic sorter of 16 values
+sortnet_sort_i8_10_desc,avx512,0,2.716,yes,4af02012dd0c12ca,data/sort-010.txt
+sortnet_sort_i8_10_desc,avx512,1,4.169,,4af02012dd0c12ca,bitonic sorter of 16 values
+sortnet_sort_i8_10_desc,sse42,0,2.936,yes,4ab3ff93ff87d1bd,data/sort-010.txt
+sortnet_sort_i8_10_desc,sse42,1,4.749,,4ab3ff93ff87d1bd,bitonic sorter of 16 values
+sortnet_sort_i8_128_asc,avx2,0,40.625,yes,030c11910cdcd1f9,matrix of 4 registers of 32 values from data/sort-004.txt
+sortnet_sort_i8_128_asc,avx2,1,126.367,,030c11910cdcd1f9,data/sort-128.txt
+sortnet_sort_i8_128_asc,avx512,0,28.174,yes,1c415eac9f7205e8,matrix of 2 registers of 64 values from data/sort-002.txt
+sortnet_sort_i8_128_asc,avx512,1,35.889,,1c415eac9f7205e8,data/sort-128.txt
+sortnet_sort_i8_128_asc,sse42,0,52.930,yes,690b3f1a13ef42bc,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_i8_128_asc,sse42,1,130.273,,690b3f1a13ef42bc,data/sort-128.txt
+sortnet_sort_i8_128_desc,avx2,0,40.234,yes,89677a492222ad30,matrix of 4 registers of 32 values from data/sort-004.txt
+sortnet_sort_i8_128_desc,avx2,1,126.562,,89677a492222ad30,data/sort-128.txt
+sortnet_sort_i8_128_desc,avx512,0,28.125,yes,ff4b8f5cafd52b59,matrix of 2 registers of 64 values from data/sort-002.txt
+sortnet_sort_i8_128_desc,avx512,1,35.498,,ff4b8f5cafd52b59,data/sort-128.txt
+sortnet_sort_i8_128_desc,sse42,0,53.516,yes,03dcd7641441143b,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_i8_128_desc,sse42,1,127.930,,03dcd7641441143b,data/sort-128.txt
+sortnet_sort_i8_12_asc,avx2,0,4.486,yes,bf608ccca9135c51,data/sort-012.txt
+sortnet_sort_i8_12_asc,avx2,1,5.188,,bf608ccca9135c51,bitonic sorter of 16 values
+sortnet_sort_i8_12_asc,avx512,0,3.247,yes,f89e745ccbef30e0,data/sort-012.txt
+sortnet_sort_i8_12_asc,avx512,1,4.181,,f89e745ccbef30e0,bitonic sorter of 16 values
+sortnet_sort_i8_12_asc,sse42,0,3.387,yes,743923b230ed39d0,data/sort-012.txt
+sortnet_sort_i8_12_asc,sse42,1,4.767,,743923b230ed39d0,bitonic sorter of 16 values
+sortnet_sort_i8_12_desc,avx2,0,4.388,yes,55bbf47868a39cb4,data/sort-012.txt
+sortnet_sort_i8_12_desc,avx2,1,5.164,,55bbf47868a39cb4,bitonic sorter of 16 values
+sortnet_sort_i8_12_desc,avx512,0,3.247,yes,5a854763ed9af3bd,data/sort-012.txt
+sortnet_sort_i8_12_desc,avx512,1,4.144,,5a854763ed9af3bd,bitonic sorter of 16 values
+sortnet_sort_i8_12_desc,sse42,0,3.394,yes,5fd367fb505896f1,data/sort-012.txt
+sortnet_sort_i8_12_desc,sse42,1,4.681,,5fd367fb505896f1,bitonic sorter of 16 values
+sortnet_sort_i8_16_asc,avx2,0,4.926,,707acd8dfafa0ec6,data/sort-016.txt
+sortnet_sort_i8_16_asc,avx2,1,4.871,yes,707acd8dfafa0ec6,bitonic sorter of 16 values
+sortnet_sort_i8_16_asc,avx512,0,3.613,yes,8943743873ee1bad,data/sort-016.txt
+sortnet_sort_i8_16_asc,avx512,1,3.833,,8943743873ee1bad,bitonic sorter of 16 values
+sortnet_sort_i8_16_asc,sse42,0,3.882,yes,794a2f58c2f39568,data/sort-016.txt
+sortnet_sort_i8_16_asc,sse42,1,4.541,,794a2f58c2f39568,bitonic sorter of 16 values
+sortnet_sort_i8_16_desc,avx2,0,4.919,,fc379d0ea526b82e,data/sort-016.txt
+sortnet_sort_i8_16_desc,avx2,1,4.877,yes,fc379d0ea526b82e,bitonic sorter of 16 values
+sortnet_sort_i8_16_desc,avx512,0,3.601,yes,d2411729e97db1fb,data/sort-016.txt
+sortnet_sort_i8_16_desc,avx512,1,3.833,,d2411729e97db1fb,bitonic sorter of 16 values
+sortnet_sort_i8_16_desc,sse42,0,3.888,yes,06f755b2b47f8b8b,data/sort-016.txt
+sortnet_sort_i8_16_desc,sse42,1,4.541,,06f755b2b47f8b8b,bitonic sorter of 16 values
+sortnet_sort_i8_17_asc,avx2,0,10.034,,44ac038c1644f559,data/sort-017.txt
+sortnet_sort_i8_17_asc,avx2,1,9.119,yes,44ac038c1644f559,bitonic sorter of 32 values
+sortnet_sort_i8_17_asc,avx512,0,4.669,yes,f06177368015c606,data/sort-017.txt
+sortnet_sort_i8_17_asc,avx512,1,7.727,,f06177368015c606,bitonic sorter of 32 values
+sortnet_sort_i8_17_asc,sse42,0,10.828,,3402f627e923cb6d,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i8_17_asc,sse42,1,6.335,yes,3402f627e923cb6d,data/sort-017.txt
+sortnet_sort_i8_17_desc,avx2,0,9.937,,14bff13d6aeb5d5e,data/sort-017.txt
+sortnet_sort_i8_17_desc,avx2,1,9.119,yes,14bff13d6aeb5d5e,bitonic sorter of 32 values
+sortnet_sort_i8_17_desc,avx512,0,4.742,yes,bc5e8ee6316a43c2,data/sort-017.txt
+sortnet_sort_i8_17_desc,avx512,1,7.690,,bc5e8ee6316a43c2,bitonic sorter of 32 values
+sortnet_sort_i8_17_desc,sse42,0,10.974,,a80215fd5af68938,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i8_17_desc,sse42,1,6.323,yes,a80215fd5af68938,data/sort-017.txt
+sortnet_sort_i8_20_asc,avx2,0,11.096,,f8a8e977d7c92bb9,data/sort-020.txt
+sortnet_sort_i8_20_asc,avx2,1,8.960,yes,f8a8e977d7c92bb9,bitonic sorter of 32 values
+sortnet_sort_i8_20_asc,avx512,0,5.078,yes,ec1584fabbec94e8,data/sort-020.txt
+sortnet_sort_i8_20_asc,avx512,1,7.581,,ec1584fabbec94e8,bitonic sorter of 32 values
+sortnet_sort_i8_20_asc,sse42,0,11.084,yes,d333600dd6ecb25d,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i8_20_asc,sse42,1,10.803,,d333600dd6ecb25d,data/sort-020.txt
+sortnet_sort_i8_20_desc,avx2,0,11.243,,bfd30224cef0e0f8,data/sort-020.txt
+sortnet_sort_i8_20_desc,avx2,1,8.960,yes,bfd30224cef0e0f8,bitonic sorter of 32 values
+sortnet_sort_i8_20_desc,avx512,0,5.078,yes,d6e632044dcad786,data/sort-020.txt
+sortnet_sort_i8_20_desc,avx512,1,7.214,,d6e632044dcad786,bitonic sorter of 32 values
+sortnet_sort_i8_20_desc,sse42,0,10.974,yes,d66288d632e01329,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i8_20_desc,sse42,1,12.329,,d66288d632e01329,data/sort-020.txt
+sortnet_sort_i8_24_asc,avx2,0,12.183,,bb05c922c34eeb5f,data/sort-024.txt
+sortnet_sort_i8_24_asc,avx2,1,8.899,yes,bb05c922c34eeb5f,bitonic sorter of 32 values
+sortnet_sort_i8_24_asc,avx512,0,5.243,yes,3c6fdb1eeb6f652a,data/sort-024.txt
+sortnet_sort_i8_24_asc,avx512,1,7.214,,3c6fdb1eeb6f652a,bitonic sorter of 32 values
+sortnet_sort_i8_24_asc,sse42,0,10.962,yes,5885b42f68af3f4d,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i8_24_asc,sse42,1,13.110,,5885b42f68af3f4d,data/sort-024.txt
+sortnet_sort_i8_24_desc,avx2,0,12.207,,b363212a921b3dfa,data/sort-024.txt
+sortnet_sort_i8_24_desc,avx2,1,8.911,yes,b363212a921b3dfa,bitonic sorter of 32 values
+sortnet_sort_i8_24_desc,avx512,0,5.481,yes,2cf45bfb77d90ee8,data/sort-024.txt
+sortnet_sort_i8_24_desc,avx512,1,7.190,,2cf45bfb77d90ee8,bitonic sorter of 32 values
+sortnet_sort_i8_24_desc,sse42,0,10.950,yes,3c5594bc1fe7aa45,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i8_24_desc,sse42,1,13.647,,3c5594bc1fe7aa45,data/sort-024.txt
+sortnet_sort_i8_26_asc,avx2,0,15.845,,b0f6ab3e9d98c15b,data/sort-026.txt
+sortnet_sort_i8_26_asc,avx2,1,9.106,yes,b0f6ab3e9d98c15b,bitonic sorter of 32 values
+sortnet_sort_i8_26_asc,avx512,0,6.421,yes,b2b95362b237b555,data/sort-026.txt
+sortnet_sort_i8_26_asc,avx512,1,7.983,,b2b95362b237b555,bitonic sorter of 32 values
+sortnet_sort_i8_26_asc,sse42,0,11.157,yes,5d6b20fbabb2d504,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i8_26_asc,sse42,1,16.821,,5d6b20fbabb2d504,data/sort-026.txt
+sortnet_sort_i8_26_desc,avx2,0,15.332,,517eecf551a5e098,data/sort-026.txt
+sortnet_sort_i8_26_desc,avx2,1,9.045,yes,517eecf551a5e098,bitonic sorter of 32 values
+sortnet_sort_i8_26_desc,avx512,0,6.409,yes,194aad747e9cd0cb,data/sort-026.txt
+sortnet_sort_i8_26_desc,avx512,1,7.642,,194aad747e9cd0cb,bitonic sorter of 32 values
+sortnet_sort_i8_26_desc,sse42,0,11.108,yes,6363262993ca095a,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i8_26_desc,sse42,1,16.968,,6363262993ca095a,data/sort-026.txt
+sortnet_sort_i8_2_asc,avx2,0,1.251,yes,a95d3e7487379595,data/sort-002.txt
+sortnet_sort_i8_2_asc,avx2,1,1.498,,a95d3e7487379595,bitonic sorter of 2 values
+sortnet_sort_i8_2_asc,avx512,0,1.498,yes,d24eec5e0d7be941,data/sort-002.txt
+sortnet_sort_i8_2_asc,avx512,1,1.498,,d24eec5e0d7be941,bitonic sorter of 2 values
+sortnet_sort_i8_2_asc,sse42,0,1.318,yes,6bfc559058608b49,data/sort-002.txt
+sortnet_sort_i8_2_asc,sse42,1,1.498,,6bfc559058608b49,bitonic sorter of 2 values
+sortnet_sort_i8_2_desc,avx2,0,1.498,yes,0b43dc1322eed341,data/sort-002.txt
+sortnet_sort_i8_2_desc,avx2,1,1.788,,0b43dc1322eed341,bitonic sorter of 2 values
+sortnet_sort_i8_2_desc,avx512,0,1.796,,a3617a789da36d89,data/sort-002.txt
+sortnet_sort_i8_2_desc,avx512,1,1.318,yes,a3617a789da36d89,bitonic sorter of 2 values
+sortnet_sort_i8_2_desc,sse42,0,1.498,yes,2d55523436987625,data/sort-002.txt
+sortnet_sort_i8_2_desc,sse42,1,1.498,,2d55523436987625,bitonic sorter of 2 values
+sortnet_sort_i8_32_asc,avx2,0,15.039,,9224b5083b81a615,data/sort-032.txt
+sortnet_sort_i8_32_asc,avx2,1,8.179,yes,9224b5083b81a615,bitonic sorter of 32 values
+sortnet_sort_i8_32_asc,avx512,0,6.677,yes,c9a450e8445e5847,data/sort-032.txt
+sortnet_sort_i8_32_asc,avx512,1,6.714,,c9a450e8445e5847,bitonic sorter of 32 values
+sortnet_sort_i8_32_asc,sse42,0,10.828,yes,d7a5ae5781ca69a8,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i8_32_asc,sse42,1,18.115,,d7a5ae5781ca69a8,data/sort-032.txt
+sortnet_sort_i8_32_desc,avx2,0,14.990,,b0c7d0d3ccbe8cd5,data/sort-032.txt
+sortnet_sort_i8_32_desc,avx2,1,8.179,yes,b0c7d0d3ccbe8cd5,bitonic sorter of 32 values
+sortnet_sort_i8_32_desc,avx512,0,6.677,yes,bfc6ec9da2a2dc66,data/sort-032.txt
+sortnet_sort_i8_32_desc,avx512,1,6.726,,bfc6ec9da2a2dc66,bitonic sorter of 32 values
+sortnet_sort_i8_32_desc,sse42,0,10.828,yes,6de65685a1930ad5,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_i8_32_desc,sse42,1,18.042,,6de65685a1930ad5,data/sort-032.txt
+sortnet_sort_i8_48_asc,avx2,0,20.068,yes,84aedad0030ca56b,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i8_48_asc,avx2,1,47.363,,84aedad0030ca56b,data/sort-048.txt
+sortnet_sort_i8_48_asc,avx512,0,10.266,yes,0d908d31dcb1fdf2,data/sort-048.txt
+sortnet_sort_i8_48_asc,avx512,1,11.768,,0d908d31dcb1fdf2,bitonic sorter of 64 values
+sortnet_sort_i8_48_asc,sse42,0,17.822,yes,bee2417915c9f1ee,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i8_48_asc,sse42,1,37.451,,bee2417915c9f1ee,data/sort-048.txt
+sortnet_sort_i8_48_desc,avx2,0,20.996,yes,3ae03f43ba118f01,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i8_48_desc,avx2,1,48.926,,3ae03f43ba118f01,data/sort-048.txt
+sortnet_sort_i8_48_desc,avx512,0,10.266,yes,24c30ac41373571a,data/sort-048.txt
+sortnet_sort_i8_48_desc,avx512,1,11.914,,24c30ac41373571a,bitonic sorter of 64 values
+sortnet_sort_i8_48_desc,sse42,0,18.066,yes,f929eeac5385feb7,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i8_48_desc,sse42,1,37.549,,f929eeac5385feb7,data/sort-048.txt
+sortnet_sort_i8_4_asc,avx2,0,1.581,yes,ca235e95966e951d,data/sort-004.txt
+sortnet_sort_i8_4_asc,avx2,1,1.511,,ca235e95966e951d,bitonic sorter of 4 values
+sortnet_sort_i8_4_asc,avx512,0,1.498,,ce742c363223655c,data/sort-004.txt
+sortnet_sort_i8_4_asc,avx512,1,1.501,yes,ce742c363223655c,bitonic sorter of 4 values
+sortnet_sort_i8_4_asc,sse42,0,1.578,,3af7e4533dcc7fb7,data/sort-004.txt
+sortnet_sort_i8_4_asc,sse42,1,1.501,yes,3af7e4533dcc7fb7,bitonic sorter of 4 values
+sortnet_sort_i8_4_desc,avx2,0,1.526,yes,150cf9080feedf05,data/sort-004.txt
+sortnet_sort_i8_4_desc,avx2,1,1.517,,150cf9080feedf05,bitonic sorter of 4 values
+sortnet_sort_i8_4_desc,avx512,0,1.575,,865c0e89bdc1de52,data/sort-004.txt
+sortnet_sort_i8_4_desc,avx512,1,1.505,yes,865c0e89bdc1de52,bitonic sorter of 4 values
+sortnet_sort_i8_4_desc,sse42,0,1.505,yes,4def9adec6b42a62,data/sort-004.txt
+sortnet_sort_i8_4_desc,sse42,1,1.505,,4def9adec6b42a62,bitonic sorter of 4 values
+sortnet_sort_i8_52_asc,avx2,0,20.264,yes,c9d3a20d97f559f1,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i8_52_asc,avx2,1,53.418,,c9d3a20d97f559f1,data/sort-052.txt
+sortnet_sort_i8_52_asc,avx512,0,11.719,yes,52d3983748446f61,data/sort-052.txt
+sortnet_sort_i8_52_asc,avx512,1,12.036,,52d3983748446f61,bitonic sorter of 64 values
+sortnet_sort_i8_52_asc,sse42,0,25.684,yes,f4b31564eacff159,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i8_52_asc,sse42,1,44.629,,f4b31564eacff159,data/sort-052.txt
+sortnet_sort_i8_52_desc,avx2,0,20.093,yes,c90d3837f86f2126,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i8_52_desc,avx2,1,54.199,,c90d3837f86f2126,data/sort-052.txt
+sortnet_sort_i8_52_desc,avx512,0,11.719,yes,a992ef72b43cd9d6,data/sort-052.txt
+sortnet_sort_i8_52_desc,avx512,1,12.036,,a992ef72b43cd9d6,bitonic sorter of 64 values
+sortnet_sort_i8_52_desc,sse42,0,25.684,yes,2cb57897a4dada1f,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i8_52_desc,sse42,1,45.605,,2cb57897a4dada1f,data/sort-052.txt
+sortnet_sort_i8_56_asc,avx2,0,20.288,yes,fb58a9bd653d6755,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i8_56_asc,avx2,1,66.602,,fb58a9bd653d6755,data/sort-056.txt
+sortnet_sort_i8_56_asc,avx512,0,12.183,yes,386ff9d707fca413,data/sort-056.txt
+sortnet_sort_i8_56_asc,avx512,1,12.085,,386ff9d707fca413,bitonic sorter of 64 values
+sortnet_sort_i8_56_asc,sse42,0,27.002,yes,dd0571d7ea27796b,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i8_56_asc,sse42,1,58.105,,dd0571d7ea27796b,data/sort-056.txt
+sortnet_sort_i8_56_desc,avx2,0,21.094,yes,e17cc4585894ac38,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i8_56_desc,avx2,1,69.922,,e17cc4585894ac38,data/sort-056.txt
+sortnet_sort_i8_56_desc,avx512,0,12.158,yes,87924cc1feaba473,data/sort-056.txt
+sortnet_sort_i8_56_desc,avx512,1,12.695,,87924cc1feaba473,bitonic sorter of 64 values
+sortnet_sort_i8_56_desc,sse42,0,26.855,yes,dc83d17536e58253,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i8_56_desc,sse42,1,61.816,,dc83d17536e58253,data/sort-056.txt
+sortnet_sort_i8_64_asc,avx2,0,19.360,yes,a80500319a3da33d,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i8_64_asc,avx2,1,66.113,,a80500319a3da33d,data/sort-064.txt
+sortnet_sort_i8_64_asc,avx512,0,12.305,yes,0298f74c96dd2677,data/sort-064.txt
+sortnet_sort_i8_64_asc,avx512,1,12.500,,0298f74c96dd2677,bitonic sorter of 64 values
+sortnet_sort_i8_64_asc,sse42,0,25.342,yes,37a42d0f6f18f0d4,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i8_64_asc,sse42,1,61.816,,37a42d0f6f18f0d4,data/sort-064.txt
+sortnet_sort_i8_64_desc,avx2,0,19.922,yes,977d6e96caea6c05,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_i8_64_desc,avx2,1,66.211,,977d6e96caea6c05,data/sort-064.txt
+sortnet_sort_i8_64_desc,avx512,0,11.719,yes,323b81908c48b137,data/sort-064.txt
+sortnet_sort_i8_64_desc,avx512,1,11.890,,323b81908c48b137,bitonic sorter of 64 values
+sortnet_sort_i8_64_desc,sse42,0,25.488,yes,8eb726a84b7f7ad4,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_i8_64_desc,sse42,1,58.789,,8eb726a84b7f7ad4,data/sort-064.txt
+sortnet_sort_i8_6_asc,avx2,0,2.698,yes,71baf1548a83184a,data/sort-006.txt
+sortnet_sort_i8_6_asc,avx2,1,3.003,,71baf1548a83184a,bitonic sorter of 8 values
+sortnet_sort_i8_6_asc,avx512,0,1.904,yes,095fc607ef9e60b5,data/sort-006.txt
+sortnet_sort_i8_6_asc,avx512,1,2.264,,095fc607ef9e60b5,bitonic sorter of 8 values
+sortnet_sort_i8_6_asc,sse42,0,2.191,yes,5e67fc738b55effd,data/sort-006.txt
+sortnet_sort_i8_6_asc,sse42,1,2.512,,5e67fc738b55effd,bitonic sorter of 8 values
+sortnet_sort_i8_6_desc,avx2,0,2.719,yes,22465e949a65fecc,data/sort-006.txt
+sortnet_sort_i8_6_desc,avx2,1,3.003,,22465e949a65fecc,bitonic sorter of 8 values
+sortnet_sort_i8_6_desc,avx512,0,1.886,yes,bcd31b93d5dc24b4,data/sort-006.txt
+sortnet_sort_i8_6_desc,avx512,1,2.188,,bcd31b93d5dc24b4,bitonic sorter of 8 values
+sortnet_sort_i8_6_desc,sse42,0,2.097,yes,72c56a426436265d,data/sort-006.txt
+sortnet_sort_i8_6_desc,sse42,1,2.484,,72c56a426436265d,bitonic sorter of 8 values
+sortnet_sort_i8_8_asc,avx2,0,2.719,,248ccc952c41e9f7,data/sort-008.txt
+sortnet_sort_i8_8_asc,avx2,1,2.795,yes,248ccc952c41e9f7,bitonic sorter of 8 values
+sortnet_sort_i8_8_asc,avx512,0,2.072,,b49f90960dff4dae,data/sort-008.txt
+sortnet_sort_i8_8_asc,avx512,1,2.017,yes,b49f90960dff4dae,bitonic sorter of 8 values
+sortnet_sort_i8_8_asc,sse42,0,2.362,yes,1f9694a0029ab8b4,data/sort-008.txt
+sortnet_sort_i8_8_asc,sse42,1,2.258,,1f9694a0029ab8b4,bitonic sorter of 8 values
+sortnet_sort_i8_8_desc,avx2,0,2.710,,ef862cabf9df0e87,data/sort-008.txt
+sortnet_sort_i8_8_desc,avx2,1,2.792,yes,ef862cabf9df0e87,bitonic sorter of 8 values
+sortnet_sort_i8_8_desc,avx512,0,2.069,,8f7623c02b6b3e70,data/sort-008.txt
+sortnet_sort_i8_8_desc,avx512,1,2.011,yes,8f7623c02b6b3e70,bitonic sorter of 8 values
+sortnet_sort_i8_8_desc,sse42,0,2.277,yes,acda3a776690bb4b,data/sort-008.txt
+sortnet_sort_i8_8_desc,sse42,1,2.252,,acda3a776690bb4b,bitonic sorter of 8 values
+sortnet_sort_u16_10_asc,avx2,0,5.280,,c5bc8b3b4f2989eb,data/sort-010.txt
+sortnet_sort_u16_10_asc,avx2,1,4.950,yes,c5bc8b3b4f2989eb,bitonic sorter of 16 values
+sortnet_sort_u16_10_asc,avx512,0,3.296,yes,a94c8cfcc68884fa,data/sort-010.txt
+sortnet_sort_u16_10_asc,avx512,1,4.755,,a94c8cfcc68884fa,bitonic sorter of 16 values
+sortnet_sort_u16_10_asc,sse42,0,8.276,,6c68d01ea0ebb6ee,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u16_10_asc,sse42,1,6.116,yes,6c68d01ea0ebb6ee,data/sort-010.txt
+sortnet_sort_u16_10_desc,avx2,0,5.365,,9bdbefa233e215b8,data/sort-010.txt
+sortnet_sort_u16_10_desc,avx2,1,4.913,yes,9bdbefa233e215b8,bitonic sorter of 16 values
+sortnet_sort_u16_10_desc,avx512,0,2.942,yes,d9222381ca952c88,data/sort-010.txt
+sortnet_sort_u16_10_desc,avx512,1,4.706,,d9222381ca952c88,bitonic sorter of 16 values
+sortnet_sort_u16_10_desc,sse42,0,7.727,,200a86c7e57fe068,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u16_10_desc,sse42,1,6.287,yes,200a86c7e57fe068,data/sort-010.txt
+sortnet_sort_u16_128_asc,avx2,0,48.145,yes,75406cf378d3d87b,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_u16_128_asc,avx2,1,203.516,,75406cf378d3d87b,data/sort-128.txt
+sortnet_sort_u16_128_asc,avx512,0,50.195,yes,cc250d32edcc49d4,matrix of 4 registers of 32 values from data/sort-004.txt
+sortnet_sort_u16_128_asc,avx512,1,91.016,,cc250d32edcc49d4,data/sort-128.txt
+sortnet_sort_u16_128_asc,sse42,0,85.254,yes,e4e850666f6f37af,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_u16_128_asc,sse42,1,215.234,,e4e850666f6f37af,data/sort-128.txt
+sortnet_sort_u16_128_desc,avx2,0,47.510,yes,81ddaf9240401ad3,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_u16_128_desc,avx2,1,201.172,,81ddaf9240401ad3,data/sort-128.txt
+sortnet_sort_u16_128_desc,avx512,0,50.391,yes,4d5c02d4f2dde687,matrix of 4 registers of 32 values from data/sort-004.txt
+sortnet_sort_u16_128_desc,avx512,1,90.723,,4d5c02d4f2dde687,data/sort-128.txt
+sortnet_sort_u16_128_desc,sse42,0,84.277,yes,4b3b40603dfc57ba,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_u16_128_desc,sse42,1,214.844,,4b3b40603dfc57ba,data/sort-128.txt
+sortnet_sort_u16_12_asc,avx2,0,8.606,,6a51d7a97234f438,data/sort-012.txt
+sortnet_sort_u16_12_asc,avx2,1,4.962,yes,6a51d7a97234f438,bitonic sorter of 16 values
+sortnet_sort_u16_12_asc,avx512,0,3.735,yes,35343ebc0ea5577d,data/sort-012.txt
+sortnet_sort_u16_12_asc,avx512,1,4.761,,35343ebc0ea5577d,bitonic sorter of 16 values
+sortnet_sort_u16_12_asc,sse42,0,7.935,yes,1c239e0f6b9f6ec8,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u16_12_asc,sse42,1,9.460,,1c239e0f6b9f6ec8,data/sort-012.txt
+sortnet_sort_u16_12_desc,avx2,0,8.301,,338727542a5e37c9,data/sort-012.txt
+sortnet_sort_u16_12_desc,avx2,1,4.913,yes,338727542a5e37c9,bitonic sorter of 16 values
+sortnet_sort_u16_12_desc,avx512,0,3.668,yes,fc045c6615f7076f,data/sort-012.txt
+sortnet_sort_u16_12_desc,avx512,1,4.742,,fc045c6615f7076f,bitonic sorter of 16 values
+sortnet_sort_u16_12_desc,sse42,0,7.715,yes,8d7758153be61d52,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u16_12_desc,sse42,1,9.497,,8d7758153be61d52,data/sort-012.txt
+sortnet_sort_u16_16_asc,avx2,0,8.789,,5dd74bfc416a773f,data/sort-016.txt
+sortnet_sort_u16_16_asc,avx2,1,4.620,yes,5dd74bfc416a773f,bitonic sorter of 16 values
+sortnet_sort_u16_16_asc,avx512,0,4.102,yes,da941f40c152c467,data/sort-016.txt
+sortnet_sort_u16_16_asc,avx512,1,4.419,,da941f40c152c467,bitonic sorter of 16 values
+sortnet_sort_u16_16_asc,sse42,0,7.690,yes,fb3dc5586df3e0d8,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u16_16_asc,sse42,1,11.218,,fb3dc5586df3e0d8,data/sort-016.txt
+sortnet_sort_u16_16_desc,avx2,0,8.801,,c7ca64a294bf2a63,data/sort-016.txt
+sortnet_sort_u16_16_desc,avx2,1,4.614,yes,c7ca64a294bf2a63,bitonic sorter of 16 values
+sortnet_sort_u16_16_desc,avx512,0,4.108,yes,eb29b3db4c9b844d,data/sort-016.txt
+sortnet_sort_u16_16_desc,avx512,1,4.425,,eb29b3db4c9b844d,bitonic sorter of 16 values
+sortnet_sort_u16_16_desc,sse42,0,7.690,yes,d137a01fad36fdcf,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u16_16_desc,sse42,1,11.255,,d137a01fad36fdcf,data/sort-016.txt
+sortnet_sort_u16_17_asc,avx2,0,11.938,yes,b4e4f6be89734c7c,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u16_17_asc,avx2,1,14.819,,b4e4f6be89734c7c,data/sort-017.txt
+sortnet_sort_u16_17_asc,avx512,0,5.505,yes,df194bc711b029e9,data/sort-017.txt
+sortnet_sort_u16_17_asc,avx512,1,20.996,,df194bc711b029e9,bitonic sorter of 32 values
+sortnet_sort_u16_17_asc,sse42,0,12.866,yes,b85dcaa865529aaa,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u16_17_asc,sse42,1,15.527,,b85dcaa865529aaa,data/sort-017.txt
+sortnet_sort_u16_17_desc,avx2,0,11.670,yes,875bbae190fd102b,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u16_17_desc,avx2,1,15.723,,875bbae190fd102b,data/sort-017.txt
+sortnet_sort_u16_17_desc,avx512,0,5.750,yes,f00d9383f00f3ae6,data/sort-017.txt
+sortnet_sort_u16_17_desc,avx512,1,8.972,,f00d9383f00f3ae6,bitonic sorter of 32 values
+sortnet_sort_u16_17_desc,sse42,0,13.184,yes,c15f1f61508c2086,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u16_17_desc,sse42,1,15.454,,c15f1f61508c2086,data/sort-017.txt
+sortnet_sort_u16_20_asc,avx2,0,12.012,yes,c7beabd9d860ade8,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u16_20_asc,avx2,1,19.263,,c7beabd9d860ade8,data/sort-020.txt
+sortnet_sort_u16_20_asc,avx512,0,5.798,yes,38e04cb69ef3b89b,data/sort-020.txt
+sortnet_sort_u16_20_asc,avx512,1,20.532,,38e04cb69ef3b89b,bitonic sorter of 32 values
+sortnet_sort_u16_20_asc,sse42,0,12.988,yes,ea9780078e1f7ea3,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u16_20_asc,sse42,1,18.848,,ea9780078e1f7ea3,data/sort-020.txt
+sortnet_sort_u16_20_desc,avx2,0,11.646,yes,d0faab7f15ba554e,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u16_20_desc,avx2,1,20.581,,d0faab7f15ba554e,data/sort-020.txt
+sortnet_sort_u16_20_desc,avx512,0,5.798,yes,7598429ddc1cf33d,data/sort-020.txt
+sortnet_sort_u16_20_desc,avx512,1,8.826,,7598429ddc1cf33d,bitonic sorter of 32 values
+sortnet_sort_u16_20_desc,sse42,0,12.842,yes,b228bccf0c76a582,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u16_20_desc,sse42,1,20.801,,b228bccf0c76a582,data/sort-020.txt
+sortnet_sort_u16_24_asc,avx2,0,12.622,yes,fb84da9bd6140041,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u16_24_asc,avx2,1,23.584,,fb84da9bd6140041,data/sort-024.txt
+sortnet_sort_u16_24_asc,avx512,0,6.250,yes,3c7aadcc5bc183ee,data/sort-024.txt
+sortnet_sort_u16_24_asc,avx512,1,20.532,,3c7aadcc5bc183ee,bitonic sorter of 32 values
+sortnet_sort_u16_24_asc,sse42,0,13.281,yes,92a8645bb48bf4e9,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u16_24_asc,sse42,1,22.705,,92a8645bb48bf4e9,data/sort-024.txt
+sortnet_sort_u16_24_desc,avx2,0,11.694,yes,b056d03e8e8d8681,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u16_24_desc,avx2,1,23.193,,b056d03e8e8d8681,data/sort-024.txt
+sortnet_sort_u16_24_desc,avx512,0,6.580,yes,af489c183f029912,data/sort-024.txt
+sortnet_sort_u16_24_desc,avx512,1,8.777,,af489c183f029912,bitonic sorter of 32 values
+sortnet_sort_u16_24_desc,sse42,0,12.891,yes,c95077428ce2fdf8,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u16_24_desc,sse42,1,21.777,,c95077428ce2fdf8,data/sort-024.txt
+sortnet_sort_u16_26_asc,avx2,0,12.256,yes,eca24ef6bcae79da,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u16_26_asc,avx2,1,34.033,,eca24ef6bcae79da,data/sort-026.txt
+sortnet_sort_u16_26_asc,avx512,0,7.532,yes,ebec3124c20bad72,data/sort-026.txt
+sortnet_sort_u16_26_asc,avx512,1,20.532,,ebec3124c20bad72,bitonic sorter of 32 values
+sortnet_sort_u16_26_asc,sse42,0,19.189,yes,ddea135827cd554a,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u16_26_asc,sse42,1,28.516,,ddea135827cd554a,data/sort-026.txt
+sortnet_sort_u16_26_desc,avx2,0,12.207,yes,49881ec83f3e322b,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u16_26_desc,avx2,1,32.227,,49881ec83f3e322b,data/sort-026.txt
+sortnet_sort_u16_26_desc,avx512,0,7.153,yes,e9990c7ae4261f0a,data/sort-026.txt
+sortnet_sort_u16_26_desc,avx512,1,8.826,,e9990c7ae4261f0a,bitonic sorter of 32 values
+sortnet_sort_u16_26_desc,sse42,0,18.921,yes,8fb05c25753f84eb,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u16_26_desc,sse42,1,28.516,,8fb05c25753f84eb,data/sort-026.txt
+sortnet_sort_u16_2_asc,avx2,0,1.501,yes,bd8bfdb5a2893d09,data/sort-002.txt
+sortnet_sort_u16_2_asc,avx2,1,1.801,,bd8bfdb5a2893d09,bitonic sorter of 2 values
+sortnet_sort_u16_2_asc,avx512,0,1.501,,8226273351adfd93,data/sort-002.txt
+sortnet_sort_u16_2_asc,avx512,1,1.318,yes,8226273351adfd93,bitonic sorter of 2 values
+sortnet_sort_u16_2_asc,sse42,0,1.501,yes,3246295eb33dd8d1,data/sort-002.txt
+sortnet_sort_u16_2_asc,sse42,1,1.498,,3246295eb33dd8d1,bitonic sorter of 2 values
+sortnet_sort_u16_2_desc,avx2,0,1.805,,6c10983a0edae1e1,data/sort-002.txt
+sortnet_sort_u16_2_desc,avx2,1,1.501,yes,6c10983a0edae1e1,bitonic sorter of 2 values
+sortnet_sort_u16_2_desc,avx512,0,1.802,,ea26f908c285bc95,data/sort-002.txt
+sortnet_sort_u16_2_desc,avx512,1,1.501,yes,ea26f908c285bc95,bitonic sorter of 2 values
+sortnet_sort_u16_2_desc,sse42,0,1.802,,d989bd0af929993d,data/sort-002.txt
+sortnet_sort_u16_2_desc,sse42,1,1.276,yes,d989bd0af929993d,bitonic sorter of 2 values
+sortnet_sort_u16_32_asc,avx2,0,11.719,yes,1511014e8061a1e0,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u16_32_asc,avx2,1,35.645,,1511014e8061a1e0,data/sort-032.txt
+sortnet_sort_u16_32_asc,avx512,0,7.483,yes,1ef041fb2cd44a00,data/sort-032.txt
+sortnet_sort_u16_32_asc,avx512,1,8.752,,1ef041fb2cd44a00,bitonic sorter of 32 values
+sortnet_sort_u16_32_asc,sse42,0,19.043,yes,f86418a3979c3c6f,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u16_32_asc,sse42,1,32.617,,f86418a3979c3c6f,data/sort-032.txt
+sortnet_sort_u16_32_desc,avx2,0,12.280,yes,86c09c58d4acac29,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u16_32_desc,avx2,1,35.059,,86c09c58d4acac29,data/sort-032.txt
+sortnet_sort_u16_32_desc,avx512,0,7.434,yes,b66aeca4537e6275,data/sort-032.txt
+sortnet_sort_u16_32_desc,avx512,1,8.740,,b66aeca4537e6275,bitonic sorter of 32 values
+sortnet_sort_u16_32_desc,sse42,0,19.141,yes,7f86b1bb580611b6,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u16_32_desc,sse42,1,31.885,,7f86b1bb580611b6,data/sort-032.txt
+sortnet_sort_u16_48_asc,avx2,0,18.286,yes,acae0de6777cd6c3,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u16_48_asc,avx2,1,58.105,,acae0de6777cd6c3,data/sort-048.txt
+sortnet_sort_u16_48_asc,avx512,0,26.025,yes,6f3371ba97d60212,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u16_48_asc,avx512,1,34.375,,6f3371ba97d60212,data/sort-048.txt
+sortnet_sort_u16_48_asc,sse42,0,27.197,yes,42cfc4039af63d73,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u16_48_asc,sse42,1,59.668,,42cfc4039af63d73,data/sort-048.txt
+sortnet_sort_u16_48_desc,avx2,0,17.578,yes,5b192989f874c1ad,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u16_48_desc,avx2,1,58.203,,5b192989f874c1ad,data/sort-048.txt
+sortnet_sort_u16_48_desc,avx512,0,22.998,yes,ae4e86fb0c080aea,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u16_48_desc,avx512,1,33.740,,ae4e86fb0c080aea,data/sort-048.txt
+sortnet_sort_u16_48_desc,sse42,0,28.369,yes,bf5bfcf3db133520,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u16_48_desc,sse42,1,59.180,,bf5bfcf3db133520,data/sort-048.txt
+sortnet_sort_u16_4_asc,avx2,0,1.465,yes,d96ad48b3f888f89,data/sort-004.txt
+sortnet_sort_u16_4_asc,avx2,1,1.465,,d96ad48b3f888f89,bitonic sorter of 4 values
+sortnet_sort_u16_4_asc,avx512,0,1.538,,2667cc8641df8730,data/sort-004.txt
+sortnet_sort_u16_4_asc,avx512,1,1.462,yes,2667cc8641df8730,bitonic sorter of 4 values
+sortnet_sort_u16_4_asc,sse42,0,1.462,yes,eaba36edd9ddb5d3,data/sort-004.txt
+sortnet_sort_u16_4_asc,sse42,1,1.462,,eaba36edd9ddb5d3,bitonic sorter of 4 values
+sortnet_sort_u16_4_desc,avx2,0,1.462,yes,75007a00be88ffb5,data/sort-004.txt
+sortnet_sort_u16_4_desc,avx2,1,1.462,,75007a00be88ffb5,bitonic sorter of 4 values
+sortnet_sort_u16_4_desc,avx512,0,1.462,,97bee2f9cdd8f0f6,data/sort-004.txt
+sortnet_sort_u16_4_desc,avx512,1,1.465,yes,97bee2f9cdd8f0f6,bitonic sorter of 4 values
+sortnet_sort_u16_4_desc,sse42,0,1.462,yes,b8bbc593c3a495f5,data/sort-004.txt
+sortnet_sort_u16_4_desc,sse42,1,1.462,,b8bbc593c3a495f5,bitonic sorter of 4 values
+sortnet_sort_u16_52_asc,avx2,0,23.242,yes,e238b6fa8a969ebf,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u16_52_asc,avx2,1,73.438,,e238b6fa8a969ebf,data/sort-052.txt
+sortnet_sort_u16_52_asc,avx512,0,26.074,yes,a7a65c2aadc3664c,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u16_52_asc,avx512,1,35.107,,a7a65c2aadc3664c,data/sort-052.txt
+sortnet_sort_u16_52_asc,sse42,0,32.031,yes,d1da1d4e755fcf95,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u16_52_asc,sse42,1,75.488,,d1da1d4e755fcf95,data/sort-052.txt
+sortnet_sort_u16_52_desc,avx2,0,23.584,yes,b46be8db41101759,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u16_52_desc,avx2,1,75.586,,b46be8db41101759,data/sort-052.txt
+sortnet_sort_u16_52_desc,avx512,0,22.827,yes,d711cb7e21d2623d,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u16_52_desc,avx512,1,36.035,,d711cb7e21d2623d,data/sort-052.txt
+sortnet_sort_u16_52_desc,sse42,0,32.031,yes,15a14fc695e1e5df,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u16_52_desc,sse42,1,74.902,,15a14fc695e1e5df,data/sort-052.txt
+sortnet_sort_u16_56_asc,avx2,0,23.584,yes,0bef8dd214acaf95,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u16_56_asc,avx2,1,87.598,,0bef8dd214acaf95,data/sort-056.txt
+sortnet_sort_u16_56_asc,avx512,0,26.123,yes,2e28e873585dd0e5,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u16_56_asc,avx512,1,44.580,,2e28e873585dd0e5,data/sort-056.txt
+sortnet_sort_u16_56_asc,sse42,0,31.787,yes,c1a16f47757d3c12,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u16_56_asc,sse42,1,86.621,,c1a16f47757d3c12,data/sort-056.txt
+sortnet_sort_u16_56_desc,avx2,0,23.584,yes,ac04a61539662441,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u16_56_desc,avx2,1,88.379,,ac04a61539662441,data/sort-056.txt
+sortnet_sort_u16_56_desc,avx512,0,22.998,yes,9c9dfc5e308852c4,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u16_56_desc,avx512,1,44.238,,9c9dfc5e308852c4,data/sort-056.txt
+sortnet_sort_u16_56_desc,sse42,0,31.934,yes,0b6a30713c422cfc,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u16_56_desc,sse42,1,86.914,,0b6a30713c422cfc,data/sort-056.txt
+sortnet_sort_u16_64_asc,avx2,0,24.902,yes,d96741edbcc1869a,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u16_64_asc,avx2,1,88.672,,d96741edbcc1869a,data/sort-064.txt
+sortnet_sort_u16_64_asc,avx512,0,22.754,yes,df5b2b0a0b5c4d62,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u16_64_asc,avx512,1,41.406,,df5b2b0a0b5c4d62,data/sort-064.txt
+sortnet_sort_u16_64_asc,sse42,0,38.770,yes,bfce4e9a9a5b33ee,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u16_64_asc,sse42,1,92.188,,bfce4e9a9a5b33ee,data/sort-064.txt
+sortnet_sort_u16_64_desc,avx2,0,23.584,yes,ddfaafda1683b477,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u16_64_desc,avx2,1,88.281,,ddfaafda1683b477,data/sort-064.txt
+sortnet_sort_u16_64_desc,avx512,0,22.729,yes,d81071cc8b922209,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u16_64_desc,avx512,1,41.406,,d81071cc8b922209,data/sort-064.txt
+sortnet_sort_u16_64_desc,sse42,0,38.916,yes,fea593137579def8,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u16_64_desc,sse42,1,91.992,,fea593137579def8,data/sort-064.txt
+sortnet_sort_u16_6_asc,avx2,0,1.993,yes,504b7230ae968c17,data/sort-006.txt
+sortnet_sort_u16_6_asc,avx2,1,2.548,,504b7230ae968c17,bitonic sorter of 8 values
+sortnet_sort_u16_6_asc,avx512,0,1.971,yes,afa13896804f254c,data/sort-006.txt
+sortnet_sort_u16_6_asc,avx512,1,2.637,,afa13896804f254c,bitonic sorter of 8 values
+sortnet_sort_u16_6_asc,sse42,0,2.130,yes,3b12ff3f4eab2e5f,data/sort-006.txt
+sortnet_sort_u16_6_asc,sse42,1,3.137,,3b12ff3f4eab2e5f,bitonic sorter of 8 values
+sortnet_sort_u16_6_desc,avx2,0,2.054,yes,7f4480b0230f09d4,data/sort-006.txt
+sortnet_sort_u16_6_desc,avx2,1,2.509,,7f4480b0230f09d4,bitonic sorter of 8 values
+sortnet_sort_u16_6_desc,avx512,0,1.974,yes,5f98b855e90612e4,data/sort-006.txt
+sortnet_sort_u16_6_desc,avx512,1,2.551,,5f98b855e90612e4,bitonic sorter of 8 values
+sortnet_sort_u16_6_desc,sse42,0,2.109,yes,c2ff8ae917f8fd44,data/sort-006.txt
+sortnet_sort_u16_6_desc,sse42,1,3.088,,c2ff8ae917f8fd44,bitonic sorter of 8 values
+sortnet_sort_u16_8_asc,avx2,0,2.246,yes,03a6d3a947234d5a,data/sort-008.txt
+sortnet_sort_u16_8_asc,avx2,1,2.292,,03a6d3a947234d5a,bitonic sorter of 8 values
+sortnet_sort_u16_8_asc,avx512,0,2.301,yes,2f27fae86a0bad1d,data/sort-008.txt
+sortnet_sort_u16_8_asc,avx512,1,2.365,,2f27fae86a0bad1d,bitonic sorter of 8 values
+sortnet_sort_u16_8_asc,sse42,0,2.432,yes,e067ef6b1108a3b9,data/sort-008.txt
+sortnet_sort_u16_8_asc,sse42,1,2.792,,e067ef6b1108a3b9,bitonic sorter of 8 values
+sortnet_sort_u16_8_desc,avx2,0,2.246,yes,2affe94189d62b8f,data/sort-008.txt
+sortnet_sort_u16_8_desc,avx2,1,2.289,,2affe94189d62b8f,bitonic sorter of 8 values
+sortnet_sort_u16_8_desc,avx512,0,2.304,yes,2e16539c1eec1e46,data/sort-008.txt
+sortnet_sort_u16_8_desc,avx512,1,2.368,,2e16539c1eec1e46,bitonic sorter of 8 values
+sortnet_sort_u16_8_desc,sse42,0,2.448,yes,25f406a35a325f27,data/sort-008.txt
+sortnet_sort_u16_8_desc,sse42,1,2.802,,25f406a35a325f27,bitonic sorter of 8 values
+sortnet_sort_u32_10_asc,avx2,0,7.092,,676c12ca61dcb4f7,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u32_10_asc,avx2,1,5.811,yes,676c12ca61dcb4f7,data/sort-010.txt
+sortnet_sort_u32_10_asc,avx512,0,3.589,yes,b6358aafbd60afc3,data/sort-010.txt
+sortnet_sort_u32_10_asc,avx512,1,10.413,,b6358aafbd60afc3,bitonic sorter of 16 values
+sortnet_sort_u32_10_asc,sse42,0,5.994,yes,751c4e8b0ab73038,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_u32_10_asc,sse42,1,8.179,,751c4e8b0ab73038,data/sort-010.txt
+sortnet_sort_u32_10_desc,avx2,0,6.519,,6ebf969595146023,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u32_10_desc,avx2,1,6.042,yes,6ebf969595146023,data/sort-010.txt
+sortnet_sort_u32_10_desc,avx512,0,3.589,yes,595069cd2b804c00,data/sort-010.txt
+sortnet_sort_u32_10_desc,avx512,1,5.017,,595069cd2b804c00,bitonic sorter of 16 values
+sortnet_sort_u32_10_desc,sse42,0,5.737,yes,b4917eebeea02cc5,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_u32_10_desc,sse42,1,8.667,,b4917eebeea02cc5,data/sort-010.txt
+sortnet_sort_u32_128_asc,avx2,0,78.613,yes,fef50d2d923368e1,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_u32_128_asc,avx2,1,207.812,,fef50d2d923368e1,data/sort-128.txt
+sortnet_sort_u32_128_asc,avx512,0,73.242,yes,480af3d9d1d31f56,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_u32_128_asc,avx512,1,123.438,,480af3d9d1d31f56,data/sort-128.txt
+sortnet_sort_u32_128_asc,sse42,0,122.461,yes,c10eddf00a61b7a7,matrix of 32 registers of 4 values from data/sort-032.txt
+sortnet_sort_u32_128_asc,sse42,1,782.812,,c10eddf00a61b7a7,data/sort-128.txt
+sortnet_sort_u32_128_desc,avx2,0,73.242,yes,c2f9a7c2e3d53d9a,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_u32_128_desc,avx2,1,207.422,,c2f9a7c2e3d53d9a,data/sort-128.txt
+sortnet_sort_u32_128_desc,avx512,0,73.047,yes,3dfee45b936ed69a,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_u32_128_desc,avx512,1,116.992,,3dfee45b936ed69a,data/sort-128.txt
+sortnet_sort_u32_128_desc,sse42,0,120.117,yes,7d07f6962aa503dd,matrix of 32 registers of 4 values from data/sort-032.txt
+sortnet_sort_u32_128_desc,sse42,1,781.250,,7d07f6962aa503dd,data/sort-128.txt
+sortnet_sort_u32_12_asc,avx2,0,6.787,yes,b48b6b1d4eedd717,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u32_12_asc,avx2,1,9.485,,b48b6b1d4eedd717,data/sort-012.txt
+sortnet_sort_u32_12_asc,avx512,0,4.108,yes,50056efd1cc082d1,data/sort-012.txt
+sortnet_sort_u32_12_asc,avx512,1,9.705,,50056efd1cc082d1,bitonic sorter of 16 values
+sortnet_sort_u32_12_asc,sse42,0,5.621,yes,7018197e4073911a,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_u32_12_asc,sse42,1,11.572,,7018197e4073911a,data/sort-012.txt
+sortnet_sort_u32_12_desc,avx2,0,6.531,yes,36eb7a74df6ae346,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u32_12_desc,avx2,1,9.802,,36eb7a74df6ae346,data/sort-012.txt
+sortnet_sort_u32_12_desc,avx512,0,4.102,yes,4b56c9948d82c70b,data/sort-012.txt
+sortnet_sort_u32_12_desc,avx512,1,5.005,,4b56c9948d82c70b,bitonic sorter of 16 values
+sortnet_sort_u32_12_desc,sse42,0,5.670,yes,42ef8a8b0d830335,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_u32_12_desc,sse42,1,11.841,,42ef8a8b0d830335,data/sort-012.txt
+sortnet_sort_u32_16_asc,avx2,0,6.531,yes,3064704e07d8bb1e,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u32_16_asc,avx2,1,11.914,,3064704e07d8bb1e,data/sort-016.txt
+sortnet_sort_u32_16_asc,avx512,0,4.504,yes,ba4a32d48c8c4c7b,data/sort-016.txt
+sortnet_sort_u32_16_asc,avx512,1,4.950,,ba4a32d48c8c4c7b,bitonic sorter of 16 values
+sortnet_sort_u32_16_asc,sse42,0,8.545,yes,e01e565825c0b95d,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_u32_16_asc,sse42,1,16.821,,e01e565825c0b95d,data/sort-016.txt
+sortnet_sort_u32_16_desc,avx2,0,6.531,yes,428b038e121cd027,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u32_16_desc,avx2,1,11.938,,428b038e121cd027,data/sort-016.txt
+sortnet_sort_u32_16_desc,avx512,0,4.504,yes,6cb562faf9cd4acd,data/sort-016.txt
+sortnet_sort_u32_16_desc,avx512,1,4.980,,6cb562faf9cd4acd,bitonic sorter of 16 values
+sortnet_sort_u32_16_desc,sse42,0,8.484,yes,4888fb40fff3db14,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_u32_16_desc,sse42,1,16.748,,4888fb40fff3db14,data/sort-016.txt
+sortnet_sort_u32_17_asc,avx2,0,10.693,yes,090fe1f7b9e22360,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u32_17_asc,avx2,1,16.235,,090fe1f7b9e22360,data/sort-017.txt
+sortnet_sort_u32_17_asc,avx512,0,12.207,,ef094e6a1029a4d2,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u32_17_asc,avx512,1,6.421,yes,ef094e6a1029a4d2,data/sort-017.txt
+sortnet_sort_u32_17_asc,sse42,0,10.010,yes,42c567b74fe14ca1,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u32_17_asc,sse42,1,21.484,,42c567b74fe14ca1,data/sort-017.txt
+sortnet_sort_u32_17_desc,avx2,0,10.901,yes,183768250d6e0ccf,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u32_17_desc,avx2,1,15.942,,183768250d6e0ccf,data/sort-017.txt
+sortnet_sort_u32_17_desc,avx512,0,11.841,,cd1a25bb5b69dcc7,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u32_17_desc,avx512,1,6.653,yes,cd1a25bb5b69dcc7,data/sort-017.txt
+sortnet_sort_u32_17_desc,sse42,0,9.912,yes,38e3b2e3bcf9ee12,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u32_17_desc,sse42,1,21.191,,38e3b2e3bcf9ee12,data/sort-017.txt
+sortnet_sort_u32_20_asc,avx2,0,10.938,yes,e36b98ace947bf63,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u32_20_asc,avx2,1,19.385,,e36b98ace947bf63,data/sort-020.txt
+sortnet_sort_u32_20_asc,avx512,0,16.455,,cd63ce5ae894392a,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u32_20_asc,avx512,1,9.424,yes,cd63ce5ae894392a,data/sort-020.txt
+sortnet_sort_u32_20_asc,sse42,0,10.034,yes,8e149a75a3fde3ef,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u32_20_asc,sse42,1,22.412,,8e149a75a3fde3ef,data/sort-020.txt
+sortnet_sort_u32_20_desc,avx2,0,10.913,yes,84719349a811be04,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u32_20_desc,avx2,1,20.386,,84719349a811be04,data/sort-020.txt
+sortnet_sort_u32_20_desc,avx512,0,12.500,,7127f18c87a6a5ab,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u32_20_desc,avx512,1,11.047,yes,7127f18c87a6a5ab,data/sort-020.txt
+sortnet_sort_u32_20_desc,sse42,0,10.010,yes,a8c4c9eb69ae6351,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u32_20_desc,sse42,1,22.583,,a8c4c9eb69ae6351,data/sort-020.txt
+sortnet_sort_u32_24_asc,avx2,0,11.548,yes,f2da7815b8cf5ffc,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u32_24_asc,avx2,1,23.755,,f2da7815b8cf5ffc,data/sort-024.txt
+sortnet_sort_u32_24_asc,avx512,0,16.431,,54856276c6982dd1,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u32_24_asc,avx512,1,12.280,yes,54856276c6982dd1,data/sort-024.txt
+sortnet_sort_u32_24_asc,sse42,0,14.307,yes,03a993f0a56c29e5,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u32_24_asc,sse42,1,28.809,,03a993f0a56c29e5,data/sort-024.txt
+sortnet_sort_u32_24_desc,avx2,0,11.084,yes,a4f0792bd7c9ec81,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u32_24_desc,avx2,1,22.412,,a4f0792bd7c9ec81,data/sort-024.txt
+sortnet_sort_u32_24_desc,avx512,0,12.500,,4929604a485ad92b,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u32_24_desc,avx512,1,12.524,yes,4929604a485ad92b,data/sort-024.txt
+sortnet_sort_u32_24_desc,sse42,0,14.404,yes,1a7ecbaff5d841f8,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u32_24_desc,sse42,1,30.566,,1a7ecbaff5d841f8,data/sort-024.txt
+sortnet_sort_u32_26_asc,avx2,0,18.213,yes,1dce08e6b06ce1a1,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u32_26_asc,avx2,1,31.885,,1dce08e6b06ce1a1,data/sort-026.txt
+sortnet_sort_u32_26_asc,avx512,0,16.943,,b67b5ff0d8987c08,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u32_26_asc,avx512,1,14.087,yes,b67b5ff0d8987c08,data/sort-026.txt
+sortnet_sort_u32_26_asc,sse42,0,17.236,yes,054c5413492dfec6,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u32_26_asc,sse42,1,36.963,,054c5413492dfec6,data/sort-026.txt
+sortnet_sort_u32_26_desc,avx2,0,16.504,yes,cc88c8c065c2ccb4,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u32_26_desc,avx2,1,32.178,,cc88c8c065c2ccb4,data/sort-026.txt
+sortnet_sort_u32_26_desc,avx512,0,12.842,yes,de6eb619858bcbd8,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u32_26_desc,avx512,1,14.014,,de6eb619858bcbd8,data/sort-026.txt
+sortnet_sort_u32_26_desc,sse42,0,17.139,yes,aee691aa918a38c5,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u32_26_desc,sse42,1,36.377,,aee691aa918a38c5,data/sort-026.txt
+sortnet_sort_u32_2_asc,avx2,0,1.801,,e7f3f4cf3a380ddb,data/sort-002.txt
+sortnet_sort_u32_2_asc,avx2,1,1.501,yes,e7f3f4cf3a380ddb,bitonic sorter of 2 values
+sortnet_sort_u32_2_asc,avx512,0,1.796,,e7f3f4cf3a380ddb,data/sort-002.txt
+sortnet_sort_u32_2_asc,avx512,1,1.501,yes,e7f3f4cf3a380ddb,bitonic sorter of 2 values
+sortnet_sort_u32_2_asc,sse42,0,1.799,,28f18ac48b9daac1,data/sort-002.txt
+sortnet_sort_u32_2_asc,sse42,1,1.251,yes,28f18ac48b9daac1,bitonic sorter of 2 values
+sortnet_sort_u32_2_desc,avx2,0,1.498,yes,94367c184f5db5a1,data/sort-002.txt
+sortnet_sort_u32_2_desc,avx2,1,1.799,,94367c184f5db5a1,bitonic sorter of 2 values
+sortnet_sort_u32_2_desc,avx512,0,1.498,,94367c184f5db5a1,data/sort-002.txt
+sortnet_sort_u32_2_desc,avx512,1,1.251,yes,94367c184f5db5a1,bitonic sorter of 2 values
+sortnet_sort_u32_2_desc,sse42,0,1.498,yes,164902c72ac671d7,data/sort-002.txt
+sortnet_sort_u32_2_desc,sse42,1,1.498,,164902c72ac671d7,bitonic sorter of 2 values
+sortnet_sort_u32_32_asc,avx2,0,16.479,yes,79cf676209f64342,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u32_32_asc,avx2,1,35.742,,79cf676209f64342,data/sort-032.txt
+sortnet_sort_u32_32_asc,avx512,0,12.500,yes,2c88d3fa24f7c9fe,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u32_32_asc,avx512,1,14.648,,2c88d3fa24f7c9fe,data/sort-032.txt
+sortnet_sort_u32_32_asc,sse42,0,20.361,yes,fa81196d8e1cfdb1,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u32_32_asc,sse42,1,46.680,,fa81196d8e1cfdb1,data/sort-032.txt
+sortnet_sort_u32_32_desc,avx2,0,16.504,yes,2b17bf000138f2c9,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u32_32_desc,avx2,1,37.744,,2b17bf000138f2c9,data/sort-032.txt
+sortnet_sort_u32_32_desc,avx512,0,12.500,yes,c23112f6cea2e719,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u32_32_desc,avx512,1,14.526,,c23112f6cea2e719,data/sort-032.txt
+sortnet_sort_u32_32_desc,sse42,0,20.166,yes,78442b885c126cd1,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u32_32_desc,sse42,1,46.484,,78442b885c126cd1,data/sort-032.txt
+sortnet_sort_u32_48_asc,avx2,0,22.925,yes,e6b46de855283fa0,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u32_48_asc,avx2,1,62.793,,e6b46de855283fa0,data/sort-048.txt
+sortnet_sort_u32_48_asc,avx512,0,21.924,yes,b6ac94b9a83b64eb,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u32_48_asc,avx512,1,32.129,,b6ac94b9a83b64eb,data/sort-048.txt
+sortnet_sort_u32_48_asc,sse42,0,33.154,yes,2acc67b34a7b5c1c,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u32_48_asc,sse42,1,76.953,,2acc67b34a7b5c1c,data/sort-048.txt
+sortnet_sort_u32_48_desc,avx2,0,22.778,yes,fb3d49cd06d2c43f,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u32_48_desc,avx2,1,63.086,,fb3d49cd06d2c43f,data/sort-048.txt
+sortnet_sort_u32_48_desc,avx512,0,21.069,yes,1ff215769e7f56ca,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u32_48_desc,avx512,1,31.104,,1ff215769e7f56ca,data/sort-048.txt
+sortnet_sort_u32_48_desc,sse42,0,33.008,yes,7196b0c2a4c61483,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u32_48_desc,sse42,1,76.270,,7196b0c2a4c61483,data/sort-048.txt
+sortnet_sort_u32_4_asc,avx2,0,1.498,yes,a1bd9beb7dfcef7c,data/sort-004.txt
+sortnet_sort_u32_4_asc,avx2,1,1.498,,a1bd9beb7dfcef7c,bitonic sorter of 4 values
+sortnet_sort_u32_4_asc,avx512,0,1.498,yes,a1bd9beb7dfcef7c,data/sort-004.txt
+sortnet_sort_u32_4_asc,avx512,1,1.498,,a1bd9beb7dfcef7c,bitonic sorter of 4 values
+sortnet_sort_u32_4_asc,sse42,0,1.498,yes,11a11ecfd1386f64,data/sort-004.txt
+sortnet_sort_u32_4_asc,sse42,1,1.498,,11a11ecfd1386f64,bitonic sorter of 4 values
+sortnet_sort_u32_4_desc,avx2,0,1.498,yes,e841f195ba979b36,data/sort-004.txt
+sortnet_sort_u32_4_desc,avx2,1,1.498,,e841f195ba979b36,bitonic sorter of 4 values
+sortnet_sort_u32_4_desc,avx512,0,1.498,yes,e841f195ba979b36,data/sort-004.txt
+sortnet_sort_u32_4_desc,avx512,1,1.498,,e841f195ba979b36,bitonic sorter of 4 values
+sortnet_sort_u32_4_desc,sse42,0,1.498,yes,91fd526a3598c189,data/sort-004.txt
+sortnet_sort_u32_4_desc,sse42,1,1.498,,91fd526a3598c189,bitonic sorter of 4 values
+sortnet_sort_u32_52_asc,avx2,0,27.100,yes,4cd32af895db08db,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u32_52_asc,avx2,1,78.809,,4cd32af895db08db,data/sort-052.txt
+sortnet_sort_u32_52_asc,avx512,0,31.445,yes,14eba128fe6ea8c6,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u32_52_asc,avx512,1,41.064,,14eba128fe6ea8c6,data/sort-052.txt
+sortnet_sort_u32_52_asc,sse42,0,35.938,yes,b88ec20bd51c7414,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u32_52_asc,sse42,1,100.391,,b88ec20bd51c7414,data/sort-052.txt
+sortnet_sort_u32_52_desc,avx2,0,27.295,yes,472f1c1c6f4290de,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u32_52_desc,avx2,1,79.395,,472f1c1c6f4290de,data/sort-052.txt
+sortnet_sort_u32_52_desc,avx512,0,30.713,yes,076dd7ec38de14d3,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u32_52_desc,avx512,1,42.627,,076dd7ec38de14d3,data/sort-052.txt
+sortnet_sort_u32_52_desc,sse42,0,35.791,yes,9acd00c58d64c1c1,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u32_52_desc,sse42,1,100.586,,9acd00c58d64c1c1,data/sort-052.txt
+sortnet_sort_u32_56_asc,avx2,0,27.393,yes,74066b2973f42c2e,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u32_56_asc,avx2,1,93.359,,74066b2973f42c2e,data/sort-056.txt
+sortnet_sort_u32_56_asc,avx512,0,32.129,yes,4fb4d7917217409d,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u32_56_asc,avx512,1,50.293,,4fb4d7917217409d,data/sort-056.txt
+sortnet_sort_u32_56_asc,sse42,0,39.844,yes,b6337d7d292837cb,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u32_56_asc,sse42,1,112.500,,b6337d7d292837cb,data/sort-056.txt
+sortnet_sort_u32_56_desc,avx2,0,27.295,yes,5c71ef826602eb30,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u32_56_desc,avx2,1,95.801,,5c71ef826602eb30,data/sort-056.txt
+sortnet_sort_u32_56_desc,avx512,0,32.080,yes,3eece175da6ffd25,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u32_56_desc,avx512,1,55.078,,3eece175da6ffd25,data/sort-056.txt
+sortnet_sort_u32_56_desc,sse42,0,39.844,yes,5279f6c3e058eccd,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u32_56_desc,sse42,1,106.445,,5279f6c3e058eccd,data/sort-056.txt
+sortnet_sort_u32_64_asc,avx2,0,33.496,yes,954edafe7c8c4278,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u32_64_asc,avx2,1,88.672,,954edafe7c8c4278,data/sort-064.txt
+sortnet_sort_u32_64_asc,avx512,0,30.762,yes,5d5fd93bdd61244c,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u32_64_asc,avx512,1,54.688,,5d5fd93bdd61244c,data/sort-064.txt
+sortnet_sort_u32_64_asc,sse42,0,50.293,yes,e18cc7bbec335dd4,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u32_64_asc,sse42,1,122.070,,e18cc7bbec335dd4,data/sort-064.txt
+sortnet_sort_u32_64_desc,avx2,0,32.227,yes,1b3c5d8c6046183c,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u32_64_desc,avx2,1,88.477,,1b3c5d8c6046183c,data/sort-064.txt
+sortnet_sort_u32_64_desc,avx512,0,30.518,yes,af7b65db15111558,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u32_64_desc,avx512,1,51.855,,af7b65db15111558,data/sort-064.txt
+sortnet_sort_u32_64_desc,sse42,0,47.314,yes,4bc2a9b76d08b23f,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u32_64_desc,sse42,1,116.992,,4bc2a9b76d08b23f,data/sort-064.txt
+sortnet_sort_u32_6_asc,avx2,0,2.069,yes,a4d2d69f5e9537fd,data/sort-006.txt
+sortnet_sort_u32_6_asc,avx2,1,2.737,,a4d2d69f5e9537fd,bitonic sorter of 8 values
+sortnet_sort_u32_6_asc,avx512,0,2.078,yes,4dbbc57006ebfd41,data/sort-006.txt
+sortnet_sort_u32_6_asc,avx512,1,2.731,,4dbbc57006ebfd41,bitonic sorter of 8 values
+sortnet_sort_u32_6_asc,sse42,0,3.326,yes,b5b769581cdf5ef5,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_u32_6_asc,sse42,1,3.967,,b5b769581cdf5ef5,data/sort-006.txt
+sortnet_sort_u32_6_desc,avx2,0,2.066,yes,e78b0789f788b30c,data/sort-006.txt
+sortnet_sort_u32_6_desc,avx2,1,2.676,,e78b0789f788b30c,bitonic sorter of 8 values
+sortnet_sort_u32_6_desc,avx512,0,2.063,yes,7ec8be0287ba45c8,data/sort-006.txt
+sortnet_sort_u32_6_desc,avx512,1,2.664,,7ec8be0287ba45c8,bitonic sorter of 8 values
+sortnet_sort_u32_6_desc,sse42,0,3.107,yes,da160802f3e05d5e,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_u32_6_desc,sse42,1,4.541,,da160802f3e05d5e,data/sort-006.txt
+sortnet_sort_u32_8_asc,avx2,0,2.454,,328dbe8ef09b7454,data/sort-008.txt
+sortnet_sort_u32_8_asc,avx2,1,2.383,yes,328dbe8ef09b7454,bitonic sorter of 8 values
+sortnet_sort_u32_8_asc,avx512,0,2.536,,87400ffbe363ee86,data/sort-008.txt
+sortnet_sort_u32_8_asc,avx512,1,2.386,yes,87400ffbe363ee86,bitonic sorter of 8 values
+sortnet_sort_u32_8_asc,sse42,0,3.088,yes,1945e42ffc1be58f,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_u32_8_asc,sse42,1,4.285,,1945e42ffc1be58f,data/sort-008.txt
+sortnet_sort_u32_8_desc,avx2,0,2.457,,7fef447bddddea8e,data/sort-008.txt
+sortnet_sort_u32_8_desc,avx2,1,2.362,yes,7fef447bddddea8e,bitonic sorter of 8 values
+sortnet_sort_u32_8_desc,avx512,0,2.466,,76e7120fc6052c88,data/sort-008.txt
+sortnet_sort_u32_8_desc,avx512,1,2.383,yes,76e7120fc6052c88,bitonic sorter of 8 values
+sortnet_sort_u32_8_desc,sse42,0,3.088,yes,0c56a042d3d8fc34,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_u32_8_desc,sse42,1,4.260,,0c56a042d3d8fc34,data/sort-008.txt
+sortnet_sort_u64_10_asc,avx2,0,22.095,yes,dd8300db85dc28bd,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_u64_10_asc,avx2,1,24.268,,dd8300db85dc28bd,data/sort-010.txt
+sortnet_sort_u64_10_asc,avx512,0,17.090,,6d31106092f3eb71,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u64_10_asc,avx512,1,9.998,yes,6d31106092f3eb71,data/sort-010.txt
+sortnet_sort_u64_10_asc,sse42,0,11.890,yes,db25a6536a3c3da6,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_u64_10_asc,sse42,1,19.336,,db25a6536a3c3da6,data/sort-010.txt
+sortnet_sort_u64_10_desc,avx2,0,22.021,yes,12551c2da83a2423,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_u64_10_desc,avx2,1,25.488,,12551c2da83a2423,data/sort-010.txt
+sortnet_sort_u64_10_desc,avx512,0,11.938,,a2a9a4668da177f3,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u64_10_desc,avx512,1,10.486,yes,a2a9a4668da177f3,data/sort-010.txt
+sortnet_sort_u64_10_desc,sse42,0,11.914,yes,84308688767103d7,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_u64_10_desc,sse42,1,19.482,,84308688767103d7,data/sort-010.txt
+sortnet_sort_u64_128_asc,avx2,0,371.094,yes,2bcde4fbdc1c675b,matrix of 32 registers of 4 values from data/sort-032.txt
+sortnet_sort_u64_128_asc,avx2,1,984.375,,2bcde4fbdc1c675b,data/sort-128.txt
+sortnet_sort_u64_128_asc,avx512,0,169.336,yes,3d42601dba9959d6,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_u64_128_asc,avx512,1,344.141,,3d42601dba9959d6,data/sort-128.txt
+sortnet_sort_u64_128_asc,sse42,0,1071.875,yes,11294e78ddd1213b,matrix of 64 registers of 2 values from data/sort-064.txt
+sortnet_sort_u64_128_asc,sse42,1,1975.000,,11294e78ddd1213b,data/sort-128.txt
+sortnet_sort_u64_128_desc,avx2,0,371.094,yes,a64adef26fc9d147,matrix of 32 registers of 4 values from data/sort-032.txt
+sortnet_sort_u64_128_desc,avx2,1,959.375,,a64adef26fc9d147,data/sort-128.txt
+sortnet_sort_u64_128_desc,avx512,0,171.484,yes,79d715882b04193d,matrix of 16 registers of 8 values from data/sort-016.txt
+sortnet_sort_u64_128_desc,avx512,1,341.016,,79d715882b04193d,data/sort-128.txt
+sortnet_sort_u64_128_desc,sse42,0,1081.250,yes,321a735ae5ee3b9e,matrix of 64 registers of 2 values from data/sort-064.txt
+sortnet_sort_u64_128_desc,sse42,1,1968.750,,321a735ae5ee3b9e,data/sort-128.txt
+sortnet_sort_u64_12_asc,avx2,0,22.510,yes,0b4220646f995a1e,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_u64_12_asc,avx2,1,32.227,,0b4220646f995a1e,data/sort-012.txt
+sortnet_sort_u64_12_asc,avx512,0,18.213,,5650dbe2565a19a5,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u64_12_asc,avx512,1,12.915,yes,5650dbe2565a19a5,data/sort-012.txt
+sortnet_sort_u64_12_asc,sse42,0,15.918,yes,ecb996969f8922a7,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_u64_12_asc,sse42,1,27.441,,ecb996969f8922a7,data/sort-012.txt
+sortnet_sort_u64_12_desc,avx2,0,22.510,yes,81dac6f2dffd3455,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_u64_12_desc,avx2,1,32.178,,81dac6f2dffd3455,data/sort-012.txt
+sortnet_sort_u64_12_desc,avx512,0,12.183,yes,ce088412c57931e8,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u64_12_desc,avx512,1,13.403,,ce088412c57931e8,data/sort-012.txt
+sortnet_sort_u64_12_desc,sse42,0,15.894,yes,ab41c510fc8ad6c9,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_u64_12_desc,sse42,1,27.344,,ab41c510fc8ad6c9,data/sort-012.txt
+sortnet_sort_u64_16_asc,avx2,0,31.689,yes,d1bca2d88cc2550c,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_u64_16_asc,avx2,1,42.578,,d1bca2d88cc2550c,data/sort-016.txt
+sortnet_sort_u64_16_asc,avx512,0,12.183,yes,7c7aa9601b60b30e,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u64_16_asc,avx512,1,17.798,,7c7aa9601b60b30e,data/sort-016.txt
+sortnet_sort_u64_16_asc,sse42,0,23.047,yes,8a8b891212dbd5dd,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_u64_16_asc,sse42,1,32.373,,8a8b891212dbd5dd,data/sort-016.txt
+sortnet_sort_u64_16_desc,avx2,0,31.689,yes,6ed84cd8c68bf183,matrix of 4 registers of 4 values from data/sort-004.txt
+sortnet_sort_u64_16_desc,avx2,1,42.432,,6ed84cd8c68bf183,data/sort-016.txt
+sortnet_sort_u64_16_desc,avx512,0,12.183,yes,f7574894cecdd419,matrix of 2 registers of 8 values from data/sort-002.txt
+sortnet_sort_u64_16_desc,avx512,1,17.554,,f7574894cecdd419,data/sort-016.txt
+sortnet_sort_u64_16_desc,sse42,0,23.047,yes,9b574287157aa8a1,matrix of 8 registers of 2 values from data/sort-008.txt
+sortnet_sort_u64_16_desc,sse42,1,32.373,,9b574287157aa8a1,data/sort-016.txt
+sortnet_sort_u64_17_asc,avx2,0,39.111,yes,ea763a2594e34789,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u64_17_asc,avx2,1,51.855,,ea763a2594e34789,data/sort-017.txt
+sortnet_sort_u64_17_asc,avx512,0,20.239,yes,7ac4854c8905fd79,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u64_17_asc,avx512,1,27.295,,7ac4854c8905fd79,data/sort-017.txt
+sortnet_sort_u64_17_asc,sse42,0,28.613,yes,d0aa740547fb1e15,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_u64_17_asc,sse42,1,43.018,,d0aa740547fb1e15,data/sort-017.txt
+sortnet_sort_u64_17_desc,avx2,0,39.355,yes,d22da58d997ba913,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u64_17_desc,avx2,1,52.344,,d22da58d997ba913,data/sort-017.txt
+sortnet_sort_u64_17_desc,avx512,0,19.751,yes,4121fc6da80b6643,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u64_17_desc,avx512,1,27.490,,4121fc6da80b6643,data/sort-017.txt
+sortnet_sort_u64_17_desc,sse42,0,28.613,yes,e0120f2392b5643b,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_u64_17_desc,sse42,1,42.676,,e0120f2392b5643b,data/sort-017.txt
+sortnet_sort_u64_20_asc,avx2,0,39.746,yes,a650dd3f31ca46e6,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u64_20_asc,avx2,1,58.203,,a650dd3f31ca46e6,data/sort-020.txt
+sortnet_sort_u64_20_asc,avx512,0,23.438,yes,830f2124a4888e27,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u64_20_asc,avx512,1,27.539,,830f2124a4888e27,data/sort-020.txt
+sortnet_sort_u64_20_asc,sse42,0,31.201,yes,d591e6fe55730a14,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_u64_20_asc,sse42,1,47.266,,d591e6fe55730a14,data/sort-020.txt
+sortnet_sort_u64_20_desc,avx2,0,39.697,yes,13899b7ec7184171,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u64_20_desc,avx2,1,58.301,,13899b7ec7184171,data/sort-020.txt
+sortnet_sort_u64_20_desc,avx512,0,20.239,yes,5be2b76a4127337e,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u64_20_desc,avx512,1,29.248,,5be2b76a4127337e,data/sort-020.txt
+sortnet_sort_u64_20_desc,sse42,0,31.104,yes,83c4e5d1914996cb,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_u64_20_desc,sse42,1,47.461,,83c4e5d1914996cb,data/sort-020.txt
+sortnet_sort_u64_24_asc,avx2,0,47.461,yes,8319327c5791c543,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u64_24_asc,avx2,1,69.336,,8319327c5791c543,data/sort-024.txt
+sortnet_sort_u64_24_asc,avx512,0,20.239,yes,b2227a605caaff80,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u64_24_asc,avx512,1,30.957,,b2227a605caaff80,data/sort-024.txt
+sortnet_sort_u64_24_asc,sse42,0,38.379,yes,e798ff6dfa90230b,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_u64_24_asc,sse42,1,54.883,,e798ff6dfa90230b,data/sort-024.txt
+sortnet_sort_u64_24_desc,avx2,0,47.754,yes,218e0d536fb7444a,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u64_24_desc,avx2,1,69.727,,218e0d536fb7444a,data/sort-024.txt
+sortnet_sort_u64_24_desc,avx512,0,20.239,yes,8ff2c00bf7b638e8,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u64_24_desc,avx512,1,31.201,,8ff2c00bf7b638e8,data/sort-024.txt
+sortnet_sort_u64_24_desc,sse42,0,38.135,yes,af78bc6c0e4cabf2,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_u64_24_desc,sse42,1,55.273,,af78bc6c0e4cabf2,data/sort-024.txt
+sortnet_sort_u64_26_asc,avx2,0,55.762,yes,9ce52b07f51f681a,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u64_26_asc,avx2,1,88.477,,9ce52b07f51f681a,data/sort-026.txt
+sortnet_sort_u64_26_asc,avx512,0,31.592,yes,16c792ecbe7e8263,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u64_26_asc,avx512,1,43.896,,16c792ecbe7e8263,data/sort-026.txt
+sortnet_sort_u64_26_asc,sse42,0,41.602,yes,5f6688b6fa9134c4,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_u64_26_asc,sse42,1,72.656,,5f6688b6fa9134c4,data/sort-026.txt
+sortnet_sort_u64_26_desc,avx2,0,55.859,yes,d7df4b360c464728,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u64_26_desc,avx2,1,87.109,,d7df4b360c464728,data/sort-026.txt
+sortnet_sort_u64_26_desc,avx512,0,29.395,yes,86b96b4ce813800f,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u64_26_desc,avx512,1,44.141,,86b96b4ce813800f,data/sort-026.txt
+sortnet_sort_u64_26_desc,sse42,0,41.357,yes,6ecb969adc04f071,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_u64_26_desc,sse42,1,73.047,,6ecb969adc04f071,data/sort-026.txt
+sortnet_sort_u64_2_asc,avx2,0,1.538,yes,481fc55a924b46cd,data/sort-002.txt
+sortnet_sort_u64_2_asc,avx2,1,1.465,,481fc55a924b46cd,bitonic sorter of 2 values
+sortnet_sort_u64_2_asc,avx512,0,1.784,,03615a16d98528ed,data/sort-002.txt
+sortnet_sort_u64_2_asc,avx512,1,1.462,yes,03615a16d98528ed,bitonic sorter of 2 values
+sortnet_sort_u64_2_asc,sse42,0,1.462,yes,aaa2aac226604551,data/sort-002.txt
+sortnet_sort_u64_2_asc,sse42,1,1.465,,aaa2aac226604551,bitonic sorter of 2 values
+sortnet_sort_u64_2_desc,avx2,0,1.465,yes,ecea05c48a7558a5,data/sort-002.txt
+sortnet_sort_u64_2_desc,avx2,1,1.462,,ecea05c48a7558a5,bitonic sorter of 2 values
+sortnet_sort_u64_2_desc,avx512,0,1.465,yes,9fa0160fbcacf325,data/sort-002.txt
+sortnet_sort_u64_2_desc,avx512,1,1.820,,9fa0160fbcacf325,bitonic sorter of 2 values
+sortnet_sort_u64_2_desc,sse42,0,1.784,,7c38a7f07570023d,data/sort-002.txt
+sortnet_sort_u64_2_desc,sse42,1,1.462,yes,7c38a7f07570023d,bitonic sorter of 2 values
+sortnet_sort_u64_32_asc,avx2,0,64.160,yes,ae77706cc64b0571,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u64_32_asc,avx2,1,106.250,,ae77706cc64b0571,data/sort-032.txt
+sortnet_sort_u64_32_asc,avx512,0,29.590,yes,4aa1058a09b04404,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u64_32_asc,avx512,1,52.832,,4aa1058a09b04404,data/sort-032.txt
+sortnet_sort_u64_32_asc,sse42,0,53.516,yes,397b7c4807904c88,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_u64_32_asc,sse42,1,93.164,,397b7c4807904c88,data/sort-032.txt
+sortnet_sort_u64_32_desc,avx2,0,64.355,yes,3d731aa6da6b3ea6,matrix of 8 registers of 4 values from data/sort-008.txt
+sortnet_sort_u64_32_desc,avx2,1,106.250,,3d731aa6da6b3ea6,data/sort-032.txt
+sortnet_sort_u64_32_desc,avx512,0,29.639,yes,944f10000bc4ec25,matrix of 4 registers of 8 values from data/sort-004.txt
+sortnet_sort_u64_32_desc,avx512,1,52.344,,944f10000bc4ec25,data/sort-032.txt
+sortnet_sort_u64_32_desc,sse42,0,53.711,yes,3a13ff930ae9392f,matrix of 16 registers of 2 values from data/sort-016.txt
+sortnet_sort_u64_32_desc,sse42,1,93.555,,3a13ff930ae9392f,data/sort-032.txt
+sortnet_sort_u64_48_asc,avx2,0,104.102,yes,ab5305b168c76344,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u64_48_asc,avx2,1,183.203,,ab5305b168c76344,data/sort-048.txt
+sortnet_sort_u64_48_asc,avx512,0,47.656,yes,0dbda8087afb73d9,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u64_48_asc,avx512,1,99.023,,0dbda8087afb73d9,data/sort-048.txt
+sortnet_sort_u64_48_asc,sse42,0,97.852,yes,6ebf68a06814c483,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_u64_48_asc,sse42,1,167.383,,6ebf68a06814c483,data/sort-048.txt
+sortnet_sort_u64_48_desc,avx2,0,104.297,yes,75ad2cd2efff701c,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u64_48_desc,avx2,1,184.766,,75ad2cd2efff701c,data/sort-048.txt
+sortnet_sort_u64_48_desc,avx512,0,47.754,yes,fbaf3ea8cf426db1,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u64_48_desc,avx512,1,98.242,,fbaf3ea8cf426db1,data/sort-048.txt
+sortnet_sort_u64_48_desc,sse42,0,98.047,yes,cbafb97230126a39,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_u64_48_desc,sse42,1,166.992,,cbafb97230126a39,data/sort-048.txt
+sortnet_sort_u64_4_asc,avx2,0,3.333,,767e27b4e80a9de9,data/sort-004.txt
+sortnet_sort_u64_4_asc,avx2,1,3.320,yes,767e27b4e80a9de9,bitonic sorter of 4 values
+sortnet_sort_u64_4_asc,avx512,0,1.950,,0fbef2151c172838,data/sort-004.txt
+sortnet_sort_u64_4_asc,avx512,1,1.706,yes,0fbef2151c172838,bitonic sorter of 4 values
+sortnet_sort_u64_4_asc,sse42,0,2.856,yes,595902733e85d876,matrix of 2 registers of 2 values from data/sort-002.txt
+sortnet_sort_u64_4_asc,sse42,1,3.076,,595902733e85d876,data/sort-004.txt
+sortnet_sort_u64_4_desc,avx2,0,3.333,,3473372763977d9f,data/sort-004.txt
+sortnet_sort_u64_4_desc,avx2,1,3.320,yes,3473372763977d9f,bitonic sorter of 4 values
+sortnet_sort_u64_4_desc,avx512,0,1.950,,baa609773b1182c7,data/sort-004.txt
+sortnet_sort_u64_4_desc,avx512,1,1.706,yes,baa609773b1182c7,bitonic sorter of 4 values
+sortnet_sort_u64_4_desc,sse42,0,2.859,yes,152748f9ffee1390,matrix of 2 registers of 2 values from data/sort-002.txt
+sortnet_sort_u64_4_desc,sse42,1,3.070,,152748f9ffee1390,data/sort-004.txt
+sortnet_sort_u64_52_asc,avx2,0,119.336,yes,c96f93813e116ba4,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u64_52_asc,avx2,1,229.688,,c96f93813e116ba4,data/sort-052.txt
+sortnet_sort_u64_52_asc,avx512,0,58.301,yes,f49ab1f7d1f95b34,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u64_52_asc,avx512,1,122.656,,f49ab1f7d1f95b34,data/sort-052.txt
+sortnet_sort_u64_52_asc,sse42,0,110.938,yes,b44c6f398fe5ec8a,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_u64_52_asc,sse42,1,223.438,,b44c6f398fe5ec8a,data/sort-052.txt
+sortnet_sort_u64_52_desc,avx2,0,113.672,yes,d52b7025df4c73e7,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u64_52_desc,avx2,1,228.906,,d52b7025df4c73e7,data/sort-052.txt
+sortnet_sort_u64_52_desc,avx512,0,58.008,yes,b04ce78aade03f59,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u64_52_desc,avx512,1,123.438,,b04ce78aade03f59,data/sort-052.txt
+sortnet_sort_u64_52_desc,sse42,0,109.180,yes,e7eb8dda4dd449cc,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_u64_52_desc,sse42,1,212.500,,e7eb8dda4dd449cc,data/sort-052.txt
+sortnet_sort_u64_56_asc,avx2,0,133.398,yes,1beda4bbba71e31f,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u64_56_asc,avx2,1,261.719,,1beda4bbba71e31f,data/sort-056.txt
+sortnet_sort_u64_56_asc,avx512,0,58.008,yes,edcd4d4ba4852792,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u64_56_asc,avx512,1,137.109,,edcd4d4ba4852792,data/sort-056.txt
+sortnet_sort_u64_56_asc,sse42,0,124.219,yes,aa38e81a2c448a68,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_u64_56_asc,sse42,1,237.891,,aa38e81a2c448a68,data/sort-056.txt
+sortnet_sort_u64_56_desc,avx2,0,126.172,yes,6afc184be9cb8cd8,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u64_56_desc,avx2,1,264.062,,6afc184be9cb8cd8,data/sort-056.txt
+sortnet_sort_u64_56_desc,avx512,0,58.008,yes,9066ddb321012e7b,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u64_56_desc,avx512,1,134.961,,9066ddb321012e7b,data/sort-056.txt
+sortnet_sort_u64_56_desc,sse42,0,124.023,yes,5a2a8f0e22b67896,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_u64_56_desc,sse42,1,237.891,,5a2a8f0e22b67896,data/sort-056.txt
+sortnet_sort_u64_64_asc,avx2,0,157.812,yes,7c06afdf0db27a46,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u64_64_asc,avx2,1,306.250,,7c06afdf0db27a46,data/sort-064.txt
+sortnet_sort_u64_64_asc,avx512,0,73.535,yes,8d4a59f952f4b15d,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u64_64_asc,avx512,1,147.461,,8d4a59f952f4b15d,data/sort-064.txt
+sortnet_sort_u64_64_asc,sse42,0,154.688,yes,187d78f9280f4316,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_u64_64_asc,sse42,1,796.875,,187d78f9280f4316,data/sort-064.txt
+sortnet_sort_u64_64_desc,avx2,0,149.219,yes,fb648f29467d9cea,matrix of 16 registers of 4 values from data/sort-016.txt
+sortnet_sort_u64_64_desc,avx2,1,291.797,,fb648f29467d9cea,data/sort-064.txt
+sortnet_sort_u64_64_desc,avx512,0,69.922,yes,69b866e5e393b242,matrix of 8 registers of 8 values from data/sort-008.txt
+sortnet_sort_u64_64_desc,avx512,1,142.969,,69b866e5e393b242,data/sort-064.txt
+sortnet_sort_u64_64_desc,sse42,0,152.148,yes,c00488b412e6ecac,matrix of 32 registers of 2 values from data/sort-032.txt
+sortnet_sort_u64_64_desc,sse42,1,789.062,,c00488b412e6ecac,data/sort-064.txt
+sortnet_sort_u64_6_asc,avx2,0,11.304,yes,034daf75727c18c9,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_u64_6_asc,avx2,1,11.487,,034daf75727c18c9,data/sort-006.txt
+sortnet_sort_u64_6_asc,avx512,0,4.633,yes,aa38ee9596d9ac52,data/sort-006.txt
+sortnet_sort_u64_6_asc,avx512,1,12.183,,aa38ee9596d9ac52,bitonic sorter of 8 values
+sortnet_sort_u64_6_asc,sse42,0,6.042,yes,0c6b3702e992ce69,matrix of 4 registers of 2 values from data/sort-004.txt
+sortnet_sort_u64_6_asc,sse42,1,9.717,,0c6b3702e992ce69,data/sort-006.txt
+sortnet_sort_u64_6_desc,avx2,0,11.194,yes,214346e2d9628dd5,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_u64_6_desc,avx2,1,13.110,,214346e2d9628dd5,data/sort-006.txt
+sortnet_sort_u64_6_desc,avx512,0,4.633,yes,109183ca09672d52,data/sort-006.txt
+sortnet_sort_u64_6_desc,avx512,1,5.609,,109183ca09672d52,bitonic sorter of 8 values
+sortnet_sort_u64_6_desc,sse42,0,6.067,yes,18e773e8e7961866,matrix of 4 registers of 2 values from data/sort-004.txt
+sortnet_sort_u64_6_desc,sse42,1,9.668,,18e773e8e7961866,data/sort-006.txt
+sortnet_sort_u64_8_asc,avx2,0,11.523,yes,1848f3c337b7b25c,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_u64_8_asc,avx2,1,13.013,,1848f3c337b7b25c,data/sort-008.txt
+sortnet_sort_u64_8_asc,avx512,0,5.847,,eda08ef2ad0a0634,data/sort-008.txt
+sortnet_sort_u64_8_asc,avx512,1,5.121,yes,eda08ef2ad0a0634,bitonic sorter of 8 values
+sortnet_sort_u64_8_asc,sse42,0,10.242,yes,c6a35079d1385cbc,matrix of 4 registers of 2 values from data/sort-004.txt
+sortnet_sort_u64_8_asc,sse42,1,11.279,,c6a35079d1385cbc,data/sort-008.txt
+sortnet_sort_u64_8_desc,avx2,0,11.511,yes,dd639c4c8a594f6d,matrix of 2 registers of 4 values from data/sort-002.txt
+sortnet_sort_u64_8_desc,avx2,1,12.988,,dd639c4c8a594f6d,data/sort-008.txt
+sortnet_sort_u64_8_desc,avx512,0,5.847,,11be9aa6af94f1c0,data/sort-008.txt
+sortnet_sort_u64_8_desc,avx512,1,5.121,yes,11be9aa6af94f1c0,bitonic sorter of 8 values
+sortnet_sort_u64_8_desc,sse42,0,9.875,yes,b62043937518b3b4,matrix of 4 registers of 2 values from data/sort-004.txt
+sortnet_sort_u64_8_desc,sse42,1,11.365,,b62043937518b3b4,data/sort-008.txt
+sortnet_sort_u8_10_asc,avx2,0,3.973,yes,a99a7d7466d8e7cc,data/sort-010.txt
+sortnet_sort_u8_10_asc,avx2,1,5.188,,a99a7d7466d8e7cc,bitonic sorter of 16 values
+sortnet_sort_u8_10_asc,avx512,0,2.716,yes,dd97b8614fdb5d4d,data/sort-010.txt
+sortnet_sort_u8_10_asc,avx512,1,4.211,,dd97b8614fdb5d4d,bitonic sorter of 16 values
+sortnet_sort_u8_10_asc,sse42,0,2.942,yes,98579b25520c63d9,data/sort-010.txt
+sortnet_sort_u8_10_asc,sse42,1,4.761,,98579b25520c63d9,bitonic sorter of 16 values
+sortnet_sort_u8_10_desc,avx2,0,3.992,yes,d8145cd674b26567,data/sort-010.txt
+sortnet_sort_u8_10_desc,avx2,1,5.133,,d8145cd674b26567,bitonic sorter of 16 values
+sortnet_sort_u8_10_desc,avx512,0,2.713,yes,853277710ad84f81,data/sort-010.txt
+sortnet_sort_u8_10_desc,avx512,1,4.163,,853277710ad84f81,bitonic sorter of 16 values
+sortnet_sort_u8_10_desc,sse42,0,2.936,yes,9ede4a710c1999de,data/sort-010.txt
+sortnet_sort_u8_10_desc,sse42,1,4.718,,9ede4a710c1999de,bitonic sorter of 16 values
+sortnet_sort_u8_128_asc,avx2,0,40.625,yes,28f2c0a5b745a8f7,matrix of 4 registers of 32 values from data/sort-004.txt
+sortnet_sort_u8_128_asc,avx2,1,126.562,,28f2c0a5b745a8f7,data/sort-128.txt
+sortnet_sort_u8_128_asc,avx512,0,28.076,yes,ca1102448ef498d8,matrix of 2 registers of 64 values from data/sort-002.txt
+sortnet_sort_u8_128_asc,avx512,1,35.596,,ca1102448ef498d8,data/sort-128.txt
+sortnet_sort_u8_128_asc,sse42,0,53.027,yes,e45dd2863597c7a4,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_u8_128_asc,sse42,1,134.766,,e45dd2863597c7a4,data/sort-128.txt
+sortnet_sort_u8_128_desc,avx2,0,40.625,yes,68a94fed33b94448,matrix of 4 registers of 32 values from data/sort-004.txt
+sortnet_sort_u8_128_desc,avx2,1,126.562,,68a94fed33b94448,data/sort-128.txt
+sortnet_sort_u8_128_desc,avx512,0,28.076,yes,9267d79d00904e01,matrix of 2 registers of 64 values from data/sort-002.txt
+sortnet_sort_u8_128_desc,avx512,1,35.498,,9267d79d00904e01,data/sort-128.txt
+sortnet_sort_u8_128_desc,sse42,0,53.516,yes,c574bfb9c208756b,matrix of 8 registers of 16 values from data/sort-008.txt
+sortnet_sort_u8_128_desc,sse42,1,130.859,,c574bfb9c208756b,data/sort-128.txt
+sortnet_sort_u8_12_asc,avx2,0,4.382,yes,c9cfe968333c90bd,data/sort-012.txt
+sortnet_sort_u8_12_asc,avx2,1,5.249,,c9cfe968333c90bd,bitonic sorter of 16 values
+sortnet_sort_u8_12_asc,avx512,0,3.247,yes,a1139bb02c2be19a,data/sort-012.txt
+sortnet_sort_u8_12_asc,avx512,1,4.218,,a1139bb02c2be19a,bitonic sorter of 16 values
+sortnet_sort_u8_12_asc,sse42,0,3.394,yes,8306311032e5caaa,data/sort-012.txt
+sortnet_sort_u8_12_asc,sse42,1,4.816,,8306311032e5caaa,bitonic sorter of 16 values
+sortnet_sort_u8_12_desc,avx2,0,4.449,yes,d6241687154464ea,data/sort-012.txt
+sortnet_sort_u8_12_desc,avx2,1,5.426,,d6241687154464ea,bitonic sorter of 16 values
+sortnet_sort_u8_12_desc,avx512,0,3.247,yes,965e9d946461a087,data/sort-012.txt
+sortnet_sort_u8_12_desc,avx512,1,4.150,,965e9d946461a087,bitonic sorter of 16 values
+sortnet_sort_u8_12_desc,sse42,0,3.534,yes,91d8fdb913a3259d,data/sort-012.txt
+sortnet_sort_u8_12_desc,sse42,1,4.742,,91d8fdb913a3259d,bitonic sorter of 16 values
+sortnet_sort_u8_16_asc,avx2,0,4.944,,e69253b1501e1dd6,data/sort-016.txt
+sortnet_sort_u8_16_asc,avx2,1,4.883,yes,e69253b1501e1dd6,bitonic sorter of 16 values
+sortnet_sort_u8_16_asc,avx512,0,3.607,yes,2a29da557ee27325,data/sort-016.txt
+sortnet_sort_u8_16_asc,avx512,1,3.833,,2a29da557ee27325,bitonic sorter of 16 values
+sortnet_sort_u8_16_asc,sse42,0,3.894,yes,b8fda96323d69af0,data/sort-016.txt
+sortnet_sort_u8_16_asc,sse42,1,4.547,,b8fda96323d69af0,bitonic sorter of 16 values
+sortnet_sort_u8_16_desc,avx2,0,4.944,,472b652298b9ce96,data/sort-016.txt
+sortnet_sort_u8_16_desc,avx2,1,4.883,yes,472b652298b9ce96,bitonic sorter of 16 values
+sortnet_sort_u8_16_desc,avx512,0,3.650,yes,6bccd3070e740c67,data/sort-016.txt
+sortnet_sort_u8_16_desc,avx512,1,3.833,,6bccd3070e740c67,bitonic sorter of 16 values
+sortnet_sort_u8_16_desc,sse42,0,3.882,yes,34e040659842ed3f,data/sort-016.txt
+sortnet_sort_u8_16_desc,sse42,1,4.547,,34e040659842ed3f,bitonic sorter of 16 values
+sortnet_sort_u8_17_asc,avx2,0,10.022,,3937fcbfd9c43403,data/sort-017.txt
+sortnet_sort_u8_17_asc,avx2,1,9.131,yes,3937fcbfd9c43403,bitonic sorter of 32 values
+sortnet_sort_u8_17_asc,avx512,0,4.663,yes,a0f7d84c34eb37a1,data/sort-017.txt
+sortnet_sort_u8_17_asc,avx512,1,7.642,,a0f7d84c34eb37a1,bitonic sorter of 32 values
+sortnet_sort_u8_17_asc,sse42,0,10.815,,757be7b0f1587940,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u8_17_asc,sse42,1,6.348,yes,757be7b0f1587940,data/sort-017.txt
+sortnet_sort_u8_17_desc,avx2,0,10.034,,2c6a4d669cd8b5d7,data/sort-017.txt
+sortnet_sort_u8_17_desc,avx2,1,9.119,yes,2c6a4d669cd8b5d7,bitonic sorter of 32 values
+sortnet_sort_u8_17_desc,avx512,0,4.742,yes,da98a0db6600e18c,data/sort-017.txt
+sortnet_sort_u8_17_desc,avx512,1,7.410,,da98a0db6600e18c,bitonic sorter of 32 values
+sortnet_sort_u8_17_desc,sse42,0,10.730,,f9851063c248cf37,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u8_17_desc,sse42,1,6.323,yes,f9851063c248cf37,data/sort-017.txt
+sortnet_sort_u8_20_asc,avx2,0,11.682,,b83040a246999cb6,data/sort-020.txt
+sortnet_sort_u8_20_asc,avx2,1,8.984,yes,b83040a246999cb6,bitonic sorter of 32 values
+sortnet_sort_u8_20_asc,avx512,0,5.078,yes,b24ffd54092b3d2f,data/sort-020.txt
+sortnet_sort_u8_20_asc,avx512,1,7.251,,b24ffd54092b3d2f,bitonic sorter of 32 values
+sortnet_sort_u8_20_asc,sse42,0,11.023,yes,e662b0405a31db7c,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u8_20_asc,sse42,1,10.791,,e662b0405a31db7c,data/sort-020.txt
+sortnet_sort_u8_20_desc,avx2,0,11.206,,0b19b16c6cbc19a0,data/sort-020.txt
+sortnet_sort_u8_20_desc,avx2,1,8.911,yes,0b19b16c6cbc19a0,bitonic sorter of 32 values
+sortnet_sort_u8_20_desc,avx512,0,5.078,yes,fbabe08f8e8f7386,data/sort-020.txt
+sortnet_sort_u8_20_desc,avx512,1,7.166,,fbabe08f8e8f7386,bitonic sorter of 32 values
+sortnet_sort_u8_20_desc,sse42,0,10.767,yes,0c04ceafb1cdc4cd,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u8_20_desc,sse42,1,12.280,,0c04ceafb1cdc4cd,data/sort-020.txt
+sortnet_sort_u8_24_asc,avx2,0,12.183,,e55c5eca8da113ab,data/sort-024.txt
+sortnet_sort_u8_24_asc,avx2,1,8.923,yes,e55c5eca8da113ab,bitonic sorter of 32 values
+sortnet_sort_u8_24_asc,avx512,0,5.243,yes,69c46ffa1d1cc856,data/sort-024.txt
+sortnet_sort_u8_24_asc,avx512,1,7.251,,69c46ffa1d1cc856,bitonic sorter of 32 values
+sortnet_sort_u8_24_asc,sse42,0,10.999,yes,e06543d93f6a47b6,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u8_24_asc,sse42,1,13.110,,e06543d93f6a47b6,data/sort-024.txt
+sortnet_sort_u8_24_desc,avx2,0,12.207,,e6ec99b3f8499975,data/sort-024.txt
+sortnet_sort_u8_24_desc,avx2,1,8.911,yes,e6ec99b3f8499975,bitonic sorter of 32 values
+sortnet_sort_u8_24_desc,avx512,0,5.243,yes,0693b1fea84c3a9d,data/sort-024.txt
+sortnet_sort_u8_24_desc,avx512,1,7.166,,0693b1fea84c3a9d,bitonic sorter of 32 values
+sortnet_sort_u8_24_desc,sse42,0,10.815,yes,e1ae2c99ac5e4ae0,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u8_24_desc,sse42,1,13.647,,e1ae2c99ac5e4ae0,data/sort-024.txt
+sortnet_sort_u8_26_asc,avx2,0,16.113,,b1d40a638b019cd0,data/sort-026.txt
+sortnet_sort_u8_26_asc,avx2,1,9.070,yes,b1d40a638b019cd0,bitonic sorter of 32 values
+sortnet_sort_u8_26_asc,avx512,0,6.409,yes,2adf05c0261f2ac8,data/sort-026.txt
+sortnet_sort_u8_26_asc,avx512,1,7.690,,2adf05c0261f2ac8,bitonic sorter of 32 values
+sortnet_sort_u8_26_asc,sse42,0,11.023,yes,2a805e7daa83233b,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u8_26_asc,sse42,1,16.821,,2a805e7daa83233b,data/sort-026.txt
+sortnet_sort_u8_26_desc,avx2,0,15.381,,d7c499350c196cc5,data/sort-026.txt
+sortnet_sort_u8_26_desc,avx2,1,9.253,yes,d7c499350c196cc5,bitonic sorter of 32 values
+sortnet_sort_u8_26_desc,avx512,0,6.409,yes,1522e7ea69c02e0e,data/sort-026.txt
+sortnet_sort_u8_26_desc,avx512,1,7.385,,1522e7ea69c02e0e,bitonic sorter of 32 values
+sortnet_sort_u8_26_desc,sse42,0,11.206,yes,5c0850e5a431724b,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u8_26_desc,sse42,1,17.310,,5c0850e5a431724b,data/sort-026.txt
+sortnet_sort_u8_2_asc,avx2,0,1.328,yes,60b031f676fae775,data/sort-002.txt
+sortnet_sort_u8_2_asc,avx2,1,1.797,,60b031f676fae775,bitonic sorter of 2 values
+sortnet_sort_u8_2_asc,avx512,0,1.802,yes,3d507d40e190fc21,data/sort-002.txt
+sortnet_sort_u8_2_asc,avx512,1,1.802,,3d507d40e190fc21,bitonic sorter of 2 values
+sortnet_sort_u8_2_asc,sse42,0,1.498,,c6f40e2d9f3a1119,data/sort-002.txt
+sortnet_sort_u8_2_asc,sse42,1,1.318,yes,c6f40e2d9f3a1119,bitonic sorter of 2 values
+sortnet_sort_u8_2_desc,avx2,0,1.797,,f963820a67947da9,data/sort-002.txt
+sortnet_sort_u8_2_desc,avx2,1,1.257,yes,f963820a67947da9,bitonic sorter of 2 values
+sortnet_sort_u8_2_desc,avx512,0,1.318,yes,37152a153743ed11,data/sort-002.txt
+sortnet_sort_u8_2_desc,avx512,1,1.328,,37152a153743ed11,bitonic sorter of 2 values
+sortnet_sort_u8_2_desc,sse42,0,1.801,,2434bb85358c1c51,data/sort-002.txt
+sortnet_sort_u8_2_desc,sse42,1,1.501,yes,2434bb85358c1c51,bitonic sorter of 2 values
+sortnet_sort_u8_32_asc,avx2,0,14.966,,1d2b2305962f2c4d,data/sort-032.txt
+sortnet_sort_u8_32_asc,avx2,1,8.228,yes,1d2b2305962f2c4d,bitonic sorter of 32 values
+sortnet_sort_u8_32_asc,avx512,0,6.689,yes,5a1be744079d2c1b,data/sort-032.txt
+sortnet_sort_u8_32_asc,avx512,1,6.714,,5a1be744079d2c1b,bitonic sorter of 32 values
+sortnet_sort_u8_32_asc,sse42,0,10.950,yes,53a955ab2eba9a2c,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u8_32_asc,sse42,1,18.237,,53a955ab2eba9a2c,data/sort-032.txt
+sortnet_sort_u8_32_desc,avx2,0,15.015,,2e71665bd1c0add5,data/sort-032.txt
+sortnet_sort_u8_32_desc,avx2,1,8.228,yes,2e71665bd1c0add5,bitonic sorter of 32 values
+sortnet_sort_u8_32_desc,avx512,0,6.689,yes,a99df1d30256c64e,data/sort-032.txt
+sortnet_sort_u8_32_desc,avx512,1,6.738,,a99df1d30256c64e,bitonic sorter of 32 values
+sortnet_sort_u8_32_desc,sse42,0,10.950,yes,8f3eb71ff46bbed5,matrix of 2 registers of 16 values from data/sort-002.txt
+sortnet_sort_u8_32_desc,sse42,1,18.213,,8f3eb71ff46bbed5,data/sort-032.txt
+sortnet_sort_u8_48_asc,avx2,0,20.190,yes,4003c5d4f9cf3042,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u8_48_asc,avx2,1,46.191,,4003c5d4f9cf3042,data/sort-048.txt
+sortnet_sort_u8_48_asc,avx512,0,10.242,yes,8a7fa914522216f4,data/sort-048.txt
+sortnet_sort_u8_48_asc,avx512,1,27.246,,8a7fa914522216f4,bitonic sorter of 64 values
+sortnet_sort_u8_48_asc,sse42,0,17.871,yes,3f166a4bcf7b9ddc,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u8_48_asc,sse42,1,37.402,,3f166a4bcf7b9ddc,data/sort-048.txt
+sortnet_sort_u8_48_desc,avx2,0,19.385,yes,5220260f6a8b5b8d,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u8_48_desc,avx2,1,46.582,,5220260f6a8b5b8d,data/sort-048.txt
+sortnet_sort_u8_48_desc,avx512,0,10.266,yes,5ce252da0ebed899,data/sort-048.txt
+sortnet_sort_u8_48_desc,avx512,1,11.743,,5ce252da0ebed899,bitonic sorter of 64 values
+sortnet_sort_u8_48_desc,sse42,0,17.944,yes,563a770fee9204e2,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u8_48_desc,sse42,1,38.379,,563a770fee9204e2,data/sort-048.txt
+sortnet_sort_u8_4_asc,avx2,0,1.514,yes,17df5b0d75d025c5,data/sort-004.txt
+sortnet_sort_u8_4_asc,avx2,1,1.584,,17df5b0d75d025c5,bitonic sorter of 4 values
+sortnet_sort_u8_4_asc,avx512,0,1.498,,9a3cb4d89cc3eef0,data/sort-004.txt
+sortnet_sort_u8_4_asc,avx512,1,1.328,yes,9a3cb4d89cc3eef0,bitonic sorter of 4 values
+sortnet_sort_u8_4_asc,sse42,0,1.508,yes,b4260b2655a86be3,data/sort-004.txt
+sortnet_sort_u8_4_asc,sse42,1,1.437,,b4260b2655a86be3,bitonic sorter of 4 values
+sortnet_sort_u8_4_desc,avx2,0,1.514,yes,055392c7a2307f05,data/sort-004.txt
+sortnet_sort_u8_4_desc,avx2,1,1.514,,055392c7a2307f05,bitonic sorter of 4 values
+sortnet_sort_u8_4_desc,avx512,0,1.328,yes,a8e7dc4ea3a3034e,data/sort-004.txt
+sortnet_sort_u8_4_desc,avx512,1,1.471,,a8e7dc4ea3a3034e,bitonic sorter of 4 values
+sortnet_sort_u8_4_desc,sse42,0,1.575,yes,1d9262e3e043a58a,data/sort-004.txt
+sortnet_sort_u8_4_desc,sse42,1,1.505,,1d9262e3e043a58a,bitonic sorter of 4 values
+sortnet_sort_u8_52_asc,avx2,0,21.118,yes,484a8f7db3cabd74,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u8_52_asc,avx2,1,56.250,,484a8f7db3cabd74,data/sort-052.txt
+sortnet_sort_u8_52_asc,avx512,0,12.256,yes,8287118480074a7f,data/sort-052.txt
+sortnet_sort_u8_52_asc,avx512,1,30.322,,8287118480074a7f,bitonic sorter of 64 values
+sortnet_sort_u8_52_asc,sse42,0,26.904,yes,24700c4544bd37e4,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u8_52_asc,sse42,1,45.020,,24700c4544bd37e4,data/sort-052.txt
+sortnet_sort_u8_52_desc,avx2,0,20.215,yes,348fe2c711322c78,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u8_52_desc,avx2,1,54.297,,348fe2c711322c78,data/sort-052.txt
+sortnet_sort_u8_52_desc,avx512,0,11.536,yes,4fbea266f837e7ad,data/sort-052.txt
+sortnet_sort_u8_52_desc,avx512,1,11.890,,4fbea266f837e7ad,bitonic sorter of 64 values
+sortnet_sort_u8_52_desc,sse42,0,25.488,yes,49435bccabe9af7c,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u8_52_desc,sse42,1,45.605,,49435bccabe9af7c,data/sort-052.txt
+sortnet_sort_u8_56_asc,avx2,0,20.264,yes,9a1602355642ccd5,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u8_56_asc,avx2,1,66.602,,9a1602355642ccd5,data/sort-056.txt
+sortnet_sort_u8_56_asc,avx512,0,12.012,yes,0c35023a1e5587b9,data/sort-056.txt
+sortnet_sort_u8_56_asc,avx512,1,29.004,,0c35023a1e5587b9,bitonic sorter of 64 values
+sortnet_sort_u8_56_asc,sse42,0,27.100,yes,96d5de0110b0bdb2,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u8_56_asc,sse42,1,60.840,,96d5de0110b0bdb2,data/sort-056.txt
+sortnet_sort_u8_56_desc,avx2,0,20.215,yes,9801feaca649d1cb,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u8_56_desc,avx2,1,66.602,,9801feaca649d1cb,data/sort-056.txt
+sortnet_sort_u8_56_desc,avx512,0,12.109,yes,e8f99bb8ba8b50ec,data/sort-056.txt
+sortnet_sort_u8_56_desc,avx512,1,11.914,,e8f99bb8ba8b50ec,bitonic sorter of 64 values
+sortnet_sort_u8_56_desc,sse42,0,25.488,yes,7a93ce15deb7706f,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u8_56_desc,sse42,1,58.691,,7a93ce15deb7706f,data/sort-056.txt
+sortnet_sort_u8_64_asc,avx2,0,19.360,yes,fef25a51f9c47e21,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u8_64_asc,avx2,1,66.113,,fef25a51f9c47e21,data/sort-064.txt
+sortnet_sort_u8_64_asc,avx512,0,11.536,yes,aeb472d2fa6f775b,data/sort-064.txt
+sortnet_sort_u8_64_asc,avx512,1,11.865,,aeb472d2fa6f775b,bitonic sorter of 64 values
+sortnet_sort_u8_64_asc,sse42,0,26.807,yes,cfa8eab3d1b492b4,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u8_64_asc,sse42,1,61.621,,cfa8eab3d1b492b4,data/sort-064.txt
+sortnet_sort_u8_64_desc,avx2,0,19.385,yes,a82ff5840b022209,matrix of 2 registers of 32 values from data/sort-002.txt
+sortnet_sort_u8_64_desc,avx2,1,66.113,,a82ff5840b022209,data/sort-064.txt
+sortnet_sort_u8_64_desc,avx512,0,11.646,yes,08eed10453d1dbcb,data/sort-064.txt
+sortnet_sort_u8_64_desc,avx512,1,11.731,,08eed10453d1dbcb,bitonic sorter of 64 values
+sortnet_sort_u8_64_desc,sse42,0,26.074,yes,a1d35c062307a398,matrix of 4 registers of 16 values from data/sort-004.txt
+sortnet_sort_u8_64_desc,sse42,1,59.180,,a1d35c062307a398,data/sort-064.txt
+sortnet_sort_u8_6_asc,avx2,0,2.698,yes,69e25129a234d860,data/sort-006.txt
+sortnet_sort_u8_6_asc,avx2,1,3.070,,69e25129a234d860,bitonic sorter of 8 values
+sortnet_sort_u8_6_asc,avx512,0,1.892,yes,1d03e501adfa291b,data/sort-006.txt
+sortnet_sort_u8_6_asc,avx512,1,2.289,,1d03e501adfa291b,bitonic sorter of 8 values
+sortnet_sort_u8_6_asc,sse42,0,2.084,yes,97b600b8f9ad2fa6,data/sort-006.txt
+sortnet_sort_u8_6_asc,sse42,1,2.579,,97b600b8f9ad2fa6,bitonic sorter of 8 values
+sortnet_sort_u8_6_desc,avx2,0,2.719,yes,a9406a1136ad0363,data/sort-006.txt
+sortnet_sort_u8_6_desc,avx2,1,2.997,,a9406a1136ad0363,bitonic sorter of 8 values
+sortnet_sort_u8_6_desc,avx512,0,1.950,yes,2822581dae4225af,data/sort-006.txt
+sortnet_sort_u8_6_desc,avx512,1,2.292,,2822581dae4225af,bitonic sorter of 8 values
+sortnet_sort_u8_6_desc,sse42,0,2.087,yes,0accfd0d2a573fd6,data/sort-006.txt
+sortnet_sort_u8_6_desc,sse42,1,2.527,,0accfd0d2a573fd6,bitonic sorter of 8 values
+sortnet_sort_u8_8_asc,avx2,0,2.731,,dd6130d1a9bbe30f,data/sort-008.txt
+sortnet_sort_u8_8_asc,avx2,1,2.795,yes,dd6130d1a9bbe30f,bitonic sorter of 8 values
+sortnet_sort_u8_8_asc,avx512,0,2.097,,3046f9cb7f9fa91a,data/sort-008.txt
+sortnet_sort_u8_8_asc,avx512,1,2.029,yes,3046f9cb7f9fa91a,bitonic sorter of 8 values
+sortnet_sort_u8_8_asc,sse42,0,2.271,yes,853694384d444e18,data/sort-008.txt
+sortnet_sort_u8_8_asc,sse42,1,2.264,,853694384d444e18,bitonic sorter of 8 values
+sortnet_sort_u8_8_desc,avx2,0,2.722,yes,588c92cb579c2bd7,data/sort-008.txt
+sortnet_sort_u8_8_desc,avx2,1,2.930,,588c92cb579c2bd7,bitonic sorter of 8 values
+sortnet_sort_u8_8_desc,avx512,0,2.179,,abd696e4e2431ac0,data/sort-008.txt
+sortnet_sort_u8_8_desc,avx512,1,2.118,yes,abd696e4e2431ac0,bitonic sorter of 8 values
+sortnet_sort_u8_8_desc,sse42,0,2.240,yes,54f24d5e6201b80f,data/sort-008.txt
+sortnet_sort_u8_8_desc,sse42,1,2.179,,54f24d5e6201b80f,bitonic sorter of 8 values
