@@ -25,7 +25,7 @@ use sortnet_textorder::fields::{
 #[allow(dead_code, unreachable_pub)]
 mod common;
 
-use common::{joined, letter, split, uutils};
+use common::{Mode, joined, letter, report, split, uutils};
 
 /// One command line of the order test: the flags of the whole command and the `-k`
 /// definitions given with them.
@@ -251,8 +251,8 @@ fn drawn_lines(rng: &mut Rng, count: usize) -> Vec<Vec<u8>> {
     ];
     (0..count)
         .map(|_| {
-            let alphabet = ALPHABETS[(rng.next_u64() % ALPHABETS.len() as u64) as usize];
-            let length = rng.next_u64() % 30;
+            let alphabet = *rng.pick(&ALPHABETS);
+            let length = rng.below(30);
             (0..length).map(|_| letter(rng, alphabet)).collect()
         })
         .collect()
@@ -267,13 +267,6 @@ fn corpus(rng: &mut Rng) -> Vec<Vec<u8>> {
     }
     lines.extend(drawn_lines(rng, 700));
     lines
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Mode {
-    Default,
-    Stable,
-    Unique,
 }
 
 /// `fast_lexicographic` reports when uutils 0.10.0 takes the whole-line fast path of
@@ -451,16 +444,24 @@ fn run<S: AsRef<OsStr>>(arguments: &[S], input: &[u8]) -> (Option<i32>, Vec<u8>,
 /// `message_of` returns the message uutils put after its program name, without the hint
 /// that a usage error adds.
 fn message_of(stderr: &str) -> String {
-    let prefix = format!("{}: ", uutils());
+    // uutils names a message by the name it was called with, which is the last part of the
+    // path the search returned, not the whole path. The hint behind the message names the
+    // program by the key parser and by the separator parser differently: the key parser
+    // writes the bare name, the separator parser the whole path it was started with.
+    let path = uutils();
+    let shown = path.file_name().unwrap_or_default();
+    let prefix = format!("{}: ", shown.to_string_lossy());
     let rest = stderr
         .strip_prefix(prefix.as_str())
         .unwrap_or(stderr)
         .trim_end_matches('\n');
-    let hint = format!("\nTry '{} --help' for more information.", uutils());
-    match rest.strip_suffix(hint.as_str()) {
-        Some(without_hint) => without_hint.to_string(),
-        None => rest.to_string(),
-    }
+    let hint = |name: &str| format!("\nTry '{name} --help' for more information.");
+    let bare = shown.to_string_lossy();
+    let without_hint = rest
+        .strip_suffix(hint(&path.display().to_string()).as_str())
+        .or_else(|| rest.strip_suffix(hint(&bare).as_str()))
+        .unwrap_or(rest);
+    without_hint.to_string()
 }
 
 /// `arguments_of` returns the command line of one run.
@@ -556,24 +557,7 @@ fn check(item: &Case, mode: Mode, terminator: u8) {
                 terminator,
             );
             if stdout != wanted {
-                let actual_lines = split(&stdout, terminator);
-                let wanted_lines = split(&wanted, terminator);
-                let difference = actual_lines
-                    .iter()
-                    .zip(&wanted_lines)
-                    .position(|(a, b)| a != b)
-                    .unwrap_or_else(|| actual_lines.len().min(wanted_lines.len()));
-                let low = difference.saturating_sub(4);
-                let high = difference
-                    .saturating_add(4)
-                    .min(actual_lines.len())
-                    .min(wanted_lines.len());
-                panic!(
-                    "{arguments:?} with seed {seed:#x}: line {difference} of {}\ndrawn {low}..{high}: wanted {:?}, actual {:?}",
-                    lines.len(),
-                    &wanted_lines[low..high],
-                    &actual_lines[low..high],
-                );
+                report(&arguments, seed, lines.len(), terminator, &stdout, &wanted);
             }
         }
     }
@@ -1030,26 +1014,27 @@ fn two_orders_that_exclude_each_other_on_the_whole_line_give_the_message_of_uuti
 }
 
 /// `legacy_argument_pairs` returns the arguments of the old form with the arguments uutils
-/// hands its option parser instead.
+/// hands its option parser instead. A pair of the old form becomes the one word `-k` with its
+/// definition pasted behind the letter, because an option that takes a value reads the word
+/// behind it, and a second word would reach the parser as an operand of its own.
 fn legacy_argument_pairs() -> Vec<(Vec<&'static str>, Vec<&'static str>)> {
-    let rewritten = |definition: &'static str| vec!["-k", definition];
     vec![
         // A start alone names a key with no end, and the argument behind it stays what it
         // is, because it is no end of a key.
-        (vec!["+1"], rewritten("2")),
-        (vec!["+1", "-x"], vec!["-k", "2", "-x"]),
-        (vec!["+1", "file"], vec!["-k", "2", "file"]),
-        (vec!["+1", "-2"], rewritten("2,2")),
-        (vec!["+1.2", "-2.4"], rewritten("2.3,3.4")),
-        (vec!["+0b"], rewritten("1b")),
+        (vec!["+1"], vec!["-k2"]),
+        (vec!["+1", "-x"], vec!["-k2", "-x"]),
+        (vec!["+1", "file"], vec!["-k2", "file"]),
+        (vec!["+1", "-2"], vec!["-k2,2"]),
+        (vec!["+1.2", "-2.4"], vec!["-k2.3,3.4"]),
+        (vec!["+0b"], vec!["-k1b"]),
         // An end that is no readable position leaves both arguments alone.
         (vec!["+1", "-2."], vec!["+1", "-2."]),
         // Behind `--` every argument is a file name.
         (vec!["--", "+1", "-2"], vec!["--", "+1", "-2"]),
-        (vec!["+1", "--", "-2"], vec!["-k", "2", "--", "-2"]),
+        (vec!["+1", "--", "-2"], vec!["-k2", "--", "-2"]),
         // An argument that is no position of its own stays what it is.
         (vec!["+x"], vec!["+x"]),
-        (vec!["+1x", "-2"], vec!["-k", "2x,2"]),
+        (vec!["+1x", "-2"], vec!["-k2x,2"]),
     ]
 }
 
@@ -1081,9 +1066,15 @@ fn the_old_form_and_the_rewritten_arguments_sort_the_same_lines() {
             .iter()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect();
-        // The walk names a pair only where it wrote a `-k` of two arguments of its own.
+        // The walk names a pair by the one word it wrote for it, which holds the letter `-k`
+        // with the definition of the key pasted behind it.
         for pair in &pairs {
-            assert_eq!(rewritten[pair.argument].as_os_str(), "-k", "{arguments:?}");
+            let written = rewritten[pair.argument].to_string_lossy().into_owned();
+            assert!(
+                written.starts_with("-k") && written.len() > 2,
+                "{arguments:?}: the pair at {} names {written}",
+                pair.argument
+            );
         }
         let (pair_status, pair_stdout, pair_stderr) = run(&arguments, input);
         let (key_status, key_stdout, key_stderr) = run(&rewritten, input);

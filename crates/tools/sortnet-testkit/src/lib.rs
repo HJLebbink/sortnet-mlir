@@ -24,6 +24,7 @@ pub mod end;
 pub mod guard;
 pub mod key;
 mod offer;
+pub mod reference;
 pub mod timing;
 
 pub use sortnet_network::{Order, Rng};
@@ -109,6 +110,15 @@ pub fn edge_input<T: Element>(length: usize, start: usize, stride: usize) -> Vec
 /// input is an array passes a `draw` that returns a whole array.
 pub fn drawn<T>(rng: &mut Rng, count: usize, draw: fn(&mut Rng) -> T) -> Vec<T> {
     (0..count).map(|_| draw(rng)).collect()
+}
+
+/// `line` returns one drawn line of `alphabet`: the length of the line is drawn first, as
+/// much as `shortest` or as much as `longest`, then one byte of `alphabet` per byte of the
+/// line. A caller that draws the alphabet itself takes that draw before the call, so the
+/// sequence of draws of a text of several lines is the same wherever the lines were built.
+pub fn line(rng: &mut Rng, alphabet: &[u8], shortest: usize, longest: usize) -> Vec<u8> {
+    let length = shortest + rng.below(longest.saturating_sub(shortest) + 1);
+    (0..length).map(|_| *rng.pick(alphabet)).collect()
 }
 
 /// `sorted` returns `COUNT` values drawn by `draw` from `rng` and put in the order

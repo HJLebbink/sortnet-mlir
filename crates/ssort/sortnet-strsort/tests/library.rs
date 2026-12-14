@@ -24,21 +24,15 @@ const MERGE_BLOCK: usize = 1 << 12;
 fn keys(count: usize) -> Vec<u64> {
     let mut rng = Rng::new(SEED);
     (0..count)
-        .map(|_| rng.next_u64() % (count as u64 / 4).max(1))
+        .map(|_| rng.below((count / 4).max(1)) as u64)
         .collect()
 }
 
 /// `draw` returns `count` strings of `alphabet`, each `shortest` to `longest` bytes long.
 fn draw(count: usize, alphabet: &[u8], shortest: usize, longest: usize) -> Vec<Vec<u8>> {
     let mut rng = Rng::new(SEED);
-    let mut below = |limit: usize| (rng.next_u64() % limit as u64) as usize;
     (0..count)
-        .map(|_| {
-            let length = shortest + below(longest - shortest + 1);
-            (0..length)
-                .map(|_| alphabet[below(alphabet.len())])
-                .collect()
-        })
+        .map(|_| sortnet_testkit::line(&mut rng, alphabet, shortest, longest))
         .collect()
 }
 

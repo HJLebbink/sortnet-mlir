@@ -27,7 +27,6 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeMap;
-use std::thread;
 
 use sortnet_testkit::Rng;
 
@@ -35,9 +34,11 @@ use sortnet_testkit::Rng;
 mod common;
 
 use common::{
-    Case, Drift, Expect, Kind, args_of,
-    draw::{below, chance, pick},
-    drift, key_letters, locale_ready, orders_the_line_by_case, words_shape,
+    Case, Drift, Expect, Kind, LOCALE_C, LOCALE_UTF8,
+    draw::{below, case_rng, chance, pick},
+    drift, key_letters, locale_ready, orders_the_line_by_case,
+    report::{Budget, Report, Tally, Verdict, on_workers},
+    words_shape,
 };
 
 /// The seed every case of a run draws from. A case mixes the seed with its index.
@@ -57,13 +58,6 @@ const MAX_PRINT: usize = 60;
 
 /// The soft reports one run prints, while it counts all of them.
 const MAX_SOFT_PRINT: usize = 10;
-
-/// The locale that compares bytes.
-const LOCALE_C: &str = "C";
-
-/// The locale that compares through a collation, reads the point as the decimal sign and
-/// groups the thousands with a comma.
-const LOCALE_UTF8: &str = "en_US.UTF-8";
 
 /// The name of the first file a case writes its input into.
 const IN_NAME: &str = "od-in.txt";
@@ -427,9 +421,15 @@ const CLIP_FROM: usize = 4 * 1024;
 /// The count of characters a report keeps of a bigger input.
 const CLIP_TO: usize = 160;
 
-/// The name of the finding of a case whose only difference is the way an unstable sort walks
-/// the version order, which is not a total order.
-const KNOWN_VERSION: &str = "known-version-order-is-not-a-total-order";
+/// The name of the finding of a case whose only difference is the way a sort walks the order of
+/// a `-n` of the whole line under a locale whose decimal separator is a comma, which is not a
+/// total order either.
+const KNOWN_WHOLE_LINE_WEIGHT: &str = "known-whole-line-weight-order-is-not-a-total-order";
+
+/// The locale a case of a weighed `-n` runs in beside the locales of [`common::held_locales`].
+/// Its decimal separator is a comma and its group separator a `.`, the one pair of bytes that
+/// lets the weight of the whole line answer a pair before the number of the line does.
+const LOCALE_COMMA: &str = "de_DE.UTF-8";
 
 /// How many lines one case reads.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -491,10 +491,18 @@ impl Plan {
         case.expect(self.expect)
     }
 
-    /// `stands_in_version_order` tells whether the case asks for the order of `-V`, which is
-    /// the one order `ssort` holds with a compare function instead of a key.
-    fn stands_in_version_order(&self) -> bool {
-        self.order == "-V"
+    /// `weighs_the_whole_line` tells whether the case asks for the order of `-n` of the whole
+    /// line, the order whose reference keeps the number of the C language of every line beside
+    /// the line itself and answers a pair of two weighed lines before any key, any number of
+    /// the line and any byte of the line. A `-k` of such a run keeps the weight, so the case
+    /// counts here too; a `-n` that stands only in a key of `-k` does not.
+    fn weighs_the_whole_line(&self) -> bool {
+        self.order == "-n"
+            || self.order == "--sort=numeric"
+            || self
+                .args
+                .iter()
+                .any(|word| word == "-n" || word == "--sort=numeric")
     }
 
     /// `report` returns the line that names one difference of this case.
@@ -534,7 +542,7 @@ impl Plan {
 /// `draw` returns the case of index `index` of `seed`, a pure function of the two and of
 /// `wide`, the run that draws the larger inputs.
 fn draw(index: u64, seed: u64, wide: bool) -> Plan {
-    let mut rng = Rng::new(seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut rng = case_rng(seed, index);
     let mut chunks: Vec<Vec<String>> = Vec::new();
     let mut marks: Vec<&'static str> = Vec::new();
 
@@ -673,7 +681,17 @@ fn draw(index: u64, seed: u64, wide: bool) -> Plan {
     };
     let long = chance(&mut rng, if wide { 12 } else { 8 });
     let ends = chance(&mut rng, 30);
-    let lines = draw_lines(&mut rng, pool, size, long, wide);
+    // A text of the order of `-V` often comes out of the circle pools instead of the pool
+    // above, because the pairs that a compare with no key answers for a text of circles decide
+    // where the lines of that text stand.
+    let circles = version && !long && size != Size::None && chance(&mut rng, 3);
+    let lines = if circles {
+        marks.push("version-circle");
+        let count = count_of(&mut rng, size, wide);
+        draw_version_circles(&mut rng, count)
+    } else {
+        draw_lines(&mut rng, pool, size, long, wide)
+    };
     let text = join_lines(&lines, if zero_terminated { b'\0' } else { b'\n' }, !ends);
     marks.push(size.word());
     if size != Size::None && !ends {
@@ -715,10 +733,23 @@ fn draw(index: u64, seed: u64, wide: bool) -> Plan {
         chunks.push(vec![flag.to_string(), "od-out.txt".to_string()]);
         marks.push("output-file");
     }
+    // The bytes that one buffer of `-S` holds. Without `-S` the reference reads with a buffer
+    // of at least 8 MiB (`ext_sort/threaded.rs:120` of the reference), which is more than any
+    // text of the draw holds.
+    let mut buffer: Option<usize> = None;
     if chance(&mut rng, 12) {
-        let size = *pick(&mut rng, &["512", "1K", "64K", "1M"]);
+        let (size, bytes) = *pick(
+            &mut rng,
+            &[
+                ("512", 512usize),
+                ("1K", 1024),
+                ("64K", 64 * 1024),
+                ("1M", 1024 * 1024),
+            ],
+        );
         chunks.push(vec!["-S".to_string(), size.to_string()]);
         marks.push("small-buffer");
+        buffer = Some(bytes);
     }
     let threads = if index.is_multiple_of(2) { "1" } else { "8" };
     chunks.push(vec!["--parallel".to_string(), threads.to_string()]);
@@ -731,10 +762,27 @@ fn draw(index: u64, seed: u64, wide: bool) -> Plan {
 
     let args: Vec<String> = chunks.into_iter().flatten().chain(operands).collect();
 
-    // The version order is not transitive, and the number a whole line begins with is not
-    // the number a key reads, so those cases leave the order of the lines open. `--debug`
-    // marks every line it writes, and a check asks its question of the order itself.
-    let open = (version && (stable || unique)) || key_version || (numeric && has_keys);
+    // The bytes that the run reads: the whole of a standard input text, or the parts that the
+    // files of the case hold, which a split may have cut off the front of.
+    let bytes_read: usize = if files.is_empty() {
+        text.len()
+    } else {
+        files.iter().map(|(_, part)| part.len()).sum()
+    };
+
+    // The order of `-V` is not transitive, so where a sort leaves a line depends on the pairs
+    // that the sort asks. `ssort` asks the pairs of the reference for such an order, both the
+    // pairs of the unstable sort and the pairs of the stable merge sort of the reference, so a
+    // case of `-V` is compared in full while one buffer holds the text of the case. A case whose
+    // text stands in more than one buffer of `-S` stays open: the reference sorts one buffer at
+    // a time and merges the sorted buffers, and `ssort` sorts the whole text at once. A run that
+    // weighs the whole line of `-n` keeps the sort of `sortnet_strsort`, and the number that a
+    // whole line begins with is not the number that a key reads, so the cases of such a run
+    // leave the order of the lines open too. `--debug` marks every line that the run writes,
+    // and a check of `-c` or `-C` asks the open order whether the input stands in order.
+    let asks_a_walk = (version && !has_keys) || (key_version && !numeric);
+    let one_buffer = buffer.is_none_or(|bytes| bytes_read <= bytes);
+    let open = (asks_a_walk && !one_buffer) || (numeric && has_keys);
     let expect = if open && !check.is_empty() {
         Expect::Verdict
     } else if open && debug {
@@ -785,18 +833,7 @@ fn draw_lines(
     long: bool,
     wide: bool,
 ) -> Vec<Vec<u8>> {
-    let count = match size {
-        Size::None => 0,
-        Size::One => 1,
-        Size::Few => 2 + below(rng, 11),
-        Size::Many => {
-            if wide {
-                MANY_LINES_WIDE
-            } else {
-                MANY_LINES
-            }
-        }
-    };
+    let count = count_of(rng, size, wide);
     // A window of the pool keeps the lines of a large input inside a few groups of lines the
     // order calls equal, which is where a compare that is not transitive shows itself.
     let window = 1 + below(rng, pool.len());
@@ -823,6 +860,65 @@ fn draw_lines(
             .collect();
     }
     lines
+}
+
+/// The tails that put a circle into the order of `-V`: the file endings that `-V` cuts off the
+/// end of a line, and the tildes that `-V` puts below every other byte. Two lines that differ
+/// only by one of the tails below answer one way as a pair and another way beside a third
+/// line, so no place of three such lines follows from the pairs among the three.
+const CIRCLE_TAILS: &[&[u8]] = &[
+    b"", b"~", b"~~", b".~~", b".tar", b".gz", b".txt", b".0", b".00", b".0~",
+];
+
+/// The digits of a circle line. No two of the digits below answer equal under `-V` once the
+/// leading zeros are gone, and the leading zeros of some lines make two lines that `-V` calls
+/// equal stand apart by bytes, which is what opens a circle.
+const CIRCLE_NUMBERS: &[&[u8]] = &[
+    b"1", b"01", b"2", b"10", b"010", b"0010", b"20", b"100", b"0100", b"001", b"11", b"011", b"3",
+    b"0003",
+];
+
+/// `draw_version_circles` returns `count` lines that hold circles of the version order: leading
+/// blanks, an optional dot, leading zeros, digits, an optional dot with more digits, and one
+/// tail of [`CIRCLE_TAILS`]. The two pools are small on purpose, so many lines of one text
+/// answer equal under `-V` while their bytes stand apart, which is where a compare that is not
+/// transitive shows itself.
+fn draw_version_circles(rng: &mut Rng, count: usize) -> Vec<Vec<u8>> {
+    (0..count)
+        .map(|_| {
+            let mut line = vec![b' '; below(rng, 4)];
+            if chance(rng, 2) {
+                line.push(b'.');
+            }
+            line.resize(line.len() + below(rng, 4), b'0');
+            line.extend_from_slice(pick(rng, CIRCLE_NUMBERS));
+            if chance(rng, 2) {
+                line.push(b'.');
+                line.extend_from_slice(pick(rng, CIRCLE_NUMBERS));
+            }
+            line.extend_from_slice(pick(rng, CIRCLE_TAILS));
+            if chance(rng, 4) {
+                line.extend_from_slice(pick(rng, CIRCLE_TAILS));
+            }
+            line
+        })
+        .collect()
+}
+
+/// `count_of` returns the count of lines that `size` names for one input of a `wide` run.
+fn count_of(rng: &mut Rng, size: Size, wide: bool) -> usize {
+    match size {
+        Size::None => 0,
+        Size::One => 1,
+        Size::Few => 2 + below(rng, 11),
+        Size::Many => {
+            if wide {
+                MANY_LINES_WIDE
+            } else {
+                MANY_LINES
+            }
+        }
+    }
 }
 
 /// `join_lines` ends every line with `terminator`, or leaves the last one unterminated when
@@ -863,152 +959,65 @@ fn order_word(order: &str) -> &'static str {
     }
 }
 
-/// The two counts one locale of one run ended with.
-#[derive(Clone, Copy, Default)]
-struct Counts {
-    hard: usize,
-    soft: usize,
-}
-
-/// The differences one run collected.
-#[derive(Default)]
-struct Tally {
-    kinds: BTreeMap<&'static str, usize>,
-    /// The findings of each locale the run compared, so that every locale reports a count of
-    /// its own.
-    locales: BTreeMap<&'static str, Counts>,
-    prints: Vec<String>,
-    /// The wordings of the soft findings, with how often each one stands. Every soft finding
-    /// is counted here, whatever [`MAX_SOFT_PRINT`] prints.
-    soft_shapes: BTreeMap<String, usize>,
-    /// The arguments of the first case of every soft wording, so that a wording still points
-    /// at a command line when its own report was not printed.
-    soft_first: BTreeMap<String, String>,
-    hard: usize,
-    soft: usize,
-}
-
-impl Tally {
-    /// `count` records one reported case of `locale`: the kinds, the totals and the prints.
-    /// The two sentences of one refusal stand in no total: both programs refused the same
-    /// option, and only the sentence that names the program differs.
-    fn count(&mut self, locale: &'static str, kind: &'static str, report: String) {
-        *self.kinds.entry(kind).or_insert(0) += 1;
-        if kind == "Refused" {
-            return;
-        }
-        if kind == "WordsText" || kind == KNOWN_VERSION {
-            self.soft += 1;
-            self.locales.entry(locale).or_default().soft += 1;
-            let shape = if kind == "WordsText" {
-                words_shape(&report)
-            } else {
-                String::from(kind)
-            };
-            *self.soft_shapes.entry(shape.clone()).or_insert(0) += 1;
-            self.soft_first
-                .entry(shape)
-                .or_insert_with(|| args_of(&report));
-            if self.soft <= MAX_SOFT_PRINT {
-                self.prints.push(report);
-            }
-        } else {
-            self.hard += 1;
-            self.locales.entry(locale).or_default().hard += 1;
-            if self
-                .prints
-                .iter()
-                .filter(|line| line.starts_with("OF|"))
-                .count()
-                < MAX_PRINT
-            {
-                self.prints.push(report);
-            }
-        }
-    }
-}
+/// The count of reports one run prints of each way a difference counts.
+const BUDGET: Budget = Budget {
+    hard: MAX_PRINT,
+    soft: MAX_SOFT_PRINT,
+    known: 0,
+};
 
 /// `compare_drawn` draws the command lines of `seed`, runs each on both programs in both
 /// locales, prints what differs, and asks that no hard difference stands.
 fn compare_drawn(test: &str, cases: usize, seed: u64, wide: bool) {
-    let held: Vec<&'static str> = [LOCALE_C, LOCALE_UTF8]
-        .into_iter()
-        .filter(|name| *name == LOCALE_C || locale_ready(name))
-        .collect();
-    let skipped: Vec<&'static str> = [LOCALE_C, LOCALE_UTF8]
-        .into_iter()
-        .filter(|name| !held.contains(name))
-        .collect();
-    let workers = WORKERS.min(cases.max(1));
-    let chunk = cases.div_ceil(workers);
-    let parts: Vec<Vec<(&'static str, &'static str, String)>> = thread::scope(|scope| {
-        let joins: Vec<_> = (0..workers)
-            .map(|worker| {
-                let from = (worker * chunk).min(cases);
-                let to = (from + chunk).min(cases);
-                let locales = held.clone();
-                scope.spawn(move || {
-                    (from..to)
-                        .flat_map(|index| run_case(index, seed, wide, &locales))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        joins.into_iter().map(|join| join.join().unwrap()).collect()
-    });
-    let mut tally = Tally::default();
-    for part in parts {
-        for (locale, kind, line) in part {
-            tally.count(locale, kind, line);
-        }
+    let (held, skipped) = common::held_locales();
+    let found = on_workers(cases, WORKERS, |index| run_case(index, seed, wide, &held));
+    let mut tally = Tally::new(BUDGET);
+    for finding in found {
+        tally.count(finding);
     }
     println!("{test}: {cases} command lines in the locales {held:?}, seed {seed:#x}");
+    if common::locale_ready(LOCALE_COMMA) {
+        println!(
+            "{test}: a case that weighs the whole line of `-n` runs in {LOCALE_COMMA} too, where \
+             the two bytes of a number differ from the bytes of a number of the C language"
+        );
+    }
     if !skipped.is_empty() {
         println!("{test}: skipped {skipped:?}: the system holds no such locale");
     }
-    for locale in &held {
-        let counts = tally.locales.get(locale).copied().unwrap_or_default();
-        println!(
-            "{test}: {locale}: {} hard and {} soft differences",
-            counts.hard, counts.soft
-        );
-    }
+    tally.print_locales(test, &held);
     println!(
         "{test}: total: {} hard and {} soft differences",
-        tally.hard, tally.soft
+        tally.hard(),
+        tally.soft()
     );
-    for (kind, count) in &tally.kinds {
-        println!("{test}: {count} differences of kind {kind}");
-    }
-    for line in &tally.prints {
-        println!("{line}");
-    }
-    for (shape, count) in &tally.soft_shapes {
-        println!("{test}: {count} soft findings of one wording: {shape}");
-        if let Some(args) = tally.soft_first.get(shape) {
-            println!("{test}: first case of that wording: {args}");
-        }
-    }
+    tally.print_kinds(test);
+    tally.print_reports();
+    tally.print_soft_shapes(test, "wording");
     assert_eq!(
-        tally.hard, 0,
+        tally.hard(),
+        0,
         "{test}: {} soft findings on the words of a failure or on a stated difference are \
          accepted; see the OF lines above for the {} hard differences (the seed is \
          {seed:#x})",
-        tally.soft, tally.hard
+        tally.soft(),
+        tally.hard()
     );
 }
 
 /// `run_case` compares both programs on case `index` of `seed` in every locale of `locales`,
 /// and returns one report per difference, each with the locale and the kind name it came from.
-fn run_case(
-    index: usize,
-    seed: u64,
-    wide: bool,
-    locales: &[&'static str],
-) -> Vec<(&'static str, &'static str, String)> {
+fn run_case(index: usize, seed: u64, wide: bool, locales: &[&'static str]) -> Vec<Report> {
     let plan = draw(index as u64, seed, wide);
+    let mut locales: Vec<&'static str> = locales.to_vec();
+    // A weighed `-n` runs in the comma locale too: under C and under en_US.UTF-8 the two bytes
+    // of a number are the bytes of a number of the C language, so the weight of the whole line
+    // and the number of the line answer every pair alike and no case can tell them apart.
+    if plan.weighs_the_whole_line() && common::locale_ready(LOCALE_COMMA) {
+        locales.push(LOCALE_COMMA);
+    }
     let mut found = Vec::new();
-    for &locale in locales {
+    for &locale in &locales {
         if let Some(drift) = drift("orders", &plan.case(locale)) {
             // Two sentences of one refusal of an option make one accepted difference: both
             // programs refused the same value, and `clap` words each program on its own.
@@ -1024,7 +1033,27 @@ fn run_case(
             } else {
                 kind.name()
             };
-            found.push((locale, label, line));
+            let soft = kind == Kind::WordsText || label == KNOWN_WHOLE_LINE_WEIGHT;
+            found.push(Report {
+                locale,
+                kind: label,
+                verdict: if kind == Kind::Refused {
+                    Verdict::Accepted
+                } else if soft {
+                    Verdict::Soft
+                } else {
+                    Verdict::Hard
+                },
+                shape: soft.then(|| {
+                    if kind == Kind::WordsText {
+                        words_shape(&line)
+                    } else {
+                        label.to_string()
+                    }
+                }),
+                note: None,
+                line,
+            });
         }
     }
     found
@@ -1038,31 +1067,71 @@ fn known_of(plan: &Plan, locale: &'static str) -> Option<&'static str> {
     if plan.expect != Expect::Equal {
         return None;
     }
-    if plan.stands_in_version_order() {
-        // The version order is not a total order, so which of three lines that stand no
-        // order to one another comes first depends on the walk the sort makes. The same
-        // lines have to be there, and the stable sort of both programs has to agree.
+    if plan.weighs_the_whole_line() && locale == LOCALE_COMMA && reads_two_numbers(plan) {
+        // The weight of the whole line reads a number of the C language, where the number of
+        // the line reads the two bytes of the locale. The two readings answer one order for a
+        // pair of lines and no order for a file: the four lines `1e3`, `10`, `1K` and `2` stand
+        // in four different orders behind four first lines of the reference's own answer. Which
+        // way a pair of two weighed lines went therefore depends on the walk of the sort, as
+        // for `-V`, so the lines and the status are held and the order of the lines is not. The
+        // marking of `--debug` stands under every line, so the pairs of line and marking are held
+        // as a set instead of the lines alone.
         let loose = Plan {
-            expect: Expect::Loosened,
+            expect: if plan.marks.contains(&"debug") {
+                Expect::Marked
+            } else {
+                Expect::Loosened
+            },
             ..plan.clone()
         };
         return drift("orders", &loose.case(locale))
             .is_none()
-            .then_some(KNOWN_VERSION);
+            .then_some(KNOWN_WHOLE_LINE_WEIGHT);
     }
     None
 }
 
-#[test]
-fn the_ordering_modes_answer_like_uusort_on_drawn_inputs_in_both_locales() {
-    compare_drawn("orders", CASES, SEED, false);
+/// `reads_two_numbers` tells whether the bytes a case reads hold both a `,` and a `.`, the
+/// pair of bytes that lets the weight of the whole line and the number of the line name two
+/// different numbers for one line. A case that reads only one of the two bytes answers every
+/// pair with one reading, and a difference of the order of such a case is no walk of a free
+/// order but a defect of the compare.
+fn reads_two_numbers(plan: &Plan) -> bool {
+    let bytes: Vec<&[u8]> = std::iter::once(plan.stdin.as_slice())
+        .chain(plan.files.iter().map(|(_, content)| content.as_slice()))
+        .collect();
+    bytes.iter().any(|one| one.contains(&b',')) && bytes.iter().any(|one| one.contains(&b'.'))
 }
 
-#[test]
-#[ignore]
-fn many_drawn_ordering_modes_answer_like_uusort_in_both_locales() {
-    compare_drawn("orders-wide", WIDE, SEED, true);
+/// `drawn_orders` expands the test that draws the ordering modes of one seed, so that the name of
+/// the test, the name the report prints, and the count, seed and shape of the run stand in one
+/// place. The report of the wide run names itself apart from the test, because the two runs print
+/// a line of their own per kind.
+macro_rules! drawn_orders {
+    ( $(#[$attribute:meta])* $name:ident, $tag:expr, $cases:expr, $seed:expr, $wide:expr ) => {
+        #[test]
+        $(#[$attribute])*
+        fn $name() {
+            compare_drawn($tag, $cases, $seed, $wide);
+        }
+    };
 }
+
+drawn_orders!(
+    the_ordering_modes_answer_like_uusort_on_drawn_inputs_in_both_locales,
+    "orders",
+    CASES,
+    SEED,
+    false
+);
+drawn_orders!(
+    #[ignore]
+    many_drawn_ordering_modes_answer_like_uusort_in_both_locales,
+    "orders-wide",
+    WIDE,
+    SEED,
+    true
+);
 
 /// 2 to the 400, the exact decimal that stands beside the rounded `0x1p400`.
 const TWO_TO_400: &str = concat!(
@@ -1357,6 +1426,162 @@ fn the_extreme_exponents_of_g_answer_like_uusort_in_the_release_profile() {
     );
 }
 
+/// The lines of the number table of the comma locale, one entry per input file: the lines that
+/// hold a `.` of the C language, the lines that hold a `,`, the lines whose two readings answer
+/// equal, the lines of every shape a number of either locale takes, and the lines that hold the
+/// group separator of `de_DE.UTF-8` in every place a line can hold a byte.
+const NUMBER_TABLE_LINES: &[&[&str]] = &[
+    &["1.5", "1.25"],
+    &["1,5", "1,25"],
+    &["1.5", "1.50", "1,5", "1,50", "1,"],
+    &[
+        "1,5", "1.5", "1,25", "1.25", "2", "1", "1.000", "1.000,5", "1,000.5", "-3,5", "-3.5",
+        "0,5", ".5", ",5", "1e3", "1,5e1", "10", "1K", "1,5K", "1.5K",
+    ],
+    &[
+        "1.000",
+        "1.000.000",
+        "10.00",
+        "1..5",
+        ".",
+        "1.",
+        "1",
+        "10",
+        "1,000",
+        "1,000,000",
+        "10,00",
+        "1,,5",
+        ",",
+        "1,",
+        "0.5",
+        "0,5",
+        ".5",
+        ",5",
+        "1.2.3",
+        "1,2,3",
+        "-1.5",
+        "-1,5",
+    ],
+];
+
+/// The command lines of the number table, each of which every input file is read under.
+const NUMBER_TABLE_ARGS: &[&[&str]] = &[
+    &["-n"],
+    &["-n", "-u"],
+    &["-n", "-s"],
+    &["-n", "-r"],
+    &["-g"],
+    &["-h"],
+    &["-k1,1n"],
+    &["-n", "-c"],
+    &["-n", "-b"],
+    &["-n", "-f"],
+    &["-n", "-z"],
+    &["-n", "-k1,1"],
+    &["-n", "-t,", "-k2,2"],
+    &["--sort=numeric"],
+    &["-n", "-m"],
+];
+
+/// The locale settings of the number table, as the pair of the names both programs read: the
+/// name of `LC_ALL`, empty where the variable stands removed, and the name of `LC_NUMERIC`,
+/// empty where that variable stands removed too. A `LC_ALL` of no byte at all answers the C
+/// locale, so the removed name is what lets `LC_NUMERIC` alone name a comma.
+const NUMBER_TABLE_SETTINGS: &[(&str, &str)] = &[
+    ("C", ""),
+    ("de_DE.UTF-8", ""),
+    ("", "de_DE.UTF-8"),
+    ("en_US.UTF-8", ""),
+    ("fr_FR.UTF-8", ""),
+    ("C", "de_DE.UTF-8"),
+];
+
+/// `names_a_number_of_one_locale` tells whether the command line asks for the number of the
+/// line as `-n` names it, the order whose reference weighs a whole line before any key, any
+/// number of the line and any byte of the line.
+fn names_a_number_of_one_locale(args: &[&str]) -> bool {
+    args.iter()
+        .any(|word| *word == "-n" || *word == "--sort=numeric")
+}
+
+/// `number_table_case` returns the run of one row of the table: `args` over the lines of
+/// `lines`, read under `setting`. The `-m` of a merge row reads the two halves of the lines as
+/// two files, which are the shape a merge is asked about; the rows of every other command line
+/// read the lines on standard input.
+fn number_table_case(
+    args: &[&'static str],
+    lines: &[&str],
+    setting: &(&str, &str),
+) -> (Case, bool) {
+    let (lc_all, lc_numeric) = setting;
+    let weighed = names_a_number_of_one_locale(args);
+    let mut case = if args.contains(&"-m") {
+        let middle = lines.len() / 2;
+        Case::line(&["-n", "-m", "left", "right"])
+            .file(
+                b"left",
+                format!("{}\n", lines[..middle].join("\n")).as_bytes(),
+            )
+            .file(
+                b"right",
+                format!("{}\n", lines[middle..].join("\n")).as_bytes(),
+            )
+    } else {
+        Case::bytes(args, format!("{}\n", lines.join("\n")).as_bytes())
+    };
+    if lc_all.is_empty() {
+        case = case.unset("LC_ALL");
+    } else {
+        case = case.var("LC_ALL", lc_all);
+    }
+    if !lc_numeric.is_empty() {
+        case = case.var("LC_NUMERIC", lc_numeric);
+    }
+    (case.expect(Expect::Equal), weighed)
+}
+
+/// `every_row_of_the_comma_locale_number_table_answers_the_reference_in_bytes_or_in_the_same_lines`
+/// compares both programs on every row of the number table: each input file of
+/// [`NUMBER_TABLE_LINES`] under each command line of [`NUMBER_TABLE_ARGS`] and each setting of
+/// [`NUMBER_TABLE_SETTINGS`], the status, the bytes and the words compared byte for byte.
+///
+/// A row of the `-n` of a comma locale whose lines the order of the reference cannot walk in one
+/// order is the one part that is not held to the bytes: the reference answers the same lines in
+/// an order of the walk of the own sort, four orders for the four lines `1e3`, `10`, `1K` and
+/// `2` of the C locale under `-n -t, -k2,2`, so such a row is held to the lines it names and to
+/// the status. Every other row answers in bytes.
+#[test]
+fn every_row_of_the_comma_locale_number_table_answers_the_reference_in_bytes_or_in_the_same_lines()
+{
+    let mut rows = 0;
+    let mut walked = 0;
+    for lines in NUMBER_TABLE_LINES {
+        for args in NUMBER_TABLE_ARGS {
+            for setting in NUMBER_TABLE_SETTINGS {
+                let (case, weighed) = number_table_case(args, lines, setting);
+                rows += 1;
+                let Some(found) = drift("orders", &case) else {
+                    continue;
+                };
+                let (loosened, _) = number_table_case(args, lines, setting);
+                if weighed && drift("orders", &loosened.expect(Expect::Loosened)).is_none() {
+                    walked += 1;
+                    continue;
+                }
+                panic!(
+                    "row {:?} of {:?} under LC_ALL={:?} LC_NUMERIC={:?}: {}",
+                    lines, args, setting.0, setting.1, found.report
+                );
+            }
+        }
+    }
+    println!(
+        "orders: {rows} rows of the comma locale number table, {walked} answered in the \
+              lines of an order of the own walk"
+    );
+    assert_eq!(rows, 450);
+}
+
 #[test]
 fn the_order_draw_reaches_every_order_line_size_and_filter_it_draws() {
     // The draw runs without a program here, so the test asks only that no part of the list
@@ -1378,6 +1603,7 @@ fn the_order_draw_reaches_every_order_line_size_and_filter_it_draws() {
         "human-numeric",
         "month",
         "version",
+        "version-circle",
         "numeric",
         "plain",
         "none",
@@ -1404,5 +1630,189 @@ fn the_order_draw_reaches_every_order_line_size_and_filter_it_draws() {
             reached.get(word).is_some_and(|count| *count > 0),
             "the draw of {COUNT} cases never reaches {word}: {reached:?}"
         );
+    }
+}
+
+/// Three lines that the order of `-V` gives no place among: the two programs agree on every
+/// pair of the three lines, and the walk of the comparisons decides where each line stands.
+const CIRCLE_LINES: &[&str] = &[" .001", "  .01", "  .001.~~"];
+
+/// Five lines for a `-V` key among the keys of `-k`, two of which hold equal bytes.
+const VERSION_KEY_LINES: &[&str] = &["v1.2", "v1.10", "v0.9", "v1.10", "v2"];
+
+/// The command lines of `-V` on whole lines that [`CIRCLE_LINES`] is compared under. The last
+/// four command lines ask the stable merge sort of the reference, the sort that runs with `-s`
+/// or with `-u`, where the order of `-V` answers no order for a pair of the three lines and the
+/// walk of the comparisons decides where each line stands.
+const WHOLE_LINE_WALKS: &[&[&str]] = &[
+    &["-V"],
+    &["-V", "-b"],
+    &["-V", "-r"],
+    &["-V", "-b", "-r"],
+    &["-V", "-b", "-s"],
+    &["-V", "-b", "-u"],
+    &["-V", "-b", "-s", "-r"],
+    &["-V", "-b", "-u", "-r"],
+];
+
+/// The command lines of a `-V` key among the keys of [`VERSION_KEY_LINES`] that the case
+/// compares under. The last six ask the stable merge sort of the reference: with `-s` or with
+/// `-u`, no key orders the two lines that hold equal bytes, so the walk of the comparisons
+/// decides which of the two lines the run keeps.
+const VERSION_KEY_WALKS: &[&[&str]] = &[
+    &["-b", "-k", "1,1V"],
+    &["-b", "-k", "1,1V", "-r"],
+    &["-b", "-k", "1,1V", "-s"],
+    &["-b", "-k", "1,1V", "-u"],
+    &["-b", "-k", "1,1V", "-s", "-r"],
+    &["-b", "-k", "1,1V", "-u", "-r"],
+    &["-k", "1,1V"],
+    &["-k", "1,1V", "-s"],
+    &["-k", "1,1V", "-u"],
+    &["-k", "1,1V", "-s", "-r"],
+    &["-k", "1,1V", "-u", "-r"],
+];
+
+/// `compare_circles` compares both programs on the bytes of `lines` under each command line of
+/// `walks`, in both locales, byte for byte. No difference is allowed here: the reference gives
+/// one answer for every case, so `ssort` owes the bytes of the reference.
+fn compare_circles(lines: &[&str], walks: &[&[&str]], order: &'static str, marks: &[&'static str]) {
+    let stdin = lines.join("\n").into_bytes();
+    for flags in walks {
+        for locale in [LOCALE_C, LOCALE_UTF8] {
+            if locale != LOCALE_C && !locale_ready(locale) {
+                continue;
+            }
+            let plan = Plan {
+                args: flags.iter().map(|word| (*word).to_string()).collect(),
+                files: Vec::new(),
+                stdin: stdin.clone(),
+                expect: Expect::Equal,
+                refused: false,
+                clip: None,
+                order,
+                marks: marks.to_vec(),
+            };
+            if let Some(drift) = drift("orders", &plan.case(locale)) {
+                panic!("{locale} of {}: {}", flags.join(" "), drift.report);
+            }
+        }
+    }
+}
+
+/// `the_walk_of_the_version_order_writes_the_bytes_of_the_reference_on_two_short_texts` compares
+/// both programs on [`CIRCLE_LINES`] and on [`VERSION_KEY_LINES`], under every command line of
+/// [`WHOLE_LINE_WALKS`] and of [`VERSION_KEY_WALKS`], in both locales.
+#[test]
+fn the_walk_of_the_version_order_writes_the_bytes_of_the_reference_on_two_short_texts() {
+    compare_circles(CIRCLE_LINES, WHOLE_LINE_WALKS, "-V", &["version-circle"]);
+    compare_circles(
+        VERSION_KEY_LINES,
+        VERSION_KEY_WALKS,
+        "",
+        &["keys", "version-circle"],
+    );
+}
+
+/// The command line of the unstable sort of the reference that a drawn text of circles is
+/// compared under.
+const UNSTABLE_WALK: &[&str] = &["-V", "-b"];
+
+/// The command lines of the stable merge sort of the reference that a drawn text of circles is
+/// compared under: each of `-s` and `-u`, each with `-r` and without `-r`.
+const STABLE_WALKS: &[&[&str]] = &[
+    &["-V", "-b", "-s"],
+    &["-V", "-b", "-u"],
+    &["-V", "-b", "-s", "-r"],
+    &["-V", "-b", "-u", "-r"],
+];
+
+/// The counts of lines of a drawn text that stand on both sides of every constant of the stable
+/// merge sort of the reference: 10 is the shortest batch the merge sort accepts for one streak,
+/// 20 ends the insertion sort of a short slice, 2000 is the width of one chunk, and 5000 is the
+/// count of items below which a merge of two runs walks the two sides one item at a time.
+const MERGE_SORT_COUNTS: &[usize] = &[
+    9, 10, 11, 19, 20, 21, 1_999, 2_000, 2_001, 4_999, 5_000, 5_001,
+];
+
+/// `drawn_circle_plan` returns the byte-for-byte case of the command line `flags` over `count`
+/// lines of circles, drawn from `seed`.
+fn drawn_circle_plan(seed: u64, count: usize, flags: &[&str]) -> Plan {
+    let mut rng = case_rng(seed, count as u64);
+    let drawn = draw_version_circles(&mut rng, count);
+    Plan {
+        args: flags.iter().map(|word| (*word).to_string()).collect(),
+        files: Vec::new(),
+        stdin: join_lines(&drawn, b'\n', true),
+        expect: Expect::Equal,
+        refused: false,
+        clip: None,
+        order: "-V",
+        marks: vec!["version-circle"],
+    }
+}
+
+/// `the_walk_of_the_version_order_writes_the_bytes_of_the_reference_on_drawn_circles` compares
+/// both programs on drawn texts of circles, at the counts of lines where the walk of the
+/// comparisons matters: twenty lines end the insertion sort of the reference, fifty begin the
+/// shifting of an out-of-order pair, and two thousand is the count where both halves of one
+/// partition go to two calls of their own.
+#[test]
+fn the_walk_of_the_version_order_writes_the_bytes_of_the_reference_on_drawn_circles() {
+    for count in [3usize, 5, 21, 64, 256, 1000, 2001, 4096] {
+        for seed in [1u64, 2] {
+            let plan = drawn_circle_plan(seed, count, UNSTABLE_WALK);
+            if let Some(drift) = drift("orders", &plan.case(LOCALE_C)) {
+                panic!("{count} lines of seed {seed}: {}", drift.report);
+            }
+        }
+    }
+}
+
+/// `the_walk_of_the_stable_order_writes_the_bytes_of_the_reference_at_the_merge_sort_constants`
+/// compares both programs on drawn texts of circles under every command line of
+/// [`STABLE_WALKS`], at every count of lines of [`MERGE_SORT_COUNTS`], which is the count on both
+/// sides of each constant that the stable merge sort of the reference holds.
+#[test]
+fn the_walk_of_the_stable_order_writes_the_bytes_of_the_reference_at_the_merge_sort_constants() {
+    for flags in STABLE_WALKS {
+        for count in MERGE_SORT_COUNTS {
+            for seed in [1u64, 2] {
+                let plan = drawn_circle_plan(seed, *count, flags);
+                if let Some(drift) = drift("orders", &plan.case(LOCALE_C)) {
+                    panic!(
+                        "{count} lines of seed {seed} under {}: {}",
+                        flags.join(" "),
+                        drift.report
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// `the_walk_of_the_version_order_writes_the_bytes_of_the_reference_on_long_drawn_circles`
+/// compares both programs on texts of 50 000 to 200 000 lines of circles, under the command line
+/// of the unstable sort of the reference and under each command line of [`STABLE_WALKS`], which
+/// is where the two walks of the comparisons part company the widest.
+///
+/// The ordinary run of `cargo test` leaves the case out because of the size of the four texts,
+/// which the wide run of the suite in the release profile reads.
+#[test]
+#[ignore = "reads texts of 50 000 lines and more, which belong to the wide run"]
+fn the_walk_of_the_version_order_writes_the_bytes_of_the_reference_on_long_drawn_circles() {
+    for flags in std::iter::once(UNSTABLE_WALK).chain(STABLE_WALKS.iter().copied()) {
+        for count in [50_000usize, 100_000, 200_000] {
+            for seed in [1u64, 2] {
+                let plan = drawn_circle_plan(seed, count, flags);
+                if let Some(drift) = drift("orders", &plan.case(LOCALE_C)) {
+                    panic!(
+                        "{count} lines of seed {seed} under {}: {}",
+                        flags.join(" "),
+                        drift.report
+                    );
+                }
+            }
+        }
     }
 }

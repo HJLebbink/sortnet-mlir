@@ -27,12 +27,10 @@
 
 #![cfg(target_os = "linux")]
 
-use std::fs::{self, File};
-use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::{self, Write as _};
 use std::process::Stdio;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 #[allow(dead_code, unreachable_pub)]
@@ -401,39 +399,15 @@ fn expect<T>(program: &Program, arguments: &[String], outcome: io::Result<T>) ->
     outcome.unwrap_or_else(|error| panic!("{program} {arguments:?}: {error}"))
 }
 
-/// The folder of one run, removed at its end.
-struct Scratch(PathBuf);
-
-static COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-impl Scratch {
-    /// `new` makes an empty folder of its own for one run.
-    fn new(tag: &str) -> Scratch {
-        let serial = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "ssort-missing-tmp-{}-{tag}-{serial}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&path).unwrap();
-        Scratch(path)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 impl Case {
     /// `answer` runs `program` on an input of `size` bytes, in a folder of its own, and
     /// returns what it answered.
     fn answer(&self, program: &Program, size: usize, tag: &str) -> Answer {
-        let scratch = Scratch::new(tag);
+        let scratch = common::Folder::new("missing-tmp", tag);
         let arguments = self.stage(&scratch, size);
         let mut command = program.command();
         command
-            .current_dir(&scratch.0)
+            .current_dir(scratch.path())
             .args(&arguments)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -444,7 +418,7 @@ impl Case {
             // the write of bytes nobody reads is the failure this expects.
             command.stdin(Stdio::piped());
             let mut child = expect(program, &arguments, command.spawn());
-            let bytes = fs::read(scratch.0.join("STDIN")).unwrap();
+            let bytes = scratch.bytes("STDIN");
             let mut sink = child.stdin.take().unwrap();
             let writer = thread::spawn(move || {
                 let _ = sink.write_all(&bytes);
@@ -454,7 +428,7 @@ impl Case {
             output
         } else {
             let input = if self.shape.stdin {
-                Stdio::from(File::open(scratch.0.join("STDIN")).unwrap())
+                Stdio::from(File::open(scratch.join("STDIN")).unwrap())
             } else {
                 Stdio::null()
             };
@@ -465,18 +439,14 @@ impl Case {
         Answer {
             status,
             stdout: output.stdout,
-            written: self
-                .shape
-                .to_file
-                .then(|| read(&scratch.0.join(OUT)))
-                .flatten(),
+            written: self.shape.to_file.then(|| scratch.read(OUT)).flatten(),
             said,
         }
     }
 
     /// `stage` writes the inputs of an input of `size` bytes into `scratch` and returns the
     /// arguments that name them.
-    fn stage(&self, scratch: &Scratch, size: usize) -> Vec<String> {
+    fn stage(&self, scratch: &common::Folder, size: usize) -> Vec<String> {
         let text = held(self.shape.ordered);
         let zero = self.shape.extra.contains(&"-z");
         let mut arguments = Vec::new();
@@ -502,10 +472,10 @@ impl Case {
                 }
             }
             if self.shape.stdin && number == 0 {
-                fs::write(scratch.0.join("STDIN"), &bytes).unwrap();
+                scratch.write(b"STDIN", &bytes);
                 arguments.push("-".to_string());
             } else {
-                fs::write(scratch.0.join(&name), &bytes).unwrap();
+                scratch.write(name.as_bytes(), &bytes);
                 arguments.push(name);
             }
             read += share;
@@ -513,7 +483,7 @@ impl Case {
         if self.shape.extra.contains(&"--random-source=rs.txt") {
             // The bytes `-R` shuffles with. Both programs draw on the same file, and the lines
             // of the input all differ, so the order the shuffle starts from changes no output.
-            fs::write(scratch.0.join("rs.txt"), &held(false)[..SOURCE]).unwrap();
+            scratch.write(b"rs.txt", &held(false)[..SOURCE]);
         }
         arguments
     }
@@ -593,14 +563,6 @@ fn lines_of(bytes: &[u8], terminator: u8) -> Vec<&[u8]> {
         .collect::<Vec<_>>();
     lines.sort_unstable();
     lines
-}
-
-/// `read` returns the bytes of `path`, or None when it is not there.
-fn read(path: &Path) -> Option<Vec<u8>> {
-    let mut file = File::open(path).ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    Some(bytes)
 }
 
 impl Case {

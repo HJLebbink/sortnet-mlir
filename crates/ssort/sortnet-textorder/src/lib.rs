@@ -34,6 +34,13 @@
 //! that stands between the whole part and the fraction of the number and the byte that
 //! groups the thousands and drops out of it.
 //!
+//! The number of a whole line has one weight beside the key. For a run whose mode is `-n`,
+//! the reference keeps the `f64` of every line that parses as a number of the C language,
+//! and answers a pair of two such lines with that weight before it reads a key, the number
+//! of either line, or the bytes of the line. [`compare_whole_line_weights`] answers such a
+//! pair. The weight and the number of the line read different bytes, so the order of such a
+//! run is not the byte order of one key, and a program that sorts such lines asks the pair.
+//!
 //! `Compare::HumanNumeric` writes the same as `Compare::Numeric`, and inserts one unit
 //! byte after the sign byte, so the unit weighs before the number. The byte is the
 //! rank of the trailing unit letter of the number, `01` for `K` or `k`, up to `0A` for
@@ -50,7 +57,12 @@
 //!
 //! `Compare::Random` writes the eight big-endian bytes of the rank of the group the
 //! line is in, so the lines uutils treats as equal stand together and the groups come
-//! in the order the salt of [`Options::random_salt`] picks, as [`random`] tells.
+//! in the order the salt of [`Options::random_salt`] picks, as [`random`] tells. Where a
+//! filter of `-d`, `-f` or `-i` stands beside `-R`, the rank of a line is drawn from the
+//! bytes the filters leave behind, which keeps one group in one key. The whole line of
+//! such a run takes no key: the reference draws the rank from the bytes of the line as
+//! the line stands and asks the filters for the equality of a pair only, so
+//! [`compare_random`] answers such a pair.
 //!
 //! The order of `-V` has no key: it is not transitive. [`compare_version`] compares two
 //! lines in its place.
@@ -70,11 +82,13 @@ mod number;
 mod random;
 mod version;
 
+use std::cmp::Ordering;
 use std::ops::Range;
 
 pub use collate::{Collator, WholeLine, append_whole_line};
 pub use locale::{Locale, NumberFormat, collating_name, collation_failed};
 pub use months::MonthNames;
+pub use number::compare_whole_line_weights;
 pub use random::salt_from_bytes;
 pub use version::{compare_version, file_ending};
 
@@ -142,6 +156,20 @@ impl Options {
             || self.ignore_nonprinting
             || self.reverse
             || self.locale.collation.is_some()
+    }
+
+    /// `compares_groups` tells whether the order of `-R` asks the filters of `-d`, `-f` or `-i`
+    /// before the rank of either line, which is the case where no key holds the order of a whole
+    /// line and a program asks two lines instead of two keys.
+    ///
+    /// The reference asks the filtered compare of a pair for the equality of the pair alone, and
+    /// draws the rank from the bytes of a line as the line stands in the file. The lines of one
+    /// group therefore have to answer equal, while the rank that orders the groups stands or
+    /// falls on bytes that differ inside one group, so no byte string holds both halves of the
+    /// answer.
+    pub fn compares_groups(&self) -> bool {
+        self.compare == Compare::Random
+            && (self.dictionary || self.ignore_case || self.ignore_nonprinting)
     }
 
     /// `whole_line` returns how the bytes of a whole line order the lines whose keys
@@ -218,6 +246,19 @@ pub fn append_key(options: &Options, line: &[u8], key: &mut Vec<u8>) {
     }
 }
 
+/// `compare_random` returns the order that the random branch of the reference gives `one` and
+/// `two`, which is the order of `-R` beside a filter of `-d`, `-f` or `-i`. The filters answer
+/// whether the two lines are one group, and only a pair the filters leave apart is answered by
+/// the rank of the two lines, which the salt of [`Options::random_salt`] picks. Where no filter
+/// stands, [`append_key`] of [`Compare::Random`] writes the whole order as eight bytes.
+///
+/// The order is not transitive: of three lines whose filtered bytes make two groups, one pair
+/// answers equal, and the two lines of that pair answer apart once a line of the other group
+/// stands between the two.
+pub fn compare_random(options: &Options, one: &[u8], two: &[u8]) -> Ordering {
+    random::compare_random(options, one, two)
+}
+
 /// `read_range` returns the part of `line` that the order of `options` reads, cut the way
 /// the `--debug` marking of the reference underlines it. It answers for the same part of
 /// the line that [`append_key`] turns into a key, so a program that marks what an order
@@ -272,6 +313,14 @@ pub(crate) fn filtered_byte(options: &Options, byte: u8) -> Option<u8> {
     })
 }
 
+/// The bytes that end a text part, which put a shorter text before a longer text that
+/// starts like it.
+const TEXT_END: [u8; 2] = [0x00, 0x00];
+
+/// The two bytes a zero byte of a text part stands for, which keep a text that holds a
+/// zero byte away from being the prefix of another.
+const ZERO_DOUBLED: [u8; 2] = [0x00, 0xFF];
+
 /// `append_text_key` appends the selected, filtered and folded line as one text part.
 fn append_text_key(options: &Options, line: &[u8], key: &mut Vec<u8>) {
     let selected = if options.ignore_leading_blanks {
@@ -279,16 +328,28 @@ fn append_text_key(options: &Options, line: &[u8], key: &mut Vec<u8>) {
     } else {
         line
     };
+    if !options.dictionary && !options.ignore_nonprinting && !selected.contains(&0) {
+        // No filter drops a byte and no zero byte needs doubling, so the part is the
+        // selection itself, folded where `-f` asks for it.
+        let start = key.len();
+        key.extend_from_slice(selected);
+        if options.ignore_case {
+            key[start..].make_ascii_uppercase();
+        }
+        key.extend_from_slice(&TEXT_END);
+        return;
+    }
+    key.reserve(selected.len() + TEXT_END.len());
     for &byte in selected {
         if let Some(folded) = filtered_byte(options, byte) {
             if folded == 0 {
-                key.extend_from_slice(&[0x00, 0xFF]);
+                key.extend_from_slice(&ZERO_DOUBLED);
             } else {
                 key.push(folded);
             }
         }
     }
-    key.extend_from_slice(&[0x00, 0x00]);
+    key.extend_from_slice(&TEXT_END);
 }
 
 /// `trim_blanks` drops the ASCII blanks before the line, as uutils does for `-b` and
@@ -305,7 +366,7 @@ pub fn trim_blanks(line: &[u8]) -> &[u8] {
 mod tests {
     use super::{
         Collator, Compare, Locale, NumberFormat, Options, SALT_LEN, WholeLine, append_key,
-        append_whole_line,
+        append_whole_line, filtered_byte, trim_blanks,
     };
     use icu_locale::Locale as LocaleTag;
     use sortnet_testkit::Rng;
@@ -616,5 +677,72 @@ mod tests {
             ..Options::default()
         };
         assert!(collated.needs_key(), "a collated line needs a key");
+    }
+
+    /// `line_option_sets` returns one set of the four options of the line that the text key
+    /// asks, `-b`, `-d`, `-f` and `-i`, every combination of them, with `-r` off and on.
+    fn line_option_sets() -> Vec<Options> {
+        (0..32u8)
+            .map(|bits| Options {
+                compare: Compare::Bytes,
+                ignore_leading_blanks: bits & 1 != 0,
+                dictionary: bits & 2 != 0,
+                ignore_case: bits & 4 != 0,
+                ignore_nonprinting: bits & 8 != 0,
+                reverse: bits & 16 != 0,
+                locale: Locale::default(),
+                random_salt: [0; SALT_LEN],
+            })
+            .collect()
+    }
+
+    /// `key_of_the_filtered_loop` returns the text key of `line` as the loop of byte by
+    /// byte builds it: every byte the filters of `options` leave, a zero byte doubled, the
+    /// end mark behind them, and the bits of that part inverted under `-r`.
+    fn key_of_the_filtered_loop(options: &Options, line: &[u8]) -> Vec<u8> {
+        let selected = if options.ignore_leading_blanks {
+            trim_blanks(line)
+        } else {
+            line
+        };
+        let mut key = Vec::new();
+        for &byte in selected {
+            if let Some(folded) = filtered_byte(options, byte) {
+                if folded == 0 {
+                    key.extend_from_slice(&[0x00, 0xFF]);
+                } else {
+                    key.push(folded);
+                }
+            }
+        }
+        key.extend_from_slice(&[0x00, 0x00]);
+        if options.reverse {
+            for byte in &mut key {
+                *byte = !*byte;
+            }
+        }
+        key
+    }
+
+    #[test]
+    fn the_text_key_of_a_line_is_the_key_of_the_filtered_loop_for_every_option_of_the_line() {
+        let mut rng = Rng::new(0x0005_EED5);
+        let mut lines = drawn_lines(&mut rng, 600);
+        // Every byte on its own, and every byte beside a zero byte, which the two ways of
+        // writing a text part differ on.
+        lines.extend((0..=255u8).map(|byte| vec![byte]));
+        lines.extend((0..=255u8).map(|byte| vec![0x00, byte, 0x00]));
+        lines.extend((0..=255u8).map(|byte| vec![byte, 0x00, byte]));
+        for options in line_option_sets() {
+            for line in &lines {
+                let mut key = Vec::new();
+                append_key(&options, line, &mut key);
+                assert_eq!(
+                    key,
+                    key_of_the_filtered_loop(&options, line),
+                    "{line:?} under {options:?}"
+                );
+            }
+        }
     }
 }

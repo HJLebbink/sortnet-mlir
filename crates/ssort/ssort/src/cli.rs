@@ -18,6 +18,10 @@ use sortnet_textorder::fields::{
 /// The help heading of the options that say how two lines compare.
 const ORDERING: &str = "Ordering options";
 
+/// The usage line of the help screen and of a refusal: the usage line of the reference, with the
+/// name `ssort` in front of the operands.
+pub(crate) const USAGE: &str = "ssort [OPTION]... [FILE]...";
+
 /// `words` returns a parser that takes each of `words` and every start of it. The
 /// words of one option differ in their first letter.
 fn words(words: &'static [&'static str]) -> PossibleValuesParser {
@@ -31,30 +35,13 @@ fn words(words: &'static [&'static str]) -> PossibleValuesParser {
 /// The count of the sorts that run at once, which the word of no byte does not give.
 ///
 /// The count is read out of the word behind `--parallel`. A word of no byte holds no count, and
-/// the parser of a number has one thing to say about that: it holds no digit. The reference says
-/// what a run says of an option that stands without any word at all, that a value was asked for
-/// and none was supplied, and this parser answers the same way. Every other word is read by the
-/// parser of a count of an address, with the same range of its own.
-///
-/// The two answers of the reference fall apart on the status alone: an option standing without a
-/// word ends the run with 1, and a word of no byte with 2, which is the status of a word that is
-/// no count. [`no_word_for_a_count`] tells the two apart for `main`, the mark of the second
-/// standing in the words of the refusal without being one of the words a run shows.
+/// the parser of a number has one thing to say about that: it holds no digit. The parser of a
+/// count refuses such a word as it refuses any other word that is no count, so the run ends with
+/// the status of a word that is no count. An option that stands with no word behind it at all is
+/// refused by the parser of the options themselves, and ends with the status of a value that no
+/// parser reads. The two statuses differ in the reference too.
 #[derive(Clone, Debug)]
 struct ThreadCount;
-
-/// The mark of a refusal of a word of no byte behind the option that asks for a count.
-const NO_WORD_FOR_A_COUNT: &str = "no word for a count";
-
-/// `no_word_for_a_count` answers whether `error` is the refusal of a word of no byte behind the
-/// option that asks for a count, which ends the run with the status of `main` for a word that is
-/// no count rather than with the status for an option that stands without a word.
-pub(crate) fn no_word_for_a_count(error: &clap::Error) -> bool {
-    matches!(
-        error.get(ContextKind::Custom),
-        Some(ContextValue::String(word)) if word == NO_WORD_FOR_A_COUNT
-    )
-}
 
 impl TypedValueParser for ThreadCount {
     type Value = u64;
@@ -66,14 +53,10 @@ impl TypedValueParser for ThreadCount {
         value: &OsStr,
     ) -> Result<u64, clap::Error> {
         if value.is_empty() {
-            let mut words = clap::Error::new(ErrorKind::InvalidValue).with_cmd(command);
+            let mut words = clap::Error::new(ErrorKind::ValueValidation).with_cmd(command);
             words.insert(
                 ContextKind::InvalidValue,
                 ContextValue::String(String::new()),
-            );
-            words.insert(
-                ContextKind::Custom,
-                ContextValue::String(NO_WORD_FOR_A_COUNT.to_string()),
             );
             if let Some(argument) = argument {
                 words.insert(
@@ -101,7 +84,7 @@ impl TypedValueParser for ThreadCount {
     disable_version_flag = true,
     infer_long_args = true,
     args_override_self = true,
-    override_usage = "ssort [OPTION]... [FILE]...\n       ssort [OPTION]... --files0-from=F"
+    override_usage = USAGE
 )]
 pub(crate) struct Cli {
     /// Skip the blanks at the start of a key

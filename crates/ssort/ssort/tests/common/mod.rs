@@ -7,6 +7,7 @@
 
 pub mod draw;
 pub mod process;
+pub mod report;
 
 use std::ffi::OsString;
 use std::fmt;
@@ -17,10 +18,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The most time one program may take. A run that needs longer is reported as timed
 /// out, so that a wedged program stops a comparison instead of ending it.
@@ -41,9 +42,11 @@ pub struct Folder(PathBuf);
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 impl Folder {
-    fn new(test: &str, program: &str) -> Folder {
+    /// `new` makes an empty folder of its own for one run, named for the test and the case it
+    /// holds, and numbered so that two runs of one test never share it.
+    pub fn new(test: &str, tag: &str) -> Folder {
         let serial = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let name = format!("ssort-{test}-{}-{program}-{}", std::process::id(), serial);
+        let name = format!("ssort-{test}-{}-{tag}-{}", std::process::id(), serial);
         let path = std::env::temp_dir().join(name);
         fs::create_dir_all(&path).unwrap();
         Folder(path)
@@ -59,7 +62,17 @@ impl Folder {
     }
 
     pub fn read(&self, name: &str) -> Option<Vec<u8>> {
-        fs::read(self.path().join(name)).ok()
+        fs::read(self.join(name)).ok()
+    }
+
+    /// `bytes` returns the bytes of one file of the folder, the run having asked for it.
+    pub fn bytes(&self, name: &str) -> Vec<u8> {
+        fs::read(self.join(name)).unwrap()
+    }
+
+    /// `join` returns the path of one entry of the folder.
+    pub fn join(&self, name: &str) -> PathBuf {
+        self.path().join(name)
     }
 
     pub fn path(&self) -> &Path {
@@ -111,24 +124,22 @@ pub fn ssort() -> Program {
     program(Path::new(SSORT))
 }
 
-/// `uutils` returns the `sort` of uutils of the machine.
+/// `uutils` returns the `sort` of uutils of the machine, which the finder of
+/// `sortnet_testkit::reference` picked out of the `PATH` and proved to be release
+/// [`sortnet_testkit::reference::RELEASE`].
+///
+/// The finder returns the path under which the finder met the reference, and an install may
+/// name the binary `uusort` or `uu-sort`. The reference looks up the usage line of a refusal in a
+/// message catalog under the name by which the binary was called. Called as `uusort`, the
+/// reference writes `uusort:` in front of a message and writes the usage line as
+/// `Usage: uusort-usage`, the key of the catalog. The canonical path names the file of the
+/// binary, `sort`, so the harness calls the reference by the name of the file.
 pub fn uutils() -> Program {
     static PROGRAM: OnceLock<Program> = OnceLock::new();
     PROGRAM
         .get_or_init(|| {
-            ["sort", "uu-sort", "uusort"]
-                .into_iter()
-                .filter_map(find)
-                .find(|program| {
-                    program
-                        .command()
-                        .arg("--version")
-                        .output()
-                        .is_ok_and(|output| {
-                            String::from_utf8_lossy(&output.stdout).contains("uutils coreutils")
-                        })
-                })
-                .expect("these tests need the sort of uutils")
+            let found = sortnet_testkit::reference::uutils();
+            program(&std::fs::canonicalize(&found).unwrap_or(found))
         })
         .clone()
 }
@@ -148,13 +159,31 @@ fn program(path: &Path) -> Program {
     }
 }
 
-/// `find` returns the program that `name` is in a folder of the `PATH` of this process.
-fn find(name: &str) -> Option<Program> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|folder| folder.join(name))
-        .find(|path| path.is_file())
-        .as_deref()
-        .map(program)
+/// The alphabet of a line longer than one screen: the letters that the byte order, the number
+/// order and the `-V` order all have work to do with, a blank and a tab among them, and one byte
+/// of two-byte UTF-8, so that a long line is no plain ASCII text.
+pub const LONG_ALPHABET: &[u8] = b"ab \t-.0123456789\xc3,";
+
+/// The locale every run compares in first.
+pub const LOCALE_C: &str = "C";
+
+/// The other locale a run compares in, where the system holds the name.
+pub const LOCALE_UTF8: &str = "en_US.UTF-8";
+
+/// `held_locales` returns the locales a run compares in: [`LOCALE_C`] always, and
+/// [`LOCALE_UTF8`] beside it when the system holds the name. The second part of the answer names
+/// the locale the system holds no name for, which a report says the run skipped.
+pub fn held_locales() -> (Vec<&'static str>, Vec<&'static str>) {
+    let wanted = [LOCALE_C, LOCALE_UTF8];
+    let ran: Vec<&'static str> = wanted
+        .into_iter()
+        .filter(|name| *name == LOCALE_C || locale_ready(name))
+        .collect();
+    let skipped: Vec<&'static str> = wanted
+        .into_iter()
+        .filter(|name| !ran.contains(name))
+        .collect();
+    (ran, skipped)
 }
 
 /// The locale names the system holds, read once for the whole run.
@@ -398,6 +427,16 @@ impl Case {
         self
     }
 
+    /// `unset` takes away an environment variable that a run would otherwise inherit, which
+    /// is how a case names a `LC_NUMERIC` of its own without a `LC_ALL` above it. A `LC_ALL`
+    /// of no byte at all is not the same ask: the C library reads a name that stands empty as
+    /// the C locale, where a removed name lets `LC_NUMERIC` answer.
+    #[must_use]
+    pub fn unset(mut self, name: &str) -> Case {
+        self.environment.push((name.to_string(), String::new()));
+        self
+    }
+
     /// `dev_full` sends the standard output to `/dev/full` instead of reading it.
     #[must_use]
     pub fn dev_full(mut self) -> Case {
@@ -439,7 +478,11 @@ impl Case {
             })
             .stderr(Stdio::piped());
         for (name, value) in &self.environment {
-            command.env(name, value);
+            if value.is_empty() {
+                command.env_remove(name);
+            } else {
+                command.env(name, value);
+            }
         }
         command
     }
@@ -559,24 +602,13 @@ fn run(
         .take()
         .map(drain_pipe)
         .unwrap_or_else(empty_pipe);
-    let start = Instant::now();
-    let mut timed_out = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if start.elapsed() >= RUN_TIMEOUT {
-                    let _ = child.kill();
-                    timed_out = true;
-                    break child
-                        .wait()
-                        .unwrap_or_else(|error| panic!("{program} {:?}: {error}", case.args));
-                }
-                thread::sleep(Duration::from_millis(1));
-            }
-            Err(error) => panic!("{program} {:?}: {error}", case.args),
-        }
-    };
+    let process::Ended { status, hung } = process::wait_within(
+        &mut child,
+        RUN_TIMEOUT,
+        Duration::from_millis(1),
+        process::Reach::Program,
+        &format!("{program} {:?}", case.args),
+    );
     let output = Output {
         status,
         stdout: out.join().unwrap(),
@@ -586,7 +618,7 @@ fn run(
         .into_iter()
         .map(|name| (name.clone(), folder.read(&name)))
         .collect();
-    Outcome::new(&output, written, timed_out)
+    Outcome::new(&output, written, hung)
 }
 
 /// `drain_pipe` returns a thread that reads `pipe` to its end and returns the bytes.
@@ -617,12 +649,33 @@ impl Outcome {
             timed_out,
         }
     }
+
+    /// `plain` returns the bytes of standard error with every program name written as `sort` and
+    /// with every usage paragraph kept whole. In both programs the usage line of a refusal of the
+    /// option parser holds one list of operands behind the name of the program, so the comparison
+    /// of two such reports reads the usage paragraph byte for byte. The help screen of a program
+    /// holds the words of the program, and a comparison of two help screens keeps the cut of
+    /// [`own_usage`].
+    pub fn plain(&self) -> String {
+        normalize(&self.stderr)
+    }
 }
 
-/// `written_files` returns the names that `-o` and `--output` give inside the folder.
+/// `written_files` returns the names that `-o` and `--output` give inside the folder. The names are
+/// read from the arguments after the walk that turns the position form of old `sort` into one `-k`
+/// word, because the option parser reads the word behind an option as the value of the option:
+/// `-o +0.0 i.txt` hands `-o` the word `-k1`, so the file the run writes is `-k1` and no file is
+/// named `+0.0`. The walk is the walk of the module under test, so the names cannot drift from the
+/// words the program is handed.
 fn written_files(args: &[String]) -> Vec<String> {
     const OPTIONS: [&str; 2] = ["-o", "--output"];
     const PREFIXES: [&str; 2] = ["--output=", "-o="];
+    let given: Vec<OsString> = args.iter().map(OsString::from).collect();
+    let (handed, _) = sortnet_textorder::fields::rewrite_legacy_arguments(given);
+    let args: Vec<String> = handed
+        .iter()
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
     let mut names = Vec::new();
     let mut index = 0;
     while index < args.len() {
@@ -837,6 +890,152 @@ fn equal_lines_stand_together(args: &[String]) -> bool {
             || arg.starts_with("--key=")
             || (arg.starts_with("--sort=") && arg != "--sort=random")
     })
+}
+
+/// `asks_random_source` says whether the command line names the file that gives both programs
+/// one salt, which makes the rank of a line one rank in both programs.
+fn asks_random_source(args: &[String]) -> bool {
+    args.iter()
+        .any(|arg| arg == "--random-source" || arg.starts_with("--random-source="))
+}
+
+/// `asks_stable_or_unique` says whether the command line asks the reference for the stable sort
+/// that `sort_by` of the reference takes for `-s` and `-u`. Such a run leaves the lines of one
+/// rank in the order of their arrival, which is the order `ssort` writes there.
+fn asks_stable_or_unique(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        let Some(cluster) = arg.strip_prefix('-') else {
+            return false;
+        };
+        if cluster.starts_with('-') {
+            return cluster == "stable" || cluster == "unique";
+        }
+        cluster.contains('s') || cluster.contains('u')
+    })
+}
+
+/// The compared runs of one shared `--random-source` file whose two programs wrote the same
+/// lines in bytes that differ, the sort of the reference not being stable.
+static SHARED_RANK_DIFFS: AtomicUsize = AtomicUsize::new(0);
+
+/// The smallest input among those runs, so that a report names one case a reader can look at.
+static SMALLEST_SHARED_RANK: Mutex<Option<SharedRank>> = Mutex::new(None);
+
+/// What one run of [`SMALLEST_SHARED_RANK`] keeps: enough to write the command line and the two
+/// results again.
+struct SharedRank {
+    /// The count of bytes every input of the case held.
+    bytes: usize,
+    /// The command line, the variables of the run, both results, and the byte where they part.
+    words: String,
+}
+
+/// `forget_shared_rank_diffs` sets the count of accepted runs of one shared rank back to
+/// nothing, so that a run reports only what it compared itself.
+pub fn forget_shared_rank_diffs() {
+    SHARED_RANK_DIFFS.store(0, Ordering::Relaxed);
+    *SMALLEST_SHARED_RANK.lock().unwrap() = None;
+}
+
+/// `shared_rank_diffs` returns how many compared runs the comparison accepted because both
+/// programs shared the file of `--random-source` and wrote the same lines in another place.
+#[must_use]
+pub fn shared_rank_diffs() -> usize {
+    SHARED_RANK_DIFFS.load(Ordering::Relaxed)
+}
+
+/// `print_shared_rank_diffs` prints that count with the smallest of those runs.
+pub fn print_shared_rank_diffs(test: &str) {
+    println!(
+        "{test}: {} runs of one --random-source file wrote the same lines in bytes that differ, \
+         the sort of the reference not being stable without -s or -u",
+        shared_rank_diffs()
+    );
+    if let Some(smallest) = SMALLEST_SHARED_RANK.lock().unwrap().as_ref() {
+        println!(
+            "{test}: smallest of those runs, {} bytes of input: {}",
+            smallest.bytes, smallest.words
+        );
+    }
+}
+
+/// `first_difference` returns the place of the first byte where `ours` and `theirs` part
+/// company, or the count of bytes of the shorter text where one of them is the beginning of the
+/// other.
+fn first_difference(ours: &[u8], theirs: &[u8]) -> usize {
+    ours.iter()
+        .zip(theirs)
+        .position(|(mine, theirs)| mine != theirs)
+        .unwrap_or_else(|| ours.len().min(theirs.len()))
+}
+
+/// `shared_rank_drift` is the comparison of a run whose command line names the file of
+/// `--random-source`, the file that gives both programs one salt and therefore one rank per
+/// line. Two lines of one rank are one group whose place each program decides with its own sort:
+/// the reference takes `par_sort_unstable_by` unless `-s` or `-u` stands on the command line,
+/// and `ssort` leaves the lines of one rank in the order of arrival. Where the two orders of such
+/// a group differ, the comparison asks that both programs write equal lines, and counts the run
+/// in [`SHARED_RANK_DIFFS`].
+fn shared_rank_drift(
+    case: &Case,
+    ours: &Outcome,
+    reference: &Outcome,
+    ours_bytes: &[u8],
+    theirs: &[u8],
+    terminator: u8,
+) -> Option<Kind> {
+    if ours.stdout == reference.stdout && ours.written == reference.written {
+        return words_class(reference, ours);
+    }
+    // Only the plain compare over the whole bytes of a line gives a line one rank in both
+    // programs. Behind a filter of `-d`, `-f`, `-i` or `-b`, or behind a key, the two programs
+    // read two ranks for one line, which the table of differences of the README names, so the
+    // lines of the two results are all that is compared there.
+    if !equal_lines_stand_together(&case.args) {
+        if !grouped(ours_bytes, theirs, terminator, false) {
+            return stands_of_the_input(case, ours_bytes, theirs, terminator);
+        }
+        return words_class(reference, ours);
+    }
+    // `-s` or `-u` takes the stable sort of the reference, which leaves the lines of one rank in
+    // the order of their arrival. `ssort` writes that order too, so both owe the same bytes.
+    if asks_stable_or_unique(&case.args) {
+        return Some(Kind::Bytes);
+    }
+    if !grouped(ours_bytes, theirs, terminator, false) {
+        return stands_of_the_input(case, ours_bytes, theirs, terminator);
+    }
+    let kind = words_class(reference, ours);
+    if kind.is_none() {
+        note_shared_rank_difference(case, ours, reference, terminator);
+    }
+    kind
+}
+
+/// `note_shared_rank_difference` counts one compared run whose bytes differ over the lines of
+/// one rank, and keeps the smallest input among them.
+fn note_shared_rank_difference(case: &Case, ours: &Outcome, reference: &Outcome, terminator: u8) {
+    SHARED_RANK_DIFFS.fetch_add(1, Ordering::Relaxed);
+    let ours_bytes = result_bytes(ours);
+    let theirs = result_bytes(reference);
+    let bytes = input_bytes(case, terminator).len();
+    let mut smallest = SMALLEST_SHARED_RANK.lock().unwrap();
+    if smallest.as_ref().is_some_and(|held| held.bytes <= bytes) {
+        return;
+    }
+    *smallest = Some(SharedRank {
+        bytes,
+        words: format!(
+            "{} lines, args={:?}, env={:?}, first difference at byte {}, uutils wrote {:?}, \
+             ssort wrote {:?}",
+            lines_of(&theirs, terminator).len(),
+            case.args,
+            case.environment,
+            first_difference(&ours_bytes, &theirs),
+            report_bytes(&theirs, Some(400)),
+            report_bytes(&ours_bytes, Some(400)),
+        ),
+    });
 }
 
 /// `lines_of` returns the lines of a text: the pieces between the terminator bytes,
@@ -1122,36 +1321,113 @@ impl Drift {
     }
 }
 
-/// `drift` runs both programs on `case` and returns how they differed, if they did.
-pub fn drift(test: &str, case: &Case) -> Option<Drift> {
+/// How the two programs answered on the report that the option parser of a program words. The
+/// comparison reads the bytes of the two reports as [`Outcome::plain`] returns the bytes: the name
+/// of the program stands as `sort` in both reports, and the usage paragraph keeps every word.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refusal {
+    /// One of the runs, or neither run, wrote the report of a refusal of the option parser, so the
+    /// two reports have nothing to agree on.
+    NotBoth,
+    /// Both programs wrote the report of a refusal of the option parser, and every byte of the two
+    /// reports agreed.
+    Alike,
+    /// Both programs wrote the report of a refusal of the option parser, and a byte of one report
+    /// stood apart from the other.
+    Apart,
+}
+
+/// What both programs did on one case, beside how the expectation of the case found the two
+/// answers to differ.
+pub struct Answers {
+    pub ours: Outcome,
+    pub reference: Outcome,
+    /// How the two answers differed under the expectation of the case, or None where the
+    /// expectation found no difference.
+    pub kind: Option<Kind>,
+    /// How the two answers stood on the report of a refusal of the option parser.
+    pub refusal: Refusal,
+    pub made: Vec<(String, Option<Vec<u8>>)>,
+}
+
+/// `answers` runs both programs on `case` and returns what each did, how the two differed, and how
+/// the two stood on a refusal of the option parser. A test that keeps counts of its own reads the
+/// two answers of a case that differed in nothing, which `drift` withholds.
+pub fn answers(test: &str, case: &Case) -> Answers {
     let made = made_files(case);
     let ours = run(case, &ssort(), test, "ours", &made);
     let reference = run(case, &uutils(), test, "reference", &made);
-    let kind = drift_kind(case, &reference, &ours)?;
+    let kind = drift_kind(case, &reference, &ours);
+    let refusal = refusal_between(&ours, &reference);
+    Answers {
+        ours,
+        reference,
+        kind,
+        refusal,
+        made,
+    }
+}
+
+/// `refusal_between` answers how `ours` and `reference` stood on the report that the option parser
+/// of a program words. That report opens with the word `error`, while the words that a run of the
+/// program words for itself open with the name of the program, which is how the first line tells
+/// the two kinds of words apart. The comparison reads every byte of the two reports as
+/// [`Outcome::plain`] returns the bytes, with the words of the usage paragraph of a refusal.
+fn refusal_between(ours: &Outcome, reference: &Outcome) -> Refusal {
+    if !(is_refusal(&ours.words) && is_refusal(&reference.words)) {
+        return Refusal::NotBoth;
+    }
+    match ours.plain() == reference.plain() {
+        true => Refusal::Alike,
+        false => Refusal::Apart,
+    }
+}
+
+/// `is_refusal` answers whether `words` opens with the first line of the report that the option
+/// parser of a program words.
+fn is_refusal(words: &str) -> bool {
+    words
+        .lines()
+        .next()
+        .is_some_and(|line| line.starts_with("error: "))
+}
+
+/// `finding` returns the report line of the difference of kind `kind` between the two answers of
+/// `answered`, in the shape that lets a report sort its lines by the kind. `refused` says that the
+/// difference stands in the one report that both programs worded in the arms of their own option
+/// parser.
+pub fn finding(case: &Case, kind: Kind, refused: bool, answered: &Answers) -> String {
+    format!(
+        "{:?}: {}\n  {}\n  {}",
+        case.args,
+        match kind {
+            Kind::Status => "another status",
+            Kind::Bytes => "another bytes",
+            Kind::WordsClass => "another class of message",
+            Kind::WordsText if refused => "another words of a refused option",
+            Kind::WordsText => "another words on a failure",
+            Kind::OursTimeout => "ssort did not end",
+            Kind::ReferenceTimeout => "uutils did not end",
+            Kind::Refused => "another words of a refused option",
+        },
+        show("uutils", &answered.reference, case.clip),
+        show("ssort", &answered.ours, case.clip)
+    )
+}
+
+/// `drift` runs both programs on `case` and returns how they differed, if they did.
+pub fn drift(test: &str, case: &Case) -> Option<Drift> {
+    let answered = answers(test, case);
+    let kind = answered.kind?;
     let clap_refusal = kind == Kind::WordsText
-        && the_two_refusals_ask_the_same_of_clap(&ours.words, &reference.words);
+        && the_two_refusals_ask_the_same_of_clap(&answered.ours.words, &answered.reference.words);
     Some(Drift {
         kind,
         clap_refusal,
-        report: format!(
-            "{:?}: {}\n  {}\n  {}",
-            case.args,
-            match kind {
-                Kind::Status => "another status",
-                Kind::Bytes => "another bytes",
-                Kind::WordsClass => "another class of message",
-                Kind::WordsText if clap_refusal => "another words of a refused option",
-                Kind::WordsText => "another words on a failure",
-                Kind::OursTimeout => "ssort did not end",
-                Kind::ReferenceTimeout => "uutils did not end",
-                Kind::Refused => "another words of a refused option",
-            },
-            show("uutils", &reference, case.clip),
-            show("ssort", &ours, case.clip)
-        ),
-        ours,
-        reference,
-        made,
+        report: finding(case, kind, clap_refusal, &answered),
+        ours: answered.ours,
+        reference: answered.reference,
+        made: answered.made,
     })
 }
 
@@ -1186,7 +1462,13 @@ pub fn dump(
         path.join("env.txt"),
         case.environment
             .iter()
-            .map(|(name, value)| format!("{name}={value}\n"))
+            .map(|(name, value)| {
+                if value.is_empty() {
+                    format!("{name}=<removed>\n")
+                } else {
+                    format!("{name}={value}\n")
+                }
+            })
             .collect::<String>(),
     )
     .expect("the variables of a dumped case");
@@ -1251,6 +1533,9 @@ fn drift_kind(case: &Case, reference: &Outcome, ours: &Outcome) -> Option<Kind> 
             let theirs = result_bytes(reference);
             if ours_bytes.is_empty() != theirs.is_empty() {
                 return Some(Kind::Bytes);
+            }
+            if asks_random_source(&case.args) {
+                return shared_rank_drift(case, ours, reference, &ours_bytes, &theirs, terminator);
             }
             if !grouped(
                 &ours_bytes,

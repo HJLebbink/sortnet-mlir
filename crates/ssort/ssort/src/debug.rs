@@ -17,9 +17,11 @@
 //! the reference does: the marks of one pass of such a merge are the lines of the pass after
 //! it, so a line of a many-passed run carries the marks of every pass under it.
 
+use std::cell::RefCell;
 use std::ffi::OsString;
 use std::io::{self, Write};
 
+use sortnet_strsort::lines;
 use sortnet_textorder::fields::{
     Fields, Key, KeyPosition, LegacyPosition, Order, RewrittenKey, Run,
 };
@@ -32,6 +34,23 @@ const NO_MATCH: &[u8] = b"^ no match for key";
 
 /// The byte that stands for a tab in the copy of the line that is written.
 const SHOWN_TAB: u8 = b'>';
+
+/// The bytes of one block that [`repeat`] writes at a time, which takes an indent or a
+/// marking no longer than a block down to one write of the sink.
+const MARK_BLOCK: usize = 256;
+
+/// The indent before a marking, in blocks of [`MARK_BLOCK`] spaces.
+const SPACES: [u8; MARK_BLOCK] = [b' '; MARK_BLOCK];
+
+/// The marking under a part of a line, in blocks of [`MARK_BLOCK`] underscores.
+const UNDERLINES: [u8; MARK_BLOCK] = [b'_'; MARK_BLOCK];
+
+// The copy of a marked line whose tabs are written as [`SHOWN_TAB`], held between the lines
+// of one thread, so that the marking of a line costs no allocation of its own. A line
+// without a tab is written as it stands and leaves the buffer alone.
+thread_local! {
+    static SHOWN: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
 
 /// One selector of the run: the key that cuts its selection out of a line, and the
 /// options that say which part of that selection the order reads.
@@ -80,13 +99,25 @@ impl Marks {
         }
     }
 
-    /// `write_line` writes one line and the marking under it.
-    fn write_line(&self, writer: &mut dyn Write, line: &[u8]) -> io::Result<()> {
-        let shown: Vec<u8> = line
-            .iter()
-            .map(|&byte| if byte == b'\t' { SHOWN_TAB } else { byte })
-            .collect();
-        writer.write_all(&shown)?;
+    /// `write_line` writes one line and the marking under it. `shown` holds the copy of a
+    /// line whose tabs are written as [`SHOWN_TAB`], which a line without a tab leaves
+    /// unused.
+    fn write_line(
+        &self,
+        writer: &mut dyn Write,
+        line: &[u8],
+        shown: &mut Vec<u8>,
+    ) -> io::Result<()> {
+        if line.contains(&b'\t') {
+            shown.clear();
+            shown.extend(
+                line.iter()
+                    .map(|&byte| if byte == b'\t' { SHOWN_TAB } else { byte }),
+            );
+            writer.write_all(shown)?;
+        } else {
+            writer.write_all(line)?;
+        }
         writer.write_all(b"\n")?;
         let mut fields = Fields::new(line, self.separator);
         for selector in &self.selectors {
@@ -95,11 +126,11 @@ impl Marks {
             let start = selection.start + marked.start;
             let end = selection.start + marked.end;
             let indent = count_bytes(&line[..start]);
-            repeat(writer, b" ", indent)?;
+            repeat(writer, &SPACES, indent)?;
             if start == end {
                 writer.write_all(NO_MATCH)?;
             } else {
-                repeat(writer, b"_", count_bytes(&line[start..end]))?;
+                repeat(writer, &UNDERLINES, count_bytes(&line[start..end]))?;
             }
             writer.write_all(b"\n")?;
         }
@@ -107,7 +138,7 @@ impl Marks {
             if line.is_empty() {
                 writer.write_all(NO_MATCH)?;
             } else {
-                repeat(writer, b"_", line.len())?;
+                repeat(writer, &UNDERLINES, line.len())?;
             }
             writer.write_all(b"\n")?;
         }
@@ -121,7 +152,12 @@ impl Marks {
 /// leaves the heap: the byte that ended the line the run read asks for nothing, because the
 /// marked line always ends with a newline.
 pub(crate) fn marked(marks: &Marks) -> impl Fn(&mut dyn Write, &[u8]) -> io::Result<()> + Sync {
-    move |writer, line| marks.write_line(writer, line)
+    move |writer, line| {
+        SHOWN.with(|held| {
+            let mut shown = held.borrow_mut();
+            marks.write_line(writer, line, &mut shown)
+        })
+    }
 }
 
 /// `write` writes the sorted `text` with the marking of `marks` under every line. The text
@@ -132,21 +168,28 @@ pub(crate) fn write(
     terminator: u8,
     marks: &Marks,
 ) -> io::Result<()> {
+    let mut shown: Vec<u8> = Vec::new();
     let mut rest = text;
-    while let Some(end) = rest.iter().position(|&byte| byte == terminator) {
-        marks.write_line(writer, &rest[..end])?;
-        rest = &rest[end + 1..];
-    }
-    if !rest.is_empty() {
-        marks.write_line(writer, rest)?;
+    while let Some(line) = lines::first_line(rest, terminator) {
+        marks.write_line(writer, line, &mut shown)?;
+        // A line as long as the piece behind it is the bytes behind the last terminator:
+        // they are a line of their own, and nothing follows them.
+        if rest.get(line.len()) != Some(&terminator) {
+            return Ok(());
+        }
+        rest = &rest[line.len() + 1..];
     }
     Ok(())
 }
 
-/// `repeat` writes `count` copies of `byte`.
-fn repeat(writer: &mut dyn Write, byte: &[u8], count: usize) -> io::Result<()> {
-    for _ in 0..count {
-        writer.write_all(byte)?;
+/// `repeat` writes `count` copies of `mark`, a block of [`MARK_BLOCK`] of them at a time.
+fn repeat(writer: &mut dyn Write, block: &[u8], count: usize) -> io::Result<()> {
+    for _ in 0..count / block.len() {
+        writer.write_all(block)?;
+    }
+    let rest = count % block.len();
+    if rest > 0 {
+        writer.write_all(&block[..rest])?;
     }
     Ok(())
 }
@@ -302,10 +345,10 @@ fn key_numbers(processed: &[OsString], rewritten: &[RewrittenKey]) -> Vec<Option
         };
         if key {
             number += 1;
-            // A pair stands at the `-k` of its own two arguments or, where another `-k`
-            // already stood in front of it and took its `-k` for a value, at the second.
+            // The walk of the reference counts a key and then looks at the argument behind the
+            // place the count reached, which is the one word the pair became.
             for (index, pair) in rewritten.iter().enumerate() {
-                if pair.argument == at - 1 || pair.argument == at - 2 {
+                if pair.argument == at - 1 {
                     numbers[index] = Some(number);
                 }
             }

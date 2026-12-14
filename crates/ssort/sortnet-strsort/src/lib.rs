@@ -8,8 +8,18 @@
 //!
 //! [`lines`] splits a text into lines, builds a string from each of them, and checks the
 //! order of the lines of an input.
+//!
+//! [`partition`] holds the walk of the unstable sort of the reference and [`merging`] holds
+//! the walk of the stable merge sort of the reference. Both ask the pairs of an order in the
+//! order of the reference, which is what an order with no key needs to write the bytes of the
+//! reference.
 
 pub mod lines;
+pub mod merging;
+pub mod partition;
+
+pub use merging::ordered_by_merging;
+pub use partition::ordered_by_partitioning;
 
 use std::cmp::Ordering;
 use std::sync::{Mutex, PoisonError};
@@ -48,12 +58,12 @@ const MERGE_ON_THREADS_FROM: usize = 4 * MERGE_BLOCK;
 /// `threads` threads.
 pub fn sorted_positions(strings: &[&[u8]], threads: usize) -> Vec<u64> {
     let count = strings.len();
-    let mut positions: Vec<u64> = (0..count as u64).collect();
     if count < 2 {
-        return positions;
+        return (0..count as u64).collect();
     }
-    let depth = shared_depth(strings, &positions, 0);
+    let depth = shared_depth(strings.iter().copied(), 0);
     if threads < 2 || count < PARALLEL_FROM {
+        let mut positions: Vec<u64> = (0..count as u64).collect();
         let mut numbers: Vec<u64> = strings
             .iter()
             .map(|string| number_at(string, depth))
@@ -359,16 +369,17 @@ fn shared_length(a: &[u8], b: &[u8]) -> usize {
     length
 }
 
-/// `shared_depth` returns how many bytes all strings of `positions` start with alike,
-/// given that they share the first `depth` bytes. `positions` is not empty.
-fn shared_depth(strings: &[&[u8]], positions: &[u64], depth: usize) -> usize {
-    let first = &strings[positions[0] as usize][depth..];
+/// `shared_depth` returns how many bytes every string of `strings` start with alike, given
+/// that they share the first `depth` bytes. `strings` holds at least one string, and every
+/// string of it is at least `depth` bytes long.
+fn shared_depth<'a>(mut strings: impl Iterator<Item = &'a [u8]>, depth: usize) -> usize {
+    let first = &strings.next().expect("at least one string")[depth..];
     let mut shared = first.len();
-    for &position in &positions[1..] {
+    for other in strings {
         if shared == 0 {
             break;
         }
-        shared = shared_length(&first[..shared], &strings[position as usize][depth..]);
+        shared = shared_length(&first[..shared], &other[depth..]);
     }
     depth + shared
 }
@@ -423,7 +434,12 @@ fn sort_group(strings: &[&[u8]], numbers: &mut [u64], positions: &mut [u64], dep
             let ended =
                 members.partition_point(|&position| strings[position as usize].len() <= next);
             if members.len() - ended > 1 {
-                let depth = shared_depth(strings, &members[ended..], next);
+                let depth = shared_depth(
+                    members[ended..]
+                        .iter()
+                        .map(|&position| strings[position as usize]),
+                    next,
+                );
                 deeper.push(Group {
                     start: start + range.start + ended,
                     end: start + range.end,

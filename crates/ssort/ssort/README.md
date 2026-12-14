@@ -36,7 +36,6 @@ the path `target/release/ssort`. The usage is:
 
 ```text
 ssort [OPTION]... [FILE]...
-ssort [OPTION]... --files0-from=F
 ```
 
 With no FILE, or when FILE is `-`, `ssort` reads standard input. Without `-o`,
@@ -495,15 +494,13 @@ gives one order.
 
 | Case | The reference | `ssort` | Reason |
 | --- | --- | --- | --- |
-| `-n` in a locale with a decimal comma (`de_DE`, `es_ES`, `fr_FR`, `ru_RU`) | compares some lines as `C` floats first, which gives no single order | reads every number as the locale writes the number | one reading of a number for every line |
-| `-n` with `-k` | compares the numbers at the start of the lines first, which gives no single order | orders by the keys | the keys name the order |
-| a `-V` key among the keys of `-k` | gives no single order of all lines | may put some lines in other places | the version order is not a total order |
-| `-R` with `-b`, `-d`, `-f` or `-i`, or a key of `-k` with one of the four letters | hashes the line as read and compares the filtered text, which gives no single order for two lines that a filter makes equal | hashes the filtered text | one order for the lines that a filter makes equal |
-| `-V` on whole lines, without `-s`, where three lines have no order among the three | leaves the three lines where the walk of the comparisons of the reference put the lines | leaves the three lines where the walk of `ssort` put the lines, which is another place | the version order is not a total order, so the walk decides; `-s` ends the difference |
+| `-n` in a locale with a decimal comma (`de_DE`, `es_ES`, `fr_FR`, `ru_RU`), or `-n` with `-k`, where three lines have no order among the three | leaves the lines where the walk of the comparisons of the reference put the lines | leaves the lines where the walk of `ssort` put the lines, which is another place | both programs compare two lines that read as `C` floats by the floats first, so the order of `-n` is not a total order there |
+| `-V`, on whole lines or in a key of `-k`, where three lines have no order among the three, in a run whose text is longer than the sort buffer, which `-S` sizes | leaves the lines where the walk of the comparisons of the reference put the lines | leaves the lines where the walk of `ssort` put the lines, which is another place | the version order is not a total order, so the walk decides; in a run of a text that one sort buffer holds, `ssort` takes the walk of the reference, with or without `-s` and `-u`, and writes the bytes of the reference |
+| `-R`, where two different lines compare equal. In a text of more than 20 lines: with `-b` alone or with a key of `-k`, in a run without `-s` and `-u`. In a text of any length: a key of `-k` that reads `R` beside `d`, `f` or `i` | leaves the lines where the walk of the comparisons of the reference put the lines | leaves the lines where the walk of `ssort` put the lines, which is another place; in a key of `-k` that reads `R` beside `d`, `f` or `i`, `ssort` ranks a line by the hash of the filtered text, and the reference ranks a line by the hash of the text as read | the reference holds such lines as equal and sorts with a walk that moves equal lines, so the walk decides; on whole lines with `-d`, `-f` or `-i`, `ssort` takes the walk of the reference, with or without `-s` and `-u`, and writes the bytes of the reference |
 | the language of the messages | has French texts, where the build embedded the French texts | writes every message in English | the project keeps one set of texts |
-| the name of the program in messages | the texts of the reference say `sort`, even from a binary named `uusort` | the texts of `ssort` say `ssort` | each program says the name of the program |
+| the name of the program in messages | a message names the binary as called, as in `uusort:`, and `--version` says `sort`; called as `uusort`, the reference writes the usage line of a refusal as `Usage: uusort-usage` | the texts of `ssort` say `ssort` | each program says the name of the program |
 | a merge with a `-T` folder that does not exist | prints the error line, at times with the report of a panicked worker thread, and ends with status 2 or on a signal | prints one error line and ends with status 2 | an error should read as an error |
-| the help screen and the usage line | worded for `sort`, with the colors of the reference | worded for `ssort`, with other colors | each program words and colors the texts of the program |
+| the help screen | worded for `sort`, with the colors of the reference | worded for `ssort`, with other colors | each program words and colors the texts of the program |
 
 Every row has a command line below that shows the difference, or that shows
 the two answers of an order with no single result. The commands assume the
@@ -511,31 +508,28 @@ files of the examples above, the binary of `ssort` at `target/release/ssort`,
 and a reference binary named `uusort`:
 
 ```sh
-# The number of a decimal-comma locale differs. ssort writes 2 first, the
-# reference writes 0.5 first.
-printf '1.5\n15\n0.5\n2\n' | LC_ALL=de_DE.UTF-8 target/release/ssort -n
-printf '1.5\n15\n0.5\n2\n' | LC_ALL=de_DE.UTF-8 uusort -n
+# The order of three lines of -n differs in a locale with a decimal comma. Both
+# programs compare 2 and 1.9 as C floats, and read 2,0 as the locale writes the
+# number, so the three lines have no single order. ssort writes 1.9 first, the
+# reference writes 2 first.
+printf '2\n2,0\n1.9\n' | LC_ALL=de_DE.UTF-8 target/release/ssort -n
+printf '2\n2,0\n1.9\n' | LC_ALL=de_DE.UTF-8 uusort -n
 
-# The order of -n with a key differs. ssort follows the keys and writes 2.1
-# first. The reference follows the number at the start of the whole line first.
-printf '1.9\n2.1\n0.5\n' > decimals.txt
-LC_ALL=C target/release/ssort -n -t . -k 2,2n decimals.txt
-LC_ALL=C uusort -n -t . -k 2,2n decimals.txt
+# The order of -n with a key differs where lines with a letter stand among the
+# numbers. Both programs compare 2 and 10 as C floats, and compare a line with
+# a letter by the bytes of the line, so the four lines have no single order.
+# ssort writes 10 first, the reference writes 1K first. Adding -s ends the
+# difference: both programs then write 2, 1K, 10 and 1e3.
+printf '2\n1K\n10\n1e3\n' | LC_ALL=C target/release/ssort -n -t , -k 2,2
+printf '2\n1K\n10\n1e3\n' | LC_ALL=C uusort -n -t , -k 2,2
 
-# A -V key among the keys of -k has no single result. Both programs wrote v0.9,
-# v1.2, v1.10 and v2 for the input below, and the open order lets the lines of
-# one group stand in other places.
-printf 'v1.2\nv1.10\nv0.9\nv1.10\nv2\n' > vers.txt
-LC_ALL=C target/release/ssort -b -k 1,1V -u vers.txt
-LC_ALL=C uusort -b -k 1,1V -u vers.txt
-
-# The order of three lines of -V differs. The two programs agree on every pair
-# of the three lines and disagree on the order of all three, because the
-# version order gives the three lines no single place. ssort writes the line
-# with two tildes first, the reference writes .01 first. Adding -s ends the
-# difference: both programs then write .001, .01 and the line with two tildes.
-printf ' .001\n  .01\n  .001.~~\n' | LC_ALL=C target/release/ssort -V -b
-printf ' .001\n  .01\n  .001.~~\n' | LC_ALL=C uusort -V -b
+# The order of -V differs where the text is longer than the sort buffer,
+# which -S sizes. The reference sorts each buffer and merges the sorted
+# buffers, so the walk of the reference changes with -S. The text below holds
+# 1,100,000 bytes, and the two sums differ. Without -S, the two sums are equal.
+yes "$(printf ' .001\n  .01\n  .001.~~')" | head -n 150000 > circles.txt
+LC_ALL=C target/release/ssort -V -b -S 1M circles.txt | md5sum
+LC_ALL=C uusort -V -b -S 1M circles.txt | md5sum
 
 # The language of the messages differs only where the reference holds French
 # texts. A reference binary without French texts answers in English, as ssort
@@ -565,13 +559,22 @@ target/release/ssort -m --batch-size=2 -T no-such-folder \
 uusort -m --batch-size=2 -T no-such-folder \
   part1.txt part2.txt part3.txt > /dev/null
 
-# The order of -R under a filter differs. The four lines make two groups of
-# -f, and the reference has no single order of the two lines of a group: the
-# reference hashes the lines as read and compares the filtered lines.
+# The order of -R differs in a key of -k that reads R beside f. Both programs
+# hold apple and Apple as equal. The reference ranks a line by the hash of the
+# line as read, and ssort ranks a line by the hash of the folded line. ssort
+# writes BANANA, banana, Apple and apple. The reference writes BANANA, Apple,
+# apple and banana.
 printf 'apple\nApple\nbanana\nBANANA\n' > fold2.txt
 printf 'seedseedseedseedseedseedseedseed' > src.bin
-LC_ALL=C target/release/ssort -R -f --random-source=src.bin fold2.txt | tr '\n' '|'
-LC_ALL=C uusort -R -f --random-source=src.bin fold2.txt | tr '\n' '|'
+LC_ALL=C target/release/ssort -k 1,1Rf --random-source=src.bin fold2.txt | tr '\n' '|'
+LC_ALL=C uusort -k 1,1Rf --random-source=src.bin fold2.txt | tr '\n' '|'
+
+# The order of -R -b differs in a run without -s of more than 20 lines, where
+# two different lines are equal behind the leading blanks. The text below holds
+# 24 lines, and the two sums differ. With -s, the two sums are equal.
+for i in 1 2 3 4 5 6; do printf 'a%s\n a%s\nb%s\n b%s\n' $i $i $i $i; done > blank24.txt
+LC_ALL=C target/release/ssort -R -b --random-source=src.bin blank24.txt | md5sum
+LC_ALL=C uusort -R -b --random-source=src.bin blank24.txt | md5sum
 ```
 
 ## Speed
@@ -740,10 +743,12 @@ tests, which draw more cases and take longer:
 cargo test --release -p ssort --test random_lines -- --ignored
 ```
 
-`orders.rs` accepts one difference: `-V` without `-s` on lines that the version
-order does not rank, which is a row of the section "Differences from the
-reference". `orders.rs` draws such a case again without the part that the row
-names, and a difference that remains is a defect of `ssort`.
+`orders.rs` accepts two differences, and each difference is a row of the
+section "Differences from the reference": the order of the lines of `-V` that
+the version order does not rank, and the order of the lines of `-n` in a locale
+with a decimal comma that the two readings of a number do not rank. `orders.rs`
+compares such a case again by the exit status and by the lines without the
+order of the lines, and a difference that remains is a defect of `ssort`.
 
 ## The name in the messages
 

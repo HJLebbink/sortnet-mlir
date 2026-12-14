@@ -52,12 +52,20 @@ impl Locale {
     /// from `LC_TIME`, each of them behind `LC_ALL` and in front of `LANG`. A run of
     /// the C locale reads the environment and asks nothing of the locale data, so the
     /// C path costs what three lookups cost.
-    pub fn detect() -> Locale {
+    ///
+    /// `reads_months` says whether an order of the run reads the month names, which only
+    /// `-M` does. The C library answers those names for the locale of the whole process
+    /// and asks for the locale data of `LC_TIME` to do it, so a run that reads no month
+    /// name asks for none of that work. Call `detect` before the threads of a run start.
+    pub fn detect(reads_months: bool) -> Locale {
         Locale {
             collation: setting("LC_COLLATE").and_then(|name| collation_of(spelling(&name))),
             numbers: setting("LC_NUMERIC")
                 .map_or_else(NumberFormat::default, |name| numbers_of(spelling(&name))),
-            months: setting("LC_TIME").and_then(|name| months_of(spelling(&name))),
+            months: reads_months
+                .then(|| setting("LC_TIME"))
+                .flatten()
+                .and_then(|name| months_of(spelling(&name))),
         }
     }
 }

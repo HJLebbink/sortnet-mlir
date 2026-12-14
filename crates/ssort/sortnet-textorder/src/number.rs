@@ -9,6 +9,7 @@
 use crate::locale::NumberFormat;
 use crate::months::MonthNames;
 use crate::trim_blanks;
+use std::cmp::Ordering;
 use std::ops::Range;
 
 /// `append_number_key` appends the key of the leading number of `line`. With `human`,
@@ -206,6 +207,40 @@ pub(crate) fn marked_range(line: &[u8], human: bool, decimal_point: u8) -> Range
 /// `is_si_unit` says whether `byte` names a unit behind a number of `-h`.
 fn is_si_unit(byte: u8) -> bool {
     unit_value(Some(byte)) != 0
+}
+
+/// `whole_line_weight` returns the value the whole line has for the reference before the
+/// number of the line is read: the `f64` that the whole text of the line parses to, which the
+/// reference keeps beside every line of a run whose mode is `-n`. `None` stands for the lines
+/// the reference does not weigh this way: a line that holds a letter of the ASCII alphabet,
+/// one whose bytes are no valid UTF-8, and one that begins with a `+` behind its blanks. The
+/// parse is the one of the C language, so a `.` divides the whole part from the fraction
+/// whatever the locale of the run names, and the blanks about the number are no part of it.
+fn whole_line_weight(line: &[u8]) -> Option<f64> {
+    if line.iter().any(u8::is_ascii_alphabetic) {
+        return None;
+    }
+    let text = std::str::from_utf8(line).ok()?;
+    if text
+        .trim_start_matches(|byte: char| byte.is_ascii_whitespace())
+        .starts_with('+')
+    {
+        return None;
+    }
+    text.parse::<f64>().ok()
+}
+
+/// `compare_whole_line_weights` returns the order that the weights of two whole lines give
+/// them, or None when those weights answer nothing for the pair. The reference asks this
+/// before it reads the number of either line, for every pair of a run whose mode is `-n`, and
+/// keeps the answer of a pair of two weighed lines: neither key of `-k`, the number of the
+/// line, nor the bytes of the line, is asked behind a weight that says one line before the
+/// other. A weight of `Equal` decides nothing between two lines whose bytes differ, which the
+/// reference says itself: it trusts `Equal` only of two lines that hold the very bytes.
+pub fn compare_whole_line_weights(a: &[u8], b: &[u8]) -> Option<Ordering> {
+    let (one, other) = (whole_line_weight(a)?, whole_line_weight(b)?);
+    let found = one.partial_cmp(&other)?;
+    (found != Ordering::Equal || a == b).then_some(found)
 }
 
 /// `month_mark` returns the count of bytes of the month name at the front of `line`,

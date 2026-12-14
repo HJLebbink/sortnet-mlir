@@ -38,8 +38,11 @@ const START: usize = 8 * 1024;
 /// `ext_sort/threaded.rs` holds every request to.
 const MOST: usize = 512 * 1024 * 1024;
 
-/// The bytes a buffer of a run without `-S` is never held below, which is the same bound.
-const FLOOR: usize = 8 * 1024 * 1024;
+/// The bytes a buffer of a run without `-S` is never held below, which is the floor the
+/// reference puts under a budget it worked out for itself. [`buffer`] lifts every budget
+/// under the floor to it, so such a budget stands at the floor whatever the memory of the
+/// machine says.
+pub(crate) const FLOOR: usize = 8 * 1024 * 1024;
 
 /// The bytes one look at a file reads. A terminator stands within a line of the end of a
 /// window more often than not, so a look costs one read.

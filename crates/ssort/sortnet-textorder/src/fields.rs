@@ -577,10 +577,13 @@ pub struct RewrittenKey {
 }
 
 /// `rewrite_legacy_arguments` returns `arguments` with every old `+POS1 [-POS2]` pair
-/// replaced by the two arguments `-k` and the definition that [`legacy_key_definition`]
-/// builds from the pair, which is how uutils hands the pair to its option parser. The second
-/// part of the answer holds one entry per pair the walk rewrote, so a caller that names the
-/// pairs needs no walk of its own.
+/// replaced by the one argument that [`legacy_key_definition`] builds: the letter `-k` with
+/// the definition of the pair pasted behind the letter, which is how uutils hands the pair to
+/// the option parser. The option parser reads the word behind an option that takes a value as
+/// the value of the option, so a pair that stands behind such an option has to be one word: two
+/// words would hand the name `-k` to the option and leave the definition to be read as an
+/// operand. The second part of the answer holds one entry per pair the walk rewrote, so a
+/// caller that names the pairs needs no walk of its own.
 ///
 /// The walk is the one uutils makes over its arguments:
 ///
@@ -651,8 +654,7 @@ where
             from,
             to,
         });
-        processed.push(OsString::from("-k"));
-        processed.push(OsString::from(definition));
+        processed.push(OsString::from(format!("-k{definition}")));
     }
     (processed, rewritten)
 }

@@ -12,7 +12,6 @@ use std::error::Error as _;
 use std::fs;
 #[cfg(target_os = "linux")]
 use std::path::Path;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering as Atomic};
 
 use sortnet_extsort::{Batch, Budget, Error, Format, Input, Output, Scratch};
@@ -21,82 +20,11 @@ use sortnet_testkit::Rng;
 #[allow(dead_code, unreachable_pub)]
 mod common;
 
-use common::{joined, same};
-
-/// The count of folders made so far this run, so that two tests never share one.
-static FOLDERS: AtomicUsize = AtomicUsize::new(0);
+use common::{Folder, joined, same, split};
 
 /// A budget that is small enough to make these inputs spill into the temporary files, and
 /// the size a run's buffer grows by, so that no test here depends on where a buffer stops.
 const SMALL: usize = 64 * 1024;
-
-/// The folders one test uses: the inputs, and the folder named for the temporary files.
-struct Folder {
-    /// The folder of the inputs and of the output.
-    path: PathBuf,
-    /// The folder the library is told to write its temporary files to.
-    temporary: PathBuf,
-}
-
-impl Folder {
-    fn new(name: &str) -> Folder {
-        let number = FOLDERS.fetch_add(1, Atomic::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "sortnet-extsort-{name}-{}-{number}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&path);
-        let temporary = path.join("t");
-        fs::create_dir_all(&temporary).unwrap();
-        Folder { path, temporary }
-    }
-
-    /// `text` writes `content` to `name` and returns the input that names it.
-    fn text(&self, name: &str, content: &[u8]) -> Input {
-        let path = self.path.join(name);
-        fs::write(&path, content).unwrap();
-        Input::Path(path)
-    }
-
-    /// `texts` writes each item of `groups` as one file whose lines end in `terminator`.
-    fn texts(&self, groups: &[Vec<Vec<u8>>], terminator: u8) -> Vec<Input> {
-        groups
-            .iter()
-            .enumerate()
-            .map(|(number, lines)| self.text(&format!("f{number}"), &joined(lines, terminator)))
-            .collect()
-    }
-
-    /// `read` returns the bytes of `name`.
-    fn read(&self, name: &str) -> Vec<u8> {
-        fs::read(self.path.join(name)).unwrap_or_else(|source| {
-            panic!("cannot read {}: {source}", self.path.join(name).display())
-        })
-    }
-
-    /// `scratch` names the one folder the library may use for temporary files.
-    fn scratch(&self) -> Scratch {
-        Scratch::new(vec![self.temporary.clone()]).expect("one folder is named")
-    }
-
-    /// `left_behind` lists what stands in the folder of the temporary files.
-    fn left_behind(&self) -> Vec<PathBuf> {
-        fs::read_dir(&self.temporary)
-            .map(|entries| {
-                entries
-                    .filter_map(Result::ok)
-                    .map(|entry| entry.path())
-                    .collect()
-            })
-            .unwrap_or_default()
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
 
 /// `byte_order` compares two lines by their bytes.
 fn byte_order(left: &[u8], right: &[u8]) -> Ordering {
@@ -206,31 +134,10 @@ fn merge_of(
     folder.read("out")
 }
 
-/// `split` returns the lines of `text`, without their terminator. The last line of a text
-/// that has no terminator behind it is a line too.
-fn split(text: &[u8], terminator: u8) -> Vec<Vec<u8>> {
-    let mut start = 0;
-    let mut found = Vec::new();
-    for (at, &byte) in text.iter().enumerate() {
-        if byte == terminator {
-            found.push(text[start..at].to_vec());
-            start = at + 1;
-        }
-    }
-    if start < text.len() {
-        found.push(text[start..].to_vec());
-    }
-    found
-}
-
 /// `drawn` returns `count` lines of up to `length` bytes of `alphabet`.
 fn drawn(rng: &mut Rng, count: usize, length: u64, alphabet: &[u8]) -> Vec<Vec<u8>> {
     (0..count)
-        .map(|_| {
-            (0..rng.next_u64() % (length + 1))
-                .map(|_| alphabet[(rng.next_u64() % alphabet.len() as u64) as usize])
-                .collect()
-        })
+        .map(|_| sortnet_testkit::line(rng, alphabet, 0, length as usize))
         .collect()
 }
 

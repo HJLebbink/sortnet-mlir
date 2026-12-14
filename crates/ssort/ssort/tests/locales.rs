@@ -38,7 +38,6 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeMap;
-use std::thread;
 
 use sortnet_testkit::Rng;
 
@@ -46,9 +45,11 @@ use sortnet_testkit::Rng;
 mod common;
 
 use common::{
-    Case, Expect,
-    draw::{below, chance, pick},
+    Case, Expect, LOCALE_C,
+    draw::{below, case_rng, chance, pick},
     drift, key_letters, locale_ready,
+    report::{Budget, Report, Tally, Verdict, on_workers},
+    shown,
 };
 
 /// The seed every case of both runs draws from. A case mixes the seed with its index.
@@ -73,9 +74,6 @@ const MAX_SOFT_PRINT: usize = 20;
 
 /// The reports of the known table one run prints, while it counts all of them.
 const MAX_KNOWN_PRINT: usize = 40;
-
-/// The locale every run uses first, the byte order every other locale is read against.
-const LOCALE_C: &str = "C";
 
 /// The byte that makes a locale one of the decimal-comma locales that the table of known
 /// differences names for `-n`.
@@ -710,7 +708,7 @@ impl Plan {
 /// its order, the month names of `months` among them. The command line of a case does not read the
 /// pools, so every locale of one index runs the same command line over its own lines.
 fn draw(index: u64, seed: u64, months: &[&[u8]]) -> Plan {
-    let mut rng = Rng::new(seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut rng = case_rng(seed, index);
     let mut chunks: Vec<Vec<String>> = Vec::new();
 
     let order = *pick(&mut rng, ORDERS);
@@ -947,27 +945,6 @@ fn draw_line(rng: &mut Rng, first: &[&[u8]], second: &[&[u8]]) -> Vec<u8> {
     line
 }
 
-/// How one difference of the run reads.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Class {
-    /// `ssort` has to answer for the difference.
-    Hard,
-    /// The words that both programs wrote on a failure may be worded another way.
-    Soft,
-    /// The table of known differences of the `ssort` README names this shape, and the loose
-    /// comparison of the open order accepts it.
-    Known,
-}
-
-/// One difference the run reported.
-struct Finding {
-    class: Class,
-    kind: &'static str,
-    /// The row of the known table that covers the difference.
-    note: Option<&'static str>,
-    line: String,
-}
-
 /// The row of the known table that covers the open order of `-n`: the reference reads the number of
 /// a whole line as the `C` locale writes it, while the locale writes it another way, and it reads
 /// the number at the start of a line before it reads the keys.
@@ -988,20 +965,20 @@ fn classify(
     decimal_comma: bool,
     hard: bool,
     loose_ok: bool,
-) -> Class {
+) -> Verdict {
     if !hard {
-        return Class::Soft;
+        return Verdict::Soft;
     }
     let open = keys || (numberish && decimal_comma);
     if numeric && loose_ok && open {
-        return Class::Known;
+        return Verdict::Known;
     }
-    Class::Hard
+    Verdict::Hard
 }
 
 /// `run_case` compares both programs on case `index` of `seed` in every locale, and returns one
 /// finding per difference, each with the locale it came from.
-fn run_case(index: usize, seed: u64, locales: &[Locale]) -> Vec<(&'static str, Finding)> {
+fn run_case(index: usize, seed: u64, locales: &[Locale]) -> Vec<Report> {
     let mut found = Vec::new();
     for locale in locales {
         let plan = draw(index as u64, seed, &locale.months);
@@ -1014,7 +991,7 @@ fn run_case(index: usize, seed: u64, locales: &[Locale]) -> Vec<(&'static str, F
         let loose_ok = one.hard()
             && plan.numeric
             && drift("locales", &plan.case(locale, Expect::Loosened)).is_none();
-        let class = classify(
+        let verdict = classify(
             plan.numeric,
             plan.keys,
             plan.numberish,
@@ -1022,150 +999,51 @@ fn run_case(index: usize, seed: u64, locales: &[Locale]) -> Vec<(&'static str, F
             one.hard(),
             loose_ok,
         );
-        let note = (class == Class::Known).then_some(OPEN_ORDER);
-        found.push((
-            locale.name,
-            Finding {
-                class,
-                kind: one.kind.name(),
-                note,
-                line: format!(
-                    "LL|{}|{index}|{}|order={}|decimal={}|grouping={}|keys={}\
-                     |args={:?}|files={:?}|stdin={}|{}\n{}",
-                    one.kind.name(),
-                    locale.name,
-                    plan.order.word(),
-                    shown(&locale.decimal),
-                    shown(&locale.grouping),
-                    plan.keys,
-                    plan.args,
-                    plan.files
-                        .iter()
-                        .map(|(name, bytes)| (name.clone(), shown(bytes)))
-                        .collect::<Vec<_>>(),
-                    shown(&plan.stdin),
-                    note.unwrap_or("hard"),
-                    one.report,
-                ),
-            },
-        ));
+        let note = (verdict == Verdict::Known).then_some(OPEN_ORDER);
+        found.push(Report {
+            locale: locale.name,
+            kind: one.kind.name(),
+            verdict,
+            shape: None,
+            note,
+            line: format!(
+                "LL|{}|{index}|{}|order={}|decimal={}|grouping={}|keys={}\
+                 |args={:?}|files={:?}|stdin={}|{}\n{}",
+                one.kind.name(),
+                locale.name,
+                plan.order.word(),
+                shown(&locale.decimal),
+                shown(&locale.grouping),
+                plan.keys,
+                plan.args,
+                plan.files
+                    .iter()
+                    .map(|(name, bytes)| (name.clone(), shown(bytes)))
+                    .collect::<Vec<_>>(),
+                shown(&plan.stdin),
+                note.unwrap_or("hard"),
+                one.report,
+            ),
+        });
     }
     found
 }
 
-/// `shown` returns the bytes of a report as text that stays text, the first bytes of a long input
-/// with the count of the bytes left out behind them.
-fn shown(bytes: &[u8]) -> String {
-    const KEEP: usize = 120;
-    let limit = bytes.len().min(KEEP);
-    let mut text = String::new();
-    for &byte in &bytes[..limit] {
-        match byte {
-            b'\\' => text.push_str(r"\\"),
-            b'\n' => text.push_str(r"\n"),
-            b'\r' => text.push_str(r"\r"),
-            b'\t' => text.push_str(r"\t"),
-            0x20..=0x7e => text.push(byte as char),
-            other => text.push_str(&format!("\\x{other:02x}")),
-        }
-    }
-    if bytes.len() > limit {
-        text.push_str(&format!("[{} bytes left out]", bytes.len() - limit));
-    }
-    text
-}
-
-/// The differences one run collected.
-#[derive(Default)]
-struct Tally {
-    kinds: BTreeMap<&'static str, usize>,
-    /// The findings of each locale the run compared, so that every locale of every seed reports a
-    /// count of its own.
-    locales: BTreeMap<&'static str, Counts>,
-    prints: Vec<String>,
-    soft_prints: usize,
-    /// The first differences of the known table, printed so that a count of them can be read.
-    known_lines: Vec<String>,
-    known_prints: BTreeMap<&'static str, usize>,
-    hard: usize,
-    soft: usize,
-    knowns: usize,
-}
-
-/// The hard, soft and known counts of one locale.
-#[derive(Clone, Copy, Default)]
-struct Counts {
-    hard: usize,
-    soft: usize,
-    known: usize,
-}
-
-impl Tally {
-    /// `count` records one reported case of `locale`.
-    fn count(&mut self, locale: &'static str, finding: &Finding) {
-        *self.kinds.entry(finding.kind).or_insert(0) += 1;
-        match finding.class {
-            Class::Soft => {
-                self.soft += 1;
-                self.locales.entry(locale).or_default().soft += 1;
-                if self.soft_prints < MAX_SOFT_PRINT {
-                    self.soft_prints += 1;
-                    self.prints.push(finding.line.clone());
-                }
-            }
-            Class::Known => {
-                self.knowns += 1;
-                self.locales.entry(locale).or_default().known += 1;
-                if self.known_lines.len() < MAX_KNOWN_PRINT {
-                    self.known_lines.push(finding.line.clone());
-                }
-                if let Some(note) = finding.note {
-                    *self.known_prints.entry(note).or_insert(0) += 1;
-                }
-            }
-            Class::Hard => {
-                self.hard += 1;
-                self.locales.entry(locale).or_default().hard += 1;
-                if self
-                    .prints
-                    .iter()
-                    .filter(|line| line.starts_with("LL|"))
-                    .count()
-                    < MAX_PRINT
-                {
-                    self.prints.push(finding.line.clone());
-                }
-            }
-        }
-    }
-}
+/// The count of reports one run prints of each way a difference counts.
+const BUDGET: Budget = Budget {
+    hard: MAX_PRINT,
+    soft: MAX_SOFT_PRINT,
+    known: MAX_KNOWN_PRINT,
+};
 
 /// `compare_drawn` draws the `cases` command lines of `seed`, runs each on both programs in every
 /// locale the system holds, prints what differs, and asks that no hard difference stands.
 fn compare_drawn(test: &str, seed: u64, cases: usize) {
     let (locales, skipped) = locales_held();
-    let workers = WORKERS.min(cases.max(1));
-    let chunk = cases.div_ceil(workers);
-    let parts: Vec<Vec<(&'static str, Finding)>> = thread::scope(|scope| {
-        let joins: Vec<_> = (0..workers)
-            .map(|worker| {
-                let from = (worker * chunk).min(cases);
-                let to = (from + chunk).min(cases);
-                let held = locales.as_slice();
-                scope.spawn(move || {
-                    (from..to)
-                        .flat_map(|index| run_case(index, seed, held))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        joins.into_iter().map(|join| join.join().unwrap()).collect()
-    });
-    let mut tally = Tally::default();
-    for part in parts {
-        for (locale, finding) in part {
-            tally.count(locale, &finding);
-        }
+    let found = on_workers(cases, WORKERS, |index| run_case(index, seed, &locales));
+    let mut tally = Tally::new(BUDGET);
+    for finding in found {
+        tally.count(finding);
     }
     let names: Vec<&str> = locales.iter().map(|locale| locale.name).collect();
     println!("{test}: {cases} command lines in the locales {names:?}, seed {seed:#x}");
@@ -1173,7 +1051,7 @@ fn compare_drawn(test: &str, seed: u64, cases: usize) {
         println!("{test}: skipped {skipped:?}: the system holds no such locale");
     }
     for locale in &locales {
-        let counts = tally.locales.get(locale.name).copied().unwrap_or_default();
+        let counts = tally.counts(locale.name);
         println!(
             "{test}: {}: {} hard and {} soft differences, {} of the known table; the machine \
              writes its numbers with decimal {} and grouping {}, and the reference answers its \
@@ -1191,50 +1069,51 @@ fn compare_drawn(test: &str, seed: u64, cases: usize) {
             }
         );
     }
-    for (kind, count) in &tally.kinds {
-        println!("{test}: {count} differences of kind {kind}");
-    }
-    for line in &tally.known_lines {
-        println!("{line}");
-    }
-    for line in &tally.prints {
-        println!("{line}");
-    }
-    for (note, count) in &tally.known_prints {
-        println!("{test}: {count} differences of the known table: {note}");
-    }
+    tally.print_kinds(test);
+    tally.print_reports();
+    tally.print_known(test, "differences of the known table");
     println!(
         "{test}: totals: hard {}, soft {}, known {}",
-        tally.hard, tally.soft, tally.knowns
+        tally.hard(),
+        tally.soft(),
+        tally.knowns()
     );
     assert_eq!(
-        tally.hard, 0,
+        tally.hard(),
+        0,
         "{test}: see the LL lines above for the {} hard differences (the seed is {seed:#x})",
-        tally.hard
+        tally.hard()
     );
 }
 
-#[test]
-fn drawn_locale_lines_answer_like_uusort_in_every_locale_the_system_holds() {
-    compare_drawn(
-        "drawn_locale_lines_answer_like_uusort_in_every_locale_the_system_holds",
-        SEED,
-        QUICK,
-    );
+/// `drawn_locale_lines` expands the test that draws the locale command lines of one seed, so that
+/// the name of the test, the name the report prints, and the seed and count of the run stand in one
+/// place.
+macro_rules! drawn_locale_lines {
+    ( $(#[$attribute:meta])* $name:ident, $seed:expr, $cases:expr ) => {
+        #[test]
+        $(#[$attribute])*
+        fn $name() {
+            compare_drawn(stringify!($name), $seed, $cases);
+        }
+    };
 }
 
-/// Three thousand command lines of the locale draw, every one of them read in every locale the
-/// system holds, answer with the status, the bytes and the words of the reference.
-#[test]
-#[ignore = "3 000 locale command lines in every locale the system holds, run with --ignored when \
-            a machine may spend the time"]
-fn many_drawn_locale_lines_answer_like_uusort_in_every_locale_the_system_holds() {
-    compare_drawn(
-        "many_drawn_locale_lines_answer_like_uusort_in_every_locale_the_system_holds",
-        SEED,
-        MANY,
-    );
-}
+drawn_locale_lines!(
+    drawn_locale_lines_answer_like_uusort_in_every_locale_the_system_holds,
+    SEED,
+    QUICK
+);
+
+drawn_locale_lines!(
+    /// Three thousand command lines of the locale draw, every one of them read in every locale the
+    /// system holds, answer with the status, the bytes and the words of the reference.
+    #[ignore = "3 000 locale command lines in every locale the system holds, run with --ignored when \
+                a machine may spend the time"]
+    many_drawn_locale_lines_answer_like_uusort_in_every_locale_the_system_holds,
+    SEED,
+    MANY
+);
 
 #[test]
 fn the_draw_reaches_every_order_and_every_pair_it_draws_from() {

@@ -33,7 +33,6 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::thread;
 
 use sortnet_testkit::Rng;
 
@@ -41,9 +40,11 @@ use sortnet_testkit::Rng;
 mod common;
 
 use common::{
-    Case, Expect, Kind, args_of,
-    draw::{below, chance, pick},
-    drift, key_letters, locale_ready, orders_the_line_by_case, words_shape,
+    Case, Expect, Kind, LOCALE_C, LOCALE_UTF8,
+    draw::{below, case_rng, chance, pick},
+    drift, key_letters, locale_ready, orders_the_line_by_case,
+    report::{Budget, Report, Tally, Verdict, on_workers},
+    words_shape,
 };
 
 /// The seed every case of the default run draws from. A case mixes the seed with its index.
@@ -98,12 +99,6 @@ const MAX_PRINT: usize = 150;
 
 /// The soft reports one run prints, while it counts all of them.
 const MAX_SOFT_PRINT: usize = 20;
-
-/// The locale every run uses first.
-const LOCALE_C: &str = "C";
-
-/// The other locale every run uses.
-const LOCALE_UTF8: &str = "en_US.UTF-8";
 
 /// The locales of [`OTHER_LOCALES`] in which `ssort` and uutils read a number of `-n` in two
 /// ways. The comma is the decimal sign of these four, so `ssort` reads every line as the
@@ -302,6 +297,16 @@ const WORDS: &[&[u8]] = &[
     b"A",
     b"z",
     b"\xc3\x84pfel",
+];
+/// The lines of the case that draws `-R` on a whole line beside a filter of `-d`, `-f`, `-i` or
+/// `-b`. Two lines stand one under a filter that reads the bytes of the two lines as one line:
+/// `a` and `A` under `-f`, `a.b`, `ab`, `a-b` and `a b` under `-d`, a line of `a`, a control byte
+/// and `b` beside `ab` under `-i`, and a line of two leading blanks beside the line of none under
+/// `-b`. The lines differ as bytes, which is the pair that decides the rank the reference draws
+/// from the selection of the pair.
+const UNDER_FILTER: &[&[u8]] = &[
+    b"a", b"A", b"b", b"B", b"c", b"C", b"a.b", b"ab", b"a-b", b"a b", b"a\x01b", b"a\x02b",
+    b"\t a", b"  a", b" a", b"x",
 ];
 /// The line pieces of the letters that a locale of [`OTHER_LOCALES`] orders by more than the
 /// bytes of the line: the sharp s, the eñe, the `oe` ligature, the accents of French, the
@@ -672,7 +677,7 @@ fn draw_shapes(index: u64, seed: u64, enormous: bool) -> Plan {
 /// every run draws them and whose inputs come from `inputs`. Every case is a pure function of
 /// the seed, the index and the run, so a reported case of one run stands where it stood before.
 fn draw_from(index: u64, seed: u64, wide: bool, inputs: Inputs) -> Plan {
-    let mut rng = Rng::new(seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut rng = case_rng(seed, index);
     let mut chunks: Vec<Vec<String>> = Vec::new();
     let mut files: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut scripts: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
@@ -756,6 +761,36 @@ fn draw_from(index: u64, seed: u64, wide: bool, inputs: Inputs) -> Plan {
     let has_keys = !keys.is_empty();
     let random = random || key_random;
 
+    // `-R` on a whole line beside a filter of `-d`, `-f`, `-i` or `-b`. Such a run answers a
+    // pair from the filtered compare of the pair alone and draws the rank of the pair from the
+    // bytes of the line as the line stands, so the case names one `--random-source` file to
+    // both programs and reads lines that stand one under the filter and two as bytes.
+    // The pools of the plain draw give such lines as often as two of the words happen to
+    // translate together, which is why the case reads UNDER_FILTER instead.
+    let under_filter =
+        random && !has_keys && matches!(inputs, Inputs::Pools) && chance(&mut rng, 55);
+    if under_filter {
+        let mut letters: Vec<char> = Vec::new();
+        for (letter, given) in [
+            ('d', dictionary),
+            ('f', ignore_case),
+            ('i', nonprinting),
+            ('b', leading_blanks),
+        ] {
+            if !given && chance(&mut rng, 55) {
+                letters.push(letter);
+            }
+        }
+        // `-b` alone leaves the compare of one group on the bytes of the line, which is the
+        // answer of a run without a filter at all. One of the three that translate has to stand.
+        if !letters.iter().any(|letter| *letter != 'b') {
+            letters.push(*pick(&mut rng, &['d', 'f', 'i']));
+        }
+        for letter in letters {
+            chunks.push(vec![format!("-{letter}")]);
+        }
+    }
+
     // The modes of their own. A merge does not sort, `-c` of a random order checks an
     // order the program draws itself, and `--debug` of a merge sorts, which uutils does
     // not: those pairs are left to other cases. Two halves of that last pair are left out
@@ -838,7 +873,11 @@ fn draw_from(index: u64, seed: u64, wide: bool, inputs: Inputs) -> Plan {
                 drawn.push(shape.word());
                 return text;
             }
-            draw_text(&mut rng, first_pool, second_pool, zero_terminated)
+            if under_filter {
+                draw_under_filter_text(&mut rng, zero_terminated)
+            } else {
+                draw_text(&mut rng, first_pool, second_pool, zero_terminated)
+            }
         })
         .collect();
     let no_lines = texts.iter().all(|text| text.is_empty());
@@ -884,6 +923,17 @@ fn draw_from(index: u64, seed: u64, wide: bool, inputs: Inputs) -> Plan {
             operands.push(name);
         }
         count.min(texts.len())
+    } else if under_filter {
+        // One file of the lines: the byte-for-byte answer of a random run holds while the run
+        // reads fewer lines than the twenty an insertion sort finishes, and a second file of
+        // operands would push the count past that line for nothing the draw has not asked.
+        let name = IN_NAMES[0].to_string();
+        files.push((
+            name.as_bytes().to_vec(),
+            texts.first().cloned().unwrap_or_default(),
+        ));
+        operands.push(name);
+        1
     } else if chance(&mut rng, 35) {
         // The input comes from the standard input alone.
         if chance(&mut rng, 8) {
@@ -1036,7 +1086,7 @@ fn draw_from(index: u64, seed: u64, wide: bool, inputs: Inputs) -> Plan {
             },
         ]);
     }
-    if random && chance(&mut rng, 60) {
+    if random && (under_filter || chance(&mut rng, 60)) {
         let bytes: Vec<u8> = (0..1 + below(&mut rng, 40))
             .map(|_| rng.next_u64() as u8)
             .collect();
@@ -1082,6 +1132,12 @@ fn draw_from(index: u64, seed: u64, wide: bool, inputs: Inputs) -> Plan {
     let expect_of = |open: bool| {
         if open && !check.is_empty() {
             Expect::Verdict
+        } else if under_filter {
+            // The case asks the byte-for-byte question: one `--random-source` file to both
+            // programs, a whole line to every key, and lines that one filter calls one line and
+            // the bytes call two lines, which together fix the order of the run to the order of
+            // the reference. The set of lines alone hides a rank drawn from the filtered bytes.
+            Expect::Equal
         } else if random {
             Expect::Grouped
         } else if open {
@@ -1268,6 +1324,25 @@ fn draw_text(
     }
     if chance(rng, 8) && !zero_terminated {
         text.push(0);
+    }
+    text
+}
+
+/// `draw_under_filter_text` returns an input of [`UNDER_FILTER`] lines: every line one token of
+/// the pool, the pool cut shorter than the count of lines so that a filter is asked of two lines
+/// that differ as bytes, and never more lines than the twenty the reference finishes with an
+/// insertion sort, which is the count where the order of a random run is one answer.
+fn draw_under_filter_text(rng: &mut Rng, zero_terminated: bool) -> Vec<u8> {
+    let terminator = if zero_terminated { 0 } else { b'\n' };
+    let lines = 3 + below(rng, 12);
+    let kinds = 2 + below(rng, UNDER_FILTER.len() - 2);
+    let mut text: Vec<u8> = Vec::new();
+    for _ in 0..lines {
+        text.extend_from_slice(pick(rng, &UNDER_FILTER[..kinds]));
+        text.push(terminator);
+    }
+    if chance(rng, 25) {
+        text.truncate(text.len() - 1);
     }
     text
 }
@@ -1489,13 +1564,6 @@ fn name_inputs(
     }
 }
 
-/// The findings one locale of a run reached.
-#[derive(Clone, Copy, Default)]
-struct Counts {
-    hard: usize,
-    soft: usize,
-}
-
 /// The fewest lines an input of the spill draw holds.
 const SPILL_LEAST_LINES: usize = 2_000;
 
@@ -1586,7 +1654,7 @@ const CHECKS: &[&str] = &[
 /// holds 2,000 to 60,000 lines and 100 KiB to 3 MiB, in one to three files or on the standard
 /// input.
 fn draw_spill(index: u64, seed: u64) -> Plan {
-    let mut rng = Rng::new(seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut rng = case_rng(seed, index);
     let mut chunks: Vec<Vec<String>> = Vec::new();
     let mut files: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut scripts: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
@@ -1919,57 +1987,12 @@ fn draw_spill_text(
     text
 }
 
-/// The differences one run collected.
-struct Tally {
-    kinds: BTreeMap<&'static str, usize>,
-    /// The findings of each locale the run compared, the refused ones included in neither
-    /// total, so that every locale of every seed reports a count of its own.
-    locales: BTreeMap<&'static str, Counts>,
-    prints: Vec<String>,
-    /// The wordings of the soft findings, with how often each one stands. Every soft
-    /// finding is counted here, whatever `MAX_SOFT_PRINT` prints.
-    soft_shapes: BTreeMap<String, usize>,
-    /// The arguments of the first case of every soft wording, so that a wording of a run
-    /// that printed no report of its own can still be read back to a command line.
-    soft_first: BTreeMap<String, String>,
-    hard: usize,
-    soft: usize,
-}
-
-impl Tally {
-    /// `count` records one reported case of `locale`: the kinds, the totals and the prints.
-    /// The two sentences of a refusal stand in no total: both programs refused the same
-    /// option, and only the sentence that names the program to ask for help differs.
-    fn count(&mut self, locale: &'static str, kind: &'static str, report: String) {
-        *self.kinds.entry(kind).or_insert(0) += 1;
-        if kind == "Refused" {
-            return;
-        }
-        if kind == "WordsText" {
-            self.soft += 1;
-            self.locales.entry(locale).or_default().soft += 1;
-            let shape = words_shape(&report);
-            *self.soft_shapes.entry(shape.clone()).or_insert(0) += 1;
-            self.soft_first
-                .entry(shape)
-                .or_insert_with(|| args_of(&report));
-            if self.soft <= MAX_SOFT_PRINT {
-                self.prints.push(report);
-            }
-        } else {
-            self.hard += 1;
-            self.locales.entry(locale).or_default().hard += 1;
-            let printed = self
-                .prints
-                .iter()
-                .filter(|line| line.starts_with("FZ|"))
-                .count();
-            if printed <= MAX_PRINT {
-                self.prints.push(report);
-            }
-        }
-    }
-}
+/// The count of reports one run prints of each way a difference counts.
+const BUDGET: Budget = Budget {
+    hard: MAX_PRINT,
+    soft: MAX_SOFT_PRINT,
+    known: 0,
+};
 
 /// How one run of the draw takes its count of command lines, its locales and its inputs.
 #[derive(Clone, Copy)]
@@ -2059,88 +2082,73 @@ impl Run {
 /// every locale of the run, prints what differs, and asks that no hard difference stands.
 fn compare_drawn(test: &str, seed: u64, run: Run) {
     common::forget_missing_folder_runs();
+    common::forget_shared_rank_diffs();
     let (locales, skipped) = run.locales();
     let cases = run.cases();
-    let workers = run.workers().min(cases.max(1));
-    let chunk = cases.div_ceil(workers);
-    let parts: Vec<Vec<(&'static str, Kind, String)>> = thread::scope(|scope| {
-        let joins: Vec<_> = (0..workers)
-            .map(|worker| {
-                let from = (worker * chunk).min(cases);
-                let to = (from + chunk).min(cases);
-                let locales = locales.clone();
-                scope.spawn(move || {
-                    (from..to)
-                        .flat_map(|index| run_case(index, seed, run, &locales))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        joins.into_iter().map(|join| join.join().unwrap()).collect()
+    let found = on_workers(cases, run.workers(), |index| {
+        run_case(index, seed, run, &locales)
     });
-    let mut tally = Tally {
-        kinds: BTreeMap::new(),
-        locales: BTreeMap::new(),
-        prints: Vec::new(),
-        soft_shapes: BTreeMap::new(),
-        soft_first: BTreeMap::new(),
-        hard: 0,
-        soft: 0,
-    };
-    for part in parts {
-        for (locale, kind, line) in part {
-            tally.count(locale, kind.name(), line);
-        }
+    let mut tally = Tally::new(BUDGET);
+    for finding in found {
+        tally.count(finding);
     }
     println!(
         "{test}: {} command lines in the locales {locales:?}, seed {seed:#x}",
         cases
     );
+    if matches!(run, Run::Quick | Run::Wide) {
+        let asked = (0..cases as u64)
+            .filter(|&index| draws_random_bytes(run, index, seed))
+            .count();
+        println!(
+            "{test}: {} of the command lines read the lines of UNDER_FILTER: -R on a whole \
+             line beside a filter of -d, -f, -i or -b, one --random-source file to both \
+             programs, and an expectation of the bytes",
+            asked
+        );
+    }
     if !skipped.is_empty() {
         println!("{test}: skipped {skipped:?}: the system holds no such locale");
     }
-    for locale in &locales {
-        let counts = tally.locales.get(locale).copied().unwrap_or_default();
-        println!(
-            "{test}: {locale}: {} hard and {} soft differences",
-            counts.hard, counts.soft
-        );
-    }
-    for (kind, count) in &tally.kinds {
-        println!("{test}: {count} differences of kind {kind}");
-    }
+    tally.print_locales(test, &locales);
+    tally.print_kinds(test);
     println!(
         "{test}: {} runs were accepted where the reference dies on a signal after the words \
          about the folder of `-T`",
         common::missing_folder_runs()
     );
-    for line in &tally.prints {
-        println!("{line}");
-    }
-    for (shape, count) in &tally.soft_shapes {
-        println!("{test}: {count} soft findings of one wording: {shape}");
-        if let Some(args) = tally.soft_first.get(shape) {
-            println!("{test}: first case of that wording: {args}");
-        }
-    }
+    tally.print_reports();
+    tally.print_soft_shapes(test, "wording");
+    common::print_shared_rank_diffs(test);
     assert_eq!(
-        tally.hard,
+        tally.hard(),
         0,
         "{test}: {tally_soft} soft findings on words of failures are accepted; see the \
          FZ lines above for the {} hard differences (the seed is {seed:#x})",
-        tally.hard,
-        tally_soft = tally.soft
+        tally.hard(),
+        tally_soft = tally.soft()
     );
+}
+
+/// `draws_random_bytes` tells whether case `index` of `seed` is one of the runs that read
+/// [`UNDER_FILTER`]: `-R` on a whole line beside a filter of `-d`, `-f`, `-i` or `-b`, with one
+/// `--random-source` file named to both programs and an expectation of the bytes.
+fn draws_random_bytes(run: Run, index: u64, seed: u64) -> bool {
+    let plan = run.draw(index, seed);
+    plan.expect == Expect::Equal
+        && plan
+            .args
+            .iter()
+            .any(|arg| arg == "--random-source" || arg == "--sort=random")
+        && plan
+            .args
+            .iter()
+            .any(|arg| matches!(arg.as_str(), "-d" | "-f" | "-i" | "-b"))
 }
 
 /// `run_case` compares both programs on case `index` of `seed` in every locale of `locales`,
 /// and returns one report per difference found, each with the locale it came from.
-fn run_case(
-    index: usize,
-    seed: u64,
-    run: Run,
-    locales: &[&'static str],
-) -> Vec<(&'static str, Kind, String)> {
+fn run_case(index: usize, seed: u64, run: Run, locales: &[&'static str]) -> Vec<Report> {
     let plan = run.draw(index as u64, seed);
     let mut found = Vec::new();
     for &locale in locales {
@@ -2153,115 +2161,112 @@ fn run_case(
                 (true, Kind::WordsText) => Kind::Refused,
                 (_, kind) => kind,
             };
+            let verdict = match kind {
+                Kind::Refused => Verdict::Accepted,
+                Kind::WordsText => Verdict::Soft,
+                Kind::Status
+                | Kind::Bytes
+                | Kind::WordsClass
+                | Kind::OursTimeout
+                | Kind::ReferenceTimeout => Verdict::Hard,
+            };
             // A hard difference is read from the case itself, so the run keeps it: the files,
             // both outputs and both statuses stand in the folder the report names.
             let kept = drift
                 .hard()
                 .then(|| common::dump("random_lines", index, seed, locale, &case, &drift));
-            found.push((
+            let line = format!(
+                "FZ|{}|{index}|{locale}|case={}|args={:?}|stdin={:?}|files={:?}|shapes={:?}|made={}|{}\n{}",
+                kind.name(),
+                kept.map_or_else(|| "-".to_string(), |folder| folder.display().to_string()),
+                plan.args,
+                common::report_bytes(&plan.stdin, plan.clip),
+                plan.files
+                    .iter()
+                    .map(|(name, bytes)| (
+                        String::from_utf8_lossy(name).into_owned(),
+                        common::report_bytes(bytes, plan.clip)
+                    ))
+                    .collect::<Vec<_>>(),
+                plan.shapes,
+                plan.made.len(),
+                plan.expect.name(),
+                drift.report,
+            );
+            found.push(Report {
                 locale,
-                kind,
-                format!(
-                    "FZ|{}|{index}|{locale}|case={}|args={:?}|stdin={:?}|files={:?}|shapes={:?}|made={}|{}\n{}",
-                    kind.name(),
-                    kept.map_or_else(
-                        || "-".to_string(),
-                        |folder| folder.display().to_string()
-                    ),
-                    plan.args,
-                    common::report_bytes(&plan.stdin, plan.clip),
-                    plan.files
-                        .iter()
-                        .map(|(name, bytes)| (
-                            String::from_utf8_lossy(name).into_owned(),
-                            common::report_bytes(bytes, plan.clip)
-                        ))
-                        .collect::<Vec<_>>(),
-                    plan.shapes,
-                    plan.made.len(),
-                    plan.expect.name(),
-                    drift.report,
-                ),
-            ));
+                kind: kind.name(),
+                verdict,
+                shape: (verdict == Verdict::Soft).then(|| words_shape(&line)),
+                note: None,
+                line,
+            });
         }
     }
     found
 }
 
-#[test]
-fn drawn_command_lines_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "drawn_command_lines_answer_like_uusort_in_the_two_locales",
-        SEED,
-        Run::Quick,
-    );
+/// `drawn_lines` expands the test that draws the command lines of one run of one seed, so that
+/// the name of the test, the name the report prints, and the seed and run of the comparison stand
+/// in one place.
+macro_rules! drawn_lines {
+    ( $(#[$attribute:meta])* $name:ident, $seed:expr, $run:expr ) => {
+        #[test]
+        $(#[$attribute])*
+        fn $name() {
+            compare_drawn(stringify!($name), $seed, $run);
+        }
+    };
 }
 
-#[test]
-#[ignore = "a large count in every locale the system holds, run with --ignored when a \
+drawn_lines!(
+    drawn_command_lines_answer_like_uusort_in_the_two_locales,
+    SEED,
+    Run::Quick
+);
+
+drawn_lines!(
+    #[ignore = "a large count in every locale the system holds, run with --ignored when a \
             machine may spend hours"]
-fn many_drawn_command_lines_answer_like_uusort_in_every_locale_the_system_holds() {
-    compare_drawn(
-        "many_drawn_command_lines_answer_like_uusort_in_every_locale_the_system_holds",
-        SEED,
-        Run::Wide,
-    );
-}
+    many_drawn_command_lines_answer_like_uusort_in_every_locale_the_system_holds,
+    SEED,
+    Run::Wide
+);
 
-#[test]
-#[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
-fn many_drawn_command_lines_of_the_second_seed_answer_like_uusort_in_every_locale_the_system_holds()
-{
-    compare_drawn(
-        "many_drawn_command_lines_of_the_second_seed_answer_like_uusort_in_every_locale_the_system_holds",
-        SEED_B,
-        Run::Wide,
-    );
-}
+drawn_lines!(
+    #[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
+    many_drawn_command_lines_of_the_second_seed_answer_like_uusort_in_every_locale_the_system_holds,
+    SEED_B,
+    Run::Wide
+);
 
-#[test]
-#[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
-fn many_drawn_command_lines_of_the_third_seed_answer_like_uusort_in_every_locale_the_system_holds()
-{
-    compare_drawn(
-        "many_drawn_command_lines_of_the_third_seed_answer_like_uusort_in_every_locale_the_system_holds",
-        SEED_C,
-        Run::Wide,
-    );
-}
+drawn_lines!(
+    #[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
+    many_drawn_command_lines_of_the_third_seed_answer_like_uusort_in_every_locale_the_system_holds,
+    SEED_C,
+    Run::Wide
+);
 
-#[test]
-#[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
-fn many_drawn_command_lines_of_the_fourth_seed_answer_like_uusort_in_every_locale_the_system_holds()
-{
-    compare_drawn(
-        "many_drawn_command_lines_of_the_fourth_seed_answer_like_uusort_in_every_locale_the_system_holds",
-        SEED_D,
-        Run::Wide,
-    );
-}
+drawn_lines!(
+    #[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
+    many_drawn_command_lines_of_the_fourth_seed_answer_like_uusort_in_every_locale_the_system_holds,
+    SEED_D,
+    Run::Wide
+);
 
-#[test]
-#[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
-fn many_drawn_command_lines_of_the_fifth_seed_answer_like_uusort_in_every_locale_the_system_holds()
-{
-    compare_drawn(
-        "many_drawn_command_lines_of_the_fifth_seed_answer_like_uusort_in_every_locale_the_system_holds",
-        SEED_E,
-        Run::Wide,
-    );
-}
+drawn_lines!(
+    #[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
+    many_drawn_command_lines_of_the_fifth_seed_answer_like_uusort_in_every_locale_the_system_holds,
+    SEED_E,
+    Run::Wide
+);
 
-#[test]
-#[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
-fn many_drawn_command_lines_of_the_sixth_seed_answer_like_uusort_in_every_locale_the_system_holds()
-{
-    compare_drawn(
-        "many_drawn_command_lines_of_the_sixth_seed_answer_like_uusort_in_every_locale_the_system_holds",
-        SEED_F,
-        Run::Wide,
-    );
-}
+drawn_lines!(
+    #[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
+    many_drawn_command_lines_of_the_sixth_seed_answer_like_uusort_in_every_locale_the_system_holds,
+    SEED_F,
+    Run::Wide
+);
 
 /// The seed of the run over inputs that spill.
 const SEED_SPILL: u64 = 0x5370_696C_6C53_6564;
@@ -2283,55 +2288,43 @@ const SPILL_MANY: usize = 400;
 /// the draw of a few lines takes: see [`Run::workers`].
 const SPILL_WORKERS: usize = 4;
 
-/// A run of ten command lines over inputs that spill writes the bytes of the reference, in
-/// the two locales.
-#[test]
-fn spilled_command_lines_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "spilled_command_lines_answer_like_uusort_in_the_two_locales",
-        SEED_SPILL,
-        Run::Spill(SPILL_CASES),
-    );
-}
+drawn_lines!(
+    /// A run of ten command lines over inputs that spill writes the bytes of the reference, in
+    /// the two locales.
+    spilled_command_lines_answer_like_uusort_in_the_two_locales,
+    SEED_SPILL,
+    Run::Spill(SPILL_CASES)
+);
 
-/// Four hundred command lines over inputs that spill write the bytes of the reference, in the
-/// two locales.
-#[test]
-#[ignore = "400 command lines of the spill draw, run with --ignored when the machine may be \
+drawn_lines!(
+    /// Four hundred command lines over inputs that spill write the bytes of the reference, in the
+    /// two locales.
+    #[ignore = "400 command lines of the spill draw, run with --ignored when the machine may be \
             spared"]
-fn many_spilled_command_lines_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "many_spilled_command_lines_answer_like_uusort_in_the_two_locales",
-        SEED_SPILL,
-        Run::Spill(SPILL_MANY),
-    );
-}
+    many_spilled_command_lines_answer_like_uusort_in_the_two_locales,
+    SEED_SPILL,
+    Run::Spill(SPILL_MANY)
+);
 
-/// Four hundred command lines of another seed over inputs that spill write the bytes of the
-/// reference, in the two locales.
-#[test]
-#[ignore = "400 command lines of another seed of the spill draw, run with --ignored when the \
+drawn_lines!(
+    /// Four hundred command lines of another seed over inputs that spill write the bytes of the
+    /// reference, in the two locales.
+    #[ignore = "400 command lines of another seed of the spill draw, run with --ignored when the \
             machine may be spared"]
-fn many_spilled_command_lines_of_the_second_seed_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "many_spilled_command_lines_of_the_second_seed_answer_like_uusort_in_the_two_locales",
-        SEED_SPILL_B,
-        Run::Spill(SPILL_MANY),
-    );
-}
+    many_spilled_command_lines_of_the_second_seed_answer_like_uusort_in_the_two_locales,
+    SEED_SPILL_B,
+    Run::Spill(SPILL_MANY)
+);
 
-/// Four hundred command lines of another seed over inputs that spill write the bytes of the
-/// reference, in the two locales.
-#[test]
-#[ignore = "400 command lines of another seed of the spill draw, run with --ignored when the \
+drawn_lines!(
+    /// Four hundred command lines of another seed over inputs that spill write the bytes of the
+    /// reference, in the two locales.
+    #[ignore = "400 command lines of another seed of the spill draw, run with --ignored when the \
             machine may be spared"]
-fn many_spilled_command_lines_of_the_third_seed_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "many_spilled_command_lines_of_the_third_seed_answer_like_uusort_in_the_two_locales",
-        SEED_SPILL_C,
-        Run::Spill(SPILL_MANY),
-    );
-}
+    many_spilled_command_lines_of_the_third_seed_answer_like_uusort_in_the_two_locales,
+    SEED_SPILL_C,
+    Run::Spill(SPILL_MANY)
+);
 
 /// How often each shape of the spill draw is reached, counted over the command lines of one
 /// seed and printed by the test that asserts it.
@@ -2534,53 +2527,41 @@ fn the_spill_draw_reaches_every_shape_of_the_runs_and_the_merge() {
     );
 }
 
-/// The shapes of a real input answer like the reference: a line bigger than a buffer, a line of
-/// nothing but blanks, a zero byte inside a line, bytes that are no UTF-8 where the locale reads
-/// characters, a file of carriage returns, a last line with no terminator, nothing at all among
-/// files that hold lines, a thousand equal lines, a thousand lines that differ in their last byte
-/// only, one file named twice, a folder, a name of nothing, and the standard input read beside
-/// the named files.
-#[test]
-fn drawn_input_shapes_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "drawn_input_shapes_answer_like_uusort_in_the_two_locales",
-        SEED_G,
-        Run::Shaped,
-    );
-}
+drawn_lines!(
+    /// The shapes of a real input answer like the reference: a line bigger than a buffer, a line of
+    /// nothing but blanks, a zero byte inside a line, bytes that are no UTF-8 where the locale reads
+    /// characters, a file of carriage returns, a last line with no terminator, nothing at all among
+    /// files that hold lines, a thousand equal lines, a thousand lines that differ in their last byte
+    /// only, one file named twice, a folder, a name of nothing, and the standard input read beside
+    /// the named files.
+    drawn_input_shapes_answer_like_uusort_in_the_two_locales,
+    SEED_G,
+    Run::Shaped
+);
 
-#[test]
-#[ignore = "a large count of the shapes of an input, run with --ignored when a machine may spend \
+drawn_lines!(
+    #[ignore = "a large count of the shapes of an input, run with --ignored when a machine may spend \
             hours"]
-fn many_drawn_input_shapes_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "many_drawn_input_shapes_answer_like_uusort_in_the_two_locales",
-        SEED_G,
-        Run::ManyShaped,
-    );
-}
+    many_drawn_input_shapes_answer_like_uusort_in_the_two_locales,
+    SEED_G,
+    Run::ManyShaped
+);
 
-#[test]
-#[ignore = "a large count of the shapes of another seed, run with --ignored when a machine may \
+drawn_lines!(
+    #[ignore = "a large count of the shapes of another seed, run with --ignored when a machine may \
             spend hours"]
-fn many_drawn_input_shapes_of_the_second_seed_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "many_drawn_input_shapes_of_the_second_seed_answer_like_uusort_in_the_two_locales",
-        SEED_H,
-        Run::ManyShaped,
-    );
-}
+    many_drawn_input_shapes_of_the_second_seed_answer_like_uusort_in_the_two_locales,
+    SEED_H,
+    Run::ManyShaped
+);
 
-#[test]
-#[ignore = "a large count of the shapes of another seed, run with --ignored when a machine may \
+drawn_lines!(
+    #[ignore = "a large count of the shapes of another seed, run with --ignored when a machine may \
             spend hours"]
-fn many_drawn_input_shapes_of_the_third_seed_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "many_drawn_input_shapes_of_the_third_seed_answer_like_uusort_in_the_two_locales",
-        SEED_I,
-        Run::ManyShaped,
-    );
-}
+    many_drawn_input_shapes_of_the_third_seed_answer_like_uusort_in_the_two_locales,
+    SEED_I,
+    Run::ManyShaped
+);
 
 /// The input of the command lines that mark an open order. The lines hold a number, a
 /// number with a unit letter, blanks before the number, a tab, and a line of nothing.
@@ -2894,6 +2875,13 @@ fn the_random_order_of_a_random_source_is_the_order_of_the_reference() {
     const WORDS: &[u8] = b"apple\nApple\nbanana\ndate\n0012\n\tblank\n";
     const KEYED: &[u8] = b"1 a\n1 b\n1\tc\n2 d\n";
     const SEED: &[u8] = b"seedseedseedseedseedseedseedseed";
+    // Nine bytes of a source behind which the line `00 0c` and the line `00 0d` draw one rank.
+    // The compare of the reference calls such a pair one group and leaves both where its sort
+    // left them, so the copies of one line stand apart in its output. Every case below compares
+    // the bytes of the reference, the apart order of those two lines among them.
+    const ONE_RANK: &[u8] = b"\x3e\x29\xc1\x96\x54\x21\x66\xcd\xc9";
+    const FIRST_RANKED: &[u8] = b"\x00\x0c\n\x00\x0d\n\x00\x0c\n";
+    const SECOND_RANKED_FIRST: &[u8] = b"\x00\x0d\n\x00\x0c\n";
     // Six hundred bytes of a fixed walk: the first read of the reference takes 8 KiB,
     // so these reach its hash in one piece and ask the long way through it.
     let long: Vec<u8> = (0..600u32).map(|n| (n * 37 + 11) as u8).collect();
@@ -2947,9 +2935,221 @@ fn the_random_order_of_a_random_source_is_the_order_of_the_reference() {
         Case::bytes(&["-R", "--random-source", "fz-seed", "-S", "32"], WORDS)
             .file(b"fz-seed", SEED)
             .expect(Expect::Equal),
+        // Two lines of one rank stand in the order of their arrival in both programs, the
+        // copies of one line apart, with no switch, with `-s`, and with `-r`.
+        Case::bytes(
+            &["--sort=random", "--random-source", "fz-seed"],
+            FIRST_RANKED,
+        )
+        .file(b"fz-seed", ONE_RANK)
+        .expect(Expect::Equal),
+        Case::bytes(
+            &["--sort=random", "--random-source", "fz-seed", "-s"],
+            FIRST_RANKED,
+        )
+        .file(b"fz-seed", ONE_RANK)
+        .expect(Expect::Equal),
+        Case::bytes(
+            &["--sort=random", "--random-source", "fz-seed", "-r"],
+            FIRST_RANKED,
+        )
+        .file(b"fz-seed", ONE_RANK)
+        .expect(Expect::Equal),
+        // The same two lines drawn in the other order of their arrival.
+        Case::bytes(
+            &["--sort=random", "--random-source", "fz-seed"],
+            SECOND_RANKED_FIRST,
+        )
+        .file(b"fz-seed", ONE_RANK)
+        .expect(Expect::Equal),
     ];
     common::check(
         "the_random_order_of_a_random_source_is_the_order_of_the_reference",
+        None,
+        &cases,
+    );
+}
+
+/// Every row of the random order beside a filter writes the bytes of the reference when both
+/// programs read one `--random-source` file. A row of `-R` alone takes the rank of the whole
+/// line as the key of the line. A row of `-R` beside `-f`, `-d`, `-i` or `-b` takes the
+/// filtered compare of a pair for the equality of that pair, and the rank of the whole line
+/// for the order of two groups, which is the answer `sortnet_textorder::compare_random`
+/// gives. A row of `-c` asks `Verdict`: a disorder line names the program that writes the
+/// line, so only the class of a message is shared between the two programs.
+#[test]
+fn every_row_of_the_random_fold_table_writes_the_bytes_of_the_reference() {
+    const NAMES: &[u8] = b"a10\na2\nb1\nb1.tar\na01.tar\n";
+    const FOLD: &[u8] = b"a\nA\nb\nB\na\nc\nC\nd\n";
+    const DICT: &[u8] = b"a.b\nab\na-b\nc\nc.\nd\n";
+    const KEYED: &[u8] = b"x a\ny A\nz b\nw B\nv a\n";
+    const BLANKED: &[u8] = b"  a\na\n b\n  b\t\nc\n   c\n";
+    const NONPRINTING: &[u8] = b"a\x01b\nab\na\x02b\nc\n\x01c\n\xc3\xa9c\n";
+    const FILTERED_AND_CASE: &[u8] = b"a.b\nA-B\nab\nAB\nc\nc-\n";
+    const MERGE_A: &[u8] = b"a01.tar\nb1.tar\n";
+    const MERGE_B: &[u8] = b"b1\na2\na10\n";
+    const Z_NAMES: &[u8] = b"a10\0a2\0b1\0b1.tar\0a01.tar\0";
+    const Z_FOLD: &[u8] = b"a\0A\0b\0B\0a\0c\0C\0d\0";
+    // Sixty-four bytes of a `--random-source` file, one whole read of the reference, which both
+    // programs fold into the salt of every rank.
+    const SALT: &[u8] = &[
+        0x98, 0xc1, 0xcb, 0xf7, 0x9d, 0xc8, 0x78, 0x88, 0x98, 0x50, 0x36, 0x3c, 0x47, 0x18, 0xf2,
+        0x4a, 0x7d, 0xdf, 0x3f, 0x42, 0x06, 0x74, 0x82, 0x50, 0xdb, 0x20, 0x52, 0xba, 0x17, 0xa7,
+        0x6b, 0x58, 0xe0, 0xc7, 0xf8, 0x31, 0x90, 0x9e, 0x17, 0x27, 0xaf, 0xc3, 0x74, 0xb2, 0xd5,
+        0x0a, 0x7c, 0x3a, 0x90, 0x2b, 0x6d, 0xb7, 0x18, 0xa2, 0xdd, 0x89, 0xd6, 0x9a, 0xda, 0x5c,
+        0x0c, 0xad, 0xea, 0xd9,
+    ];
+    let mut cases: Vec<Case> = Vec::new();
+    // A row of one file: the lines of `input` behind the name `fz-in.txt`, and the salt behind
+    // the name `fz-seed`, which one option of the command line names to both programs. Every row
+    // runs in `C`, where the plain byte order answers, and again in `en_US.UTF-8` where the
+    // machine has the locale installed, where a collation weighs every line as well.
+    let mut row = |args: &[&str], input: &'static [u8], expect: Expect| {
+        let mut named: Vec<&str> = args.to_vec();
+        named.push("--random-source");
+        named.push("fz-seed");
+        named.push("fz-in.txt");
+        for locale in [LOCALE_C, LOCALE_UTF8] {
+            if locale != LOCALE_C && !locale_ready(locale) {
+                continue;
+            }
+            let mut case = Case::bytes(&named, b"")
+                .file(b"fz-in.txt", input)
+                .file(b"fz-seed", SALT)
+                .expect(expect);
+            if locale != LOCALE_C {
+                case = case.var("LC_ALL", locale);
+            }
+            cases.push(case);
+        }
+    };
+    // Names of files with a number and a suffix, ordered by the bytes of the whole line, which no
+    // filter of the five below changes.
+    for args in [
+        &["-R"][..],
+        &["-R", "-f"][..],
+        &["-R", "-d"][..],
+        &["-R", "-i"][..],
+        &["-R", "-b"][..],
+    ] {
+        row(args, NAMES, Expect::Equal);
+    }
+    // The fold: lines that `-f`, `-d` and `-i` each read as fewer lines than the bytes are.
+    for args in [
+        &["-R"][..],
+        &["-R", "-f"][..],
+        &["-R", "-f", "-s"][..],
+        &["-R", "-f", "-u"][..],
+        &["-R", "-f", "-r"][..],
+        &["-R", "-f", "-r", "-u"][..],
+        &["-R", "-f", "-d"][..],
+        &["-R", "-d"][..],
+        &["-R", "-i"][..],
+        &["-R", "-b"][..],
+    ] {
+        row(args, FOLD, Expect::Equal);
+    }
+    // The check of an order the run drew itself: the one line of a disorder names the program,
+    // so the status and the class of the message are the question.
+    for args in [
+        &["-R", "-f", "-c"][..],
+        &["-R", "-c"][..],
+        &["-R", "-i", "-c"][..],
+    ] {
+        row(args, FOLD, Expect::Verdict);
+    }
+    // The dictionary and the non-printing filter over lines that differ by a dot and a dash.
+    for args in [
+        &["-R", "-d"][..],
+        &["-R", "-d", "-u"][..],
+        &["-R", "-i"][..],
+        &["-R", "-d", "-i"][..],
+    ] {
+        row(args, DICT, Expect::Equal);
+    }
+    // A key of the second field carries the random order, which is the path that ranks the bytes
+    // of the selection of the key, the selection of a row being the second field.
+    for args in [
+        &["-k2,2Rf"][..],
+        &["-k2,2Rf", "-s"][..],
+        &["-f", "-k2,2R"][..],
+    ] {
+        row(args, KEYED, Expect::Equal);
+    }
+    // The leading blanks, where the reference trims the blanks from the front of the line and
+    // hashes what stands behind the blanks.
+    for args in [&["-R", "-b"][..], &["-R"][..], &["-R", "-b", "-f"][..]] {
+        row(args, BLANKED, Expect::Equal);
+    }
+    // The non-printing filter, whose dropped bytes stand inside a line.
+    for args in [
+        &["-R", "-i"][..],
+        &["-R"][..],
+        &["-R", "-i", "-u"][..],
+        &["-R", "-d", "-i"][..],
+    ] {
+        row(args, NONPRINTING, Expect::Equal);
+    }
+    // A dictionary filter and the case filter together, the bytes of a group differing by a dot,
+    // a dash and a letter case at once.
+    for args in [
+        &["-R", "-d", "-f"][..],
+        &["-R", "-d", "-f", "-u"][..],
+        &["-R", "-d", "-f", "-r"][..],
+        &["-R", "-i"][..],
+        &["-R", "-d"][..],
+        &["-R", "-f"][..],
+    ] {
+        row(args, FILTERED_AND_CASE, Expect::Equal);
+    }
+    // The version order beside the random one: the random order answers, and `-V` alone is the
+    // order of the version compare, which no salt touches.
+    for args in [
+        &["-V", "-R", "-f"][..],
+        &["-V", "-R"][..],
+        &["-V", "-f"][..],
+        &["-R", "-f", "-V"][..],
+    ] {
+        row(args, FOLD, Expect::Equal);
+    }
+    // The lines of the zero byte, where the reference reads records instead of lines.
+    row(&["-z", "-R"], Z_NAMES, Expect::Equal);
+    for args in [
+        &["-z", "-R", "-f"][..],
+        &["-z", "-R", "-f", "-u"][..],
+        &["-z", "-R", "-d"][..],
+    ] {
+        row(args, Z_FOLD, Expect::Equal);
+    }
+    // A merge of two files that already follow the order of the bytes, where the random order
+    // reads the whole line of each file.
+    for args in [
+        &["-m", "-R"][..],
+        &["-m", "-R", "-f"][..],
+        &["-m", "-R", "-d"][..],
+    ] {
+        let mut named: Vec<&str> = args.to_vec();
+        named.push("--random-source");
+        named.push("fz-seed");
+        named.push("fz-a.txt");
+        named.push("fz-b.txt");
+        for locale in [LOCALE_C, LOCALE_UTF8] {
+            if locale != LOCALE_C && !locale_ready(locale) {
+                continue;
+            }
+            let mut case = Case::bytes(&named, b"")
+                .file(b"fz-a.txt", MERGE_A)
+                .file(b"fz-b.txt", MERGE_B)
+                .file(b"fz-seed", SALT)
+                .expect(Expect::Equal);
+            if locale != LOCALE_C {
+                case = case.var("LC_ALL", locale);
+            }
+            cases.push(case);
+        }
+    }
+    common::check(
+        "every_row_of_the_random_fold_table_writes_the_bytes_of_the_reference",
         None,
         &cases,
     );

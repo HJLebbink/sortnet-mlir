@@ -22,16 +22,14 @@
 
 #![cfg(target_os = "linux")]
 
-use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{ExitStatus, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sortnet_testkit::Rng;
 
@@ -39,10 +37,11 @@ use sortnet_testkit::Rng;
 mod common;
 
 use common::{
-    Folder, Program,
-    draw::{below, chance},
+    Folder, LOCALE_C, LOCALE_UTF8, Program, drain_pipe,
+    draw::{below, case_rng, chance},
     normalize,
-    process::{processes, strays},
+    process::{Finding, Kind, Seen, processes, strays},
+    report::{Budget, Report, Tally, Verdict, on_workers},
     shown, sort_lines, ssort, uutils,
 };
 
@@ -82,20 +81,11 @@ const LEAST_BUFFER_BYTES: usize = 64 * 1024;
 /// smallest buffer a run holds.
 const LONG_LINE_BYTES: usize = 300 * 1024;
 
-/// The locale of every run of the default test: the byte order, which no collation changes.
-const LOCALE_C: &str = "C";
-
-/// The collation the wide run adds to the byte order, where the system holds it.
-const LOCALE_UTF8: &str = "en_US.UTF-8";
-
 /// The folder name of `-T` that every run is given, and that has to stand empty afterwards.
 const TEMP_FOLDER: &str = "fz-tmp";
 
 /// The line that the compress program of `fz-writes-more` adds to every file it reads back.
 const EXTRA_LINE: &str = "EXTRA\n";
-
-/// The mix of an index into the seed, so that two cases of one seed never draw alike.
-const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
 
 /// How the two results of a command line are compared.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -107,53 +97,6 @@ enum Expect {
     /// itself is set aside first. How often such a program was started is its own business,
     /// so the count of the lines it adds is nothing the reference has to match.
     IgnoringOwnLines,
-}
-
-/// The ways in which the two programs of one command line can differ.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
-    /// The two programs ended with another status.
-    Status,
-    /// The bytes of standard output, or the bytes of a file of the folder, differ.
-    Bytes,
-    /// One program wrote words where the other wrote none, or one ended well while the other
-    /// failed.
-    WordsClass,
-    /// Both programs failed, each in its own words.
-    WordsText,
-    /// `ssort` did not end within [`RUN_TIMEOUT`].
-    OursHang,
-    /// The `sort` of uutils did not end within [`RUN_TIMEOUT`].
-    ReferenceHang,
-    /// `ssort` left a file in the folder of `-T`.
-    OursLeavesFile,
-    /// The `sort` of uutils left a file in the folder of `-T`.
-    ReferenceLeavesFile,
-    /// `ssort` left a child process alive.
-    OursLeavesChild,
-    /// The `sort` of uutils left a child process alive.
-    ReferenceLeavesChild,
-}
-
-impl Kind {
-    /// `hard` says that `ssort` has to answer for the difference. The words of two failures
-    /// do not, and neither does a difference the reference alone shows, because the reference
-    /// is not ours to change.
-    fn hard(self) -> bool {
-        !matches!(
-            self,
-            Kind::WordsText
-                | Kind::ReferenceHang
-                | Kind::ReferenceLeavesFile
-                | Kind::ReferenceLeavesChild
-        )
-    }
-}
-
-/// One difference of one command line.
-struct Finding {
-    kind: Kind,
-    report: String,
 }
 
 /// A compress program of the draw.
@@ -320,7 +263,7 @@ impl Draw {
 /// `draw` returns the command line of index `index` of `seed`. With `quick` the input is the
 /// small one of the default test, so that the run stays short.
 fn draw(index: u64, seed: u64, quick: bool) -> Draw {
-    let mut rng = Rng::new(seed ^ index.wrapping_mul(GOLDEN));
+    let mut rng = case_rng(seed, index);
     let compressor = &COMPRESSORS[below(&mut rng, COMPRESSORS.len())];
     let batch_text = BATCH_SIZES[below(&mut rng, BATCH_SIZES.len())];
     let batch = batch_text
@@ -621,31 +564,20 @@ fn run(draw: &Draw, program: &Program, tag: &str) -> Outcome {
     let out = child
         .stdout
         .take()
-        .map(drain)
+        .map(drain_pipe)
         .unwrap_or_else(|| thread::spawn(Vec::new));
     let err = child
         .stderr
         .take()
-        .map(drain)
+        .map(drain_pipe)
         .unwrap_or_else(|| thread::spawn(Vec::new));
-    let started = Instant::now();
-    let mut hung = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if started.elapsed() >= RUN_TIMEOUT {
-                    hung = true;
-                    stop(pid);
-                    break child
-                        .wait()
-                        .unwrap_or_else(|error| panic!("{program}: {error}"));
-                }
-                thread::sleep(Duration::from_millis(1));
-            }
-            Err(error) => panic!("{program}: {error}"),
-        }
-    };
+    let common::process::Ended { status, hung } = common::process::wait_within(
+        &mut child,
+        RUN_TIMEOUT,
+        Duration::from_millis(1),
+        common::process::Reach::Group,
+        program,
+    );
     let stdout = out.join().unwrap();
     let words = normalize(&err.join().unwrap());
     let (files, left) = snapshot(folder.path());
@@ -672,10 +604,6 @@ fn stage(draw: &Draw, folder: &Folder) {
         fs::set_permissions(&path, permission).unwrap();
     }
 }
-
-/// One file of the folder after a run: the relative name, and the bytes of it or none where the
-/// file could not be read.
-type Seen = (String, Option<Vec<u8>>);
 
 /// `snapshot` returns every file of `folder` after the run, and the entries the folder of
 /// `-T` holds. The folder of `-T` stands aside from the files because it is asked about on
@@ -709,22 +637,6 @@ fn walk(dir: &Path, prefix: &Path, files: &mut Vec<Seen>, left: &mut Vec<String>
     }
 }
 
-/// `drain` returns a thread that reads `pipe` to its end and hands back the bytes.
-fn drain<R: Read + Send + 'static>(mut pipe: R) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let _ = pipe.read_to_end(&mut bytes);
-        bytes
-    })
-}
-
-/// `stop` ends a program that took too long, together with every process of its group.
-fn stop(pid: u32) {
-    for target in [format!("-{pid}"), pid.to_string()] {
-        let _ = Command::new("/bin/kill").args(["-KILL", &target]).status();
-    }
-}
-
 /// `compare` runs one command line on both programs and returns how they differed, if they
 /// did.
 fn compare(tag: &str, draw: &Draw) -> Vec<Finding> {
@@ -749,40 +661,22 @@ fn compare(tag: &str, draw: &Draw) -> Vec<Finding> {
     // spilled run. What is left to compare is then the state of the folders and of the
     // children, which the checks below ask for whoever the program is.
     let both_lose_every_line = both_lose_every_line(draw, &reference, &ours);
-    if ours.hung {
-        note(Kind::OursHang, "ssort did not end", &mut found);
-    }
-    if reference.hung {
-        note(Kind::ReferenceHang, "the reference did not end", &mut found);
-    }
-    if !ours.left.is_empty() {
-        note(
-            Kind::OursLeavesFile,
-            "ssort left a file in the folder of -T",
-            &mut found,
-        );
-    }
-    if !reference.left.is_empty() {
-        note(
-            Kind::ReferenceLeavesFile,
-            "the reference left a file in the folder of -T",
-            &mut found,
-        );
-    }
-    if !ours.children.is_empty() {
-        note(
-            Kind::OursLeavesChild,
-            "ssort left a child process alive",
-            &mut found,
-        );
-    }
-    if !reference.children.is_empty() {
-        note(
-            Kind::ReferenceLeavesChild,
-            "the reference left a child process alive",
-            &mut found,
-        );
-    }
+    // Both programs are asked to leave the folder of `-T` empty, so each of them that left an
+    // entry is named for its own.
+    common::process::remains_findings(
+        &common::process::Remains {
+            hung: ours.hung,
+            left: &ours.left,
+            children: &ours.children,
+        },
+        &common::process::Remains {
+            hung: reference.hung,
+            left: &reference.left,
+            children: &reference.children,
+        },
+        common::process::Leftovers::Each,
+        |kind, words| note(kind, words, &mut found),
+    );
     if both_lose_every_line {
         return found;
     }
@@ -873,92 +767,65 @@ fn both_lose_every_line(draw: &Draw, reference: &Outcome, ours: &Outcome) -> boo
     holds
 }
 
-/// The findings of one run of the draw.
-#[derive(Default)]
-struct Tally {
-    hard: usize,
-    soft: usize,
-    kinds: BTreeMap<&'static str, usize>,
-    hard_reports: Vec<String>,
-    soft_reports: Vec<String>,
-}
+/// The count of reports one run prints of each way a difference counts.
+const BUDGET: Budget = Budget {
+    hard: MAX_PRINT,
+    soft: MAX_SOFT_PRINT,
+    known: 0,
+};
 
 /// `compare_drawn` runs every command line of `cases` on both programs in every locale of
 /// `locales`, prints what differs, and asks that no hard difference stands.
 fn compare_drawn(test: &str, cases: &[Draw], locales: &[&'static str], workers: usize) {
-    let chunk = cases.len().div_ceil(workers.max(1));
-    let parts: Vec<Vec<Finding>> = thread::scope(|scope| {
-        let started: Vec<_> = (0..workers.max(1))
-            .map(|worker| {
-                let from = (worker * chunk).min(cases.len());
-                let to = (from + chunk).min(cases.len());
-                scope.spawn(move || {
-                    (from..to)
-                        .flat_map(|index| {
-                            locales
-                                .iter()
-                                .filter(|locale| {
-                                    **locale == LOCALE_C || common::locale_ready(locale)
-                                })
-                                .flat_map(|locale| {
-                                    let mut case = cases[index].clone();
-                                    case.locale = locale;
-                                    compare(test, &case)
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                        .collect::<Vec<_>>()
+    let found = on_workers(cases.len(), workers, |index| {
+        locales
+            .iter()
+            .filter(|locale| **locale == LOCALE_C || common::locale_ready(locale))
+            .flat_map(|locale| {
+                let mut case = cases[index].clone();
+                case.locale = locale;
+                compare(test, &case).into_iter().map(move |finding| Report {
+                    locale,
+                    kind: finding.kind.name(),
+                    verdict: if finding.kind.hard() {
+                        Verdict::Hard
+                    } else {
+                        Verdict::Soft
+                    },
+                    shape: None,
+                    note: None,
+                    line: finding.report,
                 })
             })
-            .collect();
-        started
-            .into_iter()
-            .map(|join| join.join().expect("a worker ended badly"))
-            .collect()
+            .collect::<Vec<_>>()
     });
-    let mut tally = Tally::default();
-    for part in parts {
-        for finding in part {
-            *tally.kinds.entry(name_of(finding.kind)).or_insert(0) += 1;
-            if finding.kind.hard() {
-                tally.hard += 1;
-                if tally.hard_reports.len() < MAX_PRINT {
-                    tally.hard_reports.push(finding.report);
-                }
-            } else {
-                tally.soft += 1;
-                if tally.soft_reports.len() < MAX_SOFT_PRINT {
-                    tally.soft_reports.push(finding.report);
-                }
-            }
-        }
+    let mut tally = Tally::new(BUDGET);
+    for report in found {
+        tally.count(report);
     }
     println!(
         "{test}: {} command lines in the locales {locales:?}",
         cases.len()
     );
-    for (kind, count) in &tally.kinds {
-        println!("{test}: {count} differences of kind {kind}");
-    }
+    tally.print_kinds(test);
     println!(
         "{test}: {} hard and {} soft differences",
-        tally.hard, tally.soft
+        tally.hard(),
+        tally.soft()
     );
     println!(
         "{test}: {} runs of a compress program that lets no byte past it, where both programs \
          lost every line and only the reference was left standing behind its folder",
         BOTH_LOSE_RUNS.load(Ordering::Relaxed)
     );
-    for report in tally.hard_reports.iter().chain(tally.soft_reports.iter()) {
-        println!("{report}");
-    }
+    tally.print_reports();
     assert_eq!(
-        tally.hard,
+        tally.hard(),
         0,
         "{test}: {tally_soft} soft differences are accepted; the {tally_hard} hard ones are \
          printed above",
-        tally_hard = tally.hard,
-        tally_soft = tally.soft
+        tally_hard = tally.hard(),
+        tally_soft = tally.soft()
     );
 }
 
@@ -967,22 +834,6 @@ fn drawn(cases: usize, quick: bool) -> Vec<Draw> {
     (0..cases)
         .map(|index| draw(index as u64, SEED, quick))
         .collect()
-}
-
-/// `name_of` returns the word a kind is reported under.
-fn name_of(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Status => "status",
-        Kind::Bytes => "bytes",
-        Kind::WordsClass => "words class",
-        Kind::WordsText => "words of a failure",
-        Kind::OursHang => "ssort hangs",
-        Kind::ReferenceHang => "the reference hangs",
-        Kind::OursLeavesFile => "ssort leaves a file",
-        Kind::ReferenceLeavesFile => "the reference leaves a file",
-        Kind::OursLeavesChild => "ssort leaves a child",
-        Kind::ReferenceLeavesChild => "the reference leaves a child",
-    }
 }
 
 /// The whole-line orders the default test walks one at a time, with the plain byte order first.

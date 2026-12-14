@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus, Output, Stdio};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sortnet_testkit::Rng;
 
@@ -37,7 +37,7 @@ mod common;
 
 use common::{
     Folder, Program, command, drain_pipe,
-    draw::{below, chance, pick},
+    draw::{below, case_rng, chance, pick},
     folder, key_letters, shown, ssort, uutils, words,
 };
 
@@ -470,7 +470,7 @@ fn draw_key(rng: &mut Rng) -> String {
 /// result is read. `scope` says how big the inputs of the case may be, which is what keeps the
 /// default run small.
 fn draw(index: u64, seed: u64, scope: Scope) -> Case {
-    let mut rng = Rng::new(seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut rng = case_rng(seed, index);
     let mut chunks: Vec<Vec<String>> = Vec::new();
     let mut files: Vec<(String, Arc<[u8]>)> = Vec::new();
 
@@ -930,24 +930,16 @@ fn run_program(
             .take()
             .expect("the run pipes its standard error"),
     );
-    let start = Instant::now();
-    let mut timed_out = false;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if start.elapsed() >= RUN_TIMEOUT {
-                    let _ = child.kill();
-                    timed_out = true;
-                    break child
-                        .wait()
-                        .unwrap_or_else(|error| panic!("{program} {args:?}: {error}"));
-                }
-                thread::sleep(Duration::from_millis(2));
-            }
-            Err(error) => panic!("{program} {args:?}: {error}"),
-        }
-    };
+    let common::process::Ended {
+        status,
+        hung: timed_out,
+    } = common::process::wait_within(
+        &mut child,
+        RUN_TIMEOUT,
+        Duration::from_millis(2),
+        common::process::Reach::Program,
+        &format!("{program} {args:?}"),
+    );
     let output = Output {
         status,
         stdout: out.join().expect("the standard output was read"),
@@ -1506,26 +1498,33 @@ fn compare_repeats(test: &str, seed: u64, cases: usize, runs: usize, scope: Scop
     );
 }
 
-#[test]
-fn the_same_command_line_on_one_input_gives_the_same_bytes_in_every_run() {
-    compare_repeats(
-        "the_same_command_line_on_one_input_gives_the_same_bytes_in_every_run",
-        SEED,
-        QUICK_CASES,
-        QUICK_RUNS,
-        QUICK,
-    );
+/// `drawn_repeats` expands the test that runs every command line of one run over its inputs
+/// again and again, so that the name of the test, the name the report prints, and the seed, the
+/// counts and the scope of the run stand in one place.
+macro_rules! drawn_repeats {
+    ( $(#[$attribute:meta])* $name:ident, $seed:expr, $cases:expr, $runs:expr, $scope:expr ) => {
+        #[test]
+        $(#[$attribute])*
+        fn $name() {
+            compare_repeats(stringify!($name), $seed, $cases, $runs, $scope);
+        }
+    };
 }
 
-#[test]
-#[ignore = "every command line over its inputs again and again, run with --ignored when a \
-            machine may spend an hour"]
-fn many_repeats_of_one_command_line_never_answer_another_bytes() {
-    compare_repeats(
-        "many_repeats_of_one_command_line_never_answer_another_bytes",
-        SEED_WIDE,
-        CASES,
-        RUNS,
-        WIDE,
-    );
-}
+drawn_repeats!(
+    the_same_command_line_on_one_input_gives_the_same_bytes_in_every_run,
+    SEED,
+    QUICK_CASES,
+    QUICK_RUNS,
+    QUICK
+);
+
+drawn_repeats!(
+    #[ignore = "every command line over its inputs again and again, run with --ignored when a \
+                machine may spend an hour"]
+    many_repeats_of_one_command_line_never_answer_another_bytes,
+    SEED_WIDE,
+    CASES,
+    RUNS,
+    WIDE
+);

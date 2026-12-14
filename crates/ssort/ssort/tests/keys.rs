@@ -34,7 +34,6 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeMap;
-use std::thread;
 
 use sortnet_testkit::Rng;
 
@@ -42,9 +41,10 @@ use sortnet_testkit::Rng;
 mod common;
 
 use common::{
-    Case, Expect, Kind,
-    draw::{below, chance, pick},
-    drift, locale_ready,
+    Case, Expect, Kind, LOCALE_C, LONG_ALPHABET,
+    draw::{below, case_rng, chance, pick},
+    drift,
+    report::{Budget, Report, Tally, Verdict, on_workers},
 };
 
 /// The seed every case of the default run draws from. A case mixes the seed with its index.
@@ -67,12 +67,6 @@ const MAX_PRINT: usize = 150;
 
 /// The soft reports one run prints, while it counts all of them.
 const MAX_SOFT_PRINT: usize = 20;
-
-/// The locale every run uses first.
-const LOCALE_C: &str = "C";
-
-/// The other locale every run uses.
-const LOCALE_UTF8: &str = "en_US.UTF-8";
 
 /// The name of the file a case writes its first input into.
 const MAIN: &str = "ky-a.txt";
@@ -147,6 +141,7 @@ const SEPARATORS: &[&str] = &[
     "\\0",
     "\\n",
     "\\",
+    ".",
     "ab",
     "::",
     "",
@@ -158,8 +153,10 @@ const SEPARATORS: &[&str] = &[
     "\u{e9}\u{e9}",
 ];
 
-/// The separators that hold one byte, and so may stand between the fields of an input.
-const PLAIN_SEPARATORS: &[u8] = b":,| x-0;\t";
+/// The separators that hold one byte, and so may stand between the fields of an input. The `.` is
+/// the byte that stands between the whole part and the fraction of the numbers of `PIECES`, so a
+/// case with that separator cuts the fields of the line through the middle of a number.
+const PLAIN_SEPARATORS: &[u8] = b":,| x-0;\t.";
 
 /// The values of `_POSIX2_VERSION`: the two ends of the range that holds the old pair back, a
 /// version inside and outside it, and the words that name no version at all.
@@ -264,16 +261,13 @@ const BLANKS_ONLY: &[&[u8]] = &[b"", b" ", b"  ", b"\t", b"\t\t", b" \t ", b"\x0
 /// The blanks in front of a line.
 const BLANK_LEAD: &[&[u8]] = &[b" ", b"  ", b"\t", b" \t", b"   "];
 
-/// The bytes of a long line.
-const LONG_ALPHABET: &[u8] = b"ab \t-.0123456789\xc3,";
-
 /// The count of bytes of the long line a case may hold.
 const LONG_LINE: usize = 4_000;
 
 /// `number` returns a draw less than `bound`, for the field and the character of a key, which
 /// both programs read as a number of their own rather than as a count of positions.
 fn number(rng: &mut Rng, bound: u64) -> u64 {
-    rng.next_u64() % bound
+    rng.below(bound as usize) as u64
 }
 
 /// The order that the whole command line names, which a key of no letter of its own takes.
@@ -442,7 +436,7 @@ fn drawn_way(index: u64) -> Way {
 /// `draw` returns the case of index `index`, a pure function of `seed` and the index. A wide
 /// run draws more of its lines out of [`TWINS`] and a larger count of lines beside.
 fn draw(index: u64, seed: u64, wide: bool) -> Plan {
-    let mut rng = Rng::new(seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut rng = case_rng(seed, index);
     let mut chunks: Vec<Vec<String>> = Vec::new();
     let mut files: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut shapes: Vec<&'static str> = Vec::new();
@@ -517,6 +511,17 @@ fn draw(index: u64, seed: u64, wide: bool) -> Plan {
         Way::Line | Way::Fold => vec![whole_line_key(&mut rng, &mut chunks, way)],
     };
     let definitions: Vec<String> = keys.iter().map(|key| key.text.clone()).collect();
+    if !word.is_empty() && !keys.is_empty() {
+        // An order letter of the whole command reaches every key that carries no order letter of
+        // the key, and under a `-n` the number of the whole line stands before every key.
+        shapes.push("order-letter-with-key");
+        if separator == Some(b'.') {
+            // The separator of `-t` is the byte that stands between the whole part and the
+            // fraction of the numbers of the input, so the field of a key is cut out of the
+            // middle of a number.
+            shapes.push("order-letter-with-key-at-the-decimal-point");
+        }
+    }
 
     // The bytes that `-R` draws its order from. Both programs read the same bytes and still
     // answer in their own order, which the difference table names.
@@ -582,16 +587,22 @@ fn draw(index: u64, seed: u64, wide: bool) -> Plan {
     }
     let twice = holds_duplicate(&read, terminator);
 
-    // How the two results are compared. The order of `-R` is the own order of each program, and
-    // a `-V` key and the number that `-n` reads off the whole line before any key give no single
-    // order. Each compares the lines as far as the openness reaches.
+    // How the two results are compared. The order of `-R` is the own order of each program, and a
+    // `-V` key gives no single order. A `-n` of the whole command weighs every line by the number
+    // that the C language reads off the whole text of the line, before any key of `-k` is read.
+    // The lines stand in no single order where the input holds both a weighed line and a line
+    // that carries no weight, because the weight answers the first pair, the key answers the
+    // second, and no answer carries through the three lines.
     let open = if random {
         "random"
     } else if keys.iter().any(|key| key.order(&global) == Order::Version)
         || (keys.is_empty() && global.order == Order::Version && (global.stable || global.unique))
     {
         "version"
-    } else if global.order == Order::Numeric && !keys.is_empty() {
+    } else if global.order == Order::Numeric
+        && !keys.is_empty()
+        && holds_both_kinds_of_number(&read, terminator)
+    {
         "numeric"
     } else {
         ""
@@ -659,6 +670,7 @@ fn draw_separator(
     shapes.push(match value {
         "" => "t-empty",
         "\\0" => "t-zero",
+        "." => "t-decimal-point",
         "é" | "€" | "\u{65e5}" | "\u{1f600}" => "t-multibyte",
         "\u{ff}" | "\u{e9}\u{e9}" => "t-not-utf8",
         "ab" | "::" => "t-two-chars",
@@ -1008,6 +1020,54 @@ fn holds_duplicate(inputs: &[&[u8]], terminator: u8) -> bool {
     false
 }
 
+/// `reads_a_number` tells whether the reference keeps a number for the whole of `line`, which the
+/// reference does for a line that holds no letter of the ASCII alphabet, that is valid UTF-8, that
+/// does not begin with a plus sign behind the blanks, and that the C language reads as a float. The
+/// reference weighs such a line and asks that number before the keys of `-k`.
+fn reads_a_number(line: &[u8]) -> bool {
+    if line.iter().any(u8::is_ascii_alphabetic) {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(line) else {
+        return false;
+    };
+    if text
+        .trim_start_matches(|byte: char| byte.is_ascii_whitespace())
+        .starts_with('+')
+    {
+        return false;
+    }
+    text.parse::<f64>().is_ok()
+}
+
+/// `holds_both_kinds_of_number` says whether `inputs` hold both a line that the reference reads a
+/// number from and a line that the reference reads none from, the lines being cut at `terminator`.
+/// The number of the whole line answers a pair of two weighed lines, and the key or the byte of
+/// the line answers the pair of a weighed line and an unweighed one, so three lines of the two
+/// kinds stand in no order at all and only the walk of a sort decides between the two answers.
+fn holds_both_kinds_of_number(inputs: &[&[u8]], terminator: u8) -> bool {
+    let (mut weighed, mut unweighed) = (false, false);
+    for &bytes in inputs {
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let line = match rest.iter().position(|&byte| byte == terminator) {
+                Some(at) => {
+                    let line = &rest[..at];
+                    rest = &rest[at + 1..];
+                    line
+                }
+                None => std::mem::take(&mut rest),
+            };
+            if reads_a_number(line) {
+                weighed = true;
+            } else {
+                unweighed = true;
+            }
+        }
+    }
+    weighed && unweighed
+}
+
 /// `draw_text` returns `lines` lines ended by `terminator`, the last of them left open now and
 /// then.
 fn draw_text(
@@ -1073,77 +1133,24 @@ fn piece<'a>(rng: &mut Rng, wide: bool, small: &'a [&'a [u8]]) -> &'a [u8] {
     pick(rng, PIECES)
 }
 
-/// The differences one run collected.
-struct Tally {
-    kinds: BTreeMap<&'static str, usize>,
-    /// The findings of each locale the run compared, so that every locale reports a count of its
-    /// own.
-    locales: BTreeMap<&'static str, Counts>,
-    prints: Vec<String>,
-    hard: usize,
-    soft: usize,
-}
-
-/// The two counts one locale came up with.
-#[derive(Clone, Copy, Default)]
-struct Counts {
-    hard: usize,
-    soft: usize,
-}
-
-impl Tally {
-    /// `count` records one reported case of `locale`: the kinds, the totals and the prints.
-    fn count(&mut self, locale: &'static str, kind: &'static str, report: String) {
-        *self.kinds.entry(kind).or_insert(0) += 1;
-        if kind == "WordsText" {
-            self.soft += 1;
-            self.locales.entry(locale).or_default().soft += 1;
-            if self.soft <= MAX_SOFT_PRINT {
-                self.prints.push(report);
-            }
-        } else {
-            self.hard += 1;
-            self.locales.entry(locale).or_default().hard += 1;
-            if self.hard <= MAX_PRINT {
-                self.prints.push(report);
-            }
-        }
-    }
-}
+/// The count of reports one run prints of each way a difference counts.
+const BUDGET: Budget = Budget {
+    hard: MAX_PRINT,
+    soft: MAX_SOFT_PRINT,
+    known: 0,
+};
 
 /// `compare_drawn` draws the command lines of `seed`, runs each on both programs in every locale
 /// of the run, prints what differs, and asks that no hard difference stands.
 fn compare_drawn(test: &str, seed: u64, cases: usize) {
-    let locales = run_locales();
-    let workers = WORKERS.min(cases.max(1));
-    let chunk = cases.div_ceil(workers);
+    let (locales, _) = common::held_locales();
     let wide = cases > CASES;
-    let parts: Vec<Vec<(&'static str, Kind, String)>> = thread::scope(|scope| {
-        let joins: Vec<_> = (0..workers)
-            .map(|worker| {
-                let from = (worker * chunk).min(cases);
-                let to = (from + chunk).min(cases);
-                let locales = locales.clone();
-                scope.spawn(move || {
-                    (from..to)
-                        .flat_map(|index| run_case(index, seed, wide, &locales))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        joins.into_iter().map(|join| join.join().unwrap()).collect()
+    let found = on_workers(cases, WORKERS, |index| {
+        run_case(index, seed, wide, &locales)
     });
-    let mut tally = Tally {
-        kinds: BTreeMap::new(),
-        locales: BTreeMap::new(),
-        prints: Vec::new(),
-        hard: 0,
-        soft: 0,
-    };
-    for part in parts {
-        for (locale, kind, line) in part {
-            tally.count(locale, kind.name(), line);
-        }
+    let mut tally = Tally::new(BUDGET);
+    for finding in found {
+        tally.count(finding);
     }
     println!(
         "{test}: {} command lines in the locales {locales:?}, seed {seed:#x}",
@@ -1163,55 +1170,38 @@ fn compare_drawn(test: &str, seed: u64, cases: usize) {
             println!("{test}: {count} command lines compared as {open}");
         }
     }
-    for locale in &locales {
-        let counts = tally.locales.get(locale).copied().unwrap_or_default();
-        println!(
-            "{test}: {locale}: {} hard and {} soft differences",
-            counts.hard, counts.soft
-        );
-    }
-    for (kind, count) in &tally.kinds {
-        println!("{test}: {count} differences of kind {kind}");
-    }
-    for line in &tally.prints {
-        println!("{line}");
-    }
+    tally.print_locales(test, &locales);
+    tally.print_kinds(test);
+    tally.print_reports();
     assert_eq!(
-        tally.hard,
+        tally.hard(),
         0,
-        "{test}: {soft} soft findings on the words both programs wrote on a failure are \
-         accepted; see the KY lines above for the {hard} hard differences (the seed is {seed:#x})",
-        soft = tally.soft,
-        hard = tally.hard
+        "{test}: {} soft findings on the words both programs wrote on a failure are accepted; \
+         see the KY lines above for the {} hard differences (the seed is {seed:#x})",
+        tally.soft(),
+        tally.hard(),
     );
-}
-
-/// `run_locales` returns the locales of a run, leaving out the one the system holds no name for.
-fn run_locales() -> Vec<&'static str> {
-    let mut locales = vec![LOCALE_C];
-    if locale_ready(LOCALE_UTF8) {
-        locales.push(LOCALE_UTF8);
-    }
-    locales
 }
 
 /// `run_case` compares both programs on case `index` of `seed` in every locale of `locales`, and
 /// returns one report per difference found, each with the locale it came from.
-fn run_case(
-    index: usize,
-    seed: u64,
-    wide: bool,
-    locales: &[&'static str],
-) -> Vec<(&'static str, Kind, String)> {
+fn run_case(index: usize, seed: u64, wide: bool, locales: &[&'static str]) -> Vec<Report> {
     let plan = draw(index as u64, seed, wide);
     let mut found = Vec::new();
     for &locale in locales {
         let case = plan.case(locale);
         if let Some(drift) = drift("keys", &case) {
-            found.push((
+            found.push(Report {
                 locale,
-                drift.kind,
-                format!(
+                kind: drift.kind.name(),
+                verdict: if drift.kind == Kind::WordsText {
+                    Verdict::Soft
+                } else {
+                    Verdict::Hard
+                },
+                shape: None,
+                note: None,
+                line: format!(
                     "KY|{}|{index}|{locale}|args={:?}|files={:?}|stdin={:?}|shapes={:?}|vars={:?}|open={}|{}\n{}",
                     drift.kind.name(),
                     plan.args,
@@ -1229,30 +1219,35 @@ fn run_case(
                     plan.expect.name(),
                     drift.report,
                 ),
-            ));
+            });
         }
     }
     found
 }
 
-#[test]
-fn drawn_key_specifications_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "drawn_key_specifications_answer_like_uusort_in_the_two_locales",
-        SEED,
-        CASES,
-    );
+/// `drawn_keys` expands the test that draws the key command lines of one seed, so that the name
+/// of the test, the name the report prints, and the seed and count of the run stand in one place.
+macro_rules! drawn_keys {
+    ( $(#[$attribute:meta])* $name:ident, $seed:expr, $cases:expr ) => {
+        #[test]
+        $(#[$attribute])*
+        fn $name() {
+            compare_drawn(stringify!($name), $seed, $cases);
+        }
+    };
 }
 
-#[test]
-#[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
-fn many_drawn_key_specifications_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "many_drawn_key_specifications_answer_like_uusort_in_the_two_locales",
-        SEED_B,
-        WIDE,
-    );
-}
+drawn_keys!(
+    drawn_key_specifications_answer_like_uusort_in_the_two_locales,
+    SEED,
+    CASES
+);
+drawn_keys!(
+    #[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
+    many_drawn_key_specifications_answer_like_uusort_in_the_two_locales,
+    SEED_B,
+    WIDE
+);
 
 /// What the draw of keys reaches, counted without a program run.
 #[derive(Default)]
@@ -1318,6 +1313,19 @@ fn the_key_draw_reaches_every_field_character_ordering_letter_and_separator() {
             }
         }
     }
+    // The count of the sweeps that reach the shape the weight of the whole line stands in. The
+    // byte-for-byte table of `an_order_letter_beside_a_key_list_writes_the_bytes_of_the_reference`
+    // reads that shape on purpose; a sweep of the draw reaches the shape far less often.
+    for shape in [
+        "order-letter-with-key",
+        "order-letter-with-key-at-the-decimal-point",
+        "t-decimal-point",
+    ] {
+        println!(
+            "the draw of {REACH} command lines reached {shape} {} times",
+            reached.shapes.get(shape).copied().unwrap_or(0)
+        );
+    }
     for letter in KEY_LETTERS.iter().map(|&byte| byte as char) {
         assert!(
             reached.alone.get(&letter).copied().unwrap_or(0) > 0,
@@ -1357,6 +1365,9 @@ fn the_key_draw_reaches_every_field_character_ordering_letter_and_separator() {
         "t-two-chars",
         "t-one-char",
         "t-repeated",
+        "t-decimal-point",
+        "order-letter-with-key",
+        "order-letter-with-key-at-the-decimal-point",
         "b",
         "d",
         "f",
@@ -1452,5 +1463,290 @@ fn a_key_that_disagrees_with_the_command_on_f_reads_the_line_by_its_own_letters(
         "a_key_that_disagrees_with_the_command_on_f_reads_the_line_by_its_own_letters",
         None,
         &cases,
+    );
+}
+
+/// Three lines of a whole part, the byte of a decimal point, and a fraction.
+const DECIMALS: &str = "1.9\n2.1\n0.5\n";
+
+/// The three lines of [`DECIMALS`], written the way a locale with a decimal comma writes a
+/// number.
+const COMMAS: &str = "1,9\n2,1\n0,5\n";
+
+/// Three lines of two fields with a colon between the two fields.
+const COLONS: &str = "1:9\n2:1\n0:5\n";
+
+/// Five lines of a number and a letter, in two fields with a blank between the two fields.
+const TWO: &str = "3 b\n1 c\n2 a\n10 a\n1 a\n";
+
+/// The count of lines of the drawn text that the rows read, of two to four fields each.
+const TABLE_LINES: usize = 2_000;
+
+/// The seed of the drawn text of the rows.
+const TABLE_SEED: u64 = 0x0054_6162_6c65_5365;
+
+/// The pieces a field of the drawn text is made of: digits, the byte of a decimal point inside the
+/// field, and a sign in front, beside the blanks that the draw puts in front of a line.
+const TABLE_PIECES: &[&[u8]] = &[
+    b"0.5", b"1.9", b"-2.1", b"+3.4", b"10.25", b"0.0", b"-0.5", b"100.0", b"7", b"-12",
+    b"3.14159", b"0.25", b"99.9", b"-100.0", b".5", b"-.75", b"00.5", b"12.0", b"-7.7", b"1.0",
+    b"2", b"10", b"1000", b"-0", b"0", b".0", b"-0.0", b"8.125", b"5.5", b"6", b"-6", b"0.0625",
+    b"3.75e2", b"-1.25", b"11.111", b"9.9", b"-9.9", b"4.4",
+];
+
+/// The options of every row, with `@` standing for the value of `-t` that the row names. The four
+/// orders that read a number, `-n`, `-g`, `-h` and `-M`, each stand as the order of the whole
+/// command and as the letter of the key, and the last three rows merge two files that the reference
+/// sorted under the options of the row without `-m`.
+const TABLE_OPTIONS: &[&[&str]] = &[
+    &["-n", "-t", "@", "-k", "2,2n"],
+    &["-n", "-t", "@", "-k", "2,2"],
+    &["-t", "@", "-k", "2,2n"],
+    &["-t", "@", "-k", "2,2"],
+    &["-g", "-t", "@", "-k", "2,2g"],
+    &["-g", "-t", "@", "-k", "2,2"],
+    &["-h", "-t", "@", "-k", "2,2h"],
+    &["-h", "-t", "@", "-k", "2,2"],
+    &["-M", "-t", "@", "-k", "2,2M"],
+    &["-M", "-t", "@", "-k", "2,2"],
+    &["-n", "-t", "@", "-k", "2,2n", "-s"],
+    &["-n", "-t", "@", "-k", "2,2n", "-r"],
+    &["-n", "-t", "@", "-k", "2,2n", "-u"],
+    &["-n", "-t", "@", "-k", "2,2n", "-b"],
+    &["-n", "-b", "-t", "@", "-k", "2,2n"],
+    &["-n", "-t", "@", "-k", "2,2n", "-c"],
+    &["-n", "-t", "@", "-k", "2,2", "-c"],
+    &["-n", "-t", "@", "-k", "1.2,1.3n"],
+    &["-n", "-t", "@", "-k", "1.2,1.3"],
+    &["-n", "-t", "@", "-k", "2,2", "-k", "1,1"],
+    &["-n", "-t", "@", "-k", "2,2n", "-k", "1,1n"],
+    &["-n", "-t", "@", "-k", "2,2n", "-k", "3,3"],
+    &["-r", "-t", "@", "-k", "2,2r", "-k", "1,1"],
+    &["-n", "-t", "@", "-k", "2,2n", "--parallel=1"],
+    &["-n", "-t", "@", "-k", "2,2n", "--parallel=8"],
+    &["-n", "-t", "@", "-k", "2,2n", "-z"],
+    &["-n", "-t", "@", "-k", "2,2n", "-u", "-r"],
+    &["-n", "-t", "@", "-k", "2,2n", "-s", "-r"],
+    &["-n", "-t", "@", "-k", "2,2n", "-k", "1,1r"],
+    &["-m", "-n", "-t", "@", "-k", "2,2n"],
+    &["-m", "-n", "-t", "@", "-k", "2,2"],
+    &["-m", "-n", "-t", "@", "-k", "2,2n", "-u"],
+];
+
+/// `TableFile` holds one input of a row: the bytes of the input, the value of `-t` that the row
+/// names, and the count of the locales that the row runs in, which is two for the files of a point
+/// and three for the file of a comma, whose third locale reads the comma as the decimal point.
+struct TableFile {
+    /// The bytes of the input.
+    text: Vec<u8>,
+    /// The value of `-t`.
+    separator: &'static str,
+    /// `true` where the locale of a decimal comma reads the separator of the file as the decimal
+    /// point of a number.
+    comma: bool,
+}
+
+/// `table_files` returns the inputs of the rows: the four small texts, each over the separator of
+/// the text, and the drawn text of [`TABLE_LINES`] lines over a blank, a comma and a colon.
+fn table_files() -> Vec<TableFile> {
+    let mut files = vec![
+        TableFile {
+            text: DECIMALS.into(),
+            separator: ".",
+            comma: false,
+        },
+        TableFile {
+            text: COMMAS.into(),
+            separator: ",",
+            comma: true,
+        },
+        TableFile {
+            text: COLONS.into(),
+            separator: ":",
+            comma: false,
+        },
+        TableFile {
+            text: TWO.into(),
+            separator: " ",
+            comma: false,
+        },
+    ];
+    for (separator, comma) in [(" ", false), (",", true), (":", false)] {
+        let mut rng = Rng::new(TABLE_SEED);
+        let text = drawn_table_text(&mut rng, separator.as_bytes()[0]);
+        files.push(TableFile {
+            text,
+            separator,
+            comma,
+        });
+    }
+    files
+}
+
+/// `drawn_table_text` returns [`TABLE_LINES`] lines of two to four fields of [`TABLE_PIECES`], the
+/// fields joined by `separator`, a line holding a blank inside a field now and then and a line
+/// standing behind one or two blanks.
+fn drawn_table_text(rng: &mut Rng, separator: u8) -> Vec<u8> {
+    let mut text: Vec<u8> = Vec::new();
+    for _ in 0..TABLE_LINES {
+        let count = 2 + below(rng, 3);
+        if chance(rng, 6) {
+            text.extend_from_slice(pick(rng, BLANK_LEAD));
+        }
+        for field in 0..count {
+            if field > 0 {
+                text.push(separator);
+                if separator == b' ' && chance(rng, 5) {
+                    text.push(b' ');
+                }
+            }
+            text.extend_from_slice(pick(rng, TABLE_PIECES));
+            // A blank inside a field, and a blank behind the last field, for `-b` and for a key of
+            // characters.
+            if chance(rng, 25) {
+                text.push(b' ');
+                text.extend_from_slice(pick(rng, TABLE_PIECES));
+            }
+            if chance(rng, 30) {
+                text.push(b' ');
+            }
+        }
+        text.push(b'\n');
+    }
+    text
+}
+
+/// `merge_pair` returns the two operands of a merge row: the bytes that the reference wrote for
+/// `text` under `options` in `locale`, cut at the line boundary nearest the middle of the answer,
+/// which is the state that `-m` asks of the two operands of a merge.
+fn merge_pair(options: &[String], text: &[u8], locale: (&str, Option<&str>)) -> (Vec<u8>, Vec<u8>) {
+    let folder = common::Folder::new("keys", "merge-seed");
+    folder.write(b"ky-seed.txt", text);
+    let mut command = common::uutils().command();
+    if let Some(numeric) = locale.1 {
+        command.env_remove("LC_ALL").env("LC_NUMERIC", numeric);
+    } else {
+        command.env("LC_ALL", locale.0);
+    }
+    let output = command
+        .args(options)
+        .arg("ky-seed.txt")
+        .current_dir(folder.path())
+        .output()
+        .expect("the reference sorts the seed of a merge row");
+    let sorted = match output.status.success() {
+        true => output.stdout,
+        false => panic!(
+            "the reference refused the seed of a merge row: {options:?} {:?} {}",
+            locale,
+            String::from_utf8_lossy(&output.stderr),
+        ),
+    };
+    let end = match sorted[..].iter().rposition(|&byte| byte == b'\n') {
+        Some(at) => at + 1,
+        None => sorted.len(),
+    };
+    // The cut stands at the line boundary nearest the middle of the answer, the two operands
+    // being of a like length.
+    let middle = end as isize / 2;
+    let head = sorted[..end]
+        .iter()
+        .enumerate()
+        .filter(|&(_, &byte)| byte == b'\n')
+        .map(|(at, _)| at + 1)
+        .min_by_key(|&at| (at as isize - middle).abs())
+        .unwrap_or(end);
+    let (one, two) = sorted.split_at(head.min(end));
+    (one.to_vec(), two.to_vec())
+}
+
+/// `table_locale` returns locale number `index` of a file: the C collation, the collation of
+/// `en_US.UTF-8`, and for the file of a comma the `LC_NUMERIC` of `de_DE.UTF-8` with no `LC_ALL`
+/// above the value of `LC_NUMERIC`, `LC_ALL` answering above `LC_NUMERIC`.
+fn table_locale(index: usize, comma: bool) -> (&'static str, Option<&'static str>) {
+    match (index, comma) {
+        (0, _) => ("C", None),
+        (1, _) => ("en_US.UTF-8", None),
+        _ if comma => ("", Some("de_DE.UTF-8")),
+        _ => ("C", None),
+    }
+}
+
+/// The rows of [`TABLE_OPTIONS`], each compared byte for byte: an order letter of the whole
+/// command beside a list of `-k` keys, over the four small texts and over the drawn text of
+/// [`TABLE_LINES`] lines, in every locale of the text.
+#[test]
+fn an_order_letter_beside_a_key_list_writes_the_bytes_of_the_reference() {
+    let mut notes: Vec<String> = Vec::new();
+    let mut cases: Vec<Case> = Vec::new();
+    for file in table_files() {
+        let locales = usize::from(file.comma) + 2;
+        for &options in TABLE_OPTIONS {
+            let merge = options.first() == Some(&"-m");
+            for index in 0..locales {
+                let locale = table_locale(index, file.comma);
+                let mut words: Vec<String> = Vec::new();
+                for word in options {
+                    if *word == "@" {
+                        words.push(file.separator.to_string());
+                    } else {
+                        words.push((*word).to_string());
+                    }
+                }
+                // A `-z` row ends every line at the zero byte.
+                let zeroed = words.iter().any(|word| word == "-z");
+                let (one, two): (Vec<u8>, Vec<u8>) = if merge {
+                    // The two operands of `-m` have to stand in the order that the reference wrote
+                    // for the whole input under the options of the row without `-m`.
+                    merge_pair(&words[1..], &file.text, locale)
+                } else if zeroed {
+                    (
+                        file.text
+                            .iter()
+                            .map(|&byte| if byte == b'\n' { 0 } else { byte })
+                            .collect(),
+                        Vec::new(),
+                    )
+                } else {
+                    (file.text.clone(), Vec::new())
+                };
+                let mut arguments: Vec<String> = words.clone();
+                arguments.push(MAIN.to_string());
+                if merge {
+                    arguments.push(SECOND.to_string());
+                }
+                let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+                let mut case = Case::bytes(&arguments, &[]).file(MAIN.as_bytes(), &one);
+                if merge {
+                    case = case.file(SECOND.as_bytes(), &two);
+                }
+                if let Some(numeric) = locale.1 {
+                    case = case.unset("LC_ALL").var("LC_NUMERIC", numeric);
+                } else if locale.0 != "C" {
+                    case = case.var("LC_ALL", locale.0);
+                }
+                notes.push(format!(
+                    "{:?} [{}] separator {:?}",
+                    arguments, locale.0, file.separator
+                ));
+                cases.push(case.expect(Expect::Equal));
+            }
+        }
+    }
+    let mut hard = 0;
+    for (number, case) in cases.iter().enumerate() {
+        if let Some(drift) = drift(
+            "an_order_letter_beside_a_key_list_writes_the_bytes_of_the_reference",
+            case,
+        ) {
+            if drift.hard() {
+                hard += 1;
+            }
+            println!("{}\n{}", notes[number], drift.report);
+        }
+    }
+    assert_eq!(
+        hard, 0,
+        "{hard} rows of the table wrote other bytes than the reference"
     );
 }

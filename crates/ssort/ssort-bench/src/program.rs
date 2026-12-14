@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use sortnet_testkit::reference;
+
 /// The part a program plays in a comparison.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Role {
@@ -24,19 +26,31 @@ impl Role {
         }
     }
 
-    /// `mark` returns the words of `--version` that prove a file plays this part.
-    /// The name `sort` alone says nothing about the program behind it.
-    fn mark(self) -> Option<&'static str> {
+    /// `proof` says whether the words of `--version` prove that the program at `shown` plays
+    /// this part. The sort of uutils has to name the release every comparison of the project
+    /// stands on; the name `sort` alone says nothing about the program behind it.
+    fn proof(self, shown: &str, version: &str) -> Result<(), String> {
         match self {
-            Role::Uutils => Some("uutils coreutils"),
-            Role::Ssort => None,
+            Role::Uutils => match reference::release_of(version) {
+                Some(reference::RELEASE) => Ok(()),
+                Some(other) => Err(format!(
+                    "{shown} is the sort of uutils of release {other}, but a comparison stands on \
+                     release {}",
+                    reference::RELEASE
+                )),
+                None => Err(format!(
+                    "{shown} is not the sort of uutils of release {}: it says \"{version}\"",
+                    reference::RELEASE
+                )),
+            },
+            Role::Ssort => Ok(()),
         }
     }
 
     /// `commands` returns the command names a search for this part tries.
     fn commands(self) -> &'static [&'static str] {
         match self {
-            Role::Uutils => &["sort", "uu-sort", "uusort"],
+            Role::Uutils => &reference::NAMES,
             Role::Ssort => &[],
         }
     }
@@ -61,35 +75,13 @@ pub(crate) struct Call {
     pub(crate) message: String,
 }
 
-/// `version_of` returns the first line of `--version` of the program at `path`, or
-/// `None` when the program cannot run or refuses the option.
-fn version_of(path: &Path) -> Option<String> {
-    let output = Command::new(path)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    output
-        .status
-        .success()
-        .then(|| text.lines().next().unwrap_or_default().to_string())
-}
-
 impl Program {
     /// `at` returns the program at `path`, after it has proved that it plays `role`.
     pub(crate) fn at(role: Role, path: &Path) -> Result<Program, String> {
-        let shown = path.display();
-        let version =
-            version_of(path).ok_or_else(|| format!("{shown} does not run with --version"))?;
-        if let Some(mark) = role.mark()
-            && !version.contains(mark)
-        {
-            return Err(format!(
-                "{shown} is not {} sort: it says \"{version}\"",
-                role.name()
-            ));
-        }
+        let shown = path.display().to_string();
+        let version = reference::version_line(path)
+            .ok_or_else(|| format!("{shown} does not run with --version"))?;
+        role.proof(&shown, &version)?;
         Ok(Program {
             role,
             path: path.to_path_buf(),

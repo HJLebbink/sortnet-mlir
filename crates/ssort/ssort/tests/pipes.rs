@@ -34,7 +34,6 @@
 
 #![cfg(target_os = "linux")]
 
-use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{self, DirEntry, OpenOptions};
 use std::io::{Read, Write};
@@ -54,17 +53,15 @@ mod common;
 
 use common::{
     Folder, Program,
-    draw::{below, chance},
+    draw::{below, case_rng, chance},
     normalize,
-    process::{processes, strays},
+    process::{Finding, Kind, Seen, processes, strays},
+    report::{Budget, Report, Tally, Verdict, on_workers},
     shown, sort_lines, ssort, uutils,
 };
 
 /// The seed the wide draw takes its command lines from. A case mixes it with its own index.
 const SEED: u64 = 0x5069_7065_737C_4D4C;
-
-/// The mix of an index into the seed, so that two cases of one seed never draw alike.
-const GOLDEN: u64 = 0x9E37_79B9_7F4A_7C15;
 
 /// The count of command lines the ignored run draws.
 const DRAWN: usize = 700;
@@ -248,56 +245,6 @@ enum Expect {
     ShrankInput,
 }
 
-/// The ways in which the two programs of one command line can differ.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Kind {
-    /// The two programs ended with another status.
-    Status,
-    /// The bytes of standard output, or the bytes of a file of the folder, differ.
-    Bytes,
-    /// One program wrote words where the other wrote none, or one ended well while the other
-    /// failed.
-    WordsClass,
-    /// Both programs failed, each in the words of its own sentence.
-    WordsText,
-    /// `ssort` did not end within [`RUN_TIMEOUT`].
-    OursHang,
-    /// The `sort` of uutils did not end within [`RUN_TIMEOUT`].
-    ReferenceHang,
-    /// `ssort` left an entry in the folder of `-T` that the reference did not leave.
-    OursLeavesFile,
-    /// The `sort` of uutils left an entry in the folder of `-T` that `ssort` did not leave.
-    ReferenceLeavesFile,
-    /// `ssort` left a child process alive.
-    OursLeavesChild,
-    /// The `sort` of uutils left a child process alive.
-    ReferenceLeavesChild,
-    /// `ssort` wrote the report of a panic.
-    OursPanic,
-    /// A program wrote a line that stands in no result of the input.
-    StrayBytes,
-}
-
-impl Kind {
-    /// `hard` says that `ssort` has to answer for the difference. The words of two failures do
-    /// not, and neither does a difference the reference alone shows.
-    fn hard(self) -> bool {
-        !matches!(
-            self,
-            Kind::WordsText
-                | Kind::ReferenceHang
-                | Kind::ReferenceLeavesFile
-                | Kind::ReferenceLeavesChild
-        )
-    }
-}
-
-/// One difference of one command line.
-struct Finding {
-    kind: Kind,
-    report: String,
-}
-
 /// One drawn run: the command line, the files of its folder, and how its streams are drawn.
 #[derive(Clone)]
 struct Draw {
@@ -404,7 +351,7 @@ impl Drop for Ending {
         if let Some(mut child) = self.child.take() {
             let running = child.try_wait().map_or(true, |ended| ended.is_none());
             if running {
-                stop(self.pid);
+                common::process::stop(self.pid);
             }
             let _ = child.kill();
             let _ = child.wait();
@@ -448,14 +395,20 @@ fn run(draw: &Draw, program: &Program, tag: &str) -> Outcome {
     }
     shrink(draw, &folder);
 
-    let (status, hung) = reap(&mut *streams.child);
+    let common::process::Ended { status, hung } = common::process::wait_within(
+        &mut *streams.child,
+        RUN_TIMEOUT,
+        Duration::from_millis(1),
+        common::process::Reach::Group,
+        &draw.command_line(),
+    );
     let (stdout, words) = streams.joined();
     let (files, left) = snapshot(folder.path());
     let children = strays(pid, &born);
     if !children.is_empty() {
         // A process of the run that outlived it is ended here, so that a report of the
         // difference never leaves the machine holding it.
-        stop(pid);
+        common::process::stop(pid);
     }
     Outcome {
         status,
@@ -748,41 +701,6 @@ fn send(pid: u32, signal: &str) -> bool {
         .is_ok_and(|ended| ended.success())
 }
 
-/// `reap` waits for the program and returns its status, saying whether the wait had to end the
-/// program because it would not end on its own.
-fn reap(child: &mut Child) -> (ExitStatus, bool) {
-    let started = Instant::now();
-    let pid = child.id();
-    let mut hung = false;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return (status, hung),
-            Ok(None) => {
-                if !hung && started.elapsed() >= RUN_TIMEOUT {
-                    hung = true;
-                    stop(pid);
-                }
-            }
-            Err(error) => panic!("waiting for the run: {error}"),
-        }
-        thread::sleep(Duration::from_millis(1));
-    }
-}
-
-/// `stop` ends a program that took too long, together with every process of its group.
-fn stop(pid: u32) {
-    for target in [format!("-{pid}"), pid.to_string()] {
-        let _ = Command::new("/bin/kill")
-            .args(["-KILL", &target])
-            .stderr(Stdio::null())
-            .status();
-    }
-}
-
-/// One file of the folder after a run: the relative name, and the bytes of it, or none where the
-/// file could not be read.
-type Seen = (String, Option<Vec<u8>>);
-
 /// `snapshot` returns every file of `folder` after the run except the folder of `-T`, and the
 /// entries that folder holds. The folder of `-T` stands aside from the files because it is asked
 /// about on its own: the reference leaves it empty.
@@ -892,44 +810,22 @@ fn compare(tag: &str, draw: &Draw) -> Vec<Finding> {
             ),
         });
     };
-    if ours.hung {
-        note(Kind::OursHang, "ssort did not end", &mut found);
-    }
-    if reference.hung {
-        note(Kind::ReferenceHang, "the reference did not end", &mut found);
-    }
-    if ours.left != reference.left {
+    common::process::remains_findings(
+        &common::process::Remains {
+            hung: ours.hung,
+            left: &ours.left,
+            children: &ours.children,
+        },
+        &common::process::Remains {
+            hung: reference.hung,
+            left: &reference.left,
+            children: &reference.children,
+        },
         // Which of the two left an entry is asked about on its own, so that a leftover of the
         // reference is never laid on ssort.
-        let ours_left_more = ours.left.len() > reference.left.len();
-        note(
-            if ours_left_more {
-                Kind::OursLeavesFile
-            } else {
-                Kind::ReferenceLeavesFile
-            },
-            if ours_left_more {
-                "ssort left an entry in the folder of -T"
-            } else {
-                "the reference left an entry in the folder of -T"
-            },
-            &mut found,
-        );
-    }
-    if !ours.children.is_empty() {
-        note(
-            Kind::OursLeavesChild,
-            "ssort left a child process alive",
-            &mut found,
-        );
-    }
-    if !reference.children.is_empty() {
-        note(
-            Kind::ReferenceLeavesChild,
-            "the reference left a child process alive",
-            &mut found,
-        );
-    }
+        common::process::Leftovers::Compared,
+        |kind, words| note(kind, words, &mut found),
+    );
     if ours.words.contains("panicked") {
         note(
             Kind::OursPanic,
@@ -2507,15 +2403,12 @@ fn a_written_line_has_to_begin_a_line_of_the_input_of_the_run() {
     );
 }
 
-/// The tally of one run of the draw.
-#[derive(Default)]
-struct Tally {
-    hard: usize,
-    soft: usize,
-    kinds: BTreeMap<&'static str, usize>,
-    hard_reports: Vec<String>,
-    soft_reports: Vec<String>,
-}
+/// The count of reports one run prints of each way a difference counts.
+const BUDGET: Budget = Budget {
+    hard: MAX_PRINT,
+    soft: MAX_SOFT_PRINT,
+    known: 0,
+};
 
 /// `compare_drawn` runs every command line of `cases` on both programs, in every locale that
 /// the system holds, prints what differs, and asks that no hard difference stands.
@@ -2530,61 +2423,39 @@ fn compare_drawn(test: &str, cases: &[Draw], locales: &[&'static str], workers: 
     TIGHT_MERGE_RUNS.forget();
     MERGE_NAMED_LAST_RUNS.forget();
     common::forget_missing_folder_runs();
-    let chunk = cases.len().div_ceil(workers.max(1));
-    let parts: Vec<Vec<Finding>> = thread::scope(|scope| {
-        let started: Vec<_> = (0..workers.max(1))
-            .map(|worker| {
-                let from = (worker * chunk).min(cases.len());
-                let to = (from + chunk).min(cases.len());
-                scope.spawn(move || {
-                    (from..to)
-                        .flat_map(|index| {
-                            locales
-                                .iter()
-                                .filter(|locale| {
-                                    **locale == LOCALE_C || common::locale_ready(locale)
-                                })
-                                .flat_map(|locale| {
-                                    let mut case = cases[index].clone();
-                                    case.locale = locale;
-                                    compare(test, &case)
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                        .collect::<Vec<_>>()
+    let found = on_workers(cases.len(), workers, |index| {
+        locales
+            .iter()
+            .filter(|locale| **locale == LOCALE_C || common::locale_ready(locale))
+            .flat_map(|locale| {
+                let mut case = cases[index].clone();
+                case.locale = locale;
+                compare(test, &case).into_iter().map(move |finding| Report {
+                    locale,
+                    kind: finding.kind.name(),
+                    verdict: if finding.kind.hard() {
+                        Verdict::Hard
+                    } else {
+                        Verdict::Soft
+                    },
+                    shape: None,
+                    note: None,
+                    line: finding.report,
                 })
             })
-            .collect();
-        started
-            .into_iter()
-            .map(|join| join.join().expect("a worker ended badly"))
-            .collect()
+            .collect::<Vec<_>>()
     });
-    let mut tally = Tally::default();
-    for part in parts {
-        for finding in part {
-            *tally.kinds.entry(name_of(finding.kind)).or_insert(0) += 1;
-            if finding.kind.hard() {
-                tally.hard += 1;
-                if tally.hard_reports.len() < MAX_PRINT {
-                    tally.hard_reports.push(finding.report);
-                }
-            } else {
-                tally.soft += 1;
-                if tally.soft_reports.len() < MAX_SOFT_PRINT {
-                    tally.soft_reports.push(finding.report);
-                }
-            }
-        }
+    let mut tally = Tally::new(BUDGET);
+    for report in found {
+        tally.count(report);
     }
     let runs = cases.len() * locales.len();
     println!("{test}: {runs} command lines in the locales {locales:?}");
-    for (kind, count) in &tally.kinds {
-        println!("{test}: {count} differences of kind {kind}");
-    }
+    tally.print_kinds(test);
     println!(
         "{test}: {} hard and {} soft differences",
-        tally.hard, tally.soft
+        tally.hard(),
+        tally.soft()
     );
     print_accepted(
         test,
@@ -2631,34 +2502,14 @@ fn compare_drawn(test: &str, cases: &[Draw], locales: &[&'static str], workers: 
          merge of the operands it could read and named that one only afterwards while ssort \
          named it before writing a byte",
     );
-    for report in tally.hard_reports.iter().chain(tally.soft_reports.iter()) {
-        println!("{report}");
-    }
+    tally.print_reports();
     assert_eq!(
-        tally.hard,
+        tally.hard(),
         0,
         "{test}: {soft} soft differences are accepted; the {hard} hard ones are printed above",
-        hard = tally.hard,
-        soft = tally.soft
+        hard = tally.hard(),
+        soft = tally.soft()
     );
-}
-
-/// `name_of` returns the word a kind is reported under.
-fn name_of(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Status => "status",
-        Kind::Bytes => "bytes",
-        Kind::WordsClass => "words class",
-        Kind::WordsText => "words of a failure",
-        Kind::OursHang => "ssort hangs",
-        Kind::ReferenceHang => "the reference hangs",
-        Kind::OursLeavesFile => "ssort leaves a file",
-        Kind::ReferenceLeavesFile => "the reference leaves a file",
-        Kind::OursLeavesChild => "ssort leaves a child",
-        Kind::ReferenceLeavesChild => "the reference leaves a child",
-        Kind::OursPanic => "ssort panics",
-        Kind::StrayBytes => "a line that stands in no result",
-    }
 }
 
 /// `text` returns about `bytes` of lines of the same text every time, of the alphabet a run of
@@ -3038,7 +2889,7 @@ fn drawn(count: usize) -> Vec<Draw> {
 
 /// `draw` returns the command line of index `index` of `seed`.
 fn draw(index: u64, seed: u64) -> Draw {
-    let mut rng = Rng::new(seed ^ index.wrapping_mul(GOLDEN));
+    let mut rng = case_rng(seed, index);
     let mut shape: Vec<String> = Vec::new();
     let order = ORDERS[below(&mut rng, ORDERS.len())];
     let merge = order == "-m";

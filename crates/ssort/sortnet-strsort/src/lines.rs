@@ -72,24 +72,33 @@ where
     })
 }
 
+/// `lines_of` returns the lines of `piece` without their terminators. Every line of `piece`
+/// ends with `terminator`; bytes behind the last terminator are no line.
+fn lines_of(piece: &[u8], terminator: u8) -> Vec<&[u8]> {
+    let mut start = 0;
+    memchr::memchr_iter(terminator, piece)
+        .map(|end| {
+            let line = &piece[start..end];
+            start = end + 1;
+            line
+        })
+        .collect()
+}
+
 /// `split` returns the lines of `text` without their terminators. Every line of
 /// `text` ends with `terminator`; bytes after the last terminator are no line.
 pub fn split(text: &[u8], terminator: u8, threads: usize) -> Vec<&[u8]> {
-    let split_part = |part: &[u8]| -> Vec<(usize, usize)> {
-        let mut start = 0;
-        memchr::memchr_iter(terminator, part)
-            .map(|end| {
-                let line = (start, end);
-                start = end + 1;
-                line
-            })
-            .collect()
-    };
+    // A text that is below the size that splits on threads comes back from `parts` in one
+    // piece, which `map_parts` hands to this very thread, so the table of that piece is the
+    // answer where it stands.
+    if threads < 2 || text.len() < PARALLEL_FROM {
+        return lines_of(text, terminator);
+    }
     let parts = parts(text, terminator, threads);
-    let ranges = map_parts(&parts, |&part| split_part(part));
-    let mut lines = Vec::with_capacity(ranges.iter().map(Vec::len).sum());
-    for (part, ranges) in parts.into_iter().zip(ranges) {
-        lines.extend(ranges.into_iter().map(|(start, end)| &part[start..end]));
+    let pieces = map_parts(&parts, |&piece| lines_of(piece, terminator));
+    let mut lines = Vec::with_capacity(pieces.iter().map(Vec::len).sum());
+    for piece in pieces {
+        lines.extend(piece);
     }
     lines
 }
@@ -323,7 +332,7 @@ fn write_as_it_comes(
     workers: usize,
 ) -> io::Result<()> {
     let last_block = positions.len().div_ceil(SCAN_PART);
-    let ahead = (SCANS_AHEAD_PER_WORKER * workers).max(4);
+    let ahead = scans_ahead(workers);
     let mut scanned: BTreeMap<usize, Vec<u32>> = BTreeMap::new();
     let mut pieces: BTreeMap<usize, Vec<u8>> = BTreeMap::new();
     let mut awaiting: VecDeque<usize> = VecDeque::new();
@@ -332,10 +341,6 @@ fn write_as_it_comes(
     let mut piece_start = 0;
     let mut piece_bytes = 0;
     loop {
-        while next_scan < last_block && next_scan - walked / SCAN_PART < ahead {
-            hand(queue, waking, Job::Scan { block: next_scan });
-            next_scan += 1;
-        }
         while walked < positions.len() {
             let block = walked / SCAN_PART;
             let Some(lengths) = scanned.get(&block) else {
@@ -360,6 +365,14 @@ fn write_as_it_comes(
             hand_off(queue, waking, piece_start, walked, piece_bytes);
             awaiting.push_back(piece_start);
             piece_bytes = 0;
+        }
+        // The loop hands the next scans out behind the walk, and counts the parts ahead
+        // from where the walk stands then. A walk that spends every scanned part and cuts
+        // no piece leaves no job with a worker, so the next scans go out before the
+        // writing waits for an answer.
+        while next_scan < last_block && next_scan - walked / SCAN_PART < ahead {
+            hand(queue, waking, Job::Scan { block: next_scan });
+            next_scan += 1;
         }
         while let Some(&start) = awaiting.front() {
             let Some(filled) = pieces.remove(&start) else {
@@ -391,6 +404,12 @@ fn write_as_it_comes(
             }
         }
     }
+}
+
+/// `scans_ahead` returns the count of scanned parts that `workers` workers may keep ahead
+/// of the walk that cuts the pieces.
+fn scans_ahead(workers: usize) -> usize {
+    (SCANS_AHEAD_PER_WORKER * workers).max(4)
 }
 
 /// `hand_off` puts the filling of the positions between `start` and `end` before the
@@ -655,6 +674,9 @@ pub fn write_inserted<Other>(
     unique: bool,
     mut compare: impl FnMut(&[u8], &Other) -> Ordering,
 ) -> io::Result<()> {
+    // The head slice, the line and the terminator of an inserted line share one buffer, so
+    // a line costs no write of its own at the sink.
+    let mut sink = io::BufWriter::with_capacity(WRITE_CHUNK, sink);
     let mut taken = 0;
     let mut last: Option<&[u8]> = None;
     for (body, answer) in others {
@@ -673,7 +695,8 @@ pub fn write_inserted<Other>(
         sink.write_all(&[terminator])?;
         last = Some(*body);
     }
-    sink.write_all(&ordered[taken..])
+    sink.write_all(&ordered[taken..])?;
+    sink.flush()
 }
 
 /// `as_order` returns the answer of `order` for a line of an ordered text and a line that
@@ -716,6 +739,8 @@ mod tests {
     use super::*;
     use sortnet_testkit::Rng;
     use sortnet_testkit::timing::SEED;
+    use std::sync::MutexGuard;
+    use std::time::Duration;
 
     /// The number of the line that stands far longer than the rest of the drawn text.
     const LONG_LINE: usize = 20_000;
@@ -826,6 +851,76 @@ mod tests {
             assert_eq!(error.kind(), io::ErrorKind::Other, "{threads} threads");
             assert_eq!(error.to_string(), "the sink is full", "{threads} threads");
         }
+    }
+
+    /// The longest wait of `wait_for_jobs`. The writing hands a job over at once, so only
+    /// a writing that asks for no job makes a test wait the whole time.
+    const JOBS_WITHIN: Duration = Duration::from_secs(20);
+
+    /// `wait_for_jobs` returns the queue once `count` jobs stand on the queue, or as the
+    /// queue stands when [`JOBS_WITHIN`] has passed.
+    fn wait_for_jobs<'queue>(
+        queue: &'queue Mutex<Queue>,
+        waking: &Condvar,
+        count: usize,
+    ) -> MutexGuard<'queue, Queue> {
+        let waiting = queue.lock().unwrap_or_else(PoisonError::into_inner);
+        waking
+            .wait_timeout_while(waiting, JOBS_WITHIN, |queue| queue.jobs.len() < count)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+    }
+
+    #[test]
+    fn the_writing_asks_for_the_next_scans_after_a_walk_that_spends_every_scanned_part() {
+        // The writing never waits for an answer while no worker holds a job. The test
+        // plays the workers and answers the first scan last, so one walk spends every
+        // scanned part, and lines of one byte fill no piece on the way. The next scans
+        // must stand on the queue before the writing waits again.
+        let workers = 2;
+        let ahead = scans_ahead(workers);
+        assert!(
+            ahead * SCAN_PART * 2 < PIECE_BYTES,
+            "the lines of the first scans must stay below one piece"
+        );
+        let count = (ahead + 2) * SCAN_PART;
+        let lines: Vec<&[u8]> = vec![&b"a"[..]; count];
+        let positions: Vec<u64> = (0..count as u64).collect();
+        let queue = Mutex::new(Queue {
+            jobs: VecDeque::new(),
+            ended: false,
+        });
+        let waking = Condvar::new();
+        let (tx, rx) = mpsc::channel();
+        let mut written = Vec::new();
+        let (first, asked_again, result) = thread::scope(|scope| {
+            let (queue, waking, positions, sink) = (&queue, &waking, &positions[..], &mut written);
+            let writing = scope
+                .spawn(move || write_as_it_comes(sink, positions, queue, waking, &rx, workers));
+            // The test answers the first scans by hand, so the jobs leave the queue.
+            let first = wait_for_jobs(queue, waking, ahead).jobs.drain(..).count();
+            for block in (1..ahead).chain([0]) {
+                tx.send(Answer::Scanned(block, vec![1; SCAN_PART])).ok();
+            }
+            let asked_again = !wait_for_jobs(queue, waking, 1).jobs.is_empty();
+            if asked_again {
+                work(queue, waking, tx, &lines, positions, b'\n');
+            } else {
+                // A writing that waits for an answer no worker owes ends on the closed
+                // channel, and the scope can join the thread of the writing.
+                drop(tx);
+            }
+            (first, asked_again, writing.join())
+        });
+        assert_eq!(first, ahead, "the writing asks for the first scans at once");
+        assert!(
+            asked_again,
+            "the writing waited for an answer while no worker held a job"
+        );
+        result
+            .expect("the writing ends without a panic")
+            .expect("the sink takes every write");
+        assert_eq!(written, b"a\n".repeat(count));
     }
 
     /// `expected_len` returns the count of bytes the lines at `positions`, each ended
@@ -1018,6 +1113,38 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// An inserted line, its terminator and the head slice before it share the buffer of the
+    /// writer, so the lines of an insert reach the sink in as few writes as that buffer
+    /// takes, and not in two writes per line.
+    #[test]
+    fn inserted_lines_reach_the_sink_in_writes_of_the_buffer_and_not_in_pieces_of_their_own() {
+        let body = uneven_lines(20_000);
+        let mut lines: Vec<&[u8]> = body.iter().map(Vec::as_slice).collect();
+        lines.sort_unstable();
+        let items: Vec<(&[u8], &[u8])> = lines.iter().map(|&line| (line, line)).collect();
+        let mut sink = Writes {
+            bytes: Vec::new(),
+            sizes: Vec::new(),
+        };
+        write_inserted(&mut sink, b"", &items, b'\n', false, |line, &other| {
+            line.cmp(other)
+        })
+        .unwrap();
+        let expected: Vec<u8> = lines
+            .iter()
+            .flat_map(|line| [line, &b"\n"[..]].concat())
+            .collect();
+        assert_eq!(sink.bytes, expected);
+        assert_eq!(sink.sizes.iter().sum::<usize>(), expected.len());
+        assert!(
+            sink.sizes.len() <= expected.len() / WRITE_CHUNK + 2,
+            "{} writes of a total of {} bytes take more than the buffer of {WRITE_CHUNK} \
+             bytes allows between them and the two ends of the run",
+            sink.sizes.len(),
+            expected.len()
+        );
     }
 
     /// The answer an item carries is what its place is measured on, not the bytes of the

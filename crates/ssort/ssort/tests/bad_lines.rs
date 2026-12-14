@@ -11,9 +11,18 @@
 //! standard error. A crash, a hang, a timeout, or a success where the reference fails is
 //! hard, and the run asks that no hard difference stands.
 //!
-//! The words of a refusal decide how one difference is read. A refusal that the argument
-//! parser of each program words on its own cannot agree between the two programs, so the
-//! two sentences of such a refusal are one accepted difference that stands in no count. A
+//! The words of a refusal decide how one difference is read. A refusal of the option
+//! parser is worded by the program that writes it, in `src/refusal.rs` of `ssort` and in
+//! `clap_localization.rs` of `uucore` of the reference, and the report holds the name of
+//! the program, which the harness writes as `sort` for both programs, and the two sentences
+//! of the report. The README of `ssort` states the two sentences as the texts of each
+//! program, so the two sentences are one accepted difference that stands in no count here.
+//! `options.rs` compares every byte of the two reports, the usage paragraph included. This
+//! file reads only the class of a report of the option parser, so no case of this file
+//! holds the argument of a tip about a similar argument to the argument of the reference:
+//! both parsers refuse a piece such as `--v` below, and a report that names another argument
+//! than the reference names passes here. The draw of `options.rs` compares the argument of
+//! the tip, and draws a start of one and of two letters behind two dashes for the purpose. A
 //! refusal that the program words itself, from the words of the reference, has to agree
 //! byte for byte: the key of `invalid field specification`, the separator of `separator
 //! must be exactly one character long`, the sizes, the batch, and the options that say
@@ -32,17 +41,15 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeMap;
-use std::thread;
-
-use sortnet_testkit::Rng;
 
 #[allow(dead_code, unreachable_pub)]
 mod common;
 
 use common::{
-    Case, Expect, Kind,
-    draw::{below, chance, pick},
+    Case, Expect, Kind, LOCALE_C,
+    draw::{below, case_rng, chance, pick},
     drift,
+    report::{Budget, Report, Tally, Verdict, on_workers},
 };
 
 /// The seed every case draws from. A case mixes the seed with its index.
@@ -63,12 +70,6 @@ const MAX_PRINT: usize = 150;
 
 /// The soft reports one run prints, while it counts all of them.
 const MAX_SOFT_PRINT: usize = 20;
-
-/// The locale every run uses first.
-const LOCALE_C: &str = "C";
-
-/// The other locale every run uses.
-const LOCALE_UTF8: &str = "en_US.UTF-8";
 
 /// The percent of the cases that draw a second wrong piece beside the first.
 const SECOND_CHANCE: u64 = 35;
@@ -94,8 +95,13 @@ const IN_B_TEXT: &[u8] = b"1:9:one\n22:8:two\n";
 /// comparison asks of the words of a failure.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    /// The argument parser of each program refuses the piece and words its own sentence,
-    /// so the two sentences cannot agree and their difference stands in no count.
+    /// The option parser refuses the piece, so the report of the refusal is worded by the
+    /// program that writes it: in `src/refusal.rs` of `ssort`, in `clap_localization.rs` of
+    /// `uucore` of the reference. The name of the program stands outside the comparison,
+    /// because the harness writes the name as `sort` for both programs. The two sentences of
+    /// the report stand outside the comparison as well, because the README of `ssort` states
+    /// the two sentences as the texts of each program. `options.rs` compares the whole
+    /// report, the usage paragraph included.
     Parser,
     /// A refusal of the piece, when one comes, is a message the program words itself from
     /// the words of the reference, so the two runs have to write the same bytes.
@@ -392,8 +398,9 @@ const BATCH_SIZES: &[Piece] = &[
 /// misses that are no word. The two-token form of a word stands nowhere: the reference
 /// reads it, but a case of it compares like its `=` form, and the `=` form is the one
 /// that names the whole order in one argument, as the word list of both programs holds
-/// it. A start no word begins with is refused by the parser of each program, which words
-/// that sentence around its own value list.
+/// it. A start no word begins with is refused by the option parser, whose report names the
+/// list of words that the option accepts; both programs write one equal list, in the arms
+/// whose bytes `options.rs` compares.
 const SORT_WORDS: &[Piece] = &[
     piece(&["--sort=numeric"], Stage::Read, true),
     piece(&["--sort=general-numeric"], Stage::Read, true),
@@ -431,9 +438,9 @@ const CHECKS: &[Piece] = &[
     piece(&["--check=d"], Stage::Read, false),
     piece(&["--check=diag"], Stage::Read, false),
     piece(&["-c"], Stage::Read, false),
-    // The word of `-c=x` is refused by the parser of each program, which words its own
-    // sentence for an unknown value of `--check`, so the two sentences join the accepted
-    // refusals. The status and the possible values behind the sentence are still compared.
+    // The word of `-c=x` is refused by the option parser, whose report each program words in
+    // the arms of its own handler. The status of the run and the bytes of the answer are
+    // compared here; `options.rs` compares the bytes of the two reports.
     piece(&["-c=x"], Stage::Parser, false),
     piece(&["--check=x"], Stage::Parser, false),
     piece(&["--check="], Stage::Parser, false),
@@ -458,6 +465,9 @@ const LONG_OPTIONS: &[Piece] = &[
     piece(&["--nope"], Stage::Parser, false),
     piece(&["-y"], Stage::Parser, false),
     piece(&["-Z"], Stage::Parser, false),
+    // Two long names of the reference score alike against `--v`: `reverse` and `version`.
+    // Both parsers stop on `--v`, and a case here reads only the class of the two reports.
+    // Only the draw of `options.rs` compares the argument of the tip byte for byte.
     piece(&["--h"], Stage::Parser, false),
     piece(&["--v"], Stage::Parser, false),
     piece(&["----"], Stage::Parser, false),
@@ -584,8 +594,10 @@ const FAMILY_POOLS: &[(Family, &[Piece])] = &[
 /// difference and the program that is wrong. A line of the draw that matches one of these
 /// counts as known, and the test `the_known_wrong_lines_still_answer_another_way` asks
 /// that each line here still answers the other way, so a fixed difference is reported and
-/// the entry comes off. A line whose refusal the parsers word themselves joins the table
-/// with its two sentences accepted.
+/// the entry comes off. A line whose refusal the option parser words joins the table with
+/// the report of the refusal accepted, because each program words the report of a refusal
+/// for itself: `src/refusal.rs` of `ssort`, `clap_localization.rs` of `uucore` of the
+/// reference.
 const KNOWN: &[(&[&str], &str)] = &[(
     &["--parallel", "20000", "wl-in.txt"],
     "the reference builds a thread pool of the count it is given and does not end on \
@@ -599,8 +611,8 @@ struct Plan {
     family: Family,
     /// The count of wrong pieces the case drew, the first of them from the family.
     wrongs: usize,
-    /// The command line holds a piece the argument parser of each program refuses, so the
-    /// words of a failure are the sentences of the two parsers and cannot agree.
+    /// The command line holds a piece the option parser refuses, so the report of the
+    /// refusal is worded by the program that writes the report.
     refused: bool,
     expect: Expect,
 }
@@ -643,7 +655,7 @@ fn known(plan: &Plan) -> Option<&'static str> {
 /// in every run; a second wrong piece joins it on part of the draws, and a valid option
 /// always joins it, which is how the draw reads an option next to other options.
 fn draw(index: u64, seed: u64) -> Plan {
-    let mut rng = Rng::new(seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut rng = case_rng(seed, index);
     let (family, pool) = FAMILY_POOLS[(index as usize) % FAMILY_POOLS.len()];
     let mut pieces: Vec<Piece> = vec![*pick(&mut rng, pool)];
     let mut wrongs = 1;
@@ -686,247 +698,138 @@ fn draw(index: u64, seed: u64) -> Plan {
     }
 }
 
-/// How one drift of a run counts.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Class {
-    /// `ssort` has to answer for the difference.
-    Hard,
-    /// The difference is accepted: the two sentences of one refusal of the parser, which
-    /// every program words for itself.
-    Accepted,
-    /// The difference is a line of [`KNOWN`], the program that is wrong named there.
-    Known,
-    /// The two failures hold another words, and the case holds no piece the parser
-    /// refuses. The report prints every one of these whole, and the default run asks that
-    /// none stands.
-    Soft,
-}
-
-/// One reported difference of a case.
-struct Finding {
-    class: Class,
-    kind: &'static str,
-    note: Option<&'static str>,
-    line: String,
-}
-
 /// `classify` says how the drift of one case counts.
-fn classify(plan: &Plan, kind: Kind) -> (Class, &'static str, Option<&'static str>) {
+fn classify(plan: &Plan, kind: Kind) -> (Verdict, &'static str, Option<&'static str>) {
     let word = kind.name();
     if kind == Kind::WordsText && plan.refused {
-        return (Class::Accepted, "Refused", None);
+        return (Verdict::Accepted, "Refused", None);
     }
     let soft = kind == Kind::WordsText;
     let note = known(plan);
     if let Some(note) = note {
-        return (Class::Known, word, Some(note));
+        return (Verdict::Known, word, Some(note));
     }
     if soft {
-        return (Class::Soft, word, None);
+        return (Verdict::Soft, word, None);
     }
-    (Class::Hard, word, None)
+    (Verdict::Hard, word, None)
 }
 
 /// `run_case` compares both programs on case `index` of `seed` in every locale, and
 /// returns one finding per difference, each with the locale it came from.
-fn run_case(index: usize, seed: u64, locales: &[&'static str]) -> Vec<(&'static str, Finding)> {
+fn run_case(index: usize, seed: u64, locales: &[&'static str]) -> Vec<Report> {
     let plan = draw(index as u64, seed);
     let mut found = Vec::new();
     for &locale in locales {
         let case = plan.case(locale);
         if let Some(drift) = drift("bad_lines", &case) {
-            let (class, kind, note) = classify(&plan, drift.kind);
-            found.push((
+            let (verdict, kind, note) = classify(&plan, drift.kind);
+            found.push(Report {
                 locale,
-                Finding {
-                    class,
-                    kind,
-                    note,
-                    line: format!(
-                        "WL|{kind}|{index}|{locale}|{}|wrongs={}|args={:?}|expect={}|{}",
-                        plan.family.word(),
-                        plan.wrongs,
-                        plan.args,
-                        plan.expect.name(),
-                        drift.report,
-                    ),
-                },
-            ));
+                kind,
+                verdict,
+                shape: None,
+                note,
+                line: format!(
+                    "WL|{kind}|{index}|{locale}|{}|wrongs={}|args={:?}|expect={}|{}",
+                    plan.family.word(),
+                    plan.wrongs,
+                    plan.args,
+                    plan.expect.name(),
+                    drift.report,
+                ),
+            });
         }
     }
     found
 }
 
-/// The differences one run collected.
-#[derive(Default)]
-struct Tally {
-    kinds: BTreeMap<&'static str, usize>,
-    /// The findings of each locale the run compared, the accepted ones included in neither
-    /// total, so that every locale of every seed reports a count of its own.
-    locales: BTreeMap<&'static str, Counts>,
-    prints: Vec<String>,
-    soft_prints: usize,
-    known_prints: BTreeMap<&'static str, usize>,
-    hard: usize,
-    soft: usize,
-    accepted: usize,
-    knowns: usize,
-}
-
-/// The hard and soft counts of one locale.
-#[derive(Clone, Copy, Default)]
-struct Counts {
-    hard: usize,
-    soft: usize,
-}
-
-impl Tally {
-    /// `count` records one reported case of `locale`.
-    fn count(&mut self, locale: &'static str, finding: &Finding) {
-        *self.kinds.entry(finding.kind).or_insert(0) += 1;
-        match finding.class {
-            Class::Accepted => {
-                self.accepted += 1;
-            }
-            Class::Soft => {
-                self.soft += 1;
-                self.locales.entry(locale).or_default().soft += 1;
-                if self.soft_prints < MAX_SOFT_PRINT {
-                    self.soft_prints += 1;
-                    self.prints.push(finding.line.clone());
-                }
-            }
-            Class::Known => {
-                self.knowns += 1;
-                if let Some(note) = finding.note {
-                    *self.known_prints.entry(note).or_insert(0) += 1;
-                }
-            }
-            Class::Hard => {
-                self.hard += 1;
-                self.locales.entry(locale).or_default().hard += 1;
-                if self
-                    .prints
-                    .iter()
-                    .filter(|line| line.starts_with("WL|"))
-                    .count()
-                    < MAX_PRINT
-                {
-                    self.prints.push(finding.line.clone());
-                }
-            }
-        }
-    }
-}
-
-/// `locales_held` returns the locales of the run, with the names the system does not hold.
-fn locales_held() -> (Vec<&'static str>, Vec<&'static str>) {
-    let mut ran = vec![LOCALE_C];
-    let mut skipped = Vec::new();
-    if common::locale_ready(LOCALE_UTF8) {
-        ran.push(LOCALE_UTF8);
-    } else {
-        skipped.push(LOCALE_UTF8);
-    }
-    (ran, skipped)
-}
+/// The count of reports one run prints of each way a difference counts.
+const BUDGET: Budget = Budget {
+    hard: MAX_PRINT,
+    soft: MAX_SOFT_PRINT,
+    known: 0,
+};
 
 /// `compare_drawn` draws the `cases` command lines of `seed`, runs each on both programs
 /// in every locale of the run, prints what differs, and asks that no hard difference
 /// stands. The default run asks the soft kinds too, so that the ported words of a failure
 /// hold no drift the large run would meet for the first time.
 fn compare_drawn(test: &str, seed: u64, cases: usize, ask_soft: bool) {
-    let (locales, skipped) = locales_held();
-    let workers = WORKERS.min(cases.max(1));
-    let chunk = cases.div_ceil(workers);
-    let parts: Vec<Vec<(&'static str, Finding)>> = thread::scope(|scope| {
-        let joins: Vec<_> = (0..workers)
-            .map(|worker| {
-                let from = (worker * chunk).min(cases);
-                let to = (from + chunk).min(cases);
-                let locales = locales.clone();
-                scope.spawn(move || {
-                    (from..to)
-                        .flat_map(|index| run_case(index, seed, &locales))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        joins.into_iter().map(|join| join.join().unwrap()).collect()
-    });
-    let mut tally = Tally::default();
-    for part in parts {
-        for (locale, finding) in part {
-            tally.count(locale, &finding);
-        }
+    let (locales, skipped) = common::held_locales();
+    let found = on_workers(cases, WORKERS, |index| run_case(index, seed, &locales));
+    let mut tally = Tally::new(BUDGET);
+    for finding in found {
+        tally.count(finding);
     }
     println!("{test}: {cases} wrong command lines in the locales {locales:?}, seed {seed:#x}");
     if !skipped.is_empty() {
         println!("{test}: skipped {skipped:?}: the system holds no such locale");
     }
-    for locale in &locales {
-        let counts = tally.locales.get(locale).copied().unwrap_or_default();
-        println!(
-            "{test}: {locale}: {} hard and {} soft differences",
-            counts.hard, counts.soft
-        );
-    }
-    for (kind, count) in &tally.kinds {
-        println!("{test}: {count} differences of kind {kind}");
-    }
+    tally.print_locales(test, &locales);
+    tally.print_kinds(test);
     println!(
         "{test}: {} cases answered with the accepted two sentences of a parser refusal, and \
          {} with a difference of the known table",
-        tally.accepted, tally.knowns
+        tally.accepted(),
+        tally.knowns()
     );
-    for line in &tally.prints {
-        println!("{line}");
-    }
-    for (note, count) in &tally.known_prints {
-        println!("{test}: {count} known differences: {note}");
-    }
+    tally.print_reports();
+    tally.print_known(test, "known differences");
     println!(
         "{test}: totals: hard {}, soft {}, accepted {}, known {}",
-        tally.hard, tally.soft, tally.accepted, tally.knowns
+        tally.hard(),
+        tally.soft(),
+        tally.accepted(),
+        tally.knowns()
     );
     assert_eq!(
-        tally.hard, 0,
+        tally.hard(),
+        0,
         "{test}: see the WL lines above for the {} hard differences (the seed is {seed:#x})",
-        tally.hard
+        tally.hard()
     );
     if ask_soft {
         assert_eq!(
-            tally.soft, 0,
+            tally.soft(),
+            0,
             "{test}: the ported words of a failure differ; see the WL lines above for the {} \
              soft differences (the seed is {seed:#x})",
-            tally.soft
+            tally.soft()
         );
     }
 }
 
-#[test]
-fn drawn_wrong_command_lines_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "drawn_wrong_command_lines_answer_like_uusort_in_the_two_locales",
-        SEED,
-        QUICK,
-        true,
-    );
+/// `drawn_wrong_lines` expands the test that draws the wrong command lines of one seed, so that
+/// the name of the test, the name the report prints, and the seed, count and ask of the run stand
+/// in one place.
+macro_rules! drawn_wrong_lines {
+    ( $(#[$attribute:meta])* $name:ident, $seed:expr, $cases:expr, $ask_soft:expr ) => {
+        #[test]
+        $(#[$attribute])*
+        fn $name() {
+            compare_drawn(stringify!($name), $seed, $cases, $ask_soft);
+        }
+    };
 }
 
-/// Three thousand wrong command lines, each in the two locales the run holds, answer with
-/// the status, the bytes and the words of the reference.
-#[test]
-#[ignore = "3 000 wrong command lines in the two locales, run with --ignored when a machine \
-            may spend the time"]
-fn many_drawn_wrong_command_lines_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "many_drawn_wrong_command_lines_answer_like_uusort_in_the_two_locales",
-        SEED,
-        MANY,
-        false,
-    );
-}
+drawn_wrong_lines!(
+    drawn_wrong_command_lines_answer_like_uusort_in_the_two_locales,
+    SEED,
+    QUICK,
+    true
+);
+
+drawn_wrong_lines!(
+    /// Three thousand wrong command lines, each in the two locales the run holds, answer with
+    /// the status, the bytes and the words of the reference.
+    #[ignore = "3 000 wrong command lines in the two locales, run with --ignored when a machine \
+                may spend the time"]
+    many_drawn_wrong_command_lines_answer_like_uusort_in_the_two_locales,
+    SEED,
+    MANY,
+    false
+);
 
 /// The draw reaches every family of the table, gives some of its cases two wrong pieces,
 /// and holds every family of wrong lines the file compares: a key of no field, of field
@@ -982,7 +885,7 @@ impl std::fmt::Debug for Plan {
 #[ignore = "the reference has to be waited out on a thread pool it does not end on, which \
             no default test may cost; run with --ignored when a machine may spend the time"]
 fn the_known_wrong_lines_still_answer_another_way() {
-    let (locales, _) = locales_held();
+    let (locales, _) = common::held_locales();
     for (args, note) in KNOWN {
         let mut differed = false;
         for &locale in &locales {

@@ -6,7 +6,6 @@
 
 use std::fs::{self, File};
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use sortnet_testkit::Rng;
@@ -17,29 +16,28 @@ mod common;
 
 use common::{Program, locale_ready, ssort, uutils, words};
 
-/// A folder for the files of one test, removed at its end.
-struct Folder(PathBuf);
+/// The folder of one test, with the runs that compare the two programs in it. The folder of
+/// the files is the shared one, removed at its end.
+struct Folder(common::Folder);
 
 impl Folder {
     fn new(name: &str) -> Folder {
-        let path = std::env::temp_dir().join(format!("sort-{name}-{}", std::process::id()));
-        fs::create_dir_all(&path).unwrap();
-        Folder(path)
+        Folder(common::Folder::new("uutils", name))
     }
 
     fn write(&self, name: &str, content: &[u8]) {
-        fs::write(self.0.join(name), content).unwrap();
+        self.0.write(name.as_bytes(), content);
     }
 
     fn read(&self, name: &str) -> Vec<u8> {
-        fs::read(self.0.join(name)).unwrap()
+        self.0.bytes(name)
     }
 
     fn command(&self, program: &Program, arguments: &[&str]) -> Command {
         let mut command = program.command();
         command
             .args(arguments)
-            .current_dir(&self.0)
+            .current_dir(self.0.path())
             .stdin(Stdio::null());
         command
     }
@@ -168,19 +166,11 @@ impl Folder {
     }
 }
 
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 /// `drawn` returns `count` lines of up to `length` bytes of `alphabet`.
 fn drawn(rng: &mut Rng, count: usize, length: u64, alphabet: &[u8]) -> Vec<u8> {
     let mut text = Vec::new();
     for _ in 0..count {
-        for _ in 0..rng.next_u64() % (length + 1) {
-            text.push(alphabet[(rng.next_u64() % alphabet.len() as u64) as usize]);
-        }
+        text.extend(sortnet_testkit::line(rng, alphabet, 0, length as usize));
         text.push(b'\n');
     }
     text
@@ -195,7 +185,7 @@ fn inputs() -> Vec<(&'static str, Vec<u8>)> {
         .flat_map(|length| format!("{}\n", "a".repeat(length % 40)).into_bytes())
         .collect();
     let long_prefix = (0..40_000)
-        .flat_map(|_| format!("{}{}\n", "x".repeat(100), rng.next_u64() % 1000).into_bytes())
+        .flat_map(|_| format!("{}{}\n", "x".repeat(100), rng.below(1000)).into_bytes())
         .collect();
     vec![
         ("empty", Vec::new()),
@@ -255,7 +245,7 @@ fn values() -> Vec<(&'static str, Vec<u8>)> {
     let months = ["jan", "FEB", "Mar", "dec", " apr", "ma", "x"];
     let named: Vec<u8> = (0..20_000)
         .flat_map(|_| {
-            let month = months[(rng.next_u64() % months.len() as u64) as usize];
+            let month = *rng.pick(&months);
             let mut line = month.as_bytes().to_vec();
             line.extend(drawn(&mut rng, 1, 3, b"aA 1"));
             line
@@ -577,11 +567,11 @@ fn a_key_of_the_reverse_order_of_the_whole_line_takes_its_direction_from_the_com
     );
 }
 
-/// A `-n` of the whole command compares the lines by the number of the whole line, before
-/// it looks at the keys of a key list, which the reference does with a number it read off
-/// every line at once. That order is not transitive, and `ssort` does not take it: the
-/// keys decide, which is what the reference itself does for the same input without the
-/// letter. This second difference is kept on purpose too.
+/// The number of the whole line of `-n` of the whole command decides a pair of lines before a
+/// key list does. The reference weighs every line as a number of the C language and asks that
+/// weight before the first key of `-k`, and `ssort` keeps the same weight beside the keys of the
+/// run. The order of the weight is no total order, so the order of the lines is held here for
+/// the three lines of the input, which both programs answer the same way.
 #[test]
 fn the_number_order_of_the_whole_line_decides_before_the_keys_of_a_list() {
     let folder = Folder::new("whole-number");
@@ -592,19 +582,23 @@ fn the_number_order_of_the_whole_line_decides_before_the_keys_of_a_list() {
     let reference = folder
         .run(&uutils(), &["-n", "-t", ".", "-k", "2,2n", "decimals"])
         .stdout;
-    // The keys alone, and the number of the whole line alone, are what the two give.
+    // The keys alone answer another order than the number of the whole line does, so the two
+    // orders say which of the weight and the keys decided the pair.
     let by_keys = folder
         .run(&uutils(), &["-t", ".", "-k", "2,2n", "decimals"])
         .stdout;
     let by_line = folder.run(&uutils(), &["-n", "decimals"]).stdout;
-    assert_eq!(ours, by_keys, "ssort did not sort by the keys of the list");
     assert_eq!(
-        reference, by_line,
-        "uutils did not sort by the number of the line"
+        ours, reference,
+        "ssort let the keys of the list answer a pair of two weighed lines"
+    );
+    assert_eq!(
+        ours, by_line,
+        "ssort did not sort by the number of the line"
     );
     assert_ne!(
-        ours, reference,
-        "the kept difference is no difference any more"
+        ours, by_keys,
+        "the weight of the whole line decided nothing behind the keys"
     );
 }
 
@@ -835,7 +829,7 @@ fn locale_inputs() -> Vec<(&'static str, Vec<u8>)> {
     let drawn = |rng: &mut Rng, count: usize, alphabets: &[&[u8]]| -> Vec<u8> {
         (0..count)
             .flat_map(|_| {
-                let alphabet = alphabets[(rng.next_u64() % alphabets.len() as u64) as usize];
+                let alphabet = *rng.pick(alphabets);
                 let mut line = drawn(rng, 1, 24, alphabet);
                 line.push(b'\n');
                 line
@@ -934,16 +928,14 @@ fn versions() -> Vec<(&'static str, Vec<u8>)> {
         ("names", {
             (0..20_000)
                 .flat_map(|_| {
-                    let mut line = starts[(rng.next_u64() % starts.len() as u64) as usize]
-                        .as_bytes()
-                        .to_vec();
+                    let mut line = (*rng.pick(&starts)).as_bytes().to_vec();
                     line.extend(
                         format!(
                             "{}{}.{}{}",
-                            parts[(rng.next_u64() % parts.len() as u64) as usize],
-                            rng.next_u64() % 40,
-                            rng.next_u64() % 50,
-                            endings[(rng.next_u64() % endings.len() as u64) as usize]
+                            *rng.pick(&parts),
+                            rng.below(40),
+                            rng.below(50),
+                            *rng.pick(&endings)
                         )
                         .into_bytes(),
                     );
@@ -1333,39 +1325,31 @@ fn the_locale_of_a_run_is_the_locale_of_uutils() {
 }
 
 /// One line of `the_number_of_a_locale_is_the_number_its_own_reader_reads`: the locale,
-/// the lines of the input, the order uutils gives them, and the order `ssort` gives them.
-type NumberReading = (
-    &'static str,
-    [&'static str; 2],
-    [&'static str; 2],
-    [&'static str; 2],
-);
+/// the lines of the input, and the order both programs give them.
+type NumberReading = (&'static str, [&'static str; 2], [&'static str; 2]);
 
-/// The second reading that uutils gives a number: for `-n` it lets the C library read a
-/// line that holds no letter and reads as a C float, whatever the locale writes. `ssort`
-/// keeps one reading for a locale, the reading that uutils itself takes as soon as one
-/// line of the batch has no float. It is also the only reading that gives one order for a
-/// whole file: the three lines of the circle at the end of the test stand in another
-/// order behind every other first line, so no key can follow them.
+/// The number of a locale is the number that locale's own reader reads, and the whole line of
+/// `-n` carries a number of the C language beside that reading. The reference keeps the weight of
+/// every line of a `-n` run and asks the weight before the number of the line, so a line that
+/// holds no letter of the ASCII alphabet and reads as a number of the C language stands where the
+/// C reading puts it, whatever the locale writes between the two parts of a number. `ssort` keeps
+/// the same weight, which is the answer of the eight pairs below. The weight names no order for a
+/// whole file either: the three lines of the circle at the end of the test stand in another order
+/// behind every other first line, so no key of `-k` holds the order of the three.
 #[test]
 fn the_number_of_a_locale_is_the_number_its_own_reader_reads() {
     let folder = Folder::new("number-reading");
     let cases: [NumberReading; 8] = [
-        ("sv_SE.UTF-8", [".5", "0"], ["0", ".5"], [".5", "0"]),
-        ("sv_SE.UTF-8", ["0", ".5"], ["0", ".5"], [".5", "0"]),
-        ("fr_FR.UTF-8", [".5", "0"], ["0", ".5"], [".5", "0"]),
-        ("fr_FR.UTF-8", ["0", ".5"], ["0", ".5"], [".5", "0"]),
-        ("ru_RU.UTF-8", [".5", "0"], ["0", ".5"], [".5", "0"]),
-        ("ru_RU.UTF-8", ["0", ".5"], ["0", ".5"], [".5", "0"]),
-        ("de_DE.UTF-8", ["1.5", "9"], ["1.5", "9"], ["9", "1.5"]),
-        (
-            "de_DE.UTF-8",
-            ["1.000", "2"],
-            ["1.000", "2"],
-            ["2", "1.000"],
-        ),
+        ("sv_SE.UTF-8", [".5", "0"], ["0", ".5"]),
+        ("sv_SE.UTF-8", ["0", ".5"], ["0", ".5"]),
+        ("fr_FR.UTF-8", [".5", "0"], ["0", ".5"]),
+        ("fr_FR.UTF-8", ["0", ".5"], ["0", ".5"]),
+        ("ru_RU.UTF-8", [".5", "0"], ["0", ".5"]),
+        ("ru_RU.UTF-8", ["0", ".5"], ["0", ".5"]),
+        ("de_DE.UTF-8", ["1.5", "9"], ["1.5", "9"]),
+        ("de_DE.UTF-8", ["1.000", "2"], ["1.000", "2"]),
     ];
-    for (locale, lines, wanted, ours) in cases {
+    for (locale, lines, wanted) in cases {
         folder.write("a", format!("{}\n", lines.join("\n")).as_bytes());
         let reference = folder.run_in(&uutils(), &["-n", "a"], locale);
         let run = folder.run_in(&ssort(), &["-n", "a"], locale);
@@ -1376,8 +1360,9 @@ fn the_number_of_a_locale_is_the_number_its_own_reader_reads() {
         );
         assert_eq!(
             lines_of(&run.stdout),
-            ours,
-            "{locale}: ssort read {lines:?} another way than the locale reads it"
+            wanted,
+            "{locale}: ssort read {lines:?} another way than the locale reads the number, with \
+             the weight of the whole line of `-n` beside that reading"
         );
     }
     // The circle: each pair on its own gives one order, and the three pairs together
@@ -1396,10 +1381,16 @@ fn the_number_of_a_locale_is_the_number_its_own_reader_reads() {
             "uutils orders {pair:?} in de_DE.UTF-8 another way"
         );
     }
-    for (first, wanted) in [
-        ("2\n2,0\n1.9\n", ["2", "2,0", "1.9"]),
-        ("2,0\n1.9\n2\n", ["2,0", "1.9", "2"]),
-        ("1.9\n2\n2,0\n", ["1.9", "2", "2,0"]),
+    // The three lines of the circle stand in no order to one another: the weight of the whole
+    // line of `-n` reads `1.9` as the number of the C language, where the number of the line
+    // reads the two bytes of the locale, and the two readings put the same pair of lines in
+    // another order each. Both programs therefore answer the walk of the own sort, another walk
+    // behind another first line, and the walk of each program is pinned here byte for byte beside
+    // the walk of the other. What both programs owe a caller is the three lines of the input.
+    for (first, wanted, ours_wanted) in [
+        ("2\n2,0\n1.9\n", ["2", "2,0", "1.9"], ["1.9", "2", "2,0"]),
+        ("2,0\n1.9\n2\n", ["2,0", "1.9", "2"], ["2", "2,0", "1.9"]),
+        ("1.9\n2\n2,0\n", ["1.9", "2", "2,0"], ["2,0", "1.9", "2"]),
     ] {
         folder.write("whole", first.as_bytes());
         let reference = folder.run_in(&uutils(), &["-n", "whole"], "de_DE.UTF-8");
@@ -1411,9 +1402,16 @@ fn the_number_of_a_locale_is_the_number_its_own_reader_reads() {
         let ours = folder.run_in(&ssort(), &["-n", "whole"], "de_DE.UTF-8");
         assert_eq!(
             lines_of(&ours.stdout),
-            ["2", "2,0", "1.9"],
-            "ssort reads one number the same way however the lines come, so the circle \
-             of {first:?} must always leave the same order"
+            ours_wanted,
+            "ssort orders {first:?} in de_DE.UTF-8 another way than the walk of the own sort"
+        );
+        let mut of_reference = lines_of(&reference.stdout);
+        let mut of_ours = lines_of(&ours.stdout);
+        of_reference.sort_unstable();
+        of_ours.sort_unstable();
+        assert_eq!(
+            of_reference, of_ours,
+            "the circle of {first:?} left another set of lines in one program than in the other"
         );
     }
 }

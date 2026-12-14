@@ -1,14 +1,14 @@
 //! The random order of a whole line, the order of `-R`.
 //!
 //! uutils orders the lines of `-R` by a hash of the line it reads, together with a 16-byte salt,
-//! and asks its character filters of `-d`, `-f` and `-i` only to decide whether two lines are one
+//! and asks the character filters of `-d`, `-f` and `-i` only to decide whether two lines are one
 //! group: the compare of `random_shuffle` calls the filtered compare first, and hashes only what
 //! that compare leaves apart. What a key has to hold is therefore one big-endian word of that
 //! hash, so another salt gives another order and the eight bytes of the rank leave no key a
-//! proper prefix of another. Where no filter stands, the rank is the reference's own hash of the
-//! line. Where one stands, the filtered text is hashed, which holds the lines that the filter
-//! makes equal together; the reference has no single order for such a pair, because it hashes the
-//! bytes as they stand and compares only the filtered ones.
+//! proper prefix of another. Where no filter stands, the rank of a line is the reference's own
+//! hash of the line, and the key of eight bytes gives the whole order. Where a filter stands, the
+//! reference hashes the bytes of the line untranslated and keeps only the equality that the
+//! filtered comparison answers, so no key holds that order and [`compare_random`] answers the pair.
 //!
 //! The hash is `get_hash` of `sort.rs` of uutils commit 28b6856d (MIT licence): foldhash
 //! 0.2.0 (`foldhash::fast::FoldHasher`) started from `SharedSeed::global_fixed`, which is
@@ -22,6 +22,7 @@
 use crate::trim_blanks;
 use crate::{Options, SALT_LEN, filtered_byte};
 use std::cell::RefCell;
+use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
 /// The bytes one read of a `--random-source` file asks for, which is `BUF_LEN` of the
@@ -243,29 +244,61 @@ thread_local! {
 }
 
 /// `append_random_key` appends the eight big-endian bytes of the rank of the group `line` is
-/// in, which the filters of `options` and the salt of `options` pick.
+/// in, which the filters of `options` and the salt of `options` pick. The bytes a key is built
+/// from are the bytes the filters leave behind, so two lines of one group take one key and
+/// stand together however the salt puts the groups.
 pub(crate) fn append_random_key(options: &Options, line: &[u8], key: &mut Vec<u8>) {
-    key.extend_from_slice(&group_rank(options, line).to_be_bytes());
+    let selected = selection(options, line);
+    let rank = if options.dictionary || options.ignore_case || options.ignore_nonprinting {
+        group_rank(options, selected)
+    } else {
+        rank_of(selected, options.random_salt)
+    };
+    key.extend_from_slice(&rank.to_be_bytes());
 }
 
-/// `group_rank` returns the rank of the group of `line`. The reference hashes the selection it
-/// reads, which `-b` cuts behind the blanks of the line, and asks its character filters only to
-/// decide whether two lines are one group. So with no filter set the rank is the reference's own
-/// hash of the line. Where a filter stands, the filtered text is hashed instead, which keeps the
-/// lines a filter makes equal in one rank; the reference has no single order for such a pair,
-/// because it hashes the bytes as they stand and compares only the filtered ones.
-fn group_rank(options: &Options, line: &[u8]) -> u64 {
-    let selected = if options.ignore_leading_blanks {
+/// `compare_random` returns the order the random branch of the reference gives a pair of lines.
+/// The filters of `-d`, `-f` and `-i` answer whether the pair is one group, and only a pair the
+/// filters leave apart is answered by the rank. The rank reads the bytes of a line as the line
+/// stands in the file, so the order of two groups does not follow the bytes the filters keep.
+///
+/// The order has no key. Two lines of one group have to answer equal, while the rank that orders
+/// the groups stands or falls on bytes that differ inside one group, so no byte string holds both
+/// halves of the answer. The order is not transitive either: of three lines whose filtered bytes
+/// make two groups, one pair answers equal, while the two lines of that pair answer apart once a
+/// line of the other group stands between the two.
+pub(crate) fn compare_random(options: &Options, one: &[u8], two: &[u8]) -> Ordering {
+    let (one, two) = (selection(options, one), selection(options, two));
+    if !one_group(options, one, two) {
+        return rank_of(one, options.random_salt).cmp(&rank_of(two, options.random_salt));
+    }
+    Ordering::Equal
+}
+
+/// `selection` returns the bytes of `line` that the random order of `options` reads, which is
+/// the line after the blanks that `-b` skips.
+fn selection<'a>(options: &Options, line: &'a [u8]) -> &'a [u8] {
+    if options.ignore_leading_blanks {
         trim_blanks(line)
     } else {
         line
-    };
-    let salt = options.random_salt;
-    let mut hasher = FoldHasher::new(LINE_SEED);
-    if !options.dictionary && !options.ignore_case && !options.ignore_nonprinting {
-        (selected, &salt[..]).hash(&mut hasher);
-        return hasher.finish();
     }
+}
+
+/// `rank_of` returns the hash that the reference draws the order of `selection` from: foldhash
+/// over the bytes of the line as the line stands, with the 16 bytes of `salt` behind the bytes.
+/// `random_shuffle` of the reference is handed the selection that `selection` returns, so a `-b`
+/// run hashes the line after the blanks and nothing else is cut away.
+fn rank_of(selection: &[u8], salt: [u8; SALT_LEN]) -> u64 {
+    let mut hasher = FoldHasher::new(LINE_SEED);
+    (selection, &salt[..]).hash(&mut hasher);
+    hasher.finish()
+}
+
+/// `group_rank` returns the rank that a key of `-R` gives the group of `line`, which is the rank
+/// of the bytes the filters leave behind. One group takes one key of eight bytes, which is what
+/// lets the lines of one group share the answer of the sort.
+fn group_rank(options: &Options, selected: &[u8]) -> u64 {
     FILTERED.with(|held| {
         let mut held = held.borrow_mut();
         held.clear();
@@ -275,7 +308,29 @@ fn group_rank(options: &Options, line: &[u8]) -> u64 {
                 .copied()
                 .filter_map(|byte| filtered_byte(options, byte)),
         );
-        (&held[..], &salt[..]).hash(&mut hasher);
-        hasher.finish()
+        rank_of(&held[..], options.random_salt)
+    })
+}
+
+/// `one_group` tells whether the filters of `options` leave equal bytes behind for two lines,
+/// which is the question that `custom_str_cmp` of the reference answers before the rank of a pair
+/// is asked. Only the equality of that compare weighs there, so only the equality is found here.
+fn one_group(options: &Options, one: &[u8], two: &[u8]) -> bool {
+    if !(options.dictionary || options.ignore_case || options.ignore_nonprinting) {
+        return one == two;
+    }
+    FILTERED.with(|held| {
+        let mut held = held.borrow_mut();
+        held.clear();
+        held.extend(
+            one.iter()
+                .copied()
+                .filter_map(|byte| filtered_byte(options, byte)),
+        );
+        let other = two
+            .iter()
+            .copied()
+            .filter_map(|byte| filtered_byte(options, byte));
+        held.iter().copied().eq(other)
     })
 }

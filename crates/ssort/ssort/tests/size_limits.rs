@@ -33,7 +33,6 @@
 
 #![cfg(target_os = "linux")]
 
-use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
 use std::process::Stdio;
 use std::thread;
@@ -45,9 +44,11 @@ use sortnet_testkit::Rng;
 mod common;
 
 use common::{
-    Case, Expect, Kind, args_of, clipped,
-    draw::{below, chance, pick},
-    drift, locale_ready, words_shape,
+    Case, Expect, Kind, LOCALE_C, clipped,
+    draw::{below, case_rng, chance, pick},
+    drift,
+    report::{Budget, Report, Tally, Verdict, on_workers},
+    words_shape,
 };
 
 /// The seed the default run draws from. A case mixes the seed with its index.
@@ -79,12 +80,6 @@ const MAX_SOFT_PRINT: usize = 8;
 
 /// The count of cases between two lines that say how far a run has come.
 const PROGRESS: usize = 250;
-
-/// The locale every run uses first.
-const LOCALE_C: &str = "C";
-
-/// The other locale every run uses.
-const LOCALE_UTF8: &str = "en_US.UTF-8";
 
 /// The most bytes of one input that the run `cargo test` starts writes.
 const QUICK_BYTES: usize = 700 * 1024;
@@ -1249,7 +1244,7 @@ impl Plan {
 /// `draw` returns the case of `index`, a pure function of `seed` and the index. `bytes` caps
 /// one input, which is how the default run keeps its inputs small.
 fn draw(index: u64, seed: u64, bytes: usize) -> Plan {
-    let mut rng = Rng::new(seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut rng = case_rng(seed, index);
     let limit = loop {
         let limit = pick(&mut rng, LIMITS);
         if limit.unit != Unit::Unreachable {
@@ -1528,63 +1523,23 @@ fn probe_of(rng: &mut Rng, limit: &Limit) -> usize {
     *pick(rng, &probes)
 }
 
-/// The counts of a run.
-#[derive(Clone, Copy, Default)]
-struct Counts {
-    hard: usize,
-    soft: usize,
-}
+/// The count of reports one run prints of each way a difference counts.
+const BUDGET: Budget = Budget {
+    hard: MAX_PRINT,
+    soft: MAX_SOFT_PRINT,
+    known: 0,
+};
 
-/// What one run found.
-struct Tally {
-    kinds: BTreeMap<&'static str, usize>,
-    limits: BTreeMap<String, usize>,
-    locales: BTreeMap<String, Counts>,
-    prints: Vec<String>,
-    soft_prints: Vec<String>,
-    /// The wordings of the soft findings, with how often each one stands. Every soft finding is
-    /// counted here, whatever `MAX_SOFT_PRINT` prints.
-    soft_shapes: BTreeMap<String, usize>,
-    /// The arguments of the first case of every soft wording, so that a wording of a run that
-    /// printed no report of its own can still be read back to a command line.
-    soft_first: BTreeMap<String, String>,
-    hard: usize,
-    soft: usize,
+/// One difference of one locale of one case: the report of the shared tally, beside the limit the
+/// case was drawn to reach, which the run counts for the hard differences of its own.
+struct Finding {
+    report: Report,
+    limit: String,
 }
-
-impl Tally {
-    /// `count` adds one difference of `kind`, found in `locale` on `limit`.
-    fn count(&mut self, locale: &str, kind: &'static str, hard: bool, limit: &str, line: &str) {
-        *self.kinds.entry(kind).or_default() += 1;
-        if hard {
-            self.hard += 1;
-            self.locales.entry(locale.to_string()).or_default().hard += 1;
-            *self.limits.entry(limit.to_string()).or_default() += 1;
-            if self.prints.len() < MAX_PRINT {
-                self.prints.push(line.to_string());
-            }
-        } else {
-            self.soft += 1;
-            self.locales.entry(locale.to_string()).or_default().soft += 1;
-            let shape = words_shape(line);
-            *self.soft_shapes.entry(shape.clone()).or_default() += 1;
-            self.soft_first
-                .entry(shape)
-                .or_insert_with(|| args_of(line));
-            if self.soft_prints.len() < MAX_SOFT_PRINT {
-                self.soft_prints.push(line.to_string());
-            }
-        }
-    }
-}
-
-/// One difference one locale of one case showed: the locale, the kind, whether the kind is
-/// hard, the limit the case was drawn to reach, and the line the run prints.
-type Report = (&'static str, Kind, bool, String, String);
 
 /// `run_case` compares both programs on case `index` of `seed` in every locale, and returns one
 /// report per difference, each with the locale it came from.
-fn run_case(index: usize, seed: u64, bytes: usize) -> Vec<Report> {
+fn run_case(index: usize, seed: u64, bytes: usize) -> Vec<Finding> {
     let mut plan = draw(index as u64, seed, bytes);
     let mut found = Vec::new();
     for &locale in locales() {
@@ -1595,32 +1550,35 @@ fn run_case(index: usize, seed: u64, bytes: usize) -> Vec<Report> {
                 (_, kind) => kind,
             };
             let limit = format!("{} of {}", plan.limit.name, plan.limit.file);
+            let hard = drift.hard();
             // A hard difference is read from the case itself, so the run keeps it: the files,
             // both outputs and both statuses stand in the folder the report names.
             let kept = drift
                 .hard()
                 .then(|| common::dump("size_limits", index, seed, locale, &case, &drift));
-            found.push((
-                locale,
-                kind,
-                drift.hard(),
+            let line = format!(
+                "SZ|{}|{index}|{locale}|case={}|{}|probe={}|args={:?}|stdin={:?}|files={}|{}: {}",
+                kind.name(),
+                kept.map_or_else(|| "-".to_string(), |folder| folder.display().to_string()),
+                plan.limit.name,
+                plan.probe,
+                plan.args,
+                clipped(&String::from_utf8_lossy(&plan.stdin), Some(REPORT_BYTES)),
+                plan.files.len(),
+                plan.expect.name(),
+                drift.report,
+            );
+            found.push(Finding {
+                report: Report {
+                    locale,
+                    kind: kind.name(),
+                    verdict: if hard { Verdict::Hard } else { Verdict::Soft },
+                    shape: (!hard).then(|| words_shape(&line)),
+                    note: None,
+                    line,
+                },
                 limit,
-                format!(
-                    "SZ|{}|{index}|{locale}|case={}|{}|probe={}|args={:?}|stdin={:?}|files={}|{}: {}",
-                    kind.name(),
-                    kept.map_or_else(
-                        || "-".to_string(),
-                        |folder| folder.display().to_string()
-                    ),
-                    plan.limit.name,
-                    plan.probe,
-                    plan.args,
-                    clipped(&String::from_utf8_lossy(&plan.stdin), Some(REPORT_BYTES)),
-                    plan.files.len(),
-                    plan.expect.name(),
-                    drift.report,
-                ),
-            ));
+            });
         }
     }
     found
@@ -1629,13 +1587,7 @@ fn run_case(index: usize, seed: u64, bytes: usize) -> Vec<Report> {
 /// `locales` returns the locales of every run, with the names the system holds.
 fn locales() -> &'static [&'static str] {
     static LOCALES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    LOCALES.get_or_init(|| {
-        let mut ran = vec![LOCALE_C];
-        if locale_ready(LOCALE_UTF8) {
-            ran.push(LOCALE_UTF8);
-        }
-        ran
-    })
+    LOCALES.get_or_init(|| common::held_locales().0)
 }
 
 /// `compare_sizes` draws `cases` command lines of `seed`, runs each on both programs in every
@@ -1643,42 +1595,19 @@ fn locales() -> &'static [&'static str] {
 fn compare_sizes(test: &str, seed: u64, cases: usize, bytes: usize) {
     common::forget_missing_folder_runs();
     let held = locales();
-    let workers = WORKERS.min(cases.max(1));
-    let chunk = cases.div_ceil(workers);
-    let parts: Vec<Vec<Report>> = thread::scope(|scope| {
-        let joins: Vec<_> = (0..workers)
-            .map(|worker| {
-                let from = (worker * chunk).min(cases);
-                let to = (from + chunk).min(cases);
-                scope.spawn(move || {
-                    (from..to)
-                        .flat_map(|index| {
-                            if index % PROGRESS == 0 {
-                                println!("{test}: case {index} of {cases}");
-                            }
-                            run_case(index, seed, bytes)
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        joins.into_iter().map(|join| join.join().unwrap()).collect()
-    });
-    let mut tally = Tally {
-        kinds: BTreeMap::new(),
-        limits: BTreeMap::new(),
-        locales: BTreeMap::new(),
-        prints: Vec::new(),
-        soft_prints: Vec::new(),
-        soft_shapes: BTreeMap::new(),
-        soft_first: BTreeMap::new(),
-        hard: 0,
-        soft: 0,
-    };
-    for part in parts {
-        for (locale, kind, hard, limit, line) in part {
-            tally.count(locale, kind.name(), hard, &limit, &line);
+    let found = on_workers(cases, WORKERS, |index| {
+        if index % PROGRESS == 0 {
+            println!("{test}: case {index} of {cases}");
         }
+        run_case(index, seed, bytes)
+    });
+    let mut tally = Tally::new(BUDGET);
+    for finding in found {
+        let Finding { report, limit } = finding;
+        if report.verdict == Verdict::Hard {
+            tally.note_limit(&limit);
+        }
+        tally.count(report);
     }
     println!(
         "{test}: {cases} command lines in the locales {held:?}, seed {seed:#x}, inputs to \
@@ -1688,89 +1617,72 @@ fn compare_sizes(test: &str, seed: u64, cases: usize, bytes: usize) {
             .filter(|limit| limit.unit != Unit::Unreachable)
             .count()
     );
-    for locale in held {
-        let counts = tally.locales.get(*locale).copied().unwrap_or_default();
-        println!(
-            "{test}: {locale}: {} hard and {} soft differences",
-            counts.hard, counts.soft
-        );
-    }
-    for (kind, count) in &tally.kinds {
-        println!("{test}: {count} differences of kind {kind}");
-    }
-    for (limit, count) in &tally.limits {
-        println!("{test}: {count} hard differences at {limit}");
-    }
+    tally.print_locales(test, held);
+    tally.print_kinds(test);
+    tally.print_limits(test);
     println!(
         "{test}: {} runs were accepted where the reference dies on a signal after the words \
          about the folder of `-T`",
         common::missing_folder_runs()
     );
-    for line in &tally.prints {
-        println!("{line}");
-    }
-    for line in &tally.soft_prints {
-        println!("{line}");
-    }
-    for (shape, count) in &tally.soft_shapes {
-        println!("{test}: {count} soft findings of one wording: {shape}");
-        if let Some(args) = tally.soft_first.get(shape) {
-            println!("{test}: first case of that wording: {args}");
-        }
-    }
+    tally.print_reports();
+    tally.print_soft_shapes(test, "wording");
     assert_eq!(
-        tally.hard, 0,
+        tally.hard(),
+        0,
         "{test}: {} soft findings on the words of failures are accepted; see the SZ lines above \
          for the {} hard differences (the seed is {seed:#x})",
-        tally.soft, tally.hard
+        tally.soft(),
+        tally.hard()
     );
 }
 
-#[test]
-fn inputs_at_the_size_limits_answer_like_uutils_in_the_two_locales() {
-    compare_sizes(
-        "inputs_at_the_size_limits_answer_like_uutils_in_the_two_locales",
-        SEED,
-        QUICK,
-        QUICK_BYTES,
-    );
+/// `drawn_size_limits` expands the test that sweeps the size limits of one seed, so that the name
+/// of the test, the name the report prints, and the seed, count and input size of the run stand in
+/// one place.
+macro_rules! drawn_size_limits {
+    ( $(#[$attribute:meta])* $name:ident, $seed:expr, $cases:expr, $bytes:expr ) => {
+        #[test]
+        $(#[$attribute])*
+        fn $name() {
+            compare_sizes(stringify!($name), $seed, $cases, $bytes);
+        }
+    };
 }
 
-#[test]
-#[ignore = "3000 command lines at the size limits, run with --ignored when the machine may \
-            spend an hour"]
-fn many_inputs_at_the_size_limits_answer_like_uutils_in_the_two_locales() {
-    compare_sizes(
-        "many_inputs_at_the_size_limits_answer_like_uutils_in_the_two_locales",
-        SEED,
-        MANY,
-        WIDE_BYTES,
-    );
-}
+drawn_size_limits!(
+    inputs_at_the_size_limits_answer_like_uutils_in_the_two_locales,
+    SEED,
+    QUICK,
+    QUICK_BYTES
+);
 
-#[test]
-#[ignore = "3000 command lines at the size limits of another seed, run with --ignored when the \
-            machine may spend an hour"]
-fn many_inputs_at_the_size_limits_of_the_second_seed_answer_like_uutils_in_the_two_locales() {
-    compare_sizes(
-        "many_inputs_at_the_size_limits_of_the_second_seed_answer_like_uutils_in_the_two_locales",
-        SEED_B,
-        MANY,
-        WIDE_BYTES,
-    );
-}
+drawn_size_limits!(
+    #[ignore = "3000 command lines at the size limits, run with --ignored when the machine may \
+                spend an hour"]
+    many_inputs_at_the_size_limits_answer_like_uutils_in_the_two_locales,
+    SEED,
+    MANY,
+    WIDE_BYTES
+);
 
-#[test]
-#[ignore = "3000 command lines at the size limits of another seed, run with --ignored when the \
-            machine may spend an hour"]
-fn many_inputs_at_the_size_limits_of_the_third_seed_answer_like_uutils_in_the_two_locales() {
-    compare_sizes(
-        "many_inputs_at_the_size_limits_of_the_third_seed_answer_like_uutils_in_the_two_locales",
-        SEED_C,
-        MANY,
-        WIDE_BYTES,
-    );
-}
+drawn_size_limits!(
+    #[ignore = "3000 command lines at the size limits of another seed, run with --ignored when the \
+                machine may spend an hour"]
+    many_inputs_at_the_size_limits_of_the_second_seed_answer_like_uutils_in_the_two_locales,
+    SEED_B,
+    MANY,
+    WIDE_BYTES
+);
+
+drawn_size_limits!(
+    #[ignore = "3000 command lines at the size limits of another seed, run with --ignored when the \
+                machine may spend an hour"]
+    many_inputs_at_the_size_limits_of_the_third_seed_answer_like_uutils_in_the_two_locales,
+    SEED_C,
+    MANY,
+    WIDE_BYTES
+);
 
 #[test]
 fn the_table_names_every_limit_of_the_four_crates_and_reaches_it_with_one_unit() {

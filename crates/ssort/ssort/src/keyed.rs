@@ -4,22 +4,28 @@
 //! the list. `-V` has no key, because its order is not transitive. Its lines go into
 //! [`Entry`] values that carry the runs of the line, [`kept_runs`] writes them, and the
 //! compare asks those runs: only a pair the runs leave equal is asked of
-//! `compare_version` over the bytes of both lines.
+//! `compare_version` over the bytes of both lines. The whole line of `-R` beside a filter
+//! of `-d`, `-f` or `-i` has no key either: the filters call one pair of lines equal, while
+//! the rank that orders the groups reads the line as the line stands, and the bytes of one
+//! group differ. Such a run asks the compare of [`compare_random`] for every pair.
 //!
 //! The `-r` of the whole command turns the last resort of the whole line around, and the
 //! keys that take the whole command over through [`Global`]. A key with an option letter of
 //! its own keeps its own `-r`, which the bit inversion of that one part of the key does.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::io::{self, Read, Write};
 
 use sortnet_mlir::Order;
 use sortnet_strsort::lines::{self, Disorder};
-use sortnet_strsort::{ordered, sorted_positions, sorted_positions_by};
+use sortnet_strsort::{
+    ordered, ordered_by_merging, ordered_by_partitioning, sorted_positions, sorted_positions_by,
+};
 use sortnet_textorder::fields::{Fields, Global, Key, Order as KeyOrder, Run};
 use sortnet_textorder::{
-    Compare, Locale, Options, SALT_LEN, WholeLine, append_key, append_whole_line, compare_version,
-    file_ending, trim_blanks,
+    Compare, Locale, Options, SALT_LEN, WholeLine, append_key, append_whole_line, compare_random,
+    compare_version, compare_whole_line_weights, file_ending, trim_blanks,
 };
 
 use crate::Failure;
@@ -29,6 +35,13 @@ use crate::cli::Cli;
 /// The fewest lines one thread writes the entries of. A run of fewer lines than this times
 /// the thread count writes them on fewer threads than that.
 const ENTRIES_PER_THREAD: usize = 1 << 12;
+
+/// The count of lines the sort of the reference finishes with an insertion sort, which is
+/// `MAX_INSERTION` of `recurse` and of `par_mergesort` in `slice/sort.rs` of rayon 1.12. Both
+/// the unstable sort of a plain command and the stable sort of `-s` or `-u` end a run of twenty
+/// lines or fewer with `insertion_sort_shift_left`, so one walk over the pairs of such a run
+/// answers the order, whatever the compare of the run says of a pair.
+const INSERTION_SORTED: usize = 20;
 
 /// One key of a `-k` list, with the options its selection is keyed with.
 #[derive(Clone)]
@@ -48,6 +61,14 @@ enum Shape {
     /// The keys of `-k`, one of which names `-V`: with no key of its own for that order,
     /// the keys of a pair of lines compare one after another instead of joining.
     Compared(Vec<Part>),
+    /// The whole line of `-R` beside a filter of `-d`, `-f` or `-i`. That order has no key: the
+    /// filters answer whether two lines are one group, and only a pair the filters leave apart
+    /// goes to the rank, which reads the line as the line stands.
+    Random {
+        /// The options the compare of `-R` reads, whose filters pick the groups and whose salt
+        /// picks the rank of a line.
+        options: Options,
+    },
     /// `compare_version` of the whole line, which has no key.
     Version {
         /// Whether the compare reads every line after the blanks that `-b` skips.
@@ -69,6 +90,42 @@ pub(crate) struct Keyed {
     /// a command without `-k`. A `-k` list carries every `-r` in its own keys, so the
     /// order of such a run is always `Order::Ascending`.
     order: Order,
+    /// The weight of the whole line of `-n` that stands before every compare of the run.
+    weights: Weights,
+    /// The sort that asks the pairs of the order of the run, for a run that no key orders.
+    walk: Walk,
+}
+
+/// The sort that asks the pairs of the order of a run whose order no key holds: a run of the
+/// order of `-V`, or of `-R` beside a filter. The order of such a run gives no single answer for
+/// a circle of lines: where the sort leaves each line depends on the pairs the sort asks, so the
+/// run writes the bytes of the reference only by asking the pairs that the reference asks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Walk {
+    /// [`ordered`] of `sortnet_strsort`, which is the sort of a run that asks no walk of the
+    /// reference.
+    Ordered,
+    /// [`ordered_by_partitioning`], the walk of the unstable sort of the reference, which the
+    /// reference calls when neither `-s` nor `-u` is on.
+    Partitioning,
+    /// [`ordered_by_merging`], the walk of the stable merge sort of the reference, which the
+    /// reference calls with `-s` or `-u` on.
+    Merging,
+}
+
+/// Whether the weight of the whole line of `-n` answers a pair of the run before its keys.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Weights {
+    /// The run weighs no line: the mode of the whole command names no `-n`, so the number of
+    /// the line and the bytes of the line answer every pair.
+    None,
+    /// Two weighed lines answer the pair, and the `-r` of the whole command is already in
+    /// `Keyed::order`, which turns that answer with the rest of the compare.
+    Kept,
+    /// Two weighed lines answer the pair and turn with the `-r` of the whole command
+    /// themselves, because `Keyed::order` turns nothing of the run: the keys of `-k` each
+    /// carry their own `-r`, or `-s` or `-u` left no tie of the whole line behind the keys.
+    Turned,
 }
 
 // The merge of an order that has keys builds them on the threads that fill its input
@@ -78,6 +135,13 @@ const _: () = {
     const fn shares<T: Send + Sync>() {}
     shares::<Keyed>()
 };
+
+// The two keys of one compare of a `-k` list that holds a key of the order of `-V`, held
+// between the compares of one thread, so that a compare of such a list builds its two keys
+// in room that stands already.
+thread_local! {
+    static KEYS: RefCell<(Vec<u8>, Vec<u8>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+}
 
 /// `Ends` holds what one piece of a text answers about its own order: the place in the
 /// text where the piece starts, the keys of the two lines that stand at its ends, and the
@@ -393,6 +457,52 @@ fn spans_the_whole_line(cli: &Cli) -> bool {
         && !cli.ignore_nonprinting
 }
 
+/// `weights` returns whether the weight of the whole line of `-n` answers the pairs of the
+/// run, and whether the `-r` of the whole command turns that weight by itself. The reference
+/// keeps the weight of every line of a run whose mode is `-n`, puts it before the keys of
+/// `-k`, before the number of either line and before the bytes of the line, and turns it with
+/// the `-r` of the whole command alone: no `-r` of a `-k` key reaches it.
+///
+/// Where the whole line is all that the run reads, the number of the line already answers
+/// what the weight answers, wherever the locale writes a `.` between the whole part and the
+/// fraction of a number: a line that holds the bytes of a number of the C language holds no
+/// byte of grouping then, and the two readings put the same digit before the same digit. Only
+/// a locale that writes another byte there needs the weight beside its number. Where a `-k`
+/// key reads a piece of the line, the weight reads the whole line and can turn a pair around
+/// whatever the locale writes, because the piece behind the weight can be equal for two lines
+/// the weight tells apart.
+fn weights(cli: &Cli, locale: &Locale, whole_line: bool, order: Order) -> Weights {
+    if !cli.modes().numeric || (whole_line && locale.numbers.decimal_point == b'.') {
+        return Weights::None;
+    }
+    if cli.reverse && order == Order::Ascending {
+        Weights::Turned
+    } else {
+        Weights::Kept
+    }
+}
+
+/// `walk` returns the sort that `cli` asks the pairs of the run: the walk of the reference behind
+/// `par_sort_unstable_by`, the walk of the reference behind `par_sort_by`, or the merge of
+/// `sortnet_strsort`. The reference takes `par_sort_by` with `-s` or `-u` on and
+/// `par_sort_unstable_by` otherwise, and the two walks ask other pairs of an order that no key
+/// gives: the order of `-V`, and the order of `-R` beside a filter. Of the runs that have no key
+/// that holds the order, the run that weighs the whole line of `-n` keeps the merge of
+/// `sortnet_strsort`, because the weight of the line answers a pair of such a run before any walk
+/// of the reference is asked.
+fn walk(cli: &Cli, weights: Weights, keys_hold_the_order: bool) -> Walk {
+    if keys_hold_the_order {
+        return Walk::Ordered;
+    }
+    if cli.stable || cli.unique {
+        return match weights {
+            Weights::None => Walk::Merging,
+            Weights::Kept | Weights::Turned => Walk::Ordered,
+        };
+    }
+    Walk::Partitioning
+}
+
 impl Keyed {
     /// `of` returns how `cli` compares lines, or None for the byte order of the whole
     /// line. `locale` names the collation, the two bytes of a number and the month names
@@ -430,11 +540,16 @@ impl Keyed {
                 } else {
                     Shape::Joined(built)
                 };
+                let weights = weights(cli, locale, false, Order::Ascending);
                 Some(Keyed {
                     shape,
                     separator,
                     tie,
                     order: Order::Ascending,
+                    weights,
+                    // The keys of a list that holds a key of the order of `-V` compare one after
+                    // the other, so no key holds the order of such a list and the run asks a walk.
+                    walk: walk(cli, weights, !compares),
                 })
             }
             None => Self::of_whole_line(cli, locale, salt),
@@ -480,6 +595,7 @@ impl Keyed {
             } else {
                 Order::Ascending
             };
+            let weights = weights(cli, locale, true, order);
             return Some(Keyed {
                 shape: Shape::Version {
                     blanks: cli.ignore_leading_blanks,
@@ -488,10 +604,37 @@ impl Keyed {
                 separator: None,
                 tie,
                 order,
+                weights,
+                // The compare of `-V` of the whole line holds no key, so the run asks a walk.
+                walk: walk(cli, weights, false),
             });
         }
         if !options.needs_key() {
             return None;
+        }
+        // `-R` beside a filter of `-d`, `-f` or `-i` has no key. The filters answer whether two
+        // lines are one group, and only a pair the filters leave apart goes to the rank, which
+        // reads the line as the line stands, so no byte string holds the order. Such a run asks
+        // the compare of the reference, which is the way a run of `-V` is ordered, and `-r`
+        // of the whole command turns the whole compare around.
+        if options.compares_groups() {
+            let order = if cli.reverse {
+                Order::Descending
+            } else {
+                Order::Ascending
+            };
+            let weights = weights(cli, locale, true, order);
+            return Some(Keyed {
+                shape: Shape::Random { options },
+                // The compare of a whole line reads no field of the line.
+                separator: None,
+                // The last resort of the reference is off as soon as the mode is the random one.
+                tie: None,
+                order,
+                weights,
+                // No key holds the order of such a run, so the run asks a walk.
+                walk: walk(cli, weights, false),
+            });
         }
         let tie = options.whole_line(cli.stable, cli.unique);
         // `-r` turns the comparison of whole lines around too, so with it the whole order
@@ -511,11 +654,25 @@ impl Keyed {
             separator: None,
             tie,
             order,
+            weights: weights(cli, locale, true, order),
+            // A run of the key of the whole line keeps the merge walk. A key holds the
+            // order of such a run, unless the run weighs the whole line of `-n`.
+            walk: Walk::Ordered,
         })
     }
 
     /// `append` writes the key of `line` behind the bytes of `key`.
     pub(crate) fn append(&self, line: &[u8], key: &mut Vec<u8>) {
+        self.append_keys(line, key);
+        // No key starts another key, so the bytes behind it decide only between equal keys.
+        if let Some(tie) = self.tie {
+            append_whole_line(line, tie, key);
+        }
+    }
+
+    /// `append_keys` writes the key bytes of `line`, without the bytes of the tie that
+    /// `append` puts behind them.
+    fn append_keys(&self, line: &[u8], key: &mut Vec<u8>) {
         match &self.shape {
             Shape::Whole(options) => append_key(options, line, key),
             Shape::Joined(built) | Shape::Compared(built) => {
@@ -528,18 +685,18 @@ impl Keyed {
                     append_key(options, part.key.selection_of(&mut fields), key);
                 }
             }
-            Shape::Version { .. } => unreachable!("the order of -V has no key to append"),
-        }
-        // No key starts another key, so the bytes behind it decide only between equal keys.
-        if let Some(tie) = self.tie {
-            append_whole_line(line, tie, key);
+            Shape::Version { .. } | Shape::Random { .. } => {
+                unreachable!("an order that has no key asks the compare of two lines")
+            }
         }
     }
 
     /// `compares_keys` says whether the merge compares the keys that `append` builds,
-    /// which is the case for every order but `-V`, whole or of one key.
+    /// which is the case for every order but `-V`, whole or of one key, but the whole line of
+    /// `-R` beside a filter of `-d`, `-f` or `-i`, and but a run that weighs the whole line,
+    /// whose pairs answer before any key is read.
     pub(crate) fn compares_keys(&self) -> bool {
-        matches!(self.shape, Shape::Whole(_) | Shape::Joined(_))
+        matches!(self.shape, Shape::Whole(_) | Shape::Joined(_)) && self.weights == Weights::None
     }
 
     /// `keys_descend` says whether the merge compares those keys from the last to the
@@ -557,7 +714,7 @@ impl Keyed {
         terminator: u8,
         unique: bool,
     ) -> io::Result<Option<Disorder>> {
-        if let Shape::Version { .. } | Shape::Compared(_) = self.shape {
+        if !self.compares_keys() {
             return lines::first_disorder(reader, terminator, |before, line| {
                 let found = self.ordered(before, line);
                 found == Ordering::Greater || (unique && found == Ordering::Equal)
@@ -761,9 +918,22 @@ impl Keyed {
     /// `unique`, only the first line of each group of equal keys stays.
     pub(crate) fn positions(&self, all: &[&[u8]], unique: bool, threads: usize) -> Vec<u64> {
         match self.shape {
-            Shape::Whole(_) | Shape::Joined(_) => self.keyed_positions(all, threads, unique),
+            Shape::Whole(_) | Shape::Joined(_) if self.compares_keys() => {
+                self.keyed_positions(all, threads, unique)
+            }
             Shape::Version { .. } => self.version_positions(all, threads, unique),
+            // The pairs of a run that weighs the whole line answer before any key, so no
+            // table of keys stands behind that run either.
+            Shape::Whole(_) | Shape::Joined(_) => self.ordered_positions(all, threads, unique),
             Shape::Compared(_) => self.ordered_positions(all, threads, unique),
+            // The rank of `-R` beside a filter orders the groups and nothing else, so the pairs
+            // of such a run go to the compare, as the pairs of a `-V` run do.
+            Shape::Random { .. } if all.len() <= INSERTION_SORTED => {
+                self.random_positions(all, unique)
+            }
+            // A longer run takes the walk of the reference that `walk` names: the partitioning
+            // sort without `-s` and `-u`, and the merge sort with `-s` or `-u`.
+            Shape::Random { .. } => self.ordered_positions(all, threads, unique),
         }
     }
 
@@ -818,9 +988,19 @@ impl Keyed {
         .into_iter()
         .flatten()
         .collect();
-        ordered(&mut entries, threads, |one, two| {
-            self.turn(self.ordered_entries(all, one, two))
-        });
+        match self.walk {
+            Walk::Ordered => ordered(&mut entries, threads, |one, two| {
+                self.turn(self.ordered_entries(all, one, two))
+            }),
+            Walk::Partitioning => {
+                ordered_by_partitioning(&mut entries, threads, |one, two| {
+                    self.turn(self.ordered_entries(all, one, two)) == Ordering::Less
+                });
+            }
+            Walk::Merging => ordered_by_merging(&mut entries, threads, |one, two| {
+                self.turn(self.ordered_entries(all, one, two)) == Ordering::Less
+            }),
+        }
         if unique {
             entries.dedup_by(|one, two| self.ordered_entries(all, one, two) == Ordering::Equal);
         }
@@ -854,13 +1034,62 @@ impl Keyed {
     }
 
     /// `ordered_positions` returns the positions of `all` in the order of a compare that no
-    /// key holds: that of a key list holding a key of the order of `-V`, or that of `-V` of
-    /// the whole line for a run too long for the place an entry holds. The lines of such a
-    /// list have no key to sort on, so `sortnet-strsort` orders them with the compare alone.
-    /// With `unique`, only the first line of every group stays.
+    /// key holds: that of a key list holding a key of the order of `-V`, that of `-V` of the
+    /// whole line for a run too long for the place an entry holds, or that of `-R` beside a
+    /// filter for a run of more than twenty lines. The lines of such a run have no key to sort
+    /// on, so `sortnet-strsort` orders the lines with the compare alone, by the walk that `walk`
+    /// names. With `unique`, only the first line of every group stays.
     fn ordered_positions(&self, all: &[&[u8]], threads: usize, unique: bool) -> Vec<u64> {
         let compares = |one: u64, two: u64| self.ordered(all[one as usize], all[two as usize]);
-        let mut positions = sorted_positions_by(all.len(), threads, compares);
+        let mut positions: Vec<u64> = match self.walk {
+            Walk::Ordered => sorted_positions_by(all.len(), threads, compares),
+            Walk::Partitioning => {
+                let mut positions: Vec<u64> = (0..all.len() as u64).collect();
+                ordered_by_partitioning(&mut positions, threads, |one, two| {
+                    compares(*one, *two) == Ordering::Less
+                });
+                positions
+            }
+            Walk::Merging => {
+                let mut positions: Vec<u64> = (0..all.len() as u64).collect();
+                ordered_by_merging(&mut positions, threads, |one, two| {
+                    compares(*one, *two) == Ordering::Less
+                });
+                positions
+            }
+        };
+        if unique {
+            positions.dedup_by(|one, two| compares(*one, *two) == Ordering::Equal);
+        }
+        positions
+    }
+
+    /// `random_positions` returns the positions of `all` in the order that the sort of the
+    /// reference gives the lines of `-R` beside a filter of `-d`, `-f` or `-i`.
+    ///
+    /// The compare of such a run is not transitive: two lines of one group answer equal, and the
+    /// two lines of that pair answer apart once a line of another group stands between the two.
+    /// The order of a compare that is not transitive is the order one walk over the pairs leaves
+    /// behind, and the walk of the reference for a run of at most [`INSERTION_SORTED`] lines is
+    /// `insertion_sort_shift_left` of rayon, which both sorts of `sort_by` reach before any
+    /// partition or any merge. The shift of that walk moves one line leftwards while the line
+    /// stands before a line of the part that stands already, which no merge of two sorted runs
+    /// gives.
+    ///
+    /// With `unique`, only the first line of every group stays, as `print_sorted` of the reference
+    /// drops a line whose neighbour calls the line equal.
+    fn random_positions(&self, all: &[&[u8]], unique: bool) -> Vec<u64> {
+        let compares = |one: u64, two: u64| self.ordered(all[one as usize], all[two as usize]);
+        let mut positions: Vec<u64> = (0..all.len() as u64).collect();
+        for place in 1..positions.len() {
+            let moved = positions[place];
+            let mut behind = place;
+            while behind > 0 && compares(moved, positions[behind - 1]) == Ordering::Less {
+                positions[behind] = positions[behind - 1];
+                behind -= 1;
+            }
+            positions[behind] = moved;
+        }
         if unique {
             positions.dedup_by(|one, two| compares(*one, *two) == Ordering::Equal);
         }
@@ -882,20 +1111,52 @@ impl Keyed {
     /// `ordered_lines` returns the ascending order of two whole lines of a compare that no key
     /// holds, which is the compare of the reference: `-V` of what `-b` leaves of the line, with
     /// the last resort of the whole line behind it, or the keys of a list that holds a key of
-    /// the order of `-V`. The `-r` of the whole command is not in it: a run that orders
-    /// entries turns what this returns for the pair, where it hands the compare over to
-    /// `sortnet-strsort`.
+    /// the order of `-V`, or the keys of a run that weighed both lines first. The `-r` of the
+    /// whole command is not in it: a run that orders entries turns what this returns for the
+    /// pair, where it hands the compare over to `sortnet-strsort`. The weight of the whole line
+    /// of `-n` is the one part that turns itself, which `Weights::Turned` names.
     fn ordered_lines(&self, a: &[u8], b: &[u8]) -> Ordering {
+        if self.weights != Weights::None {
+            // The weight of the whole line answers for a pair of two weighed lines before the
+            // keys of `-k`, before the number of either line and before the bytes of either
+            // line, whatever the locale of the run writes between the two parts of a number.
+            if let Some(found) = compare_whole_line_weights(a, b) {
+                return match self.weights {
+                    Weights::Turned => found.reverse(),
+                    Weights::Kept | Weights::None => found,
+                };
+            }
+        }
         match &self.shape {
             Shape::Version { .. } => {
                 let (one, two) = self.read(a, b);
                 self.with_tie(compare_version(one, two), a, b)
             }
             Shape::Compared(_) => self.compared_keys(a, b),
-            Shape::Whole(_) | Shape::Joined(_) => {
-                unreachable!("a line whose order a key holds compares by its key")
+            // No tie of the whole line stands behind the compare of `-R`: the reference answers
+            // equal for the last resort as soon as the mode is the random one.
+            Shape::Random { options } => compare_random(options, a, b),
+            Shape::Whole(options) => {
+                self.keyed_pairs(a, b, |line, key| append_key(options, line, key))
             }
+            Shape::Joined(_) => self.keyed_pairs(a, b, |line, key| self.append_keys(line, key)),
         }
+    }
+
+    /// `keyed_pairs` returns the ascending order of two whole lines by the key bytes that
+    /// `keys` builds for each of them, with the last resort of the whole line behind those
+    /// bytes. The two keys stand in the room of the thread that asks, so a run that orders its
+    /// lines by a compare builds two keys for a pair and no table of keys for the run.
+    fn keyed_pairs(&self, a: &[u8], b: &[u8], keys: impl Fn(&[u8], &mut Vec<u8>)) -> Ordering {
+        let found = KEYS.with(|held| {
+            let (first, second) = &mut *held.borrow_mut();
+            first.clear();
+            second.clear();
+            keys(a, first);
+            keys(b, second);
+            (**first).cmp(&**second)
+        });
+        self.with_tie(found, a, b)
     }
 
     /// `turn` puts the `-r` of the whole command over an order that was found ascending.
@@ -936,15 +1197,17 @@ impl Keyed {
         };
         let mut one = Fields::new(a, self.separator);
         let mut two = Fields::new(b, self.separator);
-        let (mut first, mut second) = (Vec::new(), Vec::new());
         for part in built {
             match &part.options {
                 Some(options) => {
-                    first.clear();
-                    second.clear();
-                    append_key(options, part.key.selection_of(&mut one), &mut first);
-                    append_key(options, part.key.selection_of(&mut two), &mut second);
-                    let found = first.cmp(&second);
+                    let found = KEYS.with(|held| {
+                        let (first, second) = &mut *held.borrow_mut();
+                        first.clear();
+                        second.clear();
+                        append_key(options, part.key.selection_of(&mut one), first);
+                        append_key(options, part.key.selection_of(&mut two), second);
+                        (**first).cmp(&**second)
+                    });
                     if found != Ordering::Equal {
                         return found;
                     }
@@ -984,6 +1247,12 @@ pub(crate) fn keys(cli: &Cli) -> Result<Option<Vec<Key>>, Failure> {
 /// order from the random device or from the file of `--random-source`.
 pub(crate) fn draws_a_salt(keys: Option<&[Key]>) -> bool {
     keys.is_some_and(|keys| keys.iter().any(|key| key.order == KeyOrder::Random))
+}
+
+/// `reads_month_names` tells whether a key of `keys` names the order of `-M`, which is the
+/// only order that reads the month names of the locale.
+pub(crate) fn reads_month_names(keys: Option<&[Key]>) -> bool {
+    keys.is_some_and(|keys| keys.iter().any(|key| key.order == KeyOrder::Month))
 }
 
 #[cfg(test)]
@@ -1139,6 +1408,8 @@ mod tests {
             separator: None,
             tie: Some(WholeLine::Ascending),
             order,
+            weights: Weights::None,
+            walk: Walk::Ordered,
         }
     }
 

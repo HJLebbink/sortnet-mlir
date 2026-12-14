@@ -18,9 +18,11 @@ mod debug;
 mod external;
 mod keyed;
 mod output;
+mod refusal;
 mod sizes;
 mod spill;
 
+use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -29,9 +31,8 @@ use std::process::ExitCode;
 use std::thread;
 
 use clap::Parser;
-use clap::error::ErrorKind;
 use sortnet_mlir::Order;
-use sortnet_strsort::lines::{self, Disorder};
+use sortnet_strsort::lines;
 use sortnet_strsort::sorted_positions;
 use sortnet_textorder::quote::{named, shown};
 use sortnet_textorder::{SALT_LEN, salt_from_bytes};
@@ -243,6 +244,27 @@ fn cannot_read(file: &OsStr, error: io::Error) -> Failure {
     open_failed("cannot read", file, error)
 }
 
+/// `read_files` appends the bytes of every input `file` to `text`, each of them ended by
+/// `terminator`.
+fn read_files(files: &[OsString], text: &mut Vec<u8>, terminator: u8) -> Result<(), Failure> {
+    for file in files {
+        let start = text.len();
+        read(file, "cannot read", text)?;
+        behind_a_terminator(text, start, terminator);
+    }
+    Ok(())
+}
+
+/// `behind_a_terminator` ends the bytes of one input by `terminator` where those bytes
+/// wrote something and stopped without one, so that the last line of that input stands in
+/// the text like every other line. `start` is where the bytes of that input begin.
+fn behind_a_terminator(text: &mut Vec<u8>, start: usize, terminator: u8) {
+    // The last line of a file ends there, with or without its terminator.
+    if text.len() > start && text.last() != Some(&terminator) {
+        text.push(terminator);
+    }
+}
+
 /// `random_salt` returns the 16 bytes that `-R` draws its order from: the content of
 /// the file of `--random-source`, or the bytes of the random device. Every byte of the
 /// file weighs, so the same file gives the same order again.
@@ -339,9 +361,24 @@ fn os_string(name: &[u8]) -> OsString {
 enum By<'a> {
     /// The keys that the compare of `keyed` reads out of every line.
     Keys(&'a Keyed),
-    /// The bytes of the lines themselves. `disorder` is the first line that does not follow
-    /// the line before it, or None for a text that already follows itself.
-    Bytes(Option<Disorder>),
+    /// The bytes of the lines themselves, beside the place in the text of the first line
+    /// that does not follow the line before it, or None for a text that already follows
+    /// itself.
+    Bytes(Option<usize>),
+}
+
+/// `out_of_order` answers whether `line` does not follow `before`, which is the order of
+/// `order` turned around by `-r`, and with `unique` the answer equal for two lines that
+/// hold the same bytes.
+fn out_of_order(order: Order, unique: bool) -> impl Fn(&[u8], &[u8]) -> bool {
+    let wrong = match order {
+        Order::Ascending => Ordering::Greater,
+        Order::Descending => Ordering::Less,
+    };
+    move |before, line| {
+        let found = before.cmp(line);
+        found == wrong || (unique && found == Ordering::Equal)
+    }
 }
 
 /// `write_sorted` writes the lines of `text` in the order of `by` through `sink`. With
@@ -357,44 +394,47 @@ fn write_sorted(
 ) -> io::Result<()> {
     match by {
         By::Keys(keyed) => keyed.write_ordered(sink, text, terminator, unique, threads),
-        By::Bytes(disorder) => write_sorted_bytes(
-            sink,
-            text,
-            disorder.as_ref(),
-            terminator,
-            order,
-            unique,
-            threads,
-        ),
+        By::Bytes(place) => {
+            write_sorted_bytes(sink, text, place, terminator, order, unique, threads)
+        }
     }
 }
 
 /// `write_sorted_bytes` writes the lines of `text` in their byte order through `sink`.
-/// `disorder` is the first line that does not follow the line before it, or None for a text
-/// that is already in order. With `unique`, each line stays once.
+/// `place` is the place in `text` of the first line that does not follow the line before
+/// it, or None for a text that already follows itself. With `unique`, each line stays once.
 fn write_sorted_bytes(
     sink: &mut dyn Write,
     text: &[u8],
-    disorder: Option<&Disorder>,
+    place: Option<usize>,
     terminator: u8,
     order: Order,
     unique: bool,
     threads: usize,
 ) -> io::Result<()> {
     // An input that is already in order is the output.
-    let Some(disorder) = disorder else {
+    let Some(place) = place else {
         return sink.write_all(text);
     };
-    let (ordered, end) = text.split_at(disorder.offset as usize);
+    let (ordered, end) = text.split_at(place);
     if end.len() <= text.len() / SHORT_END {
-        let others = lines::split(end, terminator, threads);
-        let mut positions = sorted_positions(&others, threads);
+        let tail = lines::split(end, terminator, threads);
+        let mut positions = sorted_positions(&tail, threads);
         if order == Order::Descending {
             positions.reverse();
         }
-        let others: Vec<&[u8]> = positions.iter().map(|&at| others[at as usize]).collect();
-        let merged = lines::inserted(ordered, &others, terminator, order, unique);
-        return sink.write_all(&merged);
+        let rest: Vec<(&[u8], &[u8])> = positions
+            .iter()
+            .map(|&position| (tail[position as usize], tail[position as usize]))
+            .collect();
+        // The head is written as it stands and every inserted line goes through the buffer
+        // of the writer, so the merged text is never gathered in memory.
+        return lines::write_inserted(sink, ordered, &rest, terminator, unique, |line, &other| {
+            match order {
+                Order::Ascending => line.cmp(other),
+                Order::Descending => other.cmp(line),
+            }
+        });
     }
     let all = lines::split(text, terminator, threads);
     let mut positions = sorted_positions(&all, threads);
@@ -490,8 +530,10 @@ fn run(
         debug::notes(program, cli, keys.as_deref(), arguments, rewritten);
     }
     // The locale is read here, once, before the threads of the run start: asking the C
-    // library for the month names chooses the locale of the whole process.
-    let locale = sortnet_textorder::Locale::detect();
+    // library for the month names chooses the locale of the whole process. Only an order of
+    // `-M` reads the month names, so a run that names no such order asks for none.
+    let months = cli.modes().month || keyed::reads_month_names(keys.as_deref());
+    let locale = sortnet_textorder::Locale::detect(months);
     let cores =
         || thread::available_parallelism().map_or(1, |count| count.get().min(DEFAULT_THREADS));
     let threads = cli.parallel.map_or_else(
@@ -560,24 +602,20 @@ fn run(
         // The sizes of the inputs, where known, reserve the whole text at once, with room
         // for the terminator each file may lack.
         let mut text = Vec::with_capacity(sizes.read.map_or(0, |bytes| bytes + files.len()));
-        for file in &files {
-            let start = text.len();
-            read(file, "cannot read", &mut text)?;
-            // The last line of a file ends there, with or without its terminator.
-            if text.len() > start && text.last() != Some(&terminator) {
-                text.push(terminator);
-            }
-        }
+        read_files(&files, &mut text, terminator)?;
         text
     };
     // An input of the byte order that already follows itself is its own output, and the
-    // asking reads the bytes of the input rather than the file the result goes to.
+    // asking reads the bytes of the input rather than the file the result goes to. Every
+    // line of the text stands behind a terminator, and the bytes behind the last one are no
+    // line, so the asking walks the text in place.
     let by = match &keyed {
         Some(keyed) => By::Keys(keyed),
-        None => By::Bytes(
-            lines::first_out_of_order(&text[..], terminator, order, cli.unique)
-                .map_err(read_failed)?,
-        ),
+        None => By::Bytes(lines::adjacent_disorder(
+            &text,
+            terminator,
+            out_of_order(order, cli.unique),
+        )),
     };
     written.write_sorted(
         |sink| write_sorted(sink, &text, by, terminator, order, cli.unique, threads),
@@ -642,20 +680,9 @@ fn main() -> ExitCode {
         sortnet_textorder::fields::rewrite_legacy_arguments(called.clone());
     let cli = match Cli::try_parse_from(&arguments) {
         Ok(cli) => cli,
-        // uutils ends with status 1 for a missing or an unknown value of an option, but with
-        // status 2 for a word of no byte behind the option that asks for a count of sorts: that
-        // word is a word that is no count, which `--parallel` reads as its parser reads any other.
-        Err(error) if error.kind() == ErrorKind::InvalidValue => {
-            // The status already says that the line is wrong.
-            let _ = error.print();
-            let status = if cli::no_word_for_a_count(&error) {
-                2
-            } else {
-                1
-            };
-            return ExitCode::from(status);
-        }
-        Err(error) => error.exit(),
+        // The words of a refusal and the status of it both come from `refusal`, which words the
+        // report the way the reference words it.
+        Err(error) => return ExitCode::from(refusal::report(&error)),
     };
     // A merge or an external sort keeps its temporary files until the run ends, and a
     // signal must not leave them behind. The answers of uutils cover `SIGHUP`, `SIGINT`
@@ -689,7 +716,11 @@ fn ended(
 
 #[cfg(test)]
 mod tests {
-    use super::{BYTES_PER_THREAD, DEFAULT_THREADS, default_threads};
+    use super::{
+        BYTES_PER_THREAD, DEFAULT_THREADS, behind_a_terminator, default_threads, out_of_order,
+    };
+    use sortnet_mlir::Order;
+    use sortnet_strsort::lines;
 
     /// `on` returns the count of threads a run of an input of `bytes` picks on a machine
     /// that offers `cores` of them.
@@ -748,5 +779,94 @@ mod tests {
             DEFAULT_THREADS
         });
         assert!(asked.get(), "a run that could start a second thread asks");
+    }
+
+    /// The bodies of the inputs of a run: none, an open line out of order, lines that
+    /// follow one another, and lines with a repeat among them.
+    const BODIES: [&[u8]; 4] = [b"", b"b\na", b"a\nb\n", b"m\nm\nl\n"];
+
+    /// `text_of` returns the text a run makes of `bodies`: the bytes of each body behind
+    /// the bytes before it, every body that wrote bytes ended by `terminator`.
+    fn text_of(bodies: &[&[u8]], terminator: u8) -> Vec<u8> {
+        let mut text = Vec::new();
+        for body in bodies {
+            let start = text.len();
+            text.extend_from_slice(body);
+            behind_a_terminator(&mut text, start, terminator);
+        }
+        text
+    }
+
+    #[test]
+    fn the_text_a_run_makes_of_the_inputs_ends_with_the_terminator() {
+        for terminator in [b'\n', 0] {
+            let text = text_of(&BODIES, terminator);
+            assert!(
+                text.is_empty() || text.last() == Some(&terminator),
+                "a text whose last byte is no terminator leaves an open line behind the \
+                 last terminator for the check of the order"
+            );
+        }
+    }
+
+    /// `cuts` returns every place in `text` where a piece can end: the place before the
+    /// first byte, every place behind a terminator, and the place behind the last byte. A
+    /// piece of a text ends behind a terminator, so no piece cuts a line.
+    fn cuts(text: &[u8], terminator: u8) -> Vec<usize> {
+        let mut cuts = vec![0];
+        cuts.extend(
+            text.iter()
+                .enumerate()
+                .filter(|&(_, &byte)| byte == terminator)
+                .map(|(at, _)| at + 1),
+        );
+        if cuts.last() != Some(&text.len()) {
+            cuts.push(text.len());
+        }
+        cuts
+    }
+
+    #[test]
+    fn the_place_of_the_line_out_of_order_is_the_same_at_every_cut_behind_a_terminator() {
+        for terminator in [b'\n', 0] {
+            let text = text_of(&BODIES, terminator);
+            for order in [Order::Ascending, Order::Descending] {
+                for unique in [false, true] {
+                    let apart = out_of_order(order, unique);
+                    let answer = lines::adjacent_disorder(&text, terminator, &apart);
+                    let read = lines::first_out_of_order(&text[..], terminator, order, unique)
+                        .expect("the bytes of a text are read without a failure")
+                        .map(|found| found.offset as usize);
+                    assert_eq!(answer, read, "{terminator:?}, {order:?}, unique {unique}");
+                    for at in cuts(&text, terminator) {
+                        let (head, tail) = text.split_at(at);
+                        let found = match lines::adjacent_disorder(head, terminator, &apart) {
+                            Some(place) => Some(place),
+                            None => {
+                                // The first line of the tail has no line before it within
+                                // the tail, so the border asks that pair of its own.
+                                let seam = match (
+                                    lines::end_line(head, terminator),
+                                    lines::first_line(tail, terminator),
+                                ) {
+                                    (Some(last), Some(first)) => apart(last, first),
+                                    _ => false,
+                                };
+                                if seam {
+                                    Some(at)
+                                } else {
+                                    lines::adjacent_disorder(tail, terminator, &apart)
+                                        .map(|place| at + place)
+                                }
+                            }
+                        };
+                        assert_eq!(
+                            found, answer,
+                            "{terminator:?}, {order:?}, unique {unique}, cut at {at}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

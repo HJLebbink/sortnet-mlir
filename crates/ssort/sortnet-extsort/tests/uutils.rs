@@ -11,36 +11,19 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 
-use sortnet_extsort::{Batch, Budget, Format, Input, Output, Scratch};
+use sortnet_extsort::{Batch, Budget, Format, Output};
 use sortnet_testkit::Rng;
 
 #[allow(dead_code, unreachable_pub)]
 mod common;
 
-use common::{joined, same};
+use common::{Folder, joined, same, split};
 
-/// `uutils` returns the `sort` of uutils of the machine: the first of the three names
-/// whose `--version` says uutils coreutils.
-fn uutils() -> &'static Path {
-    static CHOICE: OnceLock<Option<PathBuf>> = OnceLock::new();
-    CHOICE
-        .get_or_init(|| {
-            ["sort", "uu-sort", "uusort"]
-                .into_iter()
-                .find(|name| {
-                    Command::new(name)
-                        .arg("--version")
-                        .output()
-                        .is_ok_and(|started| {
-                            String::from_utf8_lossy(&started.stdout).contains("uutils coreutils")
-                        })
-                })
-                .map(PathBuf::from)
-        })
-        .as_deref()
-        .expect("these tests need the sort of uutils")
+/// `uutils` returns the path of the sort of uutils of the machine, which is the release the
+/// comparisons of the project stand on.
+fn uutils() -> PathBuf {
+    sortnet_testkit::reference::uutils()
 }
 
 /// The order and the line ending one comparison runs.
@@ -102,82 +85,34 @@ impl Case {
     }
 }
 
-/// The files of one comparison: the inputs in a folder of their own, and the folder the
-/// library is told to put its temporary files in.
-struct Folder {
-    path: PathBuf,
-    temporary: PathBuf,
+/// `run` runs uutils on `arguments` in the C locale and returns the bytes it wrote.
+fn run(arguments: &[OsString]) -> Vec<u8> {
+    let started = Command::new(uutils())
+        .args(arguments)
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        started.status.success(),
+        "{arguments:?}: {}",
+        String::from_utf8_lossy(&started.stderr)
+    );
+    started.stdout
 }
 
-impl Folder {
-    fn new(name: &str) -> Folder {
-        let path = std::env::temp_dir().join(format!(
-            "sortnet-extsort-{name}-{}-{:?}",
-            std::process::id(),
-            std::thread::current().id()
-        ));
-        let _ = fs::remove_dir_all(&path);
-        let temporary = path.join("t");
-        fs::create_dir_all(&temporary).unwrap();
-        Folder { path, temporary }
-    }
-
-    /// `write` puts `content` in the file `name` and returns its path.
-    fn write(&self, name: &str, content: &[u8]) -> PathBuf {
-        let path = self.path.join(name);
-        fs::write(&path, content).unwrap();
-        path
-    }
-
-    /// `inputs` writes `texts` as `f0`, `f1`, ... and returns them as inputs.
-    fn inputs(&self, texts: &[Vec<u8>]) -> Vec<Input> {
-        texts
-            .iter()
-            .enumerate()
-            .map(|(number, text)| Input::Path(self.write(&format!("f{number}"), text)))
-            .collect()
-    }
-
-    /// `scratch` names the one folder the library may use for its temporary files.
-    fn scratch(&self) -> Scratch {
-        Scratch::new(vec![self.temporary.clone()]).expect("one folder is named")
-    }
-
-    /// `run` runs uutils on `arguments` in the C locale and returns the bytes it wrote.
-    fn run(&self, arguments: &[OsString]) -> Vec<u8> {
-        let started = Command::new(uutils())
-            .args(arguments)
-            .env("LC_ALL", "C")
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(
-            started.status.success(),
-            "{arguments:?}: {}",
-            String::from_utf8_lossy(&started.stderr)
-        );
-        started.stdout
-    }
-
-    /// `says` names the comparison in a failing assertion.
-    fn says(&self, arguments: &[OsString], made: &[u8], wanted: &[u8], note: &str) {
-        assert!(
-            made == wanted,
-            "{}: another output for {arguments:?} in {}\n{}\nwanted {} bytes, got {}\n{}",
-            note,
-            self.path.display(),
-            self.path.display(),
-            wanted.len(),
-            made.len(),
-            first_difference(wanted, made),
-        );
-    }
-}
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
+/// `says` names the comparison in a failing assertion.
+fn says(folder: &Folder, arguments: &[OsString], made: &[u8], wanted: &[u8], note: &str) {
+    assert!(
+        made == wanted,
+        "{}: another output for {arguments:?} in {}\n{}\nwanted {} bytes, got {}\n{}",
+        note,
+        folder.path.display(),
+        folder.path.display(),
+        wanted.len(),
+        made.len(),
+        first_difference(wanted, made),
+    );
 }
 
 /// `first_difference` locates the first byte where the two outputs part.
@@ -224,7 +159,7 @@ fn merged(label: &str, case: Case, batch: Option<usize>, texts: &[Vec<u8>]) {
         arguments.push(OsString::from(format!("--batch-size={count}")));
     }
     arguments.extend(names.iter().map(|name| name.as_os_str().to_os_string()));
-    let wanted = folder.run(&arguments);
+    let wanted = run(&arguments);
 
     let made = folder.path.join("out");
     let note = format!("{label} batch {batch:?} {case:?}");
@@ -244,7 +179,7 @@ fn merged(label: &str, case: Case, batch: Option<usize>, texts: &[Vec<u8>]) {
     .unwrap_or_else(|source| panic!("{note}: {source}"));
 
     let written = fs::read(&made).unwrap();
-    folder.says(&arguments, &written, &wanted, &note);
+    says(&folder, &arguments, &written, &wanted, &note);
     assert_no_temporary_file(&folder.temporary, &note);
 }
 
@@ -277,7 +212,7 @@ fn sorted_by_library(
         arguments.push(OsString::from("--compress-program=gzip"));
     }
     arguments.extend(names.iter().map(|name| name.as_os_str().to_os_string()));
-    let wanted = folder.run(&arguments);
+    let wanted = run(&arguments);
 
     let made = folder.path.join("out");
     let note = format!("{label} budget {budget} batch {batch:?} compressed {compressed} {case:?}");
@@ -303,7 +238,7 @@ fn sorted_by_library(
     .unwrap_or_else(|source| panic!("{note}: {source}"));
 
     let written = fs::read(&made).unwrap();
-    folder.says(&arguments, &written, &wanted, &note);
+    says(&folder, &arguments, &written, &wanted, &note);
     assert_no_temporary_file(&folder.temporary, &note);
 }
 
@@ -318,31 +253,12 @@ fn positions(lines: &[&[u8]], reverse: bool) -> Vec<u64> {
     order
 }
 
-/// `lines` returns the lines of `text`, split on `terminator`.
-fn lines(text: &[u8], terminator: u8) -> Vec<&[u8]> {
-    let mut start = 0;
-    let mut found = Vec::new();
-    for at in 0..text.len() {
-        if text[at] == terminator {
-            found.push(&text[start..at]);
-            start = at + 1;
-        }
-    }
-    if start < text.len() {
-        found.push(&text[start..]);
-    }
-    found
-}
-
 /// `drawn` returns `count` lines of up to `length` bytes of `alphabet`, as one text whose
 /// lines end in `terminator`.
 fn drawn(rng: &mut Rng, count: usize, length: u64, terminator: u8, alphabet: &[u8]) -> Vec<u8> {
     let mut text = Vec::new();
     for _ in 0..count {
-        for _ in 0..rng.next_u64() % (length + 1) {
-            let draw = rng.next_u64() % alphabet.len() as u64;
-            text.push(alphabet[draw as usize]);
-        }
+        text.extend(sortnet_testkit::line(rng, alphabet, 0, length as usize));
         text.push(terminator);
     }
     text
@@ -350,7 +266,7 @@ fn drawn(rng: &mut Rng, count: usize, length: u64, terminator: u8, alphabet: &[u
 
 /// `sorted_lines` returns `text` with its lines in the byte order.
 fn sorted_lines(text: &[u8], terminator: u8) -> Vec<u8> {
-    let mut found = lines(text, terminator);
+    let mut found = split(text, terminator);
     found.sort_unstable();
     joined(&found, terminator)
 }
@@ -477,7 +393,7 @@ fn merge_of_an_output_that_is_an_input() {
     arguments.extend(names.iter().map(|name| name.as_os_str().to_os_string()));
     // uutils writes the output file, which is one of the inputs too, so the bytes it made
     // are read from there and the inputs are put back for our own turn.
-    folder.run(&arguments);
+    run(&arguments);
     let wanted = fs::read(&made).unwrap();
     for (number, text) in texts.iter().enumerate() {
         folder.write(&format!("f{number}"), text);
@@ -497,7 +413,13 @@ fn merge_of_an_output_that_is_an_input() {
     .expect("the merge over its own output works");
 
     let written = fs::read(&made).unwrap();
-    folder.says(&arguments, &written, &wanted, "output that is an input");
+    says(
+        &folder,
+        &arguments,
+        &written,
+        &wanted,
+        "output that is an input",
+    );
     assert_no_temporary_file(&folder.temporary, "output that is an input");
 }
 

@@ -24,18 +24,22 @@
 //!   option standing behind `--`;
 //! - `--help` and `--version` beside a wrong option, beside a file that is not there, and beside
 //!   `--`;
-//! - `-- +0 file`, where the position form of old `sort` stands behind the separator.
+//! - `-- +0 file`, where the position form of old `sort` stands behind the separator, and
+//!   `-o +0.0 file`, where the position form stands behind an option that reads a second word as
+//!   the value of the option. The second shape is the one that decides how many words the rewrite
+//!   of the form hands the parser: an option reads the word behind the option, so a pair of two
+//!   words would leave the definition of the pair for the parser to read as an operand.
 //!
 //! Two parts of an answer stand outside the comparison, and the README states both. The help
 //! screen, the usage line and the placeholders they name are worded for the program that shows
 //! them, so a case that asks for the screen compares its status alone, and a test of its own
 //! checks that the screen of either program reaches standard output. Where both programs refused
-//! the same command line, the sentence of the refusal is worded by `clap` for its own program; the
-//! harness reads the same sentence out of both messages and says so with `Drift::clap_refusal`,
-//! this file names that case `Refused`, and it counts apart from the findings `ssort` owes an
-//! answer for. A refusal that differs in its first line, or in the words one option accepts, is a
-//! finding of its own, and so is a run that ended another way. Every other difference of the words
-//! is a finding too, and the names of the program itself the harness takes out of both.
+//! the command line, the report of the refusal is worded by the program that writes it, in the
+//! arms of `src/refusal.rs` of `ssort` and in `clap_localization.rs` of `uucore` of the reference,
+//! and every byte of the two reports is compared, the usage paragraph included. In both programs
+//! the usage line of a refusal holds one list of operands behind the name of the program, and the
+//! harness writes the name of the program as `sort` in both reports. A run that ended another way
+//! is a finding, and so is every other difference of the words.
 //!
 //! The orders that leave no single result of the lines are the work of the files that hold them,
 //! so a case that draws one of them reads no more than one line, where no order is to be had: the
@@ -68,9 +72,9 @@ use sortnet_testkit::Rng;
 mod common;
 
 use common::{
-    Case, Expect, Kind, Program, args_of,
+    Case, Expect, Kind, Program, Refusal, answers, args_of,
     draw::{below, chance, pick},
-    drift, words_shape,
+    finding, words_shape,
 };
 
 /// The seed every case of the default run draws from. A case mixes the seed with its index.
@@ -163,6 +167,13 @@ const SHARED: &[&str] = &[
     "ke", "m", "n", "nu", "p", "pa", "r", "ra", "random-", "re", "rev", "s", "st", "t", "te",
     "tem", "u", "un", "v", "ve", "vers", "version-", "z", "ze",
 ];
+
+/// The starts of one and of two letters that no long name starts with. Against such a start the
+/// tip about a similar argument names an argument that no word of the draw holds, and two names of
+/// the reference can score alike against the start: `no` between `ignore-case` and `random-sort`,
+/// `fe` between `files0-from` and `buffer-size`, and `nn` between `ignore-nonprinting` and
+/// `human-numeric-sort`.
+const NOTHING: &[&str] = &["no", "nn", "fe", "q", "zz"];
 
 /// The words of `--sort`, every one of which the parser reads as the order its letter names.
 const SORT_WORDS: &[&str] = &[
@@ -362,7 +373,7 @@ enum Family {
     Joined,
     /// `--help` or `--version` beside another word.
     Screen,
-    /// The position form of old `sort`, behind `--` or not.
+    /// The position form of old `sort`, behind `--`, behind an option that takes a word, or alone.
     Legacy,
 }
 
@@ -567,13 +578,30 @@ fn values(name: &str) -> &'static [&'static str] {
     }
 }
 
+/// `resolves` returns the long name that a word of the parser answers to, or `None` for a word
+/// that answers to no name or to two names. A whole name answers to the whole name, whatever other
+/// name starts with the word, as `infer_long_args` of `clap` reads a word of the command line:
+/// `--version` is the version and not a start of `--version-sort`.
+fn resolves(word: &str) -> Option<&'static str> {
+    let whole = LONG.iter().copied().find(|name| *name == word);
+    if whole.is_some() {
+        return whole;
+    }
+    let mut named = LONG.iter().copied().filter(|name| name.starts_with(word));
+    let name = named.next()?;
+    named.next().is_none().then_some(name)
+}
+
 /// `draw_prefix` cuts a long option short, with its value behind an `=` or as the next word.
 fn draw_prefix(rng: &mut Rng, plan: &mut Plan, wants: &mut Wants) {
     let name = *pick(rng, LONG);
     let mut word = if chance(rng, 30) {
-        // A start of no single option, or a name of no option at all.
+        // A start of no single option, a start of nothing, or a name of no option at all.
         if chance(rng, 60) {
             (*pick(rng, SHARED)).to_string()
+        } else if chance(rng, 25) {
+            plan.tags.push("start-of-nothing");
+            (*pick(rng, NOTHING)).to_string()
         } else {
             misspelling(rng, name)
         }
@@ -583,34 +611,41 @@ fn draw_prefix(rng: &mut Rng, plan: &mut Plan, wants: &mut Wants) {
     };
     // A name that no one option answers to is a word the parser stops on, whatever it is drawn
     // from: a start two options share, a start of nothing, or a name of no option at all.
-    if LONG
-        .iter()
-        .filter(|full| full.starts_with(word.as_str()))
-        .count()
-        != 1
-    {
-        plan.refused();
-    }
     // The whole name of `--debug` would compare the marks of a `--debug` run, which `pipes.rs`
     // and `mergecheck.rs` hold; a start of it is what is drawn here.
     if word == "debug" {
         word.pop();
     }
+    match resolves(&word) {
+        None => plan.refused(),
+        // The screen of `--help` or `--version` holds the words of the program that wrote the
+        // screen, as the README states, so only the status of such a case is compared, as in the
+        // screen family of `draw_screen`.
+        Some("help" | "version") => {
+            plan.expect = Expect::Status;
+            plan.tags.push("screen");
+        }
+        Some(_) => {}
+    }
+    // The two dashes go in front of the start that the draw cut, because `LONG` holds every name
+    // without the two dashes: a start without the dashes is an operand to both programs and no
+    // option at all.
+    let option = format!("--{word}");
     let pool = values(name);
     if pool.is_empty() {
         if chance(rng, 25) {
-            plan.push(&format!("{word}{}", pick(rng, NO_VALUE)));
+            plan.push(&format!("{option}{}", pick(rng, NO_VALUE)));
         } else {
-            plan.push(&word);
+            plan.push(&option);
         }
         return;
     }
     let value = *pick(rng, pool);
     let joined = name != "check" && chance(rng, 50);
     if joined {
-        plan.push(&format!("{word}={value}"));
+        plan.push(&format!("{option}={value}"));
     } else {
-        plan.push(&word);
+        plan.push(&option);
         if name != "check" || chance(rng, 40) {
             plan.push(value);
         }
@@ -943,7 +978,12 @@ fn draw_screen(rng: &mut Rng, plan: &mut Plan) {
     }
 }
 
-/// `draw_legacy` draws the position form of old `sort`, standing behind `--` or not.
+/// The options that read the word behind them as their own value. The position form of old `sort`
+/// standing in that word is the shape that decides how many words its rewrite hands the parser.
+const WORD_TAKERS: &[&str] = &["-o", "-T", "-t", "--parallel"];
+
+/// `draw_legacy` draws the position form of old `sort`, standing behind `--`, standing behind an
+/// option that reads the word behind the option, or standing alone.
 fn draw_legacy(rng: &mut Rng, plan: &mut Plan, wants: &mut Wants) {
     let pair: &[&str] = pick(
         rng,
@@ -957,7 +997,7 @@ fn draw_legacy(rng: &mut Rng, plan: &mut Plan, wants: &mut Wants) {
             &["+0", "+1"][..],
         ],
     );
-    match below(rng, 4) {
+    match below(rng, 5) {
         0 => {
             plan.push("--");
             pair.iter().for_each(|word| plan.push(word));
@@ -971,7 +1011,12 @@ fn draw_legacy(rng: &mut Rng, plan: &mut Plan, wants: &mut Wants) {
             pair.iter().for_each(|word| plan.push(word));
             plan.push("--");
         }
-        _ => pair.iter().for_each(|word| plan.push(word)),
+        3 => pair.iter().for_each(|word| plan.push(word)),
+        _ => {
+            plan.push(pick(rng, WORD_TAKERS));
+            plan.tags.push("behind-option");
+            pair.iter().for_each(|word| plan.push(word));
+        }
     }
     wants.fields = pair[0] != "+0" && pair[0] != "+0n" && pair[0] != "+9";
 }
@@ -1096,6 +1141,10 @@ fn spill_lines(rng: &mut Rng) -> Vec<u8> {
 struct Counts {
     hard: usize,
     soft: usize,
+    /// The runs of the locale that both programs refused in the report of the option parser.
+    refusals: usize,
+    /// The runs of [`Counts::refusals`] whose two reports agreed in every byte.
+    alike: usize,
 }
 
 /// The differences one run collected.
@@ -1128,13 +1177,10 @@ impl Tally {
     }
 
     /// `count` records one reported case of `locale`: its kind, its total, and its print while the
-    /// run has room for it. The two sentences of one refusal of a word stand in no total: both
-    /// programs refused the same word, and only the sentence of `clap` differs.
+    /// run has room for it. A report of a refusal of the option parser that stands apart from the
+    /// report of the reference counts with the hard findings: `ssort` owes the same bytes there.
     fn count(&mut self, locale: &'static str, kind: &'static str, report: String) {
         *self.kinds.entry(kind).or_insert(0) += 1;
-        if kind == Kind::Refused.name() {
-            return;
-        }
         if kind == Kind::WordsText.name() {
             self.soft += 1;
             self.locales.entry(locale).or_default().soft += 1;
@@ -1154,6 +1200,16 @@ impl Tally {
             }
         }
     }
+
+    /// `refuse` records that the run of `locale` wrote the report of a refusal of the option parser
+    /// in both programs, and whether the two reports agreed in every byte.
+    fn refuse(&mut self, locale: &'static str, alike: bool) {
+        let counts = self.locales.entry(locale).or_default();
+        counts.refusals += 1;
+        if alike {
+            counts.alike += 1;
+        }
+    }
 }
 
 /// `compare_drawn` draws the command lines of `seed`, runs each on both programs in both locales,
@@ -1162,14 +1218,14 @@ fn compare_drawn(test: &str, seed: u64, cases: usize) {
     let locales = [LOCALE_C, LOCALE_UTF8];
     let workers = WORKERS.min(cases.max(1));
     let chunk = cases.div_ceil(workers);
-    let parts: Vec<Vec<(&'static str, &'static str, String)>> = thread::scope(|scope| {
+    let parts: Vec<Vec<Drawn>> = thread::scope(|scope| {
         let joins: Vec<_> = (0..workers)
             .map(|worker| {
                 let from = (worker * chunk).min(cases);
                 let to = (from + chunk).min(cases);
                 scope.spawn(move || {
                     (from..to)
-                        .flat_map(|index| run_case(index, seed, &locales))
+                        .map(|index| run_case(index, seed, &locales))
                         .collect::<Vec<_>>()
                 })
             })
@@ -1178,28 +1234,30 @@ fn compare_drawn(test: &str, seed: u64, cases: usize) {
     });
     let mut tally = Tally::new();
     for part in parts {
-        for (locale, kind, line) in part {
-            tally.count(locale, kind, line);
+        for drawn in part {
+            for (locale, kind, line) in drawn.findings {
+                tally.count(locale, kind, line);
+            }
+            for (locale, alike) in drawn.refusals {
+                tally.refuse(locale, alike);
+            }
         }
     }
     println!("{test}: {cases} command lines in the locales {locales:?}, seed {seed:#x}");
     for locale in locales {
         let counts = tally.locales.get(locale).copied().unwrap_or_default();
         println!(
-            "{test}: {locale}: {} hard and {} soft differences",
-            counts.hard, counts.soft
+            "{test}: {locale}: {} hard and {} soft differences, {} refusals of the option parser \
+             answered by both programs, {} of them in every byte",
+            counts.hard, counts.soft, counts.refusals, counts.alike
         );
     }
+    let refusals = tally.locales.values().map(|c| c.refusals).sum::<usize>();
+    let alike = tally.locales.values().map(|c| c.alike).sum::<usize>();
     println!(
-        "{test}: total: {} hard and {} soft differences, beside {} refusals of one word that both \
-         programs answered",
-        tally.hard,
-        tally.soft,
-        tally
-            .kinds
-            .get(Kind::Refused.name())
-            .copied()
-            .unwrap_or_default()
+        "{test}: total: {} hard and {} soft differences, beside {refusals} refusals of the option \
+         parser, of which {alike} answered in every byte",
+        tally.hard, tally.soft
     );
     for (kind, count) in &tally.kinds {
         println!("{test}: {count} differences of kind {kind}");
@@ -1216,40 +1274,58 @@ fn compare_drawn(test: &str, seed: u64, cases: usize) {
     assert_eq!(
         tally.hard, 0,
         "{test}: {0} hard differences stand in the OPT lines above, where the status, a byte of \
-         the answer, a byte of the file of `-o` or the class of a message differs from the \
-         reference; {test} asks for none (the seed is {seed:#x})",
+         the answer, a byte of the file of `-o`, every byte of the report of a refusal of the \
+         option parser or the class of a message differs from the reference; {test} asks for none \
+         (the seed is {seed:#x})",
         tally.hard
     );
     assert_eq!(
         tally.soft, 0,
         "{test}: {0} soft differences stand in the OPT lines above, where both programs failed \
-         and only the words differ, and none of them is a refusal of one word by `clap`; {test} \
-         asks for none (the seed is {seed:#x})",
+         and only the words differ; {test} asks for none (the seed is {seed:#x})",
         tally.soft
     );
 }
 
+/// What one drawn case left for the report of its run.
+struct Drawn {
+    /// One report for each difference the case left, each with the locale and the kind it came
+    /// from.
+    findings: Vec<(&'static str, &'static str, String)>,
+    /// For every locale in which both programs wrote the report of a refusal of the option parser,
+    /// whether the two reports agreed in every byte.
+    refusals: Vec<(&'static str, bool)>,
+}
+
 /// `run_case` compares both programs on case `index` of `seed` in every locale, and returns one
-/// report for each difference it found, each with the locale and the kind it came from.
-fn run_case(
-    index: usize,
-    seed: u64,
-    locales: &[&'static str],
-) -> Vec<(&'static str, &'static str, String)> {
+/// report for each difference it found, each with the locale and the kind it came from, beside the
+/// answer of every locale that reached a refusal of the option parser.
+fn run_case(index: usize, seed: u64, locales: &[&'static str]) -> Drawn {
     let plan = draw(index as u64, seed);
-    let mut found = Vec::new();
+    let mut drawn = Drawn {
+        findings: Vec::new(),
+        refusals: Vec::new(),
+    };
     for &locale in locales {
-        let Some(one) = drift("options", &plan.case(locale)) else {
-            continue;
+        let case = plan.case(locale);
+        let answered = answers("options", &case);
+        match answered.refusal {
+            Refusal::NotBoth => {}
+            Refusal::Alike => drawn.refusals.push((locale, true)),
+            Refusal::Apart => drawn.refusals.push((locale, false)),
+        }
+        // Every byte of the report of a refusal of the option parser is compared, whatever the
+        // expectation of the case, so a report whose bytes stand apart from the bytes of the
+        // reference is a finding `ssort` owes an answer for, of the same kind as a wrong status or
+        // a wrong byte of the answer.
+        let kind = match answered.refusal {
+            Refusal::Apart => Kind::Refused,
+            Refusal::NotBoth | Refusal::Alike => match answered.kind {
+                Some(kind) => kind,
+                None => continue,
+            },
         };
-        // Where both programs refused one word of one option and only the sentence of `clap`
-        // differs, the difference is worded by `clap` for the program it stands in. It stands in
-        // no total; the status, the bytes and the fact that both wrote words were still compared.
-        let kind = match (one.clap_refusal, one.kind) {
-            (true, Kind::WordsText) => Kind::Refused,
-            (_, kind) => kind,
-        };
-        found.push((
+        drawn.findings.push((
             locale,
             kind.name(),
             format!(
@@ -1268,13 +1344,19 @@ fn run_case(
                         common::report_bytes(bytes, Some(120)),
                     ))
                     .collect::<Vec<_>>(),
-                one.report,
+                finding(&case, kind, false, &answered),
             ),
         ));
     }
-    found
+    drawn
 }
 
+/// Every drawn refusal of the option parser answered in every byte, on both seeds and in both
+/// locales, so the drawn comparison reads a report of a refusal whole: the status, the bytes of
+/// standard output, the bytes of the file of `-o` and every byte of standard error but the name of
+/// the program, which the harness writes as `sort` in both reports. The usage paragraph of a
+/// refusal stands inside the comparison. A report that differs from the report of the reference
+/// is a finding of kind `Refused`, which weighs as much as a wrong status.
 #[test]
 fn drawn_options_answer_like_the_reference_in_the_two_locales() {
     compare_drawn("options", SEED, CASES);
@@ -1293,19 +1375,69 @@ fn many_drawn_options_of_the_second_seed_answer_like_the_reference_in_the_two_lo
 fn the_draw_reaches_every_shape_of_the_command_line_and_every_kind_of_input() {
     let mut families: BTreeSet<String> = BTreeSet::new();
     let mut shapes: BTreeSet<String> = BTreeSet::new();
+    let mut starts: BTreeSet<String> = BTreeSet::new();
+    let mut samples: Vec<String> = Vec::new();
     let mut screens = 0;
     let mut refusals = 0;
     let mut compared = 0;
+    let mut behind = 0;
+    let mut nothing = 0;
+    let mut dashed = 0;
     for index in 0..4_000_u64 {
         let plan = draw(index, SEED);
         families.insert((*plan.tags.first().copied().unwrap_or_default()).to_string());
         for tag in &plan.tags {
             shapes.insert((*tag).to_string());
         }
+        if plan.tags.first().copied() == Some("prefix") {
+            // A word of the cut-short family reaches the parser of a long name only behind two
+            // dashes. A name without the dashes is an operand to both programs.
+            dashed += usize::from(
+                plan.args
+                    .iter()
+                    .any(|word| word.strip_prefix("--").is_some_and(|name| !name.is_empty())),
+            );
+            if samples.len() < 6 {
+                samples.push(plan.args.join(" "));
+            }
+        }
         screens += usize::from(plan.expect == Expect::Status);
         refusals += usize::from(plan.wrong);
         compared += usize::from(!plan.wrong && plan.expect == Expect::Equal);
+        behind += usize::from(plan.tags.contains(&"behind-option"));
+        nothing += usize::from(plan.tags.contains(&"start-of-nothing"));
+        for arg in &plan.args {
+            // The start of a word behind two dashes, with a value behind an equal sign cut off.
+            let Some(word) = arg.strip_prefix("--") else {
+                continue;
+            };
+            let word = word.split('=').next().unwrap_or_default();
+            let short = !word.is_empty()
+                && word.len() <= 2
+                && word
+                    .bytes()
+                    .all(|letter| letter.is_ascii_lowercase() || letter == b'-');
+            if short {
+                starts.insert(word.to_string());
+            }
+        }
     }
+    println!(
+        "draw-reach: {behind} of the 4000 command lines of the seed let the position form of old \
+         `sort` stand in the word that an option reads as its own value"
+    );
+    println!(
+        "draw-reach: {nothing} of the 4000 command lines of the seed take a word that starts no \
+         long name, out of the {} distinct starts of one and of two letters behind `--` that the \
+         seed draws: {:?}",
+        starts.len(),
+        starts.into_iter().collect::<Vec<_>>()
+    );
+    println!(
+        "draw-reach: {dashed} of the 4000 command lines of the seed hold a name of an option behind \
+         two dashes"
+    );
+    println!("draw-reach: first command lines of the cut-short family: {samples:?}");
     for family in [
         "prefix", "word", "twice", "value", "joined", "screen", "legacy",
     ] {
@@ -1320,6 +1452,25 @@ fn the_draw_reaches_every_shape_of_the_command_line_and_every_kind_of_input() {
             "no drawn case read an input of {shape}"
         );
     }
+    assert!(
+        dashed > 100,
+        "the draw too rarely puts a name of an option behind two dashes: only {dashed} of 4000, \
+         where a name without the two dashes is an operand to both programs and no option"
+    );
+    assert!(
+        nothing > 10,
+        "the draw too rarely takes a word that starts no long name: only {nothing} of 4000"
+    );
+    assert!(
+        shapes.contains("behind-option"),
+        "no drawn case let the position form of old `sort` stand in the word that an option reads \
+         as its own value"
+    );
+    assert!(
+        behind > 20,
+        "the draw too rarely lets the position form of old `sort` stand in the word that an option \
+         reads as its own value: only {behind} of 4000"
+    );
     assert!(screens > 20, "the draw too rarely asks for the screen");
     assert!(
         refusals > 250,
@@ -1498,6 +1649,324 @@ fn a_name_that_is_a_number_is_named_by_the_number_it_reads_as() {
         None,
         &cases,
     );
+}
+
+/// The position form of old `sort` standing in the word an option reads as the value of the option.
+/// The pair of that form becomes the one word `-k` with the definition behind the letter, so the
+/// option reads the whole pair and the operand behind the pair stays an operand. The command line
+/// of `-o` writes the sorted lines into the file named `-k1` and reads `i.txt`, so the words about
+/// file named `1` that is not there belong to an answer that hands the parser two words where one
+/// stands. The three command lines of `-T`, `-t` and `--parallel` stand behind an option that
+/// refuses a value of a leading dash, and both programs answer with the sentence of the option that
+/// took no word.
+#[test]
+fn the_position_form_of_old_sort_hands_one_word_to_the_option_that_reads_the_word_behind_it() {
+    let lines: &[u8] = b"b\na\nc b\n1\n";
+    let cases = [
+        Case::line(&["-o", "+0.0", "i.txt"]).file(b"i.txt", lines),
+        Case::line(&["-T", "+0.0", "i.txt"]).file(b"i.txt", lines),
+        Case::line(&["-t", "+0.0", "i.txt"]).file(b"i.txt", lines),
+        Case::line(&["--parallel", "+0.0", "i.txt"]).file(b"i.txt", lines),
+    ];
+    common::check(
+        "the_old_position_form_behind_an_option_that_takes_a_word",
+        None,
+        &cases,
+    );
+}
+
+/// The first sentence of a refusal names the word that was refused, the option of the word, and the
+/// placeholder of the value the option asks for. A drawn case reads a message of a failure as the
+/// class of the failure alone, so the placeholder of `--sort` gets a case of the placeholder alone,
+/// on the smallest command line that shows the placeholder. The case compares the status, the first
+/// sentence, and every byte of the rest of the report: the report of `--sort=bad` holds neither the
+/// name of the program nor a usage paragraph, which are the two parts a comparison takes out of
+/// either report, so the bytes the case compares are the bytes of standard error themselves.
+#[test]
+fn the_first_sentence_of_a_refusal_names_the_option_and_the_placeholder_of_its_value() {
+    let args = &["--sort=bad"][..];
+    let ours = refusal(&common::ssort(), args);
+    let reference = refusal(&common::uutils(), args);
+    assert_eq!(
+        ours.0, reference.0,
+        "the status of the refusal of {args:?}: {} against {}",
+        ours.0, reference.0
+    );
+    assert_eq!(
+        first_line(&ours.1),
+        first_line(&reference.1),
+        "the first sentence of the refusal of {args:?}: {:?} against {:?}",
+        first_line(&ours.1),
+        first_line(&reference.1)
+    );
+    assert_eq!(
+        ours.1, reference.1,
+        "the whole report of the refusal of {args:?}: {:?} against {:?}",
+        ours.1, reference.1
+    );
+}
+
+/// The refusal of a count of no byte is the sentence that says an option asked for a word and got
+/// none, which is another kind of wrong word than the word that is no count. A drawn case reads the
+/// message of a failure as the class of the failure alone, so the case of `--parallel` holds the
+/// whole sentence of the refusal beside the status. `--parallel` of the word of no byte is the
+/// smallest command line that shows the refusal, and there both programs word every byte of the
+/// message alike.
+#[test]
+fn the_refusal_of_a_count_of_no_byte_names_the_option_that_took_no_word() {
+    let args = &["--parallel", ""][..];
+    let ours = refusal(&common::ssort(), args);
+    let reference = refusal(&common::uutils(), args);
+    assert_eq!(
+        ours.0, reference.0,
+        "the status of the refusal of {args:?}: {} against {}",
+        ours.0, reference.0
+    );
+    assert_eq!(
+        ours.1, reference.1,
+        "the words of the refusal of {args:?}: {:?} against {:?}",
+        ours.1, reference.1
+    );
+}
+
+/// Every arm of the report of a refused command line gets one byte-for-byte case here, on the
+/// smallest command line that walks the arm: both programs run with standard error in a file and no
+/// byte on standard input, in both locales, and the whole report is compared beside the status. The
+/// arms of `ssort` stand in `src/refusal.rs` of that program, the arms of the reference in
+/// `clap_localization.rs` of `uucore`, one arm of each for each kind of wrong word. Both locales
+/// matter, because the reference looks every sentence of its report up in a message catalog of the
+/// locale of the run and falls back on the English catalog where the locale names none.
+///
+/// Two parts of a report stand outside the comparison. The name of the program is `ssort` in the
+/// one report and `sort` in the other, which the README of `ssort` states. The usage paragraph
+/// stays inside the comparison: in both programs the usage line of a refusal holds one list of
+/// operands behind the name of the program, and the harness writes the name as `sort`. Three arms
+/// print what `clap` renders: the arm of a wrong count of values writes the whole render, the arm
+/// of a word that names no option takes the tip lines out of the render, and the arm of a kind
+/// that the reference gives no arm takes the first line out of the render. The bytes of the three
+/// arms follow the release of `clap` of the program that wrote the report. Every byte of the rest
+/// of every report is compared.
+///
+/// Two arms write on standard output instead of standard error, the help screen and the version, and
+/// the bytes of a screen belong to the program that shows them, as the same row of the README
+/// states. Those two cases ask for the status of the run and for no byte of standard error;
+/// [`the_help_and_the_version_of_either_program_reach_standard_output_beside_another_word`] reads
+/// the screens themselves. One arm has no case, the arm of an option that the command line left
+/// out: every option of `ssort` is optional, so no command line walks that arm in either program.
+#[test]
+fn every_arm_of_the_report_of_a_refused_command_line_writes_the_bytes_of_the_reference() {
+    let cases: [(&str, &[&[u8]]); 16] = [
+        ("the help screen", &[b"--help"]),
+        ("the version", &[b"--version"]),
+        (
+            "a long name of no option, far from every name of one",
+            &[b"--nope"],
+        ),
+        (
+            "a long name of no option that stands beside a name of one",
+            &[b"--reverseee"],
+        ),
+        ("a letter of no option", &[b"-Q"]),
+        (
+            "a letter of no option inside a cluster of letters of one",
+            &[b"-dszQ"],
+        ),
+        ("a word of three dashes", &[b"---"]),
+        ("a long name of no option before an equal sign", &[b"--=x"]),
+        (
+            "a word that no list of words of `--sort` holds",
+            &[b"--sort=bad"],
+        ),
+        (
+            "a word that no list of words of `-c` holds",
+            &[b"--check=bad"],
+        ),
+        (
+            "an option that took no word behind an equal sign",
+            &[b"--check="],
+        ),
+        (
+            "a word that the parser of `--parallel` refuses",
+            &[b"--parallel=0"],
+        ),
+        (
+            "an option that reads a count of no word behind it",
+            &[b"--parallel"],
+        ),
+        (
+            "a word behind an option that takes no word",
+            &[b"--reverse=x"],
+        ),
+        (
+            "a word behind the request for the help screen",
+            &[b"--help=x"],
+        ),
+        (
+            "a word of no UTF-8 text behind an equal sign",
+            &[b"--sort", &[0xff]],
+        ),
+    ];
+    for (arm, words) in cases {
+        let line = words
+            .iter()
+            .map(|word| format!("{:?}", String::from_utf8_lossy(word)))
+            .collect::<Vec<_>>()
+            .join(" ");
+        for locale in [LOCALE_C, LOCALE_UTF8] {
+            let ours = raw_refusal(&common::ssort(), words, locale);
+            let reference = raw_refusal(&common::uutils(), words, locale);
+            assert_eq!(
+                ours.0, reference.0,
+                "the status of the refusal of {arm}, command line {line} in {locale}: {} against \
+                 {}",
+                ours.0, reference.0
+            );
+            assert_eq!(
+                ours.1, reference.1,
+                "the report of the refusal of {arm}, command line {line} in {locale}: {:?} against \
+                 {:?}",
+                ours.1, reference.1
+            );
+        }
+    }
+}
+
+/// `refusal` runs `args` of `program` in the C locale, in a folder that holds no file and with no
+/// byte to read on standard input, and returns what a refusal owes: the status of the run as the
+/// harness words the status, beside the whole report of standard error in the reading of a
+/// comparison.
+fn refusal(program: &Program, args: &[&str]) -> (String, String) {
+    let words: Vec<&[u8]> = args.iter().map(|arg| arg.as_bytes()).collect();
+    raw_refusal(program, &words, LOCALE_C)
+}
+
+/// `raw_refusal` runs the words `words` of `program` in the locale `locale`, in a folder that holds
+/// no file and with no byte to read on standard input, and returns what a refusal owes: the status
+/// of the run as the harness words the status, beside the whole report of standard error with every
+/// program name written as `sort` and with every usage paragraph kept whole. In both programs the
+/// usage line of a refusal of the option parser holds one list of operands behind the name of the
+/// program, so the usage paragraph of a refusal stands inside the comparison. The words of
+/// `words` are bytes, so a case can hand either program a word of no UTF-8 text, which no word of a
+/// Rust text literal holds.
+fn raw_refusal(program: &Program, words: &[&[u8]], locale: &str) -> (String, String) {
+    let folder = common::folder("a_refusal_of_the_option_parser", "refusal");
+    let args: Vec<OsString> = words
+        .iter()
+        .map(|word| OsString::from_vec(word.to_vec()))
+        .collect();
+    let output = common::command(program, &[], folder.path())
+        .args(&args)
+        .env("LC_ALL", locale)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap_or_else(|error| panic!("{program} {words:?}: {error}"));
+    let status = format!(
+        "status {:?} of signal {:?}",
+        output.status.code(),
+        output.status.signal()
+    );
+    (status, common::normalize(&output.stderr))
+}
+
+/// Three wrong words, each scored alike against two long names of the reference. The name that a
+/// program defines last wins the tie, and the two programs define the options in different
+/// orders. `--r` and `--v` tie between `reverse` and `version`, and `--no` ties between
+/// `ignore-case` and `random-sort`. The whole report of both programs stands in the comparison,
+/// the usage paragraph included.
+#[test]
+fn a_wrong_word_that_two_long_names_score_alike_takes_the_argument_of_the_tip_of_the_reference() {
+    for word in ["--r", "--v", "--no"] {
+        for locale in [LOCALE_C, LOCALE_UTF8] {
+            let ours = raw_refusal(&common::ssort(), &[word.as_bytes()], locale);
+            let reference = raw_refusal(&common::uutils(), &[word.as_bytes()], locale);
+            assert_eq!(
+                ours.0, reference.0,
+                "the status of the refusal of {word} in {locale}: {} against {}",
+                ours.0, reference.0
+            );
+            assert!(
+                ours.1.contains("tip: a similar argument exists:"),
+                "the refusal of {word} in {locale} holds no tip about a similar argument: {ours:?}",
+            );
+            assert_eq!(
+                ours.1, reference.1,
+                "the report of the refusal of {word} in {locale}: {:?} against {:?}",
+                ours.1, reference.1
+            );
+        }
+    }
+}
+
+/// Every start of one and of two letters behind two dashes, over the letters `a` to `z` and the
+/// dash, is a word that the option parser of both programs stops on or reads as an option.
+/// The whole report of both programs stands in the comparison, in both locales, with the name of
+/// the program written as `sort` and with the usage paragraph kept whole, beside the status.
+///
+/// The run takes 756 words in each of the two locales on both programs, which is more than ten
+/// seconds of runs, so the case waits for `--ignored`.
+#[test]
+#[ignore = "756 wrong words in both locales on both programs, run with --ignored when a machine \
+            may spend a few minutes"]
+fn every_start_of_one_and_of_two_letters_behind_two_dashes_answers_with_the_report_of_the_reference()
+ {
+    let mut words: Vec<String> = Vec::new();
+    let mut letters: Vec<char> = ('a'..='z').collect();
+    letters.push('-');
+    for &first in &letters {
+        words.push(format!("--{first}"));
+        for &second in &letters {
+            words.push(format!("--{first}{second}"));
+        }
+    }
+    let workers = WORKERS.min(words.len());
+    let chunk = words.len().div_ceil(workers);
+    let parts: Vec<Vec<String>> = thread::scope(|scope| {
+        let joins: Vec<_> = (0..workers)
+            .map(|worker| {
+                let from = (worker * chunk).min(words.len());
+                let to = (from + chunk).min(words.len());
+                let words = &words;
+                scope.spawn(move || {
+                    let wrong: Vec<String> = words[from..to]
+                        .iter()
+                        .flat_map(|word| {
+                            [LOCALE_C, LOCALE_UTF8]
+                                .into_iter()
+                                .map(move |locale| (word, locale))
+                        })
+                        .filter_map(|(word, locale)| {
+                            let bytes: &[u8] = word.as_bytes();
+                            let ours = raw_refusal(&common::ssort(), &[bytes], locale);
+                            let reference = raw_refusal(&common::uutils(), &[bytes], locale);
+                            (ours != reference).then(|| {
+                                format!(
+                                    "{word} in {locale}: status {} against {}, report {:?} against \
+                                     {:?}",
+                                    ours.0, reference.0, ours.1, reference.1
+                                )
+                            })
+                        })
+                        .collect();
+                    wrong
+                })
+            })
+            .collect();
+        joins.into_iter().map(|join| join.join().unwrap()).collect()
+    });
+    let wrong: Vec<String> = parts.into_iter().flatten().collect();
+    assert!(
+        wrong.is_empty(),
+        "{} of the {} starts of one and of two letters behind `--` answered with another report \
+         than the reference:\n{}",
+        wrong.len(),
+        words.len(),
+        wrong.join("\n")
+    );
+}
+
+/// `first_line` returns the first line of `words`, which is the sentence that names a refusal.
+fn first_line(words: &str) -> &str {
+    words.lines().next().unwrap_or_default()
 }
 
 /// `raw_answer` runs `args` of `program` in a folder that holds the input of 4000 lines of digits

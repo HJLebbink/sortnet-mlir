@@ -24,7 +24,7 @@ use sortnet_textorder::{Compare, Options, SALT_LEN, append_key, compare_version}
 #[allow(dead_code, unreachable_pub)]
 mod common;
 
-use common::{joined, letter, split, uutils};
+use common::{Mode, joined, letter, report, split, uutils};
 
 /// The option sets of the whole line, with the command line flags uutils takes for
 /// them. uutils refuses `-d` and `-i` beside `-n`, `-h` and `-M` with its
@@ -296,8 +296,8 @@ fn drawn_bytes(rng: &mut Rng, count: usize) -> Vec<Vec<u8>> {
     ];
     (0..count)
         .map(|_| {
-            let alphabet = ALPHABETS[(rng.next_u64() % ALPHABETS.len() as u64) as usize];
-            let length = rng.next_u64() % 40;
+            let alphabet = *rng.pick(&ALPHABETS);
+            let length = rng.below(40);
             (0..length).map(|_| letter(rng, alphabet)).collect()
         })
         .collect()
@@ -313,16 +313,16 @@ fn drawn_numbers(rng: &mut Rng, count: usize) -> Vec<Vec<u8>> {
     ];
     (0..count)
         .map(|_| {
-            let mut line: Vec<u8> = LEADS[(rng.next_u64() % 6) as usize].to_vec();
-            line.extend_from_slice(SIGNS[(rng.next_u64() % 5) as usize]);
-            let digits = 1 + rng.next_u64() % 30;
+            let mut line: Vec<u8> = (*rng.pick(&LEADS)).to_vec();
+            line.extend_from_slice(rng.pick(&SIGNS));
+            let digits = 1 + rng.below(30);
             for k in 0..digits {
                 if k > 0 && rng.next_u64().is_multiple_of(8) {
                     line.push(b'.');
                 }
                 line.push(letter(rng, b"0123456789"));
             }
-            line.extend_from_slice(TAILS[(rng.next_u64() % 10) as usize]);
+            line.extend_from_slice(rng.pick(&TAILS));
             line
         })
         .collect()
@@ -338,12 +338,12 @@ fn drawn_units(rng: &mut Rng, count: usize) -> Vec<Vec<u8>> {
     ];
     (0..count)
         .map(|_| {
-            let mut line: Vec<u8> = SIGNS[(rng.next_u64() % 3) as usize].to_vec();
-            let digits = 1 + rng.next_u64() % 6;
+            let mut line: Vec<u8> = (*rng.pick(&SIGNS)).to_vec();
+            let digits = 1 + rng.below(6);
             for _ in 0..digits {
                 line.push(letter(rng, b"0123456789"));
             }
-            line.extend_from_slice(UNITS[(rng.next_u64() % 17) as usize]);
+            line.extend_from_slice(rng.pick(&UNITS));
             line
         })
         .collect()
@@ -361,9 +361,9 @@ fn drawn_months(rng: &mut Rng, count: usize) -> Vec<Vec<u8>> {
     const AFTER: [&[u8]; 7] = [b"", b" ", b".", b"1", b"\x00", b"x", b"uary"];
     (0..count)
         .map(|_| {
-            let mut line: Vec<u8> = BEFORE[(rng.next_u64() % 4) as usize].to_vec();
-            line.extend_from_slice(NAMES[(rng.next_u64() % 24) as usize]);
-            line.extend_from_slice(AFTER[(rng.next_u64() % 7) as usize]);
+            let mut line: Vec<u8> = (*rng.pick(&BEFORE)).to_vec();
+            line.extend_from_slice(rng.pick(&NAMES));
+            line.extend_from_slice(rng.pick(&AFTER));
             line
         })
         .collect()
@@ -445,12 +445,12 @@ fn drawn_versions(rng: &mut Rng, count: usize) -> Vec<Vec<u8>> {
     const ODD: [&[u8]; 5] = [b"", b"\x00", b"\xff", b"~", b" "];
     (0..count)
         .map(|_| {
-            let parts = 1 + rng.next_u64() % 4;
+            let parts = 1 + rng.below(4);
             let mut line: Vec<u8> = Vec::new();
             for _ in 0..parts {
-                line.extend_from_slice(RUNS[(rng.next_u64() % 9) as usize]);
+                line.extend_from_slice(rng.pick(&RUNS));
                 if rng.next_u64().is_multiple_of(3) {
-                    line.extend_from_slice(ODD[(rng.next_u64() % 5) as usize]);
+                    line.extend_from_slice(rng.pick(&ODD));
                 }
             }
             line
@@ -496,13 +496,13 @@ fn drawn_general(rng: &mut Rng, count: usize) -> Vec<Vec<u8>> {
         .map(|_| {
             let mut line: Vec<u8> = Vec::new();
             if rng.next_u64().is_multiple_of(4) {
-                line.extend_from_slice(WORDS[(rng.next_u64() % 9) as usize]);
+                line.extend_from_slice(rng.pick(&WORDS));
             } else {
-                line.extend_from_slice(STARTS[(rng.next_u64() % 9) as usize]);
-                line.extend_from_slice(BODIES[(rng.next_u64() % 8) as usize]);
-                line.extend_from_slice(EXPONENTS[(rng.next_u64() % 12) as usize]);
+                line.extend_from_slice(rng.pick(&STARTS));
+                line.extend_from_slice(rng.pick(&BODIES));
+                line.extend_from_slice(rng.pick(&EXPONENTS));
             }
-            line.extend_from_slice(ENDS[(rng.next_u64() % 10) as usize]);
+            line.extend_from_slice(rng.pick(&ENDS));
             line
         })
         .collect()
@@ -530,13 +530,6 @@ fn run_uutils(flags: &[&str], input: &[u8]) -> Vec<u8> {
         String::from_utf8_lossy(&output.stderr)
     );
     output.stdout
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Mode {
-    Default,
-    Stable,
-    Unique,
 }
 
 /// `expected` returns the lines in the order the key puts them under `mode`, joined as
@@ -804,35 +797,6 @@ fn check(
     if actual != wanted {
         report(&arguments, seed, lines.len(), terminator, &actual, &wanted);
     }
-}
-
-/// `report` names the first line where the output uutils wrote differs from the wanted
-/// order, with the neighbourhood of it.
-fn report(
-    arguments: &[&str],
-    seed: u64,
-    read: usize,
-    terminator: u8,
-    actual: &[u8],
-    wanted: &[u8],
-) -> ! {
-    let actual_lines = split(actual, terminator);
-    let wanted_lines = split(wanted, terminator);
-    let difference = actual_lines
-        .iter()
-        .zip(&wanted_lines)
-        .position(|(a, b)| a != b)
-        .unwrap_or_else(|| actual_lines.len().min(wanted_lines.len()));
-    let low = difference.saturating_sub(4);
-    let high = difference
-        .saturating_add(4)
-        .min(actual_lines.len())
-        .min(wanted_lines.len());
-    panic!(
-        "{arguments:?} with seed {seed:#x}: line {difference} of {read}\ndrawn {low}..{high}: wanted {:?}, actual {:?}",
-        &wanted_lines[low..high],
-        &actual_lines[low..high],
-    );
 }
 
 /// `seed_of` returns the fixed seed of one option set.

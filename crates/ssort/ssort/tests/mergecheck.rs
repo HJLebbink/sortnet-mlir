@@ -26,7 +26,6 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::BTreeMap;
-use std::thread;
 
 use sortnet_testkit::Rng;
 
@@ -34,9 +33,10 @@ use sortnet_testkit::Rng;
 mod common;
 
 use common::{
-    Case, Expect, Kind, args_of,
-    draw::{below, chance, pick},
+    Case, Expect, Kind, LONG_ALPHABET,
+    draw::{below, case_rng, chance, pick},
     drift,
+    report::{Budget, Report, Tally, Verdict, on_workers},
 };
 
 /// The seed every case of the default run draws from. A case mixes the seed with its index.
@@ -99,9 +99,6 @@ const ENORMOUS_LINE: usize = 200 * 1024;
 
 /// The count of lines of [`Filling::Many`].
 const MANY_LINES: usize = 400;
-
-/// The alphabet of a long line.
-const LONG_ALPHABET: &[u8] = b"ab \t-.0123456789\xc3,";
 
 /// The words of a line. Part of the pool holds letters that a locale of the run orders by more
 /// than their bytes, so that the two locales of one case read one file differently.
@@ -503,9 +500,7 @@ fn draw_line(rng: &mut Rng, pool: &'static [&'static [u8]]) -> Vec<u8> {
 /// `draw_long` returns a line of `bytes` bytes out of [`LONG_ALPHABET`], which is longer than
 /// the buffer one input of a merge is read in.
 fn draw_long(rng: &mut Rng, bytes: usize) -> Vec<u8> {
-    (0..bytes)
-        .map(|_| LONG_ALPHABET[below(rng, LONG_ALPHABET.len())])
-        .collect()
+    (0..bytes).map(|_| *pick(rng, LONG_ALPHABET)).collect()
 }
 
 /// `draw_file` returns the bytes of one file of a case: the lines of `filling`, joined by
@@ -615,7 +610,7 @@ fn draw_key(rng: &mut Rng) -> String {
 
 /// `draw` returns the case of index `index`, a pure function of `seed` and the index.
 fn draw(index: u64, seed: u64) -> Plan {
-    let mut rng = Rng::new(seed ^ index.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut rng = case_rng(seed, index);
     let job = *pick(&mut rng, JOBS);
     let mut shapes: Vec<&'static str> = vec![job.word()];
     let mut chunks: Vec<Vec<String>> = Vec::new();
@@ -866,143 +861,77 @@ fn known_difference(numeric: bool, has_keys: bool, debug: bool) -> Option<&'stat
     None
 }
 
-/// The counts of one locale.
-#[derive(Default, Clone, Copy)]
-struct Counts {
-    hard: usize,
-    soft: usize,
-}
-
-/// The differences one run collected.
-struct Tally {
-    kinds: BTreeMap<&'static str, usize>,
-    /// The findings of each locale the run compared, so that every locale of every seed reports
-    /// a count of its own.
-    locales: BTreeMap<&'static str, Counts>,
-    prints: Vec<String>,
-    /// The kinds of the soft findings, with how often each one stands.
-    soft_shapes: BTreeMap<String, usize>,
-    /// The arguments of the first case of every soft kind.
-    soft_first: BTreeMap<String, String>,
-    hard: usize,
-    soft: usize,
-}
-
-impl Tally {
-    /// `count` records one reported case of `locale`: the kinds, the totals and the prints. The
-    /// words of a refused command line come from `clap`, and the words of a difference the README
-    /// table holds are written down already, so neither is a hard finding.
-    fn count(&mut self, locale: &'static str, kind: &'static str, report: String, known: bool) {
-        *self.kinds.entry(kind).or_insert(0) += 1;
-        let soft = known || kind == "WordsText" || kind == "Refused";
-        if soft {
-            self.soft += 1;
-            self.locales.entry(locale).or_default().soft += 1;
-            let shape = format!("{}{kind}", if known { "known: " } else { "words: " });
-            if self.soft <= MAX_PRINT {
-                let arguments = args_of(&report);
-                self.soft_first.entry(shape.clone()).or_insert(arguments);
-                self.prints.push(report);
-            }
-            *self.soft_shapes.entry(shape).or_insert(0) += 1;
-        } else {
-            self.hard += 1;
-            self.locales.entry(locale).or_default().hard += 1;
-            let printed = self
-                .prints
-                .iter()
-                .filter(|line| line.starts_with("MC|"))
-                .count();
-            if printed <= MAX_PRINT {
-                self.prints.push(report);
-            }
-        }
-    }
-}
+/// The count of reports one run prints of each way a difference counts.
+const BUDGET: Budget = Budget {
+    hard: MAX_PRINT,
+    soft: MAX_PRINT,
+    known: 0,
+};
 
 /// `compare_drawn` draws the command lines `0..count` of `seed`, runs each on both programs in
 /// both locales, prints what differs, and asks that no hard difference stands.
 fn compare_drawn(test: &str, seed: u64, count: usize) {
     common::forget_missing_folder_runs();
-    let workers = WORKERS.min(count.max(1));
-    let chunk = count.div_ceil(workers);
-    let parts: Vec<Vec<(&'static str, Kind, String, bool)>> = thread::scope(|scope| {
-        let joins: Vec<_> = (0..workers)
-            .map(|worker| {
-                let from = (worker * chunk).min(count);
-                let to = (from + chunk).min(count);
-                scope.spawn(move || {
-                    (from..to)
-                        .flat_map(|index| run_case(index, seed))
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        joins.into_iter().map(|join| join.join().unwrap()).collect()
-    });
-    let mut tally = Tally {
-        kinds: BTreeMap::new(),
-        locales: BTreeMap::new(),
-        prints: Vec::new(),
-        soft_shapes: BTreeMap::new(),
-        soft_first: BTreeMap::new(),
-        hard: 0,
-        soft: 0,
-    };
-    for part in parts {
-        for (locale, kind, line, known) in part {
-            tally.count(locale, kind.name(), line, known);
-        }
+    let (locales, _) = common::held_locales();
+    let found = on_workers(count, WORKERS, |index| run_case(index, seed));
+    let mut tally = Tally::new(BUDGET);
+    for finding in found {
+        tally.count(finding);
     }
     println!(
         "{test}: {count} command lines in the locales {LOCALE_C} and {LOCALE_UTF8}, seed {seed:#x}"
     );
-    for locale in [LOCALE_C, LOCALE_UTF8] {
-        let counts = tally.locales.get(locale).copied().unwrap_or_default();
-        println!(
-            "{test}: {locale}: {} hard and {} soft differences",
-            counts.hard, counts.soft
-        );
-    }
-    for (kind, count) in &tally.kinds {
-        println!("{test}: {count} differences of kind {kind}");
-    }
+    tally.print_locales(test, &locales);
+    tally.print_kinds(test);
     println!(
         "{test}: {} runs were accepted where the reference dies on a signal after the words about \
          the folder of `-T`",
         common::missing_folder_runs()
     );
-    for line in &tally.prints {
-        println!("{line}");
-    }
-    for (shape, count) in &tally.soft_shapes {
-        println!("{test}: {count} soft findings of one kind: {shape}");
-        if let Some(args) = tally.soft_first.get(shape) {
-            println!("{test}: first case of that kind: {args}");
-        }
-    }
+    tally.print_reports();
+    tally.print_soft_shapes(test, "kind");
     assert_eq!(
-        tally.hard, 0,
+        tally.hard(),
+        0,
         "{test}: {} soft findings on the words of a failure or on a difference the README holds \
          are accepted; see the MC lines above for the {} hard differences (the seed is {seed:#x})",
-        tally.soft, tally.hard
+        tally.soft(),
+        tally.hard()
     );
 }
 
 /// `run_case` compares both programs on case `index` of `seed` in both locales, and returns one
 /// report per difference found, each with the locale it came from.
-fn run_case(index: usize, seed: u64) -> Vec<(&'static str, Kind, String, bool)> {
+fn run_case(index: usize, seed: u64) -> Vec<Report> {
     let plan = draw(index as u64, seed);
     let mut found = Vec::new();
     for &locale in [LOCALE_C, LOCALE_UTF8].iter() {
         let case = plan.case(locale);
         if let Some(drift) = drift("mergecheck", &case) {
-            found.push((
+            let kind = drift.kind;
+            let known = plan.known.is_some();
+            // The words of a refused command line come from `clap`, and the words of a
+            // difference the README table holds are written down already, so neither is hard.
+            let soft = known || kind == Kind::WordsText || kind == Kind::Refused;
+            found.push(Report {
                 locale,
-                drift.kind,
-                format!(
+                kind: kind.name(),
+                verdict: if soft {
+                    Verdict::Soft
+                } else {
+                    Verdict::Hard
+                },
+                shape: soft.then(|| {
+                    format!(
+                        "{}{}",
+                        if known { "known: " } else { "words: " },
+                        kind.name()
+                    )
+                }),
+                note: None,
+                line: format!(
                     "MC|{}|{index}|{locale}|args={:?}|stdin={:?}|files={:?}|shapes={:?}|known={}\n{}",
-                    drift.kind.name(),
+                    kind.name(),
                     plan.args,
                     common::report_bytes(&plan.stdin, None),
                     plan.files
@@ -1016,31 +945,36 @@ fn run_case(index: usize, seed: u64) -> Vec<(&'static str, Kind, String, bool)> 
                     plan.known.unwrap_or("none"),
                     drift.report,
                 ),
-                plan.known.is_some(),
-            ));
+            });
         }
     }
     found
 }
 
-#[test]
-fn merged_and_checked_command_lines_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "merged_and_checked_command_lines_answer_like_uusort_in_the_two_locales",
-        SEED,
-        CASES,
-    );
+/// `drawn_mergecheck` expands the test that draws the merging and checking command lines of one
+/// seed, so that the name of the test, the name the report prints, and the seed and count of the
+/// run stand in one place.
+macro_rules! drawn_mergecheck {
+    ( $(#[$attribute:meta])* $name:ident, $seed:expr, $cases:expr ) => {
+        #[test]
+        $(#[$attribute])*
+        fn $name() {
+            compare_drawn(stringify!($name), $seed, $cases);
+        }
+    };
 }
 
-#[test]
-#[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
-fn many_merged_and_checked_command_lines_answer_like_uusort_in_the_two_locales() {
-    compare_drawn(
-        "many_merged_and_checked_command_lines_answer_like_uusort_in_the_two_locales",
-        SEED_WIDE,
-        WIDE,
-    );
-}
+drawn_mergecheck!(
+    merged_and_checked_command_lines_answer_like_uusort_in_the_two_locales,
+    SEED,
+    CASES
+);
+drawn_mergecheck!(
+    #[ignore = "a large count of another seed, run with --ignored when a machine may spend hours"]
+    many_merged_and_checked_command_lines_answer_like_uusort_in_the_two_locales,
+    SEED_WIDE,
+    WIDE
+);
 
 /// `reach` returns every word of a shape table that stood in one of the `count` cases of `seed`.
 fn reach(seed: u64, count: usize) -> BTreeMap<&'static str, usize> {

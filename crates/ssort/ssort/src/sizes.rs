@@ -15,6 +15,7 @@ use sortnet_textorder::quote::named;
 
 use crate::Failure;
 use crate::cli::Cli;
+use crate::spill::FLOOR;
 
 /// The bytes one run holds when `-S` is absent and neither hint is to be had.
 const FALLBACK: usize = 32 * 1024 * 1024;
@@ -78,7 +79,7 @@ pub(crate) fn sizes(cli: &Cli, program: &str, files: &[OsString]) -> Result<Size
     let read: Vec<Option<u64>> = files.iter().map(|file| bytes_of(file)).collect();
     let budget = match &cli.buffer_size {
         Some(text) => byte_count(text).map_err(Failure::Message)?,
-        None => automatic(&read),
+        None => automatic(&read, memory_bytes),
     };
     let batch = match &cli.batch_size {
         Some(text) => batch_size(text, program).map_err(Failure::Message)?,
@@ -271,14 +272,18 @@ fn batch_size(text: &str, program: &str) -> Result<usize, String> {
 
 /// `automatic` returns the bytes one run holds when `-S` is absent, which is the tighter
 /// of the hint the inputs give and the hint the memory of the machine gives, as
-/// `automatic_buffer_size` of uutils does.
-fn automatic(sizes: &[Option<u64>]) -> usize {
-    match (file_hint(sizes), memory_bytes()) {
-        (Some(files), Some(memory)) => files.min(clamped(memory / 4)),
-        (Some(files), None) => files,
-        (None, Some(memory)) => clamped(memory / 4),
-        (None, None) => FALLBACK,
+/// `automatic_buffer_size` of uutils does. `memory` answers for the memory of the machine,
+/// and the run asks only where the answer can still reach the size of a buffer: a hint of
+/// the inputs below [`FLOOR`] stands there at the end, whatever the memory of the machine
+/// says, because `spill::buffer` lifts every budget that `-S` did not name to that floor.
+fn automatic(sizes: &[Option<u64>], memory: impl FnOnce() -> Option<u128>) -> usize {
+    let Some(files) = file_hint(sizes) else {
+        return memory().map_or(FALLBACK, |bytes| clamped(bytes / 4));
+    };
+    if files < FLOOR {
+        return files;
     }
+    memory().map_or(files, |bytes| files.min(clamped(bytes / 4)))
 }
 
 /// `file_hint` returns the bytes the inputs of `sizes` ask a run to hold. An input whose
@@ -335,4 +340,81 @@ fn kib(text: &str, name: &str) -> Option<u128> {
 fn clamped(bytes: u128) -> usize {
     let clamped = bytes.clamp(LEAST, MOST);
     usize::try_from(clamped).unwrap_or(usize::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FALLBACK, automatic, clamped, file_hint};
+    use crate::spill;
+    use std::cell::Cell;
+
+    /// The bytes of the biggest input whose hint stays below the floor that
+    /// `spill::buffer` puts under a budget `-S` did not name. The hint of the inputs is
+    /// twelve times the bytes of the inputs, held to two bounds.
+    const BOUND: usize = (spill::FLOOR - 1) / 12;
+
+    /// The bytes of the memory of a machine small enough that the hint of a big input is
+    /// held by it.
+    const LITTLE: u128 = 1024 * 1024 * 1024;
+
+    /// The bytes of the memory of a machine big enough that the hint of an input never is.
+    const BIG: u128 = 64 * 1024 * 1024 * 1024;
+
+    /// `sizes_of` returns the sizes of the inputs of `bytes`, one entry for each.
+    fn sizes_of(bytes: &[usize]) -> Vec<Option<u64>> {
+        bytes.iter().map(|&bytes| Some(bytes as u64)).collect()
+    }
+
+    #[test]
+    fn a_budget_below_the_buffer_floor_asks_the_memory_of_the_machine_nothing() {
+        for total in 1..=BOUND {
+            for sizes in [
+                sizes_of(&[total]),
+                sizes_of(&[total / 2, total - total / 2]),
+            ] {
+                let hint = file_hint(&sizes).expect("an input of at least one byte");
+                assert!(hint < spill::FLOOR, "inputs of {total} bytes");
+                let asked = Cell::new(false);
+                let with = automatic(&sizes, || {
+                    asked.set(true);
+                    Some(BIG)
+                });
+                assert!(
+                    !asked.get(),
+                    "the hint of inputs of {total} bytes stands below the floor of \
+                     {hint}, and the memory of the machine was asked for it"
+                );
+                let without = automatic(&sizes, || None);
+                assert_eq!(with, without, "inputs of {total} bytes");
+                assert_eq!(
+                    spill::buffer(with, false),
+                    spill::buffer(without, false),
+                    "the buffer of inputs of {total} bytes"
+                );
+                assert_eq!(spill::buffer(with, false), spill::FLOOR);
+            }
+        }
+    }
+
+    #[test]
+    fn a_budget_above_the_buffer_floor_is_the_tighter_of_the_two_hints() {
+        // An input of 64 MiB asks for 768 MiB, above the floor of 8 MiB, so a machine of
+        // 1 GiB holds the budget of the run to the quarter of its memory.
+        let sizes = sizes_of(&[64 * 1024 * 1024]);
+        let asked = Cell::new(false);
+        let little = automatic(&sizes, || {
+            asked.set(true);
+            Some(LITTLE)
+        });
+        assert!(asked.get(), "the hint of the inputs stands above the floor");
+        assert_eq!(little, clamped(LITTLE / 4));
+        let big = automatic(&sizes, || Some(BIG));
+        assert_eq!(big, file_hint(&sizes).expect("an input of bytes"));
+    }
+
+    #[test]
+    fn an_input_whose_size_is_not_to_be_had_takes_the_hint_of_the_machine_or_the_fallback() {
+        assert_eq!(automatic(&[None], || Some(LITTLE)), clamped(LITTLE / 4));
+        assert_eq!(automatic(&[None], || None), FALLBACK);
+    }
 }
