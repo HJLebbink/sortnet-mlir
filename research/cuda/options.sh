@@ -1,10 +1,10 @@
 # options.sh holds what research/cuda/route/route.sh and research/cuda/gpu1/gpu1.sh share:
-# the options both of them take, the LLVM tools of cargo xtask toolchain, the search for the
-# CUDA toolkit, and the MSVC environment. A script sources it, defines `usage`, and calls the
-# functions below. Sourcing it runs nothing.
+# the options the two scripts take, the LLVM tools of cargo xtask toolchain, the search for the
+# CUDA toolkit, and the MSVC environment. A script sources options.sh, defines `usage`, and
+# calls the functions below. Sourcing options.sh runs nothing.
 
-# need_value stops the run when an option is the last argument and so holds no value.
-# It reads the arguments of the option loop, so the loop calls it with "$@".
+# need_value stops the run when an option is the last argument and so holds no value. The
+# helper reads the arguments of the option loop, so the loop calls need_value with "$@".
 need_value() {
   if [ "$#" -lt 2 ] || [ -z "$2" ]; then
     echo "option $1 needs a value" >&2
@@ -14,9 +14,9 @@ need_value() {
 }
 
 # shared_option reads one option that both scripts take into arch, seed, llvm_root or
-# cuda_home. The option loop calls it with "$@" and shifts past the value when it returns 0.
-# It returns 1 for a word that names none of these options, and leaves that word to the
-# script.
+# cuda_home. The option loop calls shared_option with "$@" and shifts past the value when
+# shared_option returns 0. shared_option returns 1 for a word that names none of the shared
+# options, and leaves the word to the script.
 shared_option() {
   case "$1" in
   --arch)
@@ -42,9 +42,9 @@ shared_option() {
 }
 
 # llvm_tools sets llvm_root, mlir_opt, mlir_translate and llc to the LLVM tools that xtask
-# uses. `cargo xtask toolchain`, run in the workspace `repo`, prints their folder: --llvm-root
-# when the run names one, else the newest accepted release (docs/development.md). It stops
-# with a message that names the missing tool when the folder lacks one.
+# uses. `cargo xtask toolchain`, run in the workspace `repo`, prints the folder of the tools:
+# --llvm-root when the run names one, else the newest accepted release (docs/development.md).
+# llvm_tools stops with a message that names the missing tool when the folder lacks a tool.
 llvm_tools() {
   local toolchain=()
   if [ -n "$llvm_root" ]; then
@@ -57,9 +57,10 @@ llvm_tools() {
   llc="$llvm_root/bin/llc.exe"
 }
 
-# cuda_tools sets cuda to the CUDA toolkit folder that holds every tool it is given, such as
-# ptxas. CUDA_PATH names the toolkit that Visual Studio builds against, and that folder can
-# lack ptxas, so the newest toolkit folder that holds the tools wins. --cuda-home names one folder and wins over the search.
+# cuda_tools sets cuda to the CUDA toolkit folder that holds every tool the caller names,
+# such as ptxas. CUDA_PATH names the toolkit that Visual Studio builds against, and that
+# folder can lack ptxas, so the newest toolkit folder that holds the tools wins. --cuda-home
+# names one folder and wins over the search.
 cuda_tools() {
   cuda=""
   local candidate tool holds_all wanted=""
@@ -87,9 +88,9 @@ cuda_tools() {
   echo "using CUDA in $cuda"
 }
 
-# vcvars64 finds the MSVC x64 environment script of Visual Studio, the same one
-# tools/mlir/env.ps1 loads. It is the answer to "where is cl", and nvcc starts the host
-# compiler from the PATH that script sets.
+# vcvars64 finds the MSVC x64 environment script of Visual Studio, the script that
+# tools/mlir/env.ps1 loads. The script answers the question of where `cl` is, and nvcc starts
+# the host compiler from the PATH that the script sets.
 vcvars64() {
   local vswhere="/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe"
   if [ ! -f "$vswhere" ]; then

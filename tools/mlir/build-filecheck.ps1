@@ -1,5 +1,6 @@
-# Builds FileCheck.exe and installs it into the bin folder of the toolchain.
-# Run it once per toolchain, from the project root:
+# build-filecheck.ps1 builds FileCheck.exe and installs FileCheck.exe into the
+# bin folder of the toolchain. Run build-filecheck.ps1 once per toolchain, from
+# the project root:
 #
 #   powershell -File tools\mlir\build-filecheck.ps1 -LlvmSource <llvm-project source tree>
 #

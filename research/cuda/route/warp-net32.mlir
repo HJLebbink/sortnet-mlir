@@ -1,24 +1,26 @@
 // warp-net32.mlir sorts an array of 32 unsigned 32-bit values with the network
-// of `data/sort-032.txt`: 14 layers, 185 compare exchanges, one key per lane of
-// one warp (design decision D11, option A).
+// of `data/sort-032.txt`: 14 layers, 185 compare-exchanges, one key per lane of
+// one warp. The kernel is the mapping A trial of `docs/research-cuda.md`, the
+// mapping that puts one key in one thread.
 //
-// One layer is three steps, and every lane runs them:
+// One layer is three steps, and every lane of the warp runs the three steps:
 //
-// 1. Read the lane's partner from the table `partners`. Layer `L` starts at
-//    element `L * 32`, and an idle lane has itself as its partner, so the layer
-//    leaves that lane alone.
-// 2. Fetch the partner's value with `gpu.shuffle idx`. A shuffle reads the values
-//    the lanes hold before the layer, so both lanes of a pair see each other's
-//    old value.
-// 3. Take the minimum and the maximum of the lane's own value and that one, and
-//    keep the minimum in the lower position of the pair. The lower position is
-//    the lane with the smaller number, so the select mask of the CPU lowering is
-//    the comparison `lane < partner_lane` and needs no table of its own.
+// 1. Read the partner of the lane from the table `partners`. Layer `L` starts at
+//    element `L * 32`. An idle lane names the lane as the partner, so the layer
+//    leaves the idle lane alone.
+// 2. Fetch the value of the partner with `gpu.shuffle idx`. A shuffle reads the
+//    values the lanes hold before the layer, so the two lanes of a pair each see
+//    the old value of the other lane.
+// 3. Take the minimum and the maximum of the value of the lane and the value of
+//    the partner, and keep the minimum in the lower position of the pair. The
+//    lower position of the pair is the lane with the smaller number. The select
+//    mask of the CPU lowering is then the comparison `lane < partner_lane`,
+//    which needs no separate table.
 //
 // The layers appear in the order of the data file, one block each, and the value
-// of a lane stays in a register through all 14 of them. The host passes the
-// partner table, which is the permutation the layer expansion already computes
-// for the CPU, written one row per layer.
+// of a lane stays in a register through all 14 layers. The host passes the
+// partner table: the permutation of the layer expansion of design decision D5,
+// written one row per layer.
 
 gpu.module @route {
   gpu.func @net32(%input: memref<?xi32>, %output: memref<?xi32>,

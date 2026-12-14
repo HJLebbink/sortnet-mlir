@@ -1,9 +1,9 @@
-// A signed key of 32 bits sorts with the signed instructions of `arith`, which is what the
-// CPU paths use for it. The signedness comes from the apply and not from the type of the
-// memory, so this module reads the same `i32` the unsigned case reads, and only the two
-// instructions of a compare differ. The network is the matrix construction over eight
-// registers and two lanes, one layer of which compares positions 0 and 4, two registers of
-// the same thread.
+// A signed key of 32 bits sorts with the signed instructions of `arith`, the
+// instructions the CPU paths use for a signed key. The signedness comes from the apply
+// and not from the type of the memory, so the module reads `i32` as the unsigned case
+// reads `i32`, and only the two instructions of a compare differ. The network is the
+// matrix construction over eight registers and two lanes, and one layer of the network
+// compares positions 0 and 4, two registers of one thread.
 
 // RUN: sortnet-opt %s --sortnet-to-gpu --mlir-use-nameloc-as-prefix | FileCheck %s
 

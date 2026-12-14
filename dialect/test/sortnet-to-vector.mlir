@@ -1,8 +1,8 @@
 // The pass turns each layer into a shuffle, a minimum, a maximum and a
 // select. The select keeps the minimum at the lower position of each pair for
-// an ascending order, and at the upper position for a descending one. The
+// an ascending order, and at the upper position for a descending order. The
 // signedness picks the signed or the unsigned minimum and maximum. A network
-// without layers leaves its input as it is.
+// without layers leaves the input of the apply unchanged.
 
 // RUN: sortnet-opt %s --sortnet-to-vector | FileCheck %s
 
@@ -43,10 +43,10 @@ func.func @no_layers(%values: vector<1xi64>) -> vector<1xi64> {
 }
 
 // With avx512-permute, a layer of 16-bit values in one 256-bit register that
-// moves a value between the register's halves calls the AVX-512 permute; a
-// vector shorter than the register is widened for it and narrowed after. A
-// layer that stays within the halves, or that moves whole doublewords, keeps
-// its vector.shuffle.
+// moves a value between the halves of the register calls the AVX-512 permute;
+// the pass widens a vector shorter than the register for the permute and narrows
+// the vector after. A layer that stays within the halves, or that moves whole
+// doublewords, keeps the vector.shuffle.
 
 // RUN: sortnet-opt %s --sortnet-to-vector=avx512-permute=true | FileCheck %s --check-prefix=PERMUTE
 
@@ -64,14 +64,14 @@ func.func @avx512_permute(%values: vector<10xi16>) -> vector<10xi16> {
 }
 
 // A layer of 16-bit values in a 512-bit register that moves single words
-// between the register's 128-bit lanes calls the byte permute, whose index
+// between the 128-bit lanes of the register calls the byte permute, whose index
 // takes the two bytes of a word together: LLVM lowers that shuffle to one
-// `vpermw` of two micro-operations, and the one of port 0 there is the port the
-// minimum and the maximum of the layer are already waiting for. A layer that
-// moves whole doublewords keeps its vector.shuffle, because LLVM lowers it with
-// one instruction of a single micro-operation. Here 20 values fill part of a
-// 512-bit register: layer 1 exchanges the words 0 and 10, and layer 2 the
-// doublewords 2 and 6.
+// `vpermw` of two micro-operations, and one micro-operation of the two waits on
+// port 0, the port where the minimum and the maximum of the layer already wait.
+// A layer that moves whole doublewords keeps the vector.shuffle, because LLVM
+// lowers the shuffle with one instruction of a single micro-operation. Here 20
+// values fill part of a 512-bit register: layer 1 exchanges the words 0 and 10,
+// and layer 2 the doublewords 2 and 6.
 
 // PERMUTE-LABEL: func.func @avx512_permute_words
 // PERMUTE:       %[[INDEX:.*]] = arith.constant dense<[20, 21, 2, 3
@@ -94,9 +94,10 @@ func.func @avx512_permute_words(%values: vector<20xi16>) -> vector<20xi16> {
 // empty inline assembly statement. The hidden mask is true in the high half,
 // so where the low half keeps the minimum, the select keeps the maximum where
 // the mask is true. Here 20 64-bit values fill two registers and part of a
-// third. Layer 1 splits the first register into halves and the second one
-// not; the third register is partly filled, so it keeps its constant mask.
-// Layer 2 splits no register, so it keeps its constant mask.
+// third. Layer 1 splits the first register into halves and the second register
+// not; the third register is partly filled, so the third register keeps a
+// constant mask. Layer 2 splits no register, so every register of layer 2 keeps a
+// constant mask.
 
 // RUN: sortnet-opt %s --sortnet-to-vector=avx512-hide-mask=true | FileCheck %s --check-prefix=HIDE
 
@@ -117,22 +118,23 @@ func.func @avx512_hide_mask(%values: vector<20xi64>) -> vector<20xi64> {
   return %sorted : vector<20xi64>
 }
 
-// A written select mask costs an operation of its own only where the CPU keeps
-// it in a mask register of its own, which is the 512-bit register that
-// `register-bits` names. There `share-select-masks` lets the layer whose pairs
-// leave a position alone take the bit of that position from a mask the run has
-// already written, which is sound because no pair decides that position, so
-// either bit gives the same value, and both layers then read one mask register.
-// A written mask is taken only where it holds the bit the pairs do decide, so a
-// layer whose bits conflict with every written mask keeps the constant its pairs
-// say. Without the option, every layer keeps the constant of its own pairs.
+// A written select mask costs one extra instruction only where the CPU keeps the
+// mask in one mask register, which is the 512-bit register that `register-bits`
+// names. There `share-select-masks` lets a layer whose pairs leave a position
+// alone take the bit of that position from a mask the run has already written.
+// The sharing is sound because no pair decides that position, so either bit gives
+// one value, and both layers read one mask register. The pass takes a written
+// mask only where the written mask holds the bit the pairs do decide, so a layer
+// whose bits conflict with every written mask keeps the constant the pairs of the
+// layer ask for. Without the option, every layer keeps the constant of the pairs
+// of the layer.
 
 // RUN: sortnet-opt %s "--sortnet-to-vector=register-bits=512 share-select-masks=true" | FileCheck %s --check-prefix=SHARE
 // RUN: sortnet-opt %s --sortnet-to-vector=register-bits=512 | FileCheck %s --check-prefix=PLAIN
 
-// The last layer of this network compares one pair, so two of its four bits are
-// free. Both layers end on the same constant, which is what the one mask
-// register of the two layers is built from.
+// The last layer of the network compares one pair, so two bits of the four bits
+// of the mask are free. Both layers end on one constant, and the two layers read
+// one mask register built from that constant.
 // SHARE-LABEL: func.func @a_layer_with_a_free_bit_shares_a_written_mask
 // SHARE:      %[[FIRST:.*]] = arith.constant dense<[true, true, false, false]> : vector<4xi1>
 // SHARE:      arith.select %[[FIRST]], %{{.*}}, %{{.*}}
@@ -152,10 +154,10 @@ func.func @a_layer_with_a_free_bit_shares_a_written_mask(%values: vector<4xi32>)
   return %sorted : vector<4xi32>
 }
 
-// The last layer here compares the pair that the first layer compares at the
-// other half of the register, so its own bit at position 1 is false where every
-// written mask holds true. Nothing can be borrowed, and the layer writes the
-// constant of its own pairs.
+// The last layer compares the pair that the first layer compares at the other
+// half of the register, so the bit at position 1 of the last layer is false where
+// every written mask holds true. The pass can borrow nothing, and the layer
+// writes the constant of the pairs of the layer.
 // SHARE-LABEL: func.func @a_layer_whose_bits_conflict_keeps_its_own_mask
 // SHARE:      %[[FIRST:.*]] = arith.constant dense<[true, true, false, false]> : vector<4xi1>
 // SHARE:      arith.select %[[FIRST]], %{{.*}}, %{{.*}}

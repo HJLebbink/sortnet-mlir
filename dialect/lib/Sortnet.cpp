@@ -1,10 +1,10 @@
 //===- Sortnet.cpp - The sortnet dialect --------------------------*- C++
 //-*-===//
 //
-// The dialect, the network attribute and the op `sortnet.apply`: their
-// assembly formats and their verifiers. The verifiers check everything that
-// the lowering passes rely on, because the toolchain is built without
-// assertions (docs/development.md).
+// Defines the dialect, the network attribute and the op `sortnet.apply`, with
+// the assembly format of each and the verifier of each. The verifiers check
+// everything that the lowering passes rely on, because the toolchain builds
+// without assertions (docs/development.md).
 //
 //===----------------------------------------------------------------------===//
 
@@ -34,7 +34,7 @@ namespace {
 /// Prints every network once, as an alias such as `#network16` at the top of
 /// the file, because the 128-input network has 1,435 pairs, too many to
 /// repeat at each use (docs/code-style.md section 2). MLIR adds a suffix when
-/// two networks of the same input count meet in one file.
+/// two networks of equal input count meet in one file.
 struct SortnetOpAsmInterface : public OpAsmDialectInterface {
   using OpAsmDialectInterface::OpAsmDialectInterface;
 
@@ -74,7 +74,8 @@ LogicalResult verifyLayers(ArrayRef<uint32_t> list, ArrayRef<uint32_t> other,
 }
 
 /// `layerOffset` returns where the pairs of layer `layer` start in the flat
-/// list of positions: two entries for every pair of each layer before it.
+/// list of positions, counting two entries for every pair of every earlier
+/// layer.
 size_t layerOffset(ArrayRef<uint32_t> layerSizes, size_t layer) {
   size_t at = 0;
   for (uint32_t size : layerSizes.take_front(layer)) {
@@ -84,9 +85,9 @@ size_t layerOffset(ArrayRef<uint32_t> layerSizes, size_t layer) {
 }
 
 /// `readAfter` fills `read` with the positions the layers after `layer` read,
-/// together with the kept positions. Those are the only readers of a value once
-/// a layer is over: a later compare reads the two positions of each of its
-/// pairs, and the caller reads the kept positions and nothing else.
+/// together with the kept positions, the only readers of a value once a layer
+/// is over: a later layer reads both positions of each pair of the later layer,
+/// and the caller reads the kept positions and nothing else.
 void readAfter(uint16_t inputs, ArrayRef<uint16_t> positions,
                ArrayRef<uint32_t> layerSizes, ArrayRef<uint16_t> keeps,
                size_t layer, llvm::BitVector &read) {
@@ -105,12 +106,12 @@ void readAfter(uint16_t inputs, ArrayRef<uint16_t> positions,
 }
 
 /// `verifyOneSided` checks the claim that `list` makes about the network. A
-/// layer of `upper_only` promises that the layers after it and the kept
-/// positions read nothing the layer leaves at the lower position of a pair; for
-/// `lower_only` it is the upper position. The claim is not obvious from the
-/// layers, and the pass writes code on the strength of it, so the attribute
-/// checks it. A caller may leave a layer out of both lists, which asks for the
-/// ordinary lowering of that layer and is always right.
+/// layer of `upper_only` leaves the value at the lower position of a pair
+/// unread by the rest of the network. For `lower_only` the unread value sits at
+/// the upper position of the pair. The layers alone do not show the claim, and
+/// a lowering pass writes code on the strength of the claim, so the attribute
+/// checks the claim. A caller may leave a layer out of both lists, which asks
+/// for the ordinary lowering of that layer and is always right.
 LogicalResult verifyOneSided(uint16_t inputs, ArrayRef<uint16_t> positions,
                              ArrayRef<uint32_t> layerSizes,
                              ArrayRef<uint16_t> keeps, ArrayRef<uint32_t> list,
@@ -121,8 +122,6 @@ LogicalResult verifyOneSided(uint16_t inputs, ArrayRef<uint16_t> positions,
     llvm::BitVector read;
     readAfter(inputs, positions, layerSizes, keeps, layer, read);
     for (uint32_t pair = 0; pair < layerSizes[layer]; ++pair, at += 2) {
-      // The position a one-sided layer may leave behind is the lower one of the
-      // pair for `upper_only`, and the upper one for `lower_only`.
       uint16_t left = upper ? positions[at] : positions[at + 1];
       if (read.test(left)) {
         return emitError() << name << " names layer " << layer
@@ -136,7 +135,7 @@ LogicalResult verifyOneSided(uint16_t inputs, ArrayRef<uint16_t> positions,
 }
 
 /// `integerList` parses `[a,b,c]` of `T` into `list`. An empty list parses as
-/// nothing, which is how the attribute leaves out a list it does not need.
+/// nothing, which is how the attribute omits a list that holds no entries.
 template <typename T>
 ParseResult integerList(AsmParser &parser, SmallVectorImpl<T> &list) {
   return parser.parseCommaSeparatedList(AsmParser::Delimiter::Square, [&]() {
@@ -170,8 +169,8 @@ ParseResult parseEnumWord(AsmParser &parser, StringRef expected,
 }
 
 /// `printList` prints `, name=[a,b,c]`, or nothing when the list is empty, so
-/// that a sorting network does not carry three empty lists. A comma and no
-/// space separates the entries, as it does in the pairs.
+/// that a network attribute does not carry empty lists. A comma and no space
+/// separate the entries, matching the pairs.
 template <typename T>
 void printList(AsmPrinter &printer, StringRef name, ArrayRef<T> list) {
   if (list.empty()) {
@@ -257,8 +256,8 @@ LogicalResult NetworkAttr::verify(function_ref<InFlightDiagnostic()> emitError,
     }
   }
 
-  // The kept positions are what makes a selection a selection: without them the
-  // two lists of layers would say nothing, because every position is read.
+  // The kept positions define a selection, so a network that names one-sided
+  // layers must keep at least one position.
   if (keeps.empty() && (!upperOnly.empty() || !lowerOnly.empty())) {
     return emitError()
            << "names layers that need only one side of a pair without naming "
@@ -278,8 +277,6 @@ LogicalResult NetworkAttr::verify(function_ref<InFlightDiagnostic()> emitError,
     last = keeps[at];
   }
 
-  // A layer may be listed as needing one side only, never both, and never a
-  // layer the network does not hold.
   if (failed(verifyLayers(upperOnly, lowerOnly, "upper_only", layerSizes.size(),
                           emitError))) {
     return failure();
@@ -288,7 +285,6 @@ LogicalResult NetworkAttr::verify(function_ref<InFlightDiagnostic()> emitError,
                           emitError))) {
     return failure();
   }
-  // The claim of each such layer is then checked against the layers after it.
   if (failed(verifyOneSided(inputs, positions, layerSizes, keeps, upperOnly,
                             /*upper=*/true, "upper_only", emitError))) {
     return failure();
@@ -301,8 +297,8 @@ LogicalResult NetworkAttr::verify(function_ref<InFlightDiagnostic()> emitError,
 }
 
 /// Parses `<inputs, [(lo,hi),...], [(lo,hi),...], ..., keeps=[...],
-/// upper_only=[...], lower_only=[...]>` after the mnemonic. The three lists
-/// come last, in that order, and each one stands for nothing when it is absent.
+/// upper_only=[...], lower_only=[...]>` after the mnemonic. An entry without a
+/// keyword names a layer, and an absent keyword list stands for no entries.
 Attribute NetworkAttr::parse(AsmParser &parser, Type) {
   SMLoc loc = parser.getCurrentLocation();
   uint16_t inputs = 0;
@@ -361,8 +357,8 @@ Attribute NetworkAttr::parse(AsmParser &parser, Type) {
                                  layerSizes, keeps, upperOnly, lowerOnly);
 }
 
-/// Prints each layer in the text format of `data/`, so a reader can compare
-/// it with the data file.
+/// Prints each layer in the text format of `data/`, so a reader can compare the
+/// printed network with the data file.
 void NetworkAttr::print(AsmPrinter &printer) const {
   printer << '<' << getInputs();
   for (size_t index : llvm::seq<size_t>(0, getLayerCount())) {
@@ -401,8 +397,8 @@ LogicalResult ApplyOp::verify() {
                          << " values";
   }
 
-  // The payload and its reordered answer come together: the op either sorts
-  // the keys alone or carries one payload beside them.
+  // The payload and the reordered payload come together: the op either sorts
+  // the keys alone or carries one payload beside the keys.
   if (!getPayload() && getCarried()) {
     return emitOpError() << "returns a carried vector without a payload";
   }
@@ -432,7 +428,7 @@ LogicalResult ApplyOp::verify() {
 /// : vector<16xi32>`, and with a payload
 /// ` %keys, %payload {network = #network16, order = ascending, signedness =
 /// signed} : vector<16xi32>, vector<16xi8>`. The type list names the operands,
-/// and the two results take their types from them.
+/// and each result takes the type of the operand that the result reorders.
 void ApplyOp::print(OpAsmPrinter &printer) {
   printer << ' ' << getInput();
   if (getPayload()) {
@@ -442,7 +438,8 @@ void ApplyOp::print(OpAsmPrinter &printer) {
   printer.printAttribute(getNetwork());
   printer << ", order = " << stringifyOrder(getOrder())
           << ", signedness = " << stringifySignedness(getSignedness()) << '}';
-  // The three attributes above are printed already; print only the others.
+  // The lines above print network, order and signedness already; print only
+  // the attributes the lines above do not cover.
   printer.printOptionalAttrDict((*this)->getAttrs(),
                                 {"network", "order", "signedness"});
   printer << " : " << getInput().getType();
@@ -494,9 +491,9 @@ ParseResult ApplyOp::parse(OpAsmParser &parser, OperationState &result) {
     return failure();
   }
 
-  // The type list names the operands: the keys, and the payload when the op
-  // carries one. Each result takes the type of the value it reorders, so the
-  // carried vector and the payload can never be spelled apart.
+  // The type list names the operands: the keys, plus the payload when the op
+  // carries a payload. Each result takes the type of the value that the result
+  // reorders, so the carried vector and the payload can never be spelled apart.
   SmallVector<Type, 2> types;
   VectorType keysType;
   if (parser.parseColonType(keysType)) {

@@ -1,5 +1,5 @@
-// case.h turns a macro that the build script passes with -D into a type name and into a
-// printed label, so that one trial source builds any config of the generated table.
+// case.h turns a -D macro of build.ps1 into a type name and a printed label. One
+// trial source therefore builds any config of the generated table.
 #ifndef SORTNET_CUDA_CASE_H
 #define SORTNET_CUDA_CASE_H
 
@@ -8,8 +8,9 @@
 #define SORTNET_TEXT2(x) #x
 #define SORTNET_TEXT(x) SORTNET_TEXT2(x)
 
-// The generated network is the type <name>_t, its compare list is <name>_list, and the
-// shared memory flags of its layers are <name>_cross.
+// The generated network of one name is the type <name>_t. The compare list of the
+// network is <name>_list, and the shared memory flags of the layers of the network
+// are <name>_cross.
 #define NET_TYPE SORTNET_JOIN(NET_CASE, _t)
 #define NET_NAME SORTNET_TEXT(NET_CASE)
 #define NET_LIST SORTNET_JOIN(NET_CASE, _list)

@@ -1,7 +1,7 @@
 //===- Sortnet.h - The sortnet dialect ----------------------------*- C++
 //-*-===//
 //
-// Declares the dialect, its attributes and its op, from Sortnet.td.
+// Declares the dialect, the attributes and the op that Sortnet.td defines.
 //
 //===----------------------------------------------------------------------===//
 

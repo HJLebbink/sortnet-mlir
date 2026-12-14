@@ -1,7 +1,8 @@
-// baseline_cub.cu times CUB's DeviceSegmentedSort over the same data: the same keys, the
-// same arrays, one segment per array. It is the baseline the mappings are compared with.
+// baseline_cub.cu times the CUB DeviceSegmentedSort library sort on the keys and the
+// arrays of the mapping trials, one segment per array. docs/research-cuda.md puts the
+// CUB row beside the row of every mapping.
 //
-// The build script compiles this file once per size, with -DKEYS_N naming it.
+// build.ps1 compiles baseline_cub.cu once per size, with -DKEYS_N naming the size.
 #include <cstdio>
 
 #include <cub/device/device_segmented_sort.cuh>
@@ -39,9 +40,9 @@ void launch_cub(Key *dst, Key *src, int arrays) {
   CUDA_CHECK(cudaGetLastError());
 }
 
-// Builds the segment offsets of arrays of `n` keys each, and asks CUB for the size of its
-// temporary storage. Both key widths share the buffers, so the u32 count, which is the
-// larger of the two, sizes them.
+// prepare builds the segment offsets of arrays of `n` keys each, and asks CUB for the
+// size of the temporary storage of CUB. Both key widths share the buffers, so the u32
+// count sizes the buffers, because the u32 count is the larger of the two counts.
 bool prepare(int arrays) {
   std::vector<int> first;
   std::vector<int> last;
@@ -60,8 +61,8 @@ bool prepare(int arrays) {
   CUDA_CHECK(
       cudaMemcpy(g_end, last.data(), size_t(arrays) * sizeof(int), cudaMemcpyHostToDevice));
   size_t probe = 0;
-  // The size query needs the real item and segment counts, because CUB sizes its
-  // temporary storage from them.
+  // The size query needs the real item and segment counts, because CUB sizes the
+  // temporary storage from the two counts.
   const long long items = static_cast<long long>(arrays) * kN;
   const cudaError_t error = cub::DeviceSegmentedSort::SortKeys(
       nullptr, probe, static_cast<const uint32_t *>(nullptr), static_cast<uint32_t *>(nullptr),
@@ -96,7 +97,7 @@ Kernel<Key> make_kernel() {
 
 int main(int argc, char **argv) {
   const Options options = parse_options(argc, argv);
-  // The harness takes the widest trial its byte budget allows, which is the u32 one.
+  // The harness takes the widest trial that the byte budget allows, the u32 trial.
   int arrays = int(options.byte_budget / (static_cast<long long>(kN) * sizeof(uint32_t)));
   if (!prepare(arrays)) {
     return 1;

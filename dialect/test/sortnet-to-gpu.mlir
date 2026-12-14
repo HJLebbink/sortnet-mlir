@@ -2,13 +2,13 @@
 // launch. Two threads of a warp hold one array, each in sixteen registers, so position
 // `r * 2 + lane` is register `r` of thread `lane`, and one warp holds sixteen arrays (design
 // decision D11, option B). A compare whose two positions lie in one thread costs a minimum
-// and a maximum and no shuffle; one that crosses the two threads of its array costs one
-// `gpu.shuffle xor` by 1 for both of its ends. Where the two threads end a layer with
-// different values for one register, the lane's own number picks which one the register
-// takes. The function that held the apply is the spec of the kernel, so it does not survive
-// the pass. The network is the matrix construction of design decision D1 over two lanes,
-// which `cargo xtask network matrix data/sort-016.txt --lanes 2` prints. The sizes, the
-// signednesses and the key widths beside this case have a file each:
+// and a maximum and no shuffle; a compare that crosses the two threads of one array costs
+// one `gpu.shuffle xor` by 1 for both ends of the compare. Where the two threads end a layer
+// with different values for one register, the number of the lane picks which value the
+// register takes. The function that held the apply is the spec of the kernel, so the pass
+// erases the function. The network is the matrix construction of design decision D1 over two
+// lanes, which `cargo xtask network matrix data/sort-016.txt --lanes 2` prints. The sizes,
+// the signednesses and the key widths beside the case here have a file each:
 // `sortnet-to-gpu-16.mlir`, `sortnet-to-gpu-64.mlir` and `sortnet-to-gpu-signed.mlir`.
 
 // RUN: sortnet-opt %s --sortnet-to-gpu --mlir-use-nameloc-as-prefix | FileCheck %s
@@ -29,11 +29,11 @@ func.func @sort_u32_32_asc(%first: memref<32xi32>, %count: index, %stride: index
   return
 }
 
-// The kernel takes the batch and the number of arrays in it, and reads the size of a block
-// from the launch rather than assuming one. Two threads share an array, so the lane of a
-// thread is the low bit of its number and its array is the rest of it. The guard below
-// leaves a thread whose array lies past the end of the batch, which the kernel holds no
-// barrier against.
+// The kernel takes the batch and the number of arrays in the batch, and reads the size of a
+// block from the launch rather than assuming a size. Two threads share an array, so the lane
+// of a thread is the low bit of the number of the thread, and the array of the thread is the
+// rest of the number. The guard below skips a thread whose array lies past the end of the
+// batch, and the kernel holds no barrier that a skipped thread would reach.
 
 // CHECK-LABEL:   gpu.module @sortnet_gpu
 // CHECK:           gpu.func @sort_u32_32_asc(%arg0: memref<?xi32>, %arg1: i32) kernel
@@ -50,27 +50,28 @@ func.func @sort_u32_32_asc(%first: memref<32xi32>, %count: index, %stride: index
 // CHECK:           %{{.*}} = arith.cmpi ult, %array, %arg1 : i32
 // CHECK:           scf.if
 
-// The sixteen registers of the thread are the strided positions of its array, the layout of
-// the matrix construction of design decision D1: one column of the matrix per thread.
+// The sixteen registers of a thread hold the strided positions of the array of the thread,
+// the layout of the matrix construction of design decision D1: one column of the matrix per
+// thread.
 
 // CHECK:           %base = arith.muli %array
 // CHECK:           %start = arith.addi %base, %lane
 // CHECK:           %key_r0 = memref.load %arg0
 // CHECK:           %key_r15 = memref.load %arg0
 
-// Layer 1 pairs every register with one of the same thread, five columns away. Both threads
-// of the array want the same minimum and the same maximum of the same two keys, so one pair
-// of instructions serves the two of them and the layer holds no shuffle at all.
+// Layer 1 pairs every register with a register of the owning thread, five columns away. Both
+// threads of the array want one minimum and one maximum of the two keys, so one pair of
+// instructions serves the two threads and the layer holds no shuffle at all.
 
 // CHECK:           %layer1_r0_min = arith.minui %key_r0, %key_r5 : i32
 // CHECK:           %layer1_r0_max = arith.maxui %key_r0, %key_r5 : i32
 // CHECK-NOT:       gpu.shuffle
 
-// Layer 10 is the first whose compares cross the two threads of the array. One shuffle
+// Layer 10 is the first layer whose compares cross the two threads of the array. One shuffle
 // carries a key across for both ends of the compare, because the lower thread sends the key
-// of the even position and the upper thread the key of the odd one, which is the key the
-// other of them has to write. Each end then takes the minimum or the maximum of the key it
-// holds and the key that arrived.
+// of the even position and the upper thread sends the key of the odd position, which is the
+// key the other thread has to write. Each end then takes the minimum or the maximum of the
+// key already there and the key that arrived.
 
 // CHECK:           %layer10_r0_send = arith.select %is_upper, %layer4_r14_max, %layer4_r0_min : i32
 // CHECK:           %warp_threads = arith.constant 32 : i32
@@ -79,13 +80,13 @@ func.func @sort_u32_32_asc(%first: memref<32xi32>, %count: index, %stride: index
 // CHECK:           %layer10_r0_max = arith.maxui %layer4_r14_max, %layer10_r0_partner : i32
 
 // The two threads of the array end layer 10 with different values for register 0, so the
-// lane's own number picks which of the two the register takes.
+// number of the lane picks which value the register takes.
 
 // CHECK:           %layer10_r0 = arith.select %is_upper
 
-// Every register goes back to the position it was read from, and the kernel ends with
-// `gpu.return` outside the guard, which is what `--convert-gpu-to-nvvm` expects. The
-// function that held the apply is gone: what the module keeps is the kernel.
+// Every register goes back to the position the load read the register from, and the kernel
+// ends with `gpu.return` outside the guard, which is what `--convert-gpu-to-nvvm` expects.
+// The pass erases the function that held the apply: the module keeps only the kernel.
 
 // CHECK:           memref.store %layer14_r0, %arg0
 // CHECK:           memref.store %layer14_r15, %arg0
@@ -95,7 +96,7 @@ func.func @sort_u32_32_asc(%first: memref<32xi32>, %count: index, %stride: index
 
 // The kernel reaches NVVM, where the route to a cubin takes over
 // (`docs/research-cuda-route.md`): the thread number comes from the launch, and the shuffles
-// are the warp ones.
+// are warp shuffles.
 
 // RUN: sortnet-opt %s --sortnet-to-gpu | mlir-opt --convert-gpu-to-nvvm | FileCheck %s --check-prefix=NVVM
 

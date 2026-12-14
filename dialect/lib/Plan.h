@@ -3,10 +3,10 @@
 //
 // The plan of a layer, free of any builder: the groups of a layer, the rule of
 // every register, the lane order the compares leave behind, and the two choices
-// that cost no instruction. An emitter reads this data and builds the ops, so a
-// rule can be read here with no op in sight. The module answers what a layer
-// does to a register and never how a value is built: it holds no builder, names
-// no op and reads no pass option.
+// that cost no instruction. An emitter reads the plan data and builds the ops,
+// so a reader can read a rule with no op in sight. The module answers what a
+// layer does to a register and never how a value is built: the module holds no
+// builder, names no op and reads no pass option.
 //
 //===----------------------------------------------------------------------===//
 
@@ -31,11 +31,11 @@
 
 namespace mlir::sortnet::planner {
 
-/// `Group` is the set of pairs of one layer that touch the same register, or
-/// the same two registers.
+/// `Group` is the set of pairs of one layer that touch one register, or the set
+/// of pairs that touch two registers.
 struct Group {
   /// The lower register of the group, which for a group inside one register is
-  /// also the higher one.
+  /// the higher register as well.
   int64_t low = -1;
   int64_t high = -1;
   /// The pairs as (lower position, upper position), in network order.
@@ -52,7 +52,8 @@ struct Group {
 /// `RegisterRule` is the rule that the tracked lowering applies to one
 /// register in one layer.
 enum class RegisterRule {
-  /// No pair of the layer touches the register, so it emits nothing.
+  /// No pair of the layer touches the register, so the lowering emits nothing
+  /// for the register.
   Untouched,
   /// Every pair stays inside the register: one shuffle to the partner lanes, a
   /// minimum, a maximum and a select.
@@ -61,10 +62,11 @@ enum class RegisterRule {
   /// each lane of that register pairs back: one shuffle of one of the two, a
   /// minimum and a maximum, and no select.
   Cross,
-  /// Any other case, among them a register that meets two or more registers in
-  /// the layer, itself included, and a group that leaves lanes without a
-  /// partner: gather each lane's partner from the registers that hold it, then
-  /// a minimum, a maximum and a select. The register keeps its lane order.
+  /// Any other case: a register that meets two or more registers in the layer,
+  /// including the register alone, or a group that leaves lanes without a
+  /// partner. The gather rule gathers the partner of each lane from the
+  /// registers that hold the partner, then takes a minimum, a maximum and a
+  /// select. The gather rule leaves the lane order of the register alone.
   Gather,
 };
 
@@ -74,32 +76,33 @@ struct LayerPlan {
   SmallVector<Group> groups;
   SmallVector<RegisterRule> rules;
   /// Per group: shuffle the lower register of a two-register group onto the
-  /// lanes of the higher one. Only a two-register group reads it.
+  /// lanes of the higher register. Only a two-register group reads the flag.
   SmallVector<bool> shufflesLow;
   /// Per group: invert the select mask, so the minimum of each pair lands in
-  /// the other lane of the pair. Only a group inside one register reads it.
+  /// the other lane of the pair. Only a group inside one register reads the
+  /// flag.
   SmallVector<bool> swapsSelect;
 
   /// `movesLanes` reports whether group `at` changes the lane order: the inside
-  /// rule and the two-register rule do, and the gather rule keeps the order of
-  /// its register.
+  /// rule and the two-register rule do, and the gather rule leaves the lane
+  /// order of the register alone.
   [[nodiscard]] bool movesLanes(size_t at) const {
     return rules[groups[at].low] != RegisterRule::Gather;
   }
 };
 
 /// `GatherSources` says where the partner of each lane of a gathered register
-/// comes from, and what the select of the layer does with it.
+/// comes from, and what the select of the layer does with the partner.
 struct GatherSources {
   /// The register the partner of each lane sits in.
   SmallVector<int64_t> source;
   /// The lane of that register holding the partner.
   SmallVector<int64_t> laneInSource;
-  /// Whether each lane keeps the minimum of its pair.
+  /// Whether each lane keeps the minimum of the pair of the lane.
   SmallVector<bool> keepMin;
-  /// Whether no pair of the layer touches the lane, which its bit of the select
-  /// mask may take either value for: the lane is its own partner, so it holds
-  /// its value either way.
+  /// Whether no pair of the layer touches the lane. The bit of the select mask
+  /// may take either value for such a lane: an unpaired lane is the partner of
+  /// the lane, so the lane keeps the value of the lane.
   SmallVector<bool> free;
   /// The registers the partners come from, in register order.
   SmallVector<int64_t> sources;
@@ -110,8 +113,8 @@ struct GatherSources {
 /// holds the choices so that the emitter only builds ops. The mask policy of
 /// the run decides which of the minimum and the maximum the select keeps.
 struct WholeLayerPlan {
-  /// The partner of every position, itself where the layer leaves the position
-  /// alone.
+  /// The partner of every position. A position that the layer leaves alone gets
+  /// the position as partner.
   SmallVector<int64_t> partner;
   /// The mask of the select: the select keeps the minimum where a bit is true,
   /// or the maximum where `selectsMax` is true.
@@ -133,9 +136,9 @@ struct WholeLayerPlan {
   return (width + lanes - 1) / lanes;
 }
 
-/// `naturalTable` returns the table of the natural order: its entry for
-/// position `p` is the lane that holds `p` when every register holds its own
-/// positions in order.
+/// `naturalTable` returns the table of the natural order: the entry for
+/// position `p` is the lane that holds `p` when every register holds the
+/// positions of the register in order.
 [[nodiscard]] inline SmallVector<int64_t> naturalTable(int64_t lanes,
                                                        int64_t width) {
   SmallVector<int64_t> laneOf(width);
@@ -146,8 +149,9 @@ struct WholeLayerPlan {
 }
 
 /// `findGroup` returns the group that touches register `r`, or null when no
-/// pair of the layer touches it. Only a group that is the one group of `r` has
-/// a meaning, where the set of pairs behind it does not matter.
+/// pair of the layer touches the register. Only a group that is the single
+/// group of `r` has a meaning, and there the set of pairs behind the group does
+/// not matter.
 inline const Group *findGroup(ArrayRef<Group> groups, int64_t r) {
   const auto group = llvm::find_if(groups, [&](const Group &held) {
     return held.low == r || held.high == r;
@@ -159,10 +163,10 @@ inline const Group *findGroup(ArrayRef<Group> groups, int64_t r) {
 /// each reaches: the lane whose value ends up at `lo`, and the lane whose value
 /// ends up at `hi`. Before the select both lanes of a pair hold both the
 /// minimum and the maximum of the pair, so the select alone decides which lane
-/// keeps which value, and `swapsSelect` sends each position's value to the
+/// keeps which value, and `swapsSelect` sends the value of each position to the
 /// other lane of the pair. The lane table of the tracked path and the mask of
-/// its select are both answers of this one rule, so the planner and the emitter
-/// cannot drift apart.
+/// the select of the tracked path are both answers of the rule, so the planner
+/// and the emitter cannot drift apart.
 [[nodiscard]] inline std::pair<int64_t, int64_t>
 selectLanes(uint16_t lo, uint16_t hi, bool swapsSelect,
             ArrayRef<int64_t> laneOf) {
@@ -174,9 +178,9 @@ selectLanes(uint16_t lo, uint16_t hi, bool swapsSelect,
 
 /// `recordGroup` writes the lane order that the compares of `group` leave
 /// behind into `newLaneOf`, reading the order at the start of the layer from
-/// `laneOf`. The planner and the emitter share it, so the two cannot drift
-/// apart. The register that keeps its order needs no line: `newLaneOf` starts
-/// as a copy of `laneOf`.
+/// `laneOf`. The planner and the emitter share `recordGroup`, so the two cannot
+/// drift apart. A register that keeps the lane order needs no line:
+/// `newLaneOf` starts as a copy of `laneOf`.
 inline void recordGroup(const Group &group, bool shufflesLow, bool swapsSelect,
                         ArrayRef<int64_t> laneOf,
                         MutableArrayRef<int64_t> newLaneOf) {
@@ -194,9 +198,9 @@ inline void recordGroup(const Group &group, bool shufflesLow, bool swapsSelect,
 }
 
 /// `stores` tells whether the caller of `network` reads a position of register
-/// `r`. A sorting network reads every position, so the answer is always true; a
-/// selection reads only its kept positions, and the lane order of a register it
-/// does not read is of no interest to anyone (design decision D26).
+/// `r`. A sorting network reads every position, so the answer is always true. A
+/// selection reads only the kept positions of the selection, and the lane order
+/// of an unread register interests no one (design decision D26).
 [[nodiscard]] inline bool stores(const NetworkAttr &network, int64_t r,
                                  int64_t lanes, int64_t width) {
   if (!network.selects()) {
@@ -211,8 +215,8 @@ inline void recordGroup(const Group &group, bool shufflesLow, bool swapsSelect,
 
 namespace {
 
-/// `buildGroups` splits the pairs of `layer` by the registers they touch, in
-/// register order.
+/// `buildGroups` splits the pairs of `layer` by the registers that the pairs
+/// touch, in register order.
 [[nodiscard]] SmallVector<Group> buildGroups(ArrayRef<uint16_t> layer,
                                              int64_t lanes) {
   SmallVector<Group> groups;
@@ -237,8 +241,8 @@ namespace {
   return groups;
 }
 
-/// `naturalLanes` counts the lanes of register `r` that hold the position they
-/// hold in the natural order.
+/// `naturalLanes` counts the lanes of register `r` that already hold the
+/// position the natural order gives the lane.
 [[nodiscard]] int64_t naturalLanes(int64_t r, int64_t lanes, int64_t width,
                                    ArrayRef<int64_t> laneOf) {
   int64_t start = r * lanes;
@@ -247,9 +251,9 @@ namespace {
                         [&](int64_t at) { return laneOf[start + at] == at; });
 }
 
-/// `holdsNaturalOrder` tells whether register `r` holds every one of its
-/// positions in the lane it holds them in under the natural order, reading the
-/// lane order `laneOf`. Whether the register is worth asking is the caller's
+/// `holdsNaturalOrder` tells whether register `r` holds every position of the
+/// register in the lane that the natural order gives the lane, reading the lane
+/// order `laneOf`. Whether the register is worth asking is the caller's
 /// question: a register the caller does not read has no order to reach.
 [[nodiscard]] bool holdsNaturalOrder(int64_t r, int64_t lanes, int64_t width,
                                      ArrayRef<int64_t> laneOf) {
@@ -310,8 +314,8 @@ assignRules(MutableArrayRef<Group> groups, int64_t registers, int64_t lanes,
 }
 
 /// `replay` returns the table after the last layer of `plans`, starting from
-/// `table` at layer `from`. With `tableAt`, it also stores the table at the
-/// start of every layer it passes.
+/// `table` at layer `from`. With `tableAt`, `replay` also stores the table at
+/// the start of every layer that `replay` passes.
 SmallVector<int64_t>
 replay(ArrayRef<LayerPlan> plans, size_t from, SmallVector<int64_t> table,
        SmallVectorImpl<SmallVector<int64_t>> *tableAt = nullptr) {
@@ -333,17 +337,17 @@ replay(ArrayRef<LayerPlan> plans, size_t from, SmallVector<int64_t> table,
 }
 
 /// The most inside layers that the search for the natural order tries per
-/// register. The search costs 2 to the power of this number of table
-/// simulations per register, and a matrix network ends a merge round with
-/// `log2(lanes)` layers, which is well within it.
+/// register. The search costs 2 to the power of `TAIL_LIMIT` table simulations
+/// per register. A matrix network ends a merge round with `log2(lanes)` layers,
+/// a count well below `TAIL_LIMIT`.
 constexpr int64_t TAIL_LIMIT = 8;
 
 /// `chooseInitialPlans` fills the plan of every layer of `network`, including
 /// the two choices of a layer that cost no instruction, and returns the lane
-/// table the last layer leaves behind. It fills `tableAt` with the table at the
-/// start of every layer, and `lastCross` with the last layer in which each
-/// register compared with another one, which the search for the natural order
-/// reads.
+/// table the last layer leaves behind. `chooseInitialPlans` fills `tableAt`
+/// with the table at the start of every layer, and `lastCross` with the last
+/// layer in which each register compared with another register, a table the
+/// search for the natural order reads.
 SmallVector<int64_t>
 chooseInitialPlans(const NetworkAttr &network, int64_t lanes, int64_t width,
                    SmallVectorImpl<LayerPlan> &plans,
@@ -365,8 +369,9 @@ chooseInitialPlans(const NetworkAttr &network, int64_t lanes, int64_t width,
         continue;
       }
       if (!group.inside()) {
-        // Keep the order of the register that already holds more of its own
-        // positions, and shuffle the other one onto its lanes.
+        // Keep the order of the register that already holds more positions in
+        // the natural order, and shuffle the other register onto the lanes of
+        // the kept register.
         plan.shufflesLow[at] = naturalLanes(group.high, lanes, width, laneOf) >=
                                naturalLanes(group.low, lanes, width, laneOf);
         lastCross[group.low] = index;
@@ -381,9 +386,10 @@ chooseInitialPlans(const NetworkAttr &network, int64_t lanes, int64_t width,
 }
 
 /// `Naturalizer` improves the choices of `plans`, one register at a time, so
-/// that as many registers as the search can reach hold their values in the
-/// natural order at the store. It starts from the table the initial plans leave
-/// behind, and reads and updates the table at the start of every layer.
+/// that as many registers as the search can reach hold the values of the
+/// register in the natural order at the store. `Naturalizer` starts from the
+/// table the initial plans leave behind, and reads and updates the table at the
+/// start of every layer.
 class Naturalizer {
 public:
   Naturalizer(const NetworkAttr &network, int64_t lanes, int64_t width,
@@ -398,7 +404,7 @@ public:
         best(naturalCount(this->laneOf)) {}
 
   /// `run` improves one register at a time, and stops once every register the
-  /// caller reads holds its own positions in order.
+  /// caller reads holds the positions of the register in order.
   void run() {
     for (int64_t r = 0; r < registers && best < targets; ++r) {
       if (wanted(r) && !holdsOwnLanes(r)) {
@@ -419,45 +425,48 @@ private:
   int64_t registers;
   /// How many registers the caller reads, and so has a natural order to reach.
   int64_t targets;
-  /// How many of those registers hold their own positions in order now.
+  /// How many of the read registers hold the positions of the register in
+  /// order, in the best candidate that the search has seen.
   int64_t best;
 
-  /// `wanted` tells whether the caller reads register `r`. A register it does
-  /// not read has no natural order to reach, so it is left out of the count and
-  /// of the search.
+  /// `wanted` tells whether the caller reads register `r`. A register that the
+  /// caller does not read has no natural order to reach, so `Naturalizer`
+  /// leaves such a register out of the count and out of the search.
   bool wanted(int64_t r) const { return stores(network, r, lanes, width); }
 
-  /// `naturalCount` counts the registers the caller reads that hold the
-  /// positions they hold in the natural order of `table`.
+  /// `naturalCount` counts the registers that the caller reads and that hold,
+  /// in `table`, the positions the natural order gives the lanes.
   [[nodiscard]] int64_t naturalCount(ArrayRef<int64_t> table) const {
     return llvm::count_if(llvm::seq<int64_t>(0, registers), [&](int64_t r) {
       return wanted(r) && holdsNaturalOrder(r, lanes, width, table);
     });
   }
 
-  /// `holdsOwnLanes` tells whether register `r` already holds its own positions
-  /// in order in the table the search reached.
+  /// `holdsOwnLanes` tells whether register `r` already holds the positions of
+  /// the register in order in the table the search reached.
   [[nodiscard]] bool holdsOwnLanes(int64_t r) const {
     return holdsNaturalOrder(r, lanes, width, laneOf);
   }
 
   /// `improveRegister` tries the free choices of register `r`: the two choices
-  /// of its last two-register compare and of the inside layers after it. The
-  /// choice of a two-register group belongs to both of its registers, so the
-  /// search weighs both against the whole set of registers, and a choice only
-  /// stays when it leaves more registers natural than the plan held before.
+  /// of the last two-register compare of the register, and the choices of the
+  /// inside layers after the compare. The choice of a two-register group
+  /// belongs to both registers of the group, so the search weighs both against
+  /// the whole set of registers. A choice stays only when the choice leaves
+  /// more registers natural than the plan holds.
   void improveRegister(int64_t r) {
     SmallVector<size_t> tail = insideTailOf(r);
     if (tail.empty()) {
       return;
     }
-    // The layers replay from the last two-register compare of `r`, whose
+    // The layers replay from the last two-register compare of `r`, where the
     // choice of the register to shuffle is the other free choice. A register
-    // that never compares with another one replays from its first layer.
+    // that never compares with a second register replays from the first layer
+    // of the register.
     const size_t first = lastCross[r] >= 0 ? size_t(lastCross[r]) : tail[0];
     SmallVector<std::pair<size_t, size_t>> flips = flipsOf(r, first, tail);
-    // Take the candidate that leaves the most registers natural, if it leaves
-    // more than the plan does now.
+    // Take the candidate that leaves the most registers natural, when the
+    // candidate leaves more than the plan does.
     unsigned bestCandidate = 0;
     for (unsigned candidate = 1; candidate < (1u << flips.size());
          ++candidate) {
@@ -476,8 +485,8 @@ private:
   }
 
   /// `insideTailOf` returns the inside layers of `r` that may still swap: the
-  /// ones after its last two-register compare, where no later compare
-  /// overwrites the order that their select leaves behind.
+  /// layers after the last two-register compare of the register, where no later
+  /// compare overwrites the order that the select of the layer leaves behind.
   [[nodiscard]] SmallVector<size_t> insideTailOf(int64_t r) const {
     SmallVector<size_t> tail;
     const size_t after = lastCross[r] >= 0 ? size_t(lastCross[r]) + 1 : 0;
@@ -493,9 +502,9 @@ private:
   }
 
   /// `flipsOf` returns the groups whose choice the search flips, as (layer,
-  /// group): the group of `r` in its last two-register compare, and in each
-  /// layer of `tail`. Under the inside rule and the two-register rule, `r` has
-  /// one group.
+  /// group): the group of `r` in the last two-register compare of the register,
+  /// and in each layer of `tail`. Under the inside rule and the two-register
+  /// rule, `r` has one group.
   SmallVector<std::pair<size_t, size_t>> flipsOf(int64_t r, size_t first,
                                                  ArrayRef<size_t> tail) const {
     const auto groupOf = [&](size_t index) {
@@ -533,12 +542,13 @@ private:
 } // namespace
 
 /// `planLayers` returns the plan of every layer of `network`. The two choices
-/// of a layer cost nothing, and the pass uses them so that as many registers as
-/// possible hold their values in the natural order at the store: for every
-/// register that does not, it tries the operand swaps of the inside layers
-/// after the last two-register compare of that register, and the other choice
-/// of that compare. Where no combination reaches the natural order, the emitter
-/// shuffles that register once before the store.
+/// of a layer cost nothing, and `planLayers` uses the choices so that as many
+/// registers as possible hold the values of the register in the natural order
+/// at the store. For every register that does not, `planLayers` tries the
+/// operand swaps of the inside layers after the last two-register compare of
+/// the register, and the other choice of that compare. Where no combination
+/// reaches the natural order, the emitter shuffles the register once before the
+/// store.
 [[nodiscard]] inline SmallVector<LayerPlan, 1>
 planLayers(const NetworkAttr &network, int64_t lanes, int64_t width) {
   int64_t registers = registerCount(lanes, width);
@@ -558,8 +568,6 @@ planLayers(const NetworkAttr &network, int64_t lanes, int64_t width) {
 /// the layer leaves the position alone.
 [[nodiscard]] inline SmallVector<int64_t> partnerTable(ArrayRef<uint16_t> layer,
                                                        int64_t width) {
-  // The partner of every position of the layer, or -1 where the layer leaves
-  // the position alone.
   SmallVector<int64_t> partner(width, -1);
   for (size_t at = 0; at < layer.size(); at += 2) {
     partner[layer[at]] = layer[at + 1];
@@ -570,10 +578,10 @@ planLayers(const NetworkAttr &network, int64_t lanes, int64_t width) {
 
 /// `gatherSources` returns, for every lane of register `r`, the register and
 /// lane that hold the partner of the position the lane holds, whether the lane
-/// keeps the minimum of its pair, and whether no pair touches it. A lane no
-/// pair touches is its own partner, and its bit of the select mask is free.
-/// `partner` is the partner of every position of the layer, or -1 where the
-/// layer leaves the position alone.
+/// keeps the minimum of the pair of the lane, and whether no pair touches the
+/// lane. A lane that no pair touches is the partner of the lane, and the bit of
+/// the select mask of the lane is free. `partner` is the partner of every
+/// position of the layer, or -1 where the layer leaves the position alone.
 inline GatherSources gatherSources(int64_t r, ArrayRef<int64_t> partner,
                                    ArrayRef<int64_t> laneOf, int64_t lanes,
                                    int64_t width, facets::Direction order) {
@@ -599,7 +607,8 @@ inline GatherSources gatherSources(int64_t r, ArrayRef<int64_t> partner,
     int64_t held = position[at];
     int64_t other = partner[held];
     if (other < 0) {
-      // A lane without a partner is its own partner, so it keeps its value.
+      // A lane without a partner is the partner of the lane, so the lane keeps
+      // the value of the lane.
       gathered.source[at] = r;
       gathered.laneInSource[at] = at;
       gathered.free[at] = true;
@@ -621,11 +630,12 @@ inline GatherSources gatherSources(int64_t r, ArrayRef<int64_t> partner,
 namespace {
 
 /// `freePositions` marks the positions a layer leaves alone, which no pair of
-/// the layer touches. Such a position is its own partner, so its minimum and
-/// its maximum are both its own value, and it keeps that value whatever its bit
-/// of the select mask says. `partner` is the partner table of a layer, where an
-/// unpaired position holds -1, or the table of `planWholeLayer`, where it holds
-/// itself.
+/// the layer touches. An unpaired position is the partner of the position, so
+/// the minimum and the maximum of a compare are both the value of the position,
+/// and the position keeps the value whatever the bit of the select mask says.
+/// `partner` is the partner table of a layer, where an unpaired position holds
+/// -1, or the table of `planWholeLayer`, where an unpaired position holds the
+/// position.
 [[nodiscard]] SmallVector<bool> freePositions(ArrayRef<int64_t> partner) {
   SmallVector<bool> free;
   free.reserve(partner.size());
@@ -638,12 +648,12 @@ namespace {
 } // namespace
 
 /// `planWholeLayer` returns the plan of `layer` of a sort of `width` values, in
-/// the order `order`, beside the masks of the layers before it that the run
-/// already writes in `written`, which the plan extends by the mask of this
-/// layer. The mask policy `masks` of the run decides whether the select keeps
-/// the minimum where its bit is true or the maximum, for the reason the policy
-/// gives, and it picks the bits of the positions that no pair of the layer
-/// touches, so that one written mask serves several layers.
+/// the order `order`, beside the masks that the run already writes in
+/// `written`. `planWholeLayer` extends `written` by the mask of the layer. The
+/// mask policy `masks` of the run decides whether the select keeps the minimum
+/// where the bit of the select is true or the maximum, for the reason the
+/// policy gives. The policy also picks the bits of the positions that no pair
+/// of the layer touches, so one written mask serves several layers.
 inline WholeLayerPlan
 planWholeLayer(ArrayRef<uint16_t> layer, int64_t width, facets::Direction order,
                const maskpolicy::MaskPolicy &masks,
@@ -656,8 +666,9 @@ planWholeLayer(ArrayRef<uint16_t> layer, int64_t width, facets::Direction order,
     uint16_t hi = layer[at + 1];
     keepMin[order.minPosition(lo, hi)] = true;
   }
-  // A position outside every pair is its own partner: its minimum and its
-  // maximum are both itself, so it keeps its value.
+  // A position outside every pair is the partner of the position: the minimum
+  // and the maximum are both the value of the position, so the position keeps
+  // the value.
   for (int64_t position : llvm::seq<int64_t>(0, width)) {
     if (plan.partner[position] < 0) {
       plan.partner[position] = position;

@@ -1,33 +1,33 @@
 // An apply that carries a payload moves the carried vector beside the keys of
-// every layer. Three ops per layer do it, after the key ops of that layer: a
-// compare that says which lane took a new key, a shuffle of the carried vector
-// with the same pattern as the keys, and a select of the two on that mask. Where
-// a layer pairs two registers, one compare of the two keys of the pair stands for
-// both of its positions, and the two blends that read it are inverses. The
-// invariant the checks below guard is the promise of the op: the
-// carried value at a position is the one that entered beside the key now at that
-// position. That holds because one decision, taken from the keys, covers both
-// positions of a pair, so a pair of equal keys moves nothing and keeps both of
-// its carried values. A lowering that asked each position separately would
-// compare the keys with `sgt` at one position and `sle` at the other, which no
-// check below accepts (design decision D18).
+// every layer. Three ops per layer follow the key ops of that layer. The first
+// is a compare that says which lane took a new key. The second shuffles the
+// carried vector with the pattern of the keys. The third selects between the two
+// on the mask of the compare. Where a layer pairs two registers, one compare
+// serves both positions of the pair, and the two blends that read the compare
+// are inverses. The checks guard the promise of the op: the carried value at a
+// position entered beside the key now standing at that position. One
+// decision taken from the keys covers both positions of a pair, so a pair of
+// equal keys moves nothing and keeps both carried values of the pair. A lowering
+// that asked each position separately would compare the keys with `sgt` at one
+// position and `sle` at the other, which no check accepts (design decision D18).
 //
-// The carried vector may be of any integer type and of any width, so the checks
-// name a carried type beside each shape of keys: the width of the keys, a `u32`
-// beside `u64` keys, a `u16` and a `u8`. The payload is never compared, which is
-// why every `arith.cmpi` below reads the key type and never the carried one.
+// The carried vector may hold any integer type at any width. The checks
+// therefore pair several carried types with the key types: the width of the
+// keys, `u32` under `u64` keys, and `u16` and `u8` under narrower keys. No op
+// compares the payload, so every `arith.cmpi` reads the key type and never the
+// carried type.
 //
-// An apply that carries no payload builds nothing beside the keys of its own:
-// the last function holds the keys alone, and its listing of a layer holds no
-// compare and no carried value.
+// An apply that carries no payload builds nothing beside the keys: the last
+// function of the first block holds the keys alone, and one layer of the listing
+// holds no compare and no carried value.
 
 // RUN: sortnet-opt %s --sortnet-to-vector --mlir-use-nameloc-as-prefix | FileCheck %s
 
-// One register of keys, one register of the carried vector. The carried shuffle
-// reads the index pattern of the key shuffle of the same layer, and the select
-// that follows it moves the carried vector under the mask of the keys that
-// changed. A descending sort moves the carried vector by the same rule: the
-// mask says which keys changed, and that does not depend on the order.
+// The first checks hold one register of keys and one register of the carried
+// vector. The carried shuffle reads the index pattern of the key shuffle of one
+// layer, and the select after the shuffle moves the carried vector under the
+// mask of the keys that changed. A descending sort takes the mask of the keys
+// that changed too, because the mask does not depend on the order.
 
 // CHECK-LABEL: func.func @u32_keys_with_a_u16_carried
 // CHECK:       %[[IN:.*]]: vector<4xi32>, %[[CAR:.*]]: vector<4xi16>
@@ -38,8 +38,8 @@
 // CHECK:       %[[MOVED1:.*]] = arith.cmpi ne, %[[LAYER1]], %[[IN]] : vector<4xi32>
 // CHECK:       %[[CPART1:.*]] = vector.shuffle %[[CAR]], %[[CAR]] [2, 3, 0, 1] : vector<4xi16>, vector<4xi16>
 // CHECK:       %[[CARR1:.*]] = arith.select %[[MOVED1]], %[[CPART1]], %[[CAR]] : vector<4xi1>, vector<4xi16>
-// The next layer, where its carried shuffle takes the pattern of its own key
-// shuffle and its select reads the carried vector of the layer before.
+// In the next layer the carried shuffle takes the pattern of the key shuffle of
+// the next layer, and the select reads the carried vector of the layer before.
 // CHECK:       vector.shuffle %[[LAYER1]], %[[LAYER1]] [1, 0, 3, 2] : vector<4xi32>, vector<4xi32>
 // CHECK:       %[[MOVED2:.*]] = arith.cmpi ne, %{{.*}}, %[[LAYER1]] : vector<4xi32>
 // CHECK:       %[[CPART2:.*]] = vector.shuffle %[[CARR1]], %[[CARR1]] [1, 0, 3, 2] : vector<4xi16>, vector<4xi16>
@@ -50,10 +50,10 @@ func.func @u32_keys_with_a_u16_carried(%keys: vector<4xi32>, %index: vector<4xi1
   return %sorted, %carried : vector<4xi32>, vector<4xi16>
 }
 
-// A carried vector of bytes is permuted by the same pattern as the keys of its
-// layer, whatever register the two of them end up in. The signedness of the op
-// chooses the integer minimum and maximum of the keys and says nothing about the
-// carried values, which no op compares.
+// A carried vector of bytes takes the shuffle pattern of the keys of the layer,
+// whatever register the two end up in. The signedness of the op chooses the
+// integer minimum and maximum of the keys and says nothing about the carried
+// values, which no op compares.
 
 // CHECK-LABEL: func.func @u16_keys_with_a_u8_carried_descending
 // CHECK:       %[[IN:.*]]: vector<4xi16>, %[[CAR:.*]]: vector<4xi8>
@@ -70,9 +70,10 @@ func.func @u16_keys_with_a_u8_carried_descending(%keys: vector<4xi16>, %index: v
   return %sorted, %carried : vector<4xi16>, vector<4xi8>
 }
 
-// The same network with its keys alone. A layer keeps its shuffle, its minimum,
-// its maximum and its select, and holds no compare and no carried value: the
-// payload of a neighbouring apply adds nothing to this one.
+// The network of the first two functions returns with the keys alone. A layer of
+// the keys keeps a shuffle, a minimum, a maximum and a select, and holds no
+// compare and no carried value: the payload of a neighbouring apply adds nothing
+// to the apply without a payload.
 
 // CHECK-LABEL: func.func @the_same_network_without_a_payload
 // CHECK:       %[[PARTNER1:.*]] = vector.shuffle %[[IN:.*]], %[[IN]] [2, 3, 0, 1] : vector<4xi32>, vector<4xi32>
@@ -91,14 +92,14 @@ func.func @the_same_network_without_a_payload(%values: vector<4xi32>) -> vector<
 // With `register-bits=512` the pass lowers an array of four registers of 64-bit
 // values one register at a time (design decision D5), and the carried vector
 // follows: the carried register of a register holds the payload that entered
-// beside the key in the same lane, whatever the width of a carried value, so the
+// beside the keys of that register, whatever the width of a carried value, so the
 // rules of that lowering decide the carried vector with the keys.
 
 // RUN: sortnet-opt %s --sortnet-to-vector=register-bits=512 --mlir-use-nameloc-as-prefix | FileCheck %s --check-prefix=REGISTER
 
-// A layer inside one register: the carried register takes the shuffle of its own
-// type with the pattern of the keys, and the select that moves it reads the
-// compare of the keys of the register against the keys before the layer.
+// A layer inside one register shuffles the carried register with the pattern of
+// the keys. The select that moves the carried register reads the compare of the
+// keys of the register against the keys before the layer.
 
 // REGISTER-LABEL: func.func @a_layer_inside_one_register
 // REGISTER:       %[[KEEP:.*]] = arith.constant dense<[true, false, true, false, true, false, true, false]> : vector<8xi1>
@@ -116,14 +117,13 @@ func.func @a_layer_inside_one_register(%keys: vector<32xi64>, %index: vector<32x
 }
 
 // A layer that pairs each lane of one register with a lane of one other register
-// needs no key shuffle where the two registers hold the same lane order, and so
-// needs none of the carried vector either. One compare of the two keys of a pair
-// says which side holds its minimum, and the two blends that follow it read that
-// one mask: the register that kept the minimum takes the carried values of that
-// side, the other register those of the other side. The two blends are inverses,
-// so the two positions of a pair always take opposite sides, which is what keeps
-// both carried values of a pair of equal keys. A descending sort reads the other
-// direction of that one compare.
+// needs no key shuffle where both registers hold one lane order, and needs no
+// carried shuffle either. One compare of the two keys of a pair says which side
+// holds the smaller key. The register that kept the minimum takes the carried
+// values of that side, and the other register takes the carried values of the
+// other side, so the two blends are inverses. The two positions of a pair always
+// take opposite sides, which keeps both carried values of a pair of equal keys. A
+// descending sort reads the opposite direction of the compare.
 
 // REGISTER-LABEL: func.func @a_layer_between_two_registers
 // REGISTER:       %[[MIN:.*]] = arith.minui %[[R0:.*]], %[[R1:.*]] : vector<8xi64>
@@ -149,11 +149,11 @@ func.func @a_layer_between_two_registers_descending(
   return %sorted, %carried : vector<32xi64>, vector<32xi32>
 }
 
-// A register that meets two registers in one layer gathers the partner of each of
-// its lanes, and its carried register is gathered by the same patterns: one
-// shuffle per register the partners come from, joined into one carried vector of
-// the carried type, and one select on the compare that says which lane's key
-// changed.
+// A register that meets two registers in one layer gathers the partner of each
+// lane of the register. The register of the carried vector gathers with the
+// patterns of the keys: one shuffle per register the partners come from, joined
+// into one vector of the carried type, and one select on the compare that says
+// which lane took a new key.
 
 // REGISTER-LABEL: func.func @a_layer_that_gathers_its_partners
 // REGISTER:       %[[PART:.*]] = vector.shuffle %[[R0:.*]], %[[R1:.*]] [8, 9, 3, 2, 5, 4, 7, 6] : vector<8xi64>, vector<8xi64>
@@ -170,9 +170,9 @@ func.func @a_layer_that_gathers_its_partners(%keys: vector<32xi64>, %index: vect
 }
 
 // Where the plan cannot bring a register back to the natural order, the store
-// shuffles it once, and the carried register of that layer is shuffled by the
-// same pattern, so the two of them reach the caller holding the same positions
-// they started to hold together.
+// shuffles the register once. The carried register of that layer takes a shuffle
+// with the pattern of the keys, so keys and carried values reach the caller in
+// the pairing the two held at the start.
 
 // REGISTER-LABEL: func.func @a_carried_register_the_store_shuffle_back
 // REGISTER:       %[[PARTNER:.*]] = vector.shuffle %[[R0:.*]], %[[R0]] [7, 0, 1, 2, 3, 4, 5, 6] : vector<8xi64>, vector<8xi64>
@@ -187,9 +187,9 @@ func.func @a_carried_register_the_store_shuffle_back(%keys: vector<32xi64>, %ind
 }
 
 // The whole matrix network of four registers of eight values, from
-// data/sort-004.txt, with the values of the keys carried beside them. Every layer
-// moves the carried vector, and the plan still brings every register back to the
-// natural order, so the store holds no shuffle of either vector.
+// data/sort-004.txt, carries the values beside the keys. Every layer moves the
+// carried vector, and the plan still brings every register back to the natural
+// order, so the store holds no shuffle of either vector.
 
 // REGISTER-LABEL: func.func @a_matrix_network_with_its_values_carried
 // REGISTER:       %load_r0_carried = vector.extract_strided_slice %arg1

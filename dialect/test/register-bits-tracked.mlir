@@ -1,21 +1,21 @@
-// With `register-bits` set to a register width, the pass lowers an array that
-// is wider than one register one register at a time and keeps the table of the
-// array position that each lane of each register holds (design decision D5), so a
-// register may hold its values in any lane order between the layers. The rules
-// here are the three of that lowering, the sharing of a mask between two
-// registers, the shuffle back to natural order before the store, the array of
-// two registers of 64-bit values that gets it, and the one case that keeps the
-// whole-vector lowering: an array that fits in one register.
+// With `register-bits` set to a register width, the pass lowers an array wider
+// than one register one register at a time and keeps the table of the array
+// position that each lane of each register holds (design decision D5), so a
+// register may hold the values of the register in any lane order between the
+// layers. The checks cover the mask that two registers share and the shuffle back
+// to natural order before the store. Two further checks cover the array of two
+// registers of 64-bit values that takes the tracked lowering, and the array that
+// fits in one register and keeps the whole-vector lowering.
 //
-// The networks are over 32 values of 64 bits, which is four registers of eight
-// lanes, except for the last two functions: the array of eight values, which is
-// one register, and the array of 16 values, which is two registers.
+// The networks hold 32 values of 64 bits, four registers of eight lanes, except
+// for the last two functions: the array of eight values fills one register, and
+// the array of 16 values fills two registers.
 
 // RUN: sortnet-opt %s --sortnet-to-vector=register-bits=512 --mlir-use-nameloc-as-prefix | FileCheck %s
 
 // A pair inside one register is the layer the pass already knew: a shuffle, a
-// minimum, a maximum and a select. The register keeps its order, so nothing is
-// shuffled back before the store.
+// minimum, a maximum and a select. The register keeps the lane order of the
+// register, so the pass shuffles nothing back before the store.
 
 // CHECK-LABEL: func.func @pair_inside_one_register
 // CHECK:       %layer1_r0_partner = vector.shuffle %load_r0, %load_r0 [1, 0, 3, 2, 5, 4, 7, 6] : vector<8xi64>, vector<8xi64>
@@ -30,11 +30,10 @@ func.func @pair_inside_one_register(%values: vector<32xi64>) -> vector<32xi64> {
   return %sorted : vector<32xi64>
 }
 
-// A layer whose every pair runs between the same two registers, with all eight
-// lanes of both registers in a pair, needs no shuffle at all where the two
-// registers hold their lanes in the same order: the minimum of the pair goes to
-// the one register and the maximum to the other, so there is nothing to select
-// between.
+// A layer whose every pair crosses from one register to one other register, with
+// all eight lanes of both registers paired, needs no shuffle at all where both
+// registers hold one lane order: the minimum of each pair goes to one register
+// and the maximum to the other, so nothing stands between the two to select.
 
 // CHECK-LABEL: func.func @layer_between_two_registers_of_the_same_lane_order
 // CHECK:       %layer1_r0_min = arith.minui %load_r0, %load_r1 : vector<8xi64>
@@ -48,10 +47,11 @@ func.func @layer_between_two_registers_of_the_same_lane_order(%values: vector<32
   return %sorted : vector<32xi64>
 }
 
-// The same layer with the pairs moved one lane costs one shuffle of one
-// register: its partner into its own lanes, and the pass chooses the register
+// When every pair of the layer crosses one lane further, one register needs a
+// shuffle to gather the partner of each lane, and the plan chooses the register
 // to shuffle. The minimum and the maximum follow, still with no select, and the
-// table says which register ended out of order: only that one is shuffled back.
+// lane table says which register ended out of order. The pass shuffles back only
+// the register out of order.
 
 // CHECK-LABEL: func.func @layer_between_two_registers_of_other_lane_orders
 // CHECK:       %layer1_r0_partner = vector.shuffle %load_r0, %load_r0 [7, 0, 1, 2, 3, 4, 5, 6] : vector<8xi64>, vector<8xi64>
@@ -66,9 +66,9 @@ func.func @layer_between_two_registers_of_other_lane_orders(%values: vector<32xi
   return %sorted : vector<32xi64>
 }
 
-// An inside layer of a register that the layer above left out of order reads
-// that order in its own shuffle pattern and in its select mask, so the register
-// keeps that order.
+// An inside layer of a register that the layer above left out of order reads the
+// order of the register in the shuffle pattern and in the select mask, so the
+// register keeps the order until the store.
 
 // CHECK-LABEL: func.func @inside_layer_after_a_cross_register_layer
 // CHECK:       %layer1_r0_partner = vector.shuffle %load_r0, %load_r0 [7, 0, 1, 2, 3, 4, 5, 6] : vector<8xi64>, vector<8xi64>
@@ -81,10 +81,10 @@ func.func @inside_layer_after_a_cross_register_layer(%values: vector<32xi64>) ->
   return %sorted : vector<32xi64>
 }
 
-// A register that meets another one it does not pair lane for lane with keeps
-// the rule it always had: it gathers its partners from the other register,
-// takes a minimum and a maximum of its own, and selects between the two. The
-// two registers that share a pattern share one mask.
+// A register that meets another register without pairing lane for lane with the
+// other keeps the rule of every register: the register gathers the partners of
+// the lanes from the other register, takes a minimum and a maximum, and selects
+// between the two. The two registers that share a pattern share one mask.
 
 // CHECK-LABEL: func.func @register_that_meets_part_of_another_register
 // CHECK:       %layer1_r0_partner = vector.shuffle %load_r0, %load_r2 [8, 9, 2, 3, 4, 5, 6, 7] : vector<8xi64>, vector<8xi64>
@@ -99,11 +99,12 @@ func.func @register_that_meets_part_of_another_register(%values: vector<32xi64>)
   return %sorted : vector<32xi64>
 }
 
-// The matrix network of four registers of eight values, from data/sort-004.txt.
-// The two-register layers leave some registers reversed. The plan inverts the
-// select mask of those registers in the inside layers after their last
-// two-register layer, which puts every register back in natural order: all
-// four share one mask in layer 13, and all four are joined as they are.
+// The matrix network of four registers of eight values comes from
+// data/sort-004.txt. The two-register layers leave some registers reversed. The
+// plan inverts the select mask of the reversed registers in the inside layers after
+// last two-register layer of each register, which puts every register back in
+// natural order. Every register shares one mask in layer 13, and the join takes
+// each register in the order the layers produced.
 
 // CHECK-LABEL: func.func @matrix_network_of_four_registers
 // CHECK-COUNT-4: vector.extract_strided_slice
@@ -117,7 +118,7 @@ func.func @matrix_network_of_four_registers(%values: vector<32xi64>) -> vector<3
   return %sorted : vector<32xi64>
 }
 
-// An array that fits in one register is lowered as one vector: one
+// The pass lowers an array that fits in one register as one vector: one
 // shuffle, a minimum, a maximum and a select over the whole array, with no split
 // into registers and no join back.
 
@@ -133,14 +134,14 @@ func.func @array_that_fits_in_one_register(%values: vector<8xi64>) -> vector<8xi
   return %sorted : vector<8xi64>
 }
 
-// An array of two registers gets the tracked lowering when its element is 64
-// bits and its second register holds at least half a register of values. In
-// `llvm-mca` the sorts of 12 and of 16 values of 64 bits are 3.8 to 5.7%
-// faster than the whole-vector lowering. The first layer pairs every lane of
-// the two registers one lane apart, so the lower register keeps that order
-// and reads it in its own next shuffle, and one shuffle returns it to the
-// natural order before the store. The upper register needs none: the layer
-// writes its maximum straight into the array.
+// An array of two registers gets the tracked lowering when the element is 64
+// bits and the second register holds at least half a register of values. In
+// `llvm-mca` the sorts of 12 and of 16 values of 64 bits are 3.8 to 5.7% faster
+// than the whole-vector lowering. The first layer pairs every lane of the two
+// registers one lane apart, so the lower register keeps that order and reads the
+// order in the next shuffle of the register, and one shuffle returns the register
+// to the natural order before the store. The upper register needs no shuffle: the
+// layer writes the maximum of the register straight into the array.
 
 // CHECK-LABEL: func.func @two_registers_of_sixty_four_bit_values
 // CHECK:       %load_r0 = vector.extract_strided_slice %arg0 {offsets = [0], sizes = [8], strides = [1]} : vector<16xi64> to vector<8xi64>

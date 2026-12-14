@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# gpu1.sh takes the kernel of the pass --sortnet-to-gpu to a GTX 1630 and
-# measures it against the hand-written kernel of the same case.
+# gpu1.sh takes the kernel of the pass --sortnet-to-gpu to an NVIDIA GeForce GTX
+# 1630 and compares the kernel with the hand-written kernel of one case.
 #
 #   research/cuda/gpu1/gpu1.sh                      # the 32-key u32 case
 #   research/cuda/gpu1/gpu1.sh u32_64_asc            # one case of the table below
@@ -10,20 +10,20 @@
 #   research/cuda/gpu1/gpu1.sh --help                # every option
 #
 # The command line names everything a run needs: the architecture, the arrays of the check,
-# the LLVM toolchain, the CUDA toolkit and the dialect build folder. --help lists them with
-# their defaults.
+# the LLVM toolchain, the CUDA toolkit and the dialect build folder. --help lists every
+# option with the default of the option.
 #
-# A case names the keys of one array, the key, its signedness and the order. The threads of
-# one array and the keys of one thread follow from the size, the way the pass derives them:
-# sixteen keys per thread from 32 keys up, and half the array below that.
+# A case names the keys of one array, the key, the signedness of the key and the order. The
+# threads of one array and the keys of one thread follow from the size, the way the pass
+# derives the two: sixteen keys per thread from 32 keys up, and half the array below that.
 #
-# The table names the hand-written kernel of the same shape, when the trials of
-# research/cuda/build.ps1 hold one. The mapping B row of a size is that kernel while the keys
-# are unsigned, ascending and of the width it was built for. net.cuh compares two keys with
-# `<` and map_b.cu instantiates only the unsigned widths, so a signed or a descending case
-# has no hand-written kernel beside it, and the run says so.
+# The table names a hand-written kernel of one shape, when the trials of
+# research/cuda/build.ps1 hold such a kernel. The mapping B row of a size is that kernel
+# while the keys are unsigned, ascending and of the width that the row was built for. net.cuh
+# compares two keys with `<` and map_b.cu instantiates only the unsigned widths, so a signed
+# or a descending case has no hand-written kernel beside the case, and the run says so.
 #
-# The lowering steps are the ones of research/cuda/route/route.sh, in the same order:
+# The lowering steps are the steps of research/cuda/route/route.sh, in that order:
 #
 #   1. sortnet-opt --sortnet-to-gpu          the apply to a gpu.func kernel
 #   2. mlir-opt --convert-gpu-to-nvvm        the gpu dialect to NVVM, and the control flow
@@ -36,19 +36,19 @@
 #   8. gpu1                                  the four patterns, then the timing
 #
 # Step 2 adds the two control-flow steps because the kernel holds one `scf.if`, the guard
-# that leaves a thread whose array lies past the end of the batch. mlir-translate stops at
-# `scf.if`, and at the `cf.cond_br` that replaces it, so both of them become llvm ops in the
-# same pass pipeline.
+# that skips a thread whose array lies past the end of the batch. mlir-translate stops at
+# `scf.if`, and at the `cf.cond_br` that stands in place of the guard, so the two become llvm
+# ops in one pass pipeline.
 #
-# Step 8 runs the harness of research/cuda/common.cuh: it checks random, all-equal, sorted
-# and reversed input against std::sort, and only then times. The check runs on the array
-# count of --check-arrays, one million by default. The timing uses the counts of
-# the harness itself: 20 repetitions after 5 warmups, 3 batches, the shortest kept, and one
+# Step 8 runs the harness of research/cuda/common.cuh: the harness checks random, all-equal,
+# sorted and reversed input against std::sort, and only then times. The check runs on the
+# array count of --check-arrays, one million by default. The timing uses the default counts
+# of the harness: 20 repetitions after 5 warmups, 3 batches, the shortest kept, and one
 # array count that fills the byte budget, which is 1 048 576 arrays of 32 keys of 32 bits at
 # the default 128 MiB.
 #
-# --compare builds the hand-written mapping B kernel of the same shape with
-# research/cuda/build.ps1 and runs it through the same harness in the same run, so the two
+# --compare builds the hand-written mapping B kernel of one shape with
+# research/cuda/build.ps1 and runs that kernel through one harness in one run, so the two
 # rows of a pair come from one process on one GPU.
 #
 # Every artifact goes to the build folder, never into the worktree:
@@ -83,22 +83,22 @@ usage() {
 
 arch="sm_75"
 check_arrays="1000000"
-# The seed the run names. It stays empty when the run keeps the seed the program fixes, so
-# that the script holds no second copy of that number.
+# The seed the run names. The value stays empty when the run keeps the seed the program fixes,
+# so that the script holds no second copy of that number.
 seed=""
 compare=0
 time_it=1
 llvm_root=""
 cuda_home=""
-# The dialect build folder of this workspace, which is where cargo xtask builds the dialect
-# that holds sortnet-opt (xtask/src/dialect.rs names it after the workspace folder).
+# The dialect build folder of the workspace, which is where cargo xtask builds the dialect
+# that holds sortnet-opt (xtask/src/dialect.rs names the folder after the workspace folder).
 dialect="C:/Temp/sort-network-mlir/dialect-$(basename "$repo")"
 cases=(u32_32_asc)
 
 # case_params prints the row of one case, as seven words:
-#   <keys> <column sorter> <key> <signedness> <order> <hand-written kernel> <its width>
+#   <keys> <column sorter> <key> <signedness> <order> <hand-written kernel> <width of the key>
 # The column sorter is the file of data/ whose network the matrix construction of design
-# decision D1 repeats over the threads of one array, which is how build.ps1 names it too.
+# decision D1 repeats over the threads of one array, which is how build.ps1 names the file.
 case_params() {
   case "$1" in
   u32_16_asc) echo "16 sort-008 u32 unsigned ascending net_16_k8 32" ;;
@@ -188,10 +188,10 @@ nvcc="$cuda/bin/nvcc.exe"
 cuobjdump="$cuda/bin/cuobjdump.exe"
 
 # write_input writes the module the pass reads: one function of one apply, batch shaped so
-# that the pass has a name to give the kernel, and prints its path. The network is the matrix
-# construction of design decision D1 over the threads of one array, which cargo xtask prints,
-# so the layers live in data/ only. The element type is the storage of the key: the pass reads
-# the signedness from the apply, not from the type of the memory.
+# that the pass has a name to give the kernel, and prints the path of the module. The network
+# is the matrix construction of design decision D1 over the threads of one array, which cargo
+# xtask prints, so the layers live in data/ only. The element type is the storage of the key:
+# the pass reads the signedness from the apply, not from the type of the memory.
 write_input() {
   local name="$1" keys="$2" base="$3" element="$4" order="$5" signedness="$6" lanes="$7"
   local matrix="$build/matrix_${base}_${lanes}.txt"
@@ -240,7 +240,7 @@ MLIR
 }
 
 # gpu_idle prints what the card is doing just before a run, so that a row comes with the
-# evidence that nothing else held it.
+# evidence that no other process held the card.
 gpu_idle() {
   nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader ||
     echo "   gpu: nvidia-smi answered nothing"
@@ -248,9 +248,9 @@ gpu_idle() {
 
 # build_host compiles gpu1.cu with nvcc for one case, whose -D flags come in the arguments.
 # The compiler runs from a batch file that cmd starts, for the two reasons route.sh gives:
-# nested quotes through cmd keep their backslashes, and bash rewrites an argument such as /O2
-# into a path. An exe newer than both of its sources is kept, because the 16 cases of the
-# table differ only in their -D flags.
+# nested quotes through cmd keep the backslashes of the quotes, and bash rewrites an argument
+# such as /O2 into a path. The build keeps an exe newer than the source and the script,
+# because the cases of the table differ only in the -D flags.
 build_host() {
   local exe="$1"
   shift
@@ -287,8 +287,8 @@ $* \
     "$build/nvcc_$(basename "$exe" .exe).log" | head -4 || true
 }
 
-# run_case lowers one case, checks it over the four patterns, times it, and times the
-# hand-written kernel of the same shape beside it when --compare asks for one.
+# run_case lowers one case, checks the kernel over the four patterns, times the kernel, and
+# times the hand-written kernel of one shape beside the kernel when --compare asks for one.
 run_case() {
   local name="$1"
   local keys base key signedness order ref ref_widths
@@ -316,8 +316,8 @@ run_case() {
     keys_per_thread=$((keys / 2))
   fi
   local lanes=$((keys / keys_per_thread))
-  # The pass names the kernel after the function the apply sat in, which is the one function
-  # write_input writes.
+  # The pass names the kernel after the function that held the apply, which is the single
+  # function write_input writes.
   local kernel_name="sort_${key}_${keys}_$(
     if [ "$descending" = 1 ]; then
       echo desc
@@ -365,7 +365,8 @@ run_case() {
   echo "-- 8. the four patterns, then the timing"
   gpu_idle
   # The host loads the cubin by name, which the driver API needs and the runtime does not,
-  # so the script names both the image and the kernel in it on the program's command line.
+  # so the script names the image and the kernel inside the image on the program's command
+  # line.
   if [ "$time_it" = 1 ]; then
     "$build/gpu1_$name.exe" --cubin="$build/gpu1_$name.cubin" --kernel="$kernel_name" \
       --check-arrays="$check_arrays" "${seed_args[@]}"
@@ -385,8 +386,8 @@ run_case() {
     else
       echo "== the hand-written kernel of the same case: $ref at $ref_widths bits"
       # build.ps1 writes the compare list of the row from the matrix construction and builds
-      # map_b.cu against it, which is the kernel the pass has to match. Without -Run it only
-      # builds, so that the width of this case is the one that runs.
+      # map_b.cu against the list, which is the kernel the pass has to match. Without -Run
+      # build.ps1 only builds, so that the width of the case here is the width that runs.
       powershell -NoProfile -ExecutionPolicy Bypass -File \
         "$(cygpath -w "$repo/research/cuda/build.ps1")" \
         -Only "$ref" -OutDir "$(cygpath -w "$build")" -Arch "${arch#sm_}"

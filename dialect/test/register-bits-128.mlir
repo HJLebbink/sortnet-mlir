@@ -2,7 +2,7 @@
 // `llvm-mca` models the split faster at the three 128-bit levels (design decision
 // D5): from eight registers, for every element of at least 16 bits. Below eight
 // the models of the three levels do not agree on a group, so the group keeps the
-// whole-vector lowering, and with it the split that LLVM chooses on its own. The
+// whole-vector lowering, which leaves the split of the vector to LLVM. The
 // 64-bit exception of the 512-bit level, a second register that holds at least
 // half a register, does not hold here. Each network holds one pair, from lane 0
 // of the first register to lane 0 of the second, so a split array shows a layer

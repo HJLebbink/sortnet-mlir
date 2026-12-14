@@ -1,8 +1,8 @@
-// Each broken network or op fails with the message that names the rule it
-// breaks. A valid case sits beside each rule, so the reader sees where the
-// rule stops. The lowering pass runs too, so the two kinds of rule are checked
-// in one run: the verifier stops a chunk that holds a broken op before the pass
-// sees it, and the pass answers for the rules of what it lowers.
+// Each broken network or op fails with the message that names the broken rule.
+// A valid case sits beside several broken cases, so the reader sees where the
+// rule stops. The lowering pass runs too, so one run checks two kinds of rule:
+// the verifier stops a chunk that holds a broken op before the pass reads the
+// chunk, and the pass answers for the rules of what the pass lowers.
 
 // RUN: sortnet-opt %s --sortnet-to-vector -split-input-file -verify-diagnostics
 
@@ -116,11 +116,11 @@ func.func @both_sides(%values: vector<4xi32>) -> vector<4xi32> {
   return %sorted : vector<4xi32>
 }
 
-// A layer that needs one side only is a claim about the rest of the network, and
-// the pass writes code on the strength of it, so the attribute checks it. The
-// last layer of the sort of four values reads what its pair leaves at position
-// 1, and the kept position 3 makes the second layer read what its pair leaves
-// at position 1 as well.
+// A layer that needs one side only makes a claim about the rest of the network,
+// and a pass writes code on the strength of the claim, so the attribute checks
+// the claim. The two cases below break the claim: layer 1 reads position 0,
+// which the pair (0,2) of layer 0 leaves behind, and the last layer reads
+// position 1, which the pair (0,1) of layer 1 leaves behind.
 
 // -----
 
@@ -139,7 +139,7 @@ func.func @lower_claim_that_is_false(%values: vector<4xi32>) -> vector<4xi32> {
 }
 
 // The payload travels with the keys through every compare, so the two vectors
-// hold the same number of values. Their element widths may differ: a payload of
+// hold an equal number of values. The element widths may differ: a payload of
 // bytes beside keys of doublewords is the cheaper argsort (design decision D18).
 
 // -----
@@ -161,10 +161,11 @@ func.func @payload_of_the_same_length(%keys: vector<4xi32>,
   return %sorted, %carried : vector<4xi32>, vector<4xi8>
 }
 
-// The second result is the payload reordered by the same compares, so it holds
-// what the payload holds. The text form takes both result types from the two
-// operands, which is why these four cases name the op in the generic form: it
-// is the only form that can spell the payload and its answer apart.
+// The second result holds the payload reordered by the compares of the keys, so
+// the second result holds what the payload holds. The text form takes both
+// result types from the operands, which is why the cases below name the op in
+// the generic form: the generic form is the single form that can spell the
+// payload and the carried answer apart.
 
 // -----
 
@@ -184,8 +185,9 @@ func.func @carried_of_the_payload_type(%keys: vector<4xi32>,
   return %sorted, %carried : vector<4xi32>, vector<4xi8>
 }
 
-// The payload and its answer come together: an apply either sorts the keys
-// alone or carries one payload beside them and returns it reordered.
+// The payload and the reordered payload come together: an apply either sorts the
+// keys alone or carries one payload beside the keys and returns the payload
+// reordered.
 
 // -----
 
@@ -205,12 +207,12 @@ func.func @an_answer_without_a_payload(%keys: vector<4xi32>)
   return %sorted, %carried : vector<4xi32>, vector<4xi8>
 }
 
-// The decision that moves a carried value asks the keys whether they differ,
-// which is an integer compare. A float layer takes the hardware minimum and
-// maximum of its type, and those answer with the second value for both results
-// of a pair that holds a NaN or two zeros of opposite sign, so a float sort
-// keeps its values only under the promise of design decision D3, and a carried
-// value beside it cannot be promised to stay beside its key (design decision D18).
+// The decision that moves a carried value compares the keys as integers. A float
+// layer takes the hardware minimum and maximum of the float type. The two
+// instructions answer with the second source for both results of a pair that
+// holds a NaN or two zeros of opposite sign, so a float sort keeps every value
+// only under the promise of design decision D3. A carried value beside a float
+// key can carry no such promise (design decision D18).
 
 // -----
 
@@ -229,8 +231,8 @@ func.func @payload_beside_integer_keys(%keys: vector<4xi32>, %index: vector<4xi3
   return %sorted, %carried : vector<4xi32>, vector<4xi32>
 }
 
-// The keys of a float sort lower on their own, with the payload left out: the
-// promise of design decision D3 is the one the op already makes about them.
+// A float sort of keys alone lowers, with the payload left out: the promise of
+// design decision D3 is the promise the op already makes about float keys.
 
 // -----
 

@@ -1,11 +1,12 @@
 //===- TrackedLowering.h - The tracked lowering of an apply ------*- C++
 //-*-===//
 //
-// The entry of the tracked lowering of design decision D5. The pass hands an
-// apply to it and gets the two values that replace its results, and the module
-// builds the ops of every layer on registers of one lane count. It does not
-// decide which lowering an array takes: that is the measured policy of the
-// pass.
+// `lowerTracked` is the entry of the tracked lowering of design decision D5.
+// The pass hands an apply to `lowerTracked`, and `lowerTracked` returns the
+// two values that replace the results of the apply. The module builds the ops
+// of every layer on registers of one lane count. `lowerTracked` does not
+// decide which lowering an array takes: the measured policy of the pass holds
+// that choice.
 //
 //===----------------------------------------------------------------------===//
 
@@ -41,12 +42,13 @@ namespace {
 //===----------------------------------------------------------------------===//
 
 /// `TrackedLowering` builds the ops of the layers of one `sortnet.apply` on
-/// registers of `lanes` lanes. It shares each constant of a layer between the
-/// registers that use the same pattern: LLVM cannot merge two inline assembly
-/// statements, so the hidden select masks in particular need the sharing.
+/// registers of `lanes` lanes. `TrackedLowering` shares each constant of a
+/// layer between the registers with an equal pattern. LLVM cannot merge two
+/// inline assembly statements, so a hidden select mask needs sharing most of
+/// all.
 struct TrackedLowering {
-  /// `NameOf` names the values of one register of one layer: it is the name
-  /// location maker of `named` with the label and the register fixed.
+  /// `NameOf` names the values of one register of one layer. `NameOf` is the
+  /// name location maker of `named`, with the label and the register fixed.
   class NameOf {
   public:
     NameOf(const TrackedLowering &owner, StringRef label, int64_t r)
@@ -70,31 +72,33 @@ struct TrackedLowering {
   int64_t width;
   /// How many registers of `lanes` lanes hold the `width` positions.
   int64_t registers;
-  /// The type of the keys, which answers what a comparison of two of them is.
+  /// The element kind of the keys, which picks the ops of one compare of two
+  /// keys.
   facets::ElementKind keys;
   /// The order of the sort, which says which position of a pair keeps the
   /// smaller value.
   facets::Direction order;
   lowering::Workarounds workarounds;
   /// What the run asks of the mask of a layer's select, which the pass built
-  /// from its option.
+  /// from a pass option.
   maskpolicy::MaskPolicy masks;
-  /// The carried vector of an apply that carries one, or an empty `Payload`.
+  /// The carried vector of the apply, or an empty `Payload` when the apply
+  /// carries nothing.
   mlir::sortnet::payload::Payload payload;
 
   /// What a shared constant of a layer is.
   enum class Kind {
-    /// A shuffle mask, which belongs to its two source vectors.
+    /// A shuffle mask, which belongs to the two source vectors of a shuffle.
     Shuffle,
-    /// A short register widened to the width of the register that gathers from
-    /// it.
+    /// A short register widened to the width of the gathering register.
     Widen,
     /// A select mask.
     Select,
     /// A mask of the low half of a 512-bit register, kept in a mask register by
     /// an empty inline assembly statement.
     HiddenLow,
-    /// The same for the high half of a 512-bit register.
+    /// A mask of the high half of a 512-bit register, kept in a mask register
+    /// by an empty inline assembly statement.
     HiddenHigh,
   };
 
@@ -110,21 +114,22 @@ struct TrackedLowering {
   };
 
   /// A constant that a register of any layer may use again. LLVM cannot merge
-  /// two inline assembly statements, so every hidden mask of a layer that is
-  /// not shared this way costs the function one more mask register.
+  /// two inline assembly statements, so a hidden mask that no register shares
+  /// costs the function one more mask register.
   SmallVector<Constant> constants;
 
-  /// The bits of every select mask this op has written as a constant, in the
-  /// order it wrote them, which is what the mask policy copies the free bits of
-  /// a later layer from. A mask the run hides is no candidate: its register
-  /// splits, and only a mask that splits the same way could copy it, which then
-  /// shares that hidden constant through `lookUp` without the copy.
+  /// The bits of every select mask that `TrackedLowering` wrote as a constant,
+  /// in the order of writing. The mask policy copies the free bits of a later
+  /// layer out of the recorded bits. A hidden mask is no candidate for such a
+  /// copy: the register of a hidden mask splits. Only a mask that splits alike
+  /// could copy a hidden mask, and `lookUp` would hand such a copy the hidden
+  /// constant unchanged.
   SmallVector<SmallVector<bool>> selectBits;
 
   /// Index of `constants` by a hash of what each constant holds, so that a
   /// lookup reads the entries of one hash instead of every constant the op made
-  /// so far. The widest sorts make thousands of them, and the map is only ever
-  /// read: the order the constants are emitted in stays the order of
+  /// far. The widest sorts make thousands of constants. The map is only ever
+  /// read, so the order the constants are emitted in stays the order of
   /// `constants`, which is the layer order (`docs/design-rules.md` rule 8).
   llvm::DenseMap<llvm::hash_code, SmallVector<unsigned, 1>> cache;
 
@@ -155,9 +160,9 @@ struct TrackedLowering {
     return planner::registerLength(r * lanes, lanes, width);
   }
 
-  /// `shuffle` returns the lanes of `first` and `second` that `mask` names, or
-  /// `first` itself where the mask moves nothing, which is the case of a
-  /// compare whose two registers already hold the same lane order.
+  /// `shuffle` returns the lanes of `first` and `second` that `mask` names.
+  /// `shuffle` returns `first` where the mask moves nothing, which is the case
+  /// of a compare whose two registers already hold an equal lane order.
   [[nodiscard]] Value shuffle(Value first, Value second, ArrayRef<int64_t> mask,
                               lowering::NamedLoc named, StringRef suffix) {
     const int64_t length = cast<VectorType>(first.getType()).getDimSize(0);
@@ -186,13 +191,13 @@ struct TrackedLowering {
     return result;
   }
 
-  /// `atWidth` returns `source` as a vector of `length` lanes, the width of the
-  /// register that gathers from it. Only the last register is shorter than the
-  /// others. A shuffle returns no more lanes than its operands hold, so a short
-  /// source is widened with an insert, where `base` stands for the lanes past
-  /// the end of `source`. No gather mask reads those lanes, so `base` may hold
-  /// anything there, and the register that gathers is the cheapest value at
-  /// hand.
+  /// `atWidth` returns `source` as a vector of `length` lanes, the width of
+  /// the gathering register. Only the last register is shorter than the rest.
+  /// A shuffle returns no more lanes than the operands of the shuffle hold, so
+  /// `atWidth` widens a short source with an insert, where `base` stands for
+  /// the lanes past the end of `source`. No gather mask reads the added lanes,
+  /// so `base` may hold anything there, and the gathering register is the
+  /// cheapest value at hand.
   [[nodiscard]] Value atWidth(Value source, Value base, int64_t length,
                               lowering::NamedLoc named) {
     if (cast<VectorType>(source.getType()).getDimSize(0) >= length) {
@@ -210,17 +215,17 @@ struct TrackedLowering {
   }
 
   /// `selectMask` returns the constant that makes a select of the minimum and
-  /// the maximum keep the minimum where `keep` is true, with every bit that
-  /// `free` marks taken from a mask the op already wrote where the policy lets
-  /// it, so that one written mask serves several layers.
+  /// the maximum keep the minimum where `keep` is true. Every bit that `free`
+  /// marks comes from a mask the op already wrote, where the policy allows the
+  /// copy, so one written mask serves several layers.
   ///
-  /// The mask policy of the run says whether a mask that fills one 256-bit half
-  /// of a 512-bit register with the minimum and the other half with the maximum
-  /// goes through an empty inline assembly statement rather than standing as a
-  /// constant, judged per register: a register whose lanes the table has moved
-  /// splits where the whole vector does not. The policy answers that question
-  /// the same way for the bits it hands back as for `keep`, so the two build
-  /// the same way.
+  /// The mask policy of the run says whether a mask that fills one 256-bit
+  /// half of a 512-bit register with the minimum and the other half with the
+  /// maximum goes through an empty inline assembly statement rather than
+  /// standing as a constant. The policy judges per register: a register whose
+  /// lanes the table has moved splits where the whole vector does not. The
+  /// policy answers for the returned bits as for `keep`, so the two build
+  /// alike.
   [[nodiscard]] Value selectMask(ArrayRef<bool> keep, ArrayRef<bool> free,
                                  lowering::NamedLoc named) {
     const SmallVector<bool> bits = masks.sharedMask(keep, free, selectBits);
@@ -264,11 +269,12 @@ struct TrackedLowering {
   /// `compareExchange` returns the register value after one layer whose lanes
   /// pair with the lanes of `partners`: the minimum and the maximum of `before`
   /// and `partners`, joined by the select that keeps the minimum where
-  /// `keepMin` is true, whose mask takes the bits that `free` marks from a mask
-  /// of an earlier layer where the policy lets it. Where the layer needs one
-  /// side of its compares only, the one compare of that side does the work: a
-  /// lane without a partner takes the extreme of itself, so it keeps its value,
-  /// and both lanes of a pair hold the value that is kept.
+  /// `keepMin` is true. The mask of that select takes the bits that `free`
+  /// marks from a mask of an earlier layer, where the policy allows the copy.
+  /// Where the layer needs one side of the compares only, one compare of that
+  /// side does the work. A lane without a partner compares two equal inputs, so
+  /// the lane keeps the value already there, and both lanes of a pair hold the
+  /// kept value.
   [[nodiscard]] Value compareExchange(ArrayRef<bool> keepMin,
                                       ArrayRef<bool> free, Value before,
                                       Value partners, facets::OneSided side,
@@ -305,8 +311,9 @@ struct TrackedLowering {
     return storeRegisters(network, laneOf, values, carriedValues);
   }
 
-  /// `loadRegisters` extracts the register of each block of positions, and the
-  /// carried register beside it where the apply carries one.
+  /// `loadRegisters` extracts the register of each block of positions. Where
+  /// the apply carries a vector, `loadRegisters` extracts the carried register
+  /// beside the key register.
   void loadRegisters(SmallVectorImpl<Value> &values,
                      SmallVectorImpl<Value> &carriedValues) {
     values.assign(registers, {});
@@ -330,13 +337,13 @@ struct TrackedLowering {
   }
 
   /// `storeRegisters` writes the value of each register back into the result
-  /// vector at the block of positions it holds, beside the carried value of the
-  /// layer.
+  /// vector at the block of positions of the register, beside the carried
+  /// value of the layer.
   ///
-  /// The store holds the natural order. Where planning did not reach it, the
-  /// register gets the one shuffle that does. A register the caller does not
-  /// read has no order to reach, and the value that reaches its lanes is the
-  /// one that happens to be there (design decision D26).
+  /// The store holds the natural order. Where planning did not reach the
+  /// natural order, the register gets the single shuffle that does. A register
+  /// the caller does not read has no order to reach, and any value may reach
+  /// the lanes of such a register (design decision D26).
   [[nodiscard]] lowering::Lowered
   storeRegisters(const NetworkAttr &network, ArrayRef<int64_t> laneOf,
                  ArrayRef<Value> values, ArrayRef<Value> carriedValues) {
@@ -363,16 +370,17 @@ struct TrackedLowering {
   }
 
   /// `lowerLayer` builds the ops of one layer: the rule of every register in
-  /// register order. The values and the table of the layer are only read, so
-  /// that a register never reads a partner that another register has already
-  /// replaced. The carried vector of a layer moves with the keys of that layer,
-  /// so its registers are read and written the same way.
+  /// register order. `lowerLayer` only reads the values and the lane table of
+  /// the layer, so a register never reads a partner that another register has
+  /// already replaced. The carried vector of a layer moves with the keys of the
+  /// layer, so the carried registers are read and written like the key
+  /// registers.
   void lowerLayer(const planner::LayerPlan &plan, ArrayRef<uint16_t> layer,
                   StringRef label, facets::OneSided side,
                   SmallVector<int64_t> &laneOf, SmallVector<Value> &values,
                   SmallVector<Value> &carriedValues) {
-    // The gather rule needs the partner of every position; the other two rules
-    // read the pairs of their group.
+    // The gather rule needs the partner of every position. The other two rules
+    // read only the pairs of the group that each rule covers.
     SmallVector<int64_t> partner = planner::partnerTable(layer, width);
 
     SmallVector<int64_t> nextTable(laneOf.begin(), laneOf.end());
@@ -403,8 +411,8 @@ struct TrackedLowering {
         break;
       }
     }
-    // The layer is over, so what its compares leave behind becomes the table
-    // and the set of register values.
+    // The layer is over, so the lane table and the register values take what
+    // the compares of the layer left behind.
     values.swap(nextValues);
     carriedValues.swap(nextCarried);
     laneOf.swap(nextTable);
@@ -412,11 +420,11 @@ struct TrackedLowering {
 
   /// `emitInside` builds the ops of a group whose pairs all stay inside the
   /// register: one shuffle to the partner lanes, a minimum, a maximum and a
-  /// select. A lane without a pair is its own partner, which the full pairing
-  /// of the rule excludes. Where the layer needs one side of its compares only,
-  /// the shuffle and the one compare of that side do the work: a lane without a
-  /// pair takes the maximum or the minimum of itself, so it keeps its value,
-  /// and both lanes of a pair hold the value that is kept.
+  /// select. A lane without a pair gets the lane as partner, which the full
+  /// pairing of the rule excludes. Where the layer needs one side of the
+  /// compares only, the shuffle and one compare of that side do the work. A
+  /// lane without a pair compares two equal inputs, so the lane keeps the value
+  /// of the lane, and both lanes of a pair hold the kept value.
   void emitInside(const planner::LayerPlan &plan, size_t groupAt, int64_t r,
                   StringRef label, facets::OneSided side,
                   ArrayRef<int64_t> laneOf, ArrayRef<Value> values,
@@ -428,10 +436,11 @@ struct TrackedLowering {
     int64_t held = length(r);
     const auto named = naming(label, r);
     SmallVector<int64_t> mask = llvm::to_vector(llvm::seq<int64_t>(0, held));
-    // The shuffle brings each lane the value of the other lane of its pair, and
-    // the select keeps the minimum in the lane that reaches the position the
-    // order gives it. `planner::selectLanes` is the one rule of those two
-    // lanes, and `recordGroup` writes the same pair into the lane table below.
+    // The shuffle brings each lane the value of the other lane of the pair,
+    // and the select keeps the minimum in the lane that reaches the position
+    // the order gives to the minimum. `planner::selectLanes` holds the rule
+    // for the two lanes, and `recordGroup` writes the pair into the lane table
+    // below.
     const bool swapped = plan.swapsSelect[groupAt];
     SmallVector<bool> keepMin(held, false);
     for (const auto &[lo, hi] : group.pairs) {
@@ -456,13 +465,14 @@ struct TrackedLowering {
   }
 
   /// `emitCross` builds the ops of a group that pairs each lane of one register
-  /// with a lane of one other register: one shuffle that brings one of the two
-  /// onto the lanes of their partners, a minimum and a maximum, and no select,
+  /// with a lane of one other register: one shuffle that brings one register
+  /// onto the lanes of the partners, a minimum and a maximum, and no select,
   /// because the minimum belongs to the lower register and the maximum to the
-  /// higher one. Where the layer needs one side of its compares only, the other
-  /// register keeps the values it already holds: its lanes either have no pair
-  /// and are unchanged, or hold a value nothing reads. The carried registers
-  /// follow with the compare mask of the pair and two blends.
+  /// higher register. Where the layer needs one side of the compares only, the
+  /// other register keeps the values already there: the lanes of that register
+  /// either have no pair and stay unchanged, or hold a value nothing reads. The
+  /// carried registers follow, driven by the compare mask of the pair and two
+  /// blends.
   void emitCross(const planner::LayerPlan &plan, size_t groupAt,
                  StringRef label, facets::OneSided side,
                  ArrayRef<int64_t> laneOf, ArrayRef<Value> values,
@@ -491,9 +501,9 @@ struct TrackedLowering {
     if (!side.readsBoth()) {
       // The layer keeps one position of every pair, in the register that holds
       // that position: the lower register for the lower position, the higher
-      // register for the upper one. `OneSided::keepsMaximum` is the one place
-      // that says which extreme the kept position holds, so the kept register
-      // asks for that compare alone.
+      // register for the upper position. `OneSided::keepsMaximum` names which
+      // extreme the kept position holds, so the kept register asks for the
+      // compare of that extreme alone.
       int64_t kept = side.onlyUpper() ? group.high : group.low;
       nextValues[kept] = side.keepsMaximum(order)
                              ? maximum(partners, other, low)
@@ -514,12 +524,12 @@ struct TrackedLowering {
   /// `blendCarried` moves the carried values of a two-register compare.
   ///
   /// The two keys of the group answer once for both positions of every pair.
-  /// The register the shuffle left alone keeps its lanes, and the shuffled one
-  /// takes their numbering, so each register takes its carried values by side:
-  /// the one compare of the pair says which side its minimum came from, and the
-  /// two blends read that one mask inversely, so the lanes of a pair always
-  /// take opposite sides and a pair of equal keys keeps both of its carried
-  /// values.
+  /// The register that the shuffle left alone keeps the lanes of that register,
+  /// and the shuffled register takes the partner numbering. Each register then
+  /// takes carried values by side: a single compare of the pair says which side
+  /// the minimum of the pair came from, and the two blends read the single mask
+  /// inversely. The lanes of a pair therefore take opposite sides, so a pair of
+  /// equal keys keeps both carried values.
   void blendCarried(const planner::Group &group, ArrayRef<int64_t> mask,
                     int64_t sourceReg, int64_t otherReg, Value partners,
                     Value other, facets::OneSided side, StringRef label,
@@ -544,10 +554,10 @@ struct TrackedLowering {
   }
 
   /// `sourceMask` returns the mask of the shuffle that brings each lane of a
-  /// gathered register the partner of the position it holds: lane `at` reads
-  /// `laneInSource[at]` of the source `source[at]` names, and `offset` is added
-  /// for every lane that does not come from `first`, because the lanes of the
-  /// second source of a shuffle sit behind those of the first.
+  /// gathered register the partner of the position of the lane: lane `at` reads
+  /// `laneInSource[at]` of the source `source[at]` names. `sourceMask` adds
+  /// `offset` for every lane that does not come from `first`, because the lanes
+  /// of the second source of a shuffle sit behind the lanes of `first`.
   [[nodiscard]] static SmallVector<int64_t>
   sourceMask(ArrayRef<int64_t> laneInSource, ArrayRef<int64_t> source,
              int64_t first, int64_t offset) {
@@ -560,12 +570,12 @@ struct TrackedLowering {
   }
 
   /// `buildPartners` returns the vector that holds the partner of every lane of
-  /// gathered register `r`, read out of the registers `regs`, which are either
-  /// the key registers or the carried registers of the layer: one shuffle when
-  /// the partners come from one register, one two-source shuffle when they come
-  /// from two registers of the same length, and one shuffle per source, joined
-  /// after that, when they come from more. `suffix` names the shuffles, so that
-  /// the carried vector of a layer prints apart from its keys.
+  /// gathered register `r`, read out of the registers `regs`. The registers are
+  /// either the key registers or the carried registers of the layer. One source
+  /// register costs one shuffle; two registers of equal length cost one
+  /// two-source shuffle; more sources cost one shuffle per source, joined after
+  /// the per-source shuffles. `suffix` names the shuffles, so the carried
+  /// vector of a layer prints apart from the keys of the layer.
   [[nodiscard]] Value buildPartners(int64_t r,
                                     const planner::GatherSources &gathered,
                                     ArrayRef<Value> regs,
@@ -584,15 +594,15 @@ struct TrackedLowering {
     if (sources.size() == 2 && length(sources[0]) == length(sources[1])) {
       const Value first = atWidth(regs[sources[0]], regs[r], held, named);
       const Value second = atWidth(regs[sources[1]], regs[r], held, named);
-      // The lanes of the second source follow those of the first in the mask of
-      // a two-source shuffle.
+      // The lanes of the second source follow the lanes of the first source in
+      // the mask of a two-source shuffle.
       int64_t offset = cast<VectorType>(first.getType()).getDimSize(0);
       SmallVector<int64_t> mask =
           sourceMask(laneInSource, source, sources[0], offset);
       return shuffle(first, second, mask, named, suffix);
     }
-    // Each source fills the lanes it owns of a vector as wide as the
-    // register, and the shuffles after it join those parts.
+    // Each source fills the lanes of the register that the source owns, and
+    // the joins after the per-source shuffles merge the parts.
     SmallVector<Value> parts;
     for (int64_t from : sources) {
       SmallVector<int64_t> mask(held, vector::ShuffleOp::kPoisonIndex);
@@ -617,14 +627,14 @@ struct TrackedLowering {
 
   /// `emitGather` builds the ops of a register that neither the inside rule nor
   /// the two-register rule covers, such as one that meets two or more registers
-  /// in the layer: each lane gathers the partner of the position it holds, then
-  /// a minimum, a maximum and a select. The register keeps its lane order, as
-  /// the whole-vector lowering does. A lane without a partner gathers itself
-  /// and so keeps its value. Where the layer needs one side of its compares
-  /// only, the gather and the one compare of that side do the work: a lane
-  /// without a partner takes the extreme of itself, and a paired lane holds the
-  /// value that is kept in both of its lanes. The carried vector of the layer
-  /// is gathered by the same patterns and moved by the same decision as the
+  /// in the layer: each lane gathers the partner of the position of the lane,
+  /// then a minimum, a maximum and a select. The register keeps the lane order
+  /// of the register, as the whole-vector lowering does. A lane without a
+  /// partner gathers the value of the lane and so keeps the value. Where the
+  /// layer needs one side of the compares only, the gather and one compare of
+  /// that side do the work: a lane without a partner compares two equal inputs,
+  /// and a paired lane holds the kept value in both lanes. The carried vector
+  /// of the layer follows the gather patterns and the move decision of the
   /// keys.
   void emitGather(int64_t r, ArrayRef<int64_t> partner, StringRef label,
                   facets::OneSided side, ArrayRef<int64_t> laneOf,
@@ -650,11 +660,11 @@ struct TrackedLowering {
   }
 
 private:
-  /// `joinRegister` writes `value` into `into` at the block of positions
-  /// `start` names, after the one shuffle that brings it back to the natural
-  /// order where planning did not leave it there. `suffix` names what the
-  /// register holds, so that the carried vector prints apart from the keys of
-  /// the layer.
+  /// `joinRegister` writes `value` into `into` at the block of positions that
+  /// `start` names, after the single shuffle that returns `value` to the
+  /// natural order where planning did not leave the register there. `suffix`
+  /// names what the register holds, so the carried vector prints apart from the
+  /// keys of the layer.
   [[nodiscard]] Value joinRegister(Value value, ArrayRef<int64_t> mask,
                                    bool restores, Value into,
                                    int64_t registerAt, int64_t start,
@@ -673,7 +683,7 @@ private:
         .getResult();
   }
 
-  /// `constKey` hashes what makes two constants the same value.
+  /// `constKey` hashes the fields that make two constants an equal value.
   static llvm::hash_code constKey(Kind kind, Value first, Value second,
                                   ArrayRef<int64_t> pattern) {
     return llvm::hash_combine(

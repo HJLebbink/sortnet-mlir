@@ -3,8 +3,8 @@
 // An array of 64 to 256 keys spans the warps of one block, and the layers that reach
 // across a warp boundary meet in shared memory.
 //
-// The build script compiles this file once per config, with -DNET_CASE naming the
-// network. Run it with --help to see the timing switches.
+// build.ps1 compiles map_a.cu once per config, with -DNET_CASE naming the
+// network. Pass --help to map_a.cu to see the timing switches.
 #include <cstdio>
 
 #include "case.h"
@@ -68,7 +68,7 @@ Kernel<Key> make_kernel() {
 int main(int argc, char **argv) {
   const Options options = parse_options(argc, argv);
   if constexpr (NET_TYPE::keys > kKeysPerThread) {
-    // The block kernel reads its compare-exchanges and its layer flags from memory.
+    // The block kernel reads the compare-exchanges and the layer flags from memory.
     Ce *net = nullptr;
     uint8_t *cross = nullptr;
     CUDA_CHECK(cudaMalloc(&net, sizeof NET_LIST));

@@ -1,11 +1,11 @@
 ﻿# build.ps1 builds the CUDA mapping trials that docs/research-cuda.md reports.
 #
 #   powershell -File research\cuda\build.ps1                  # generate and build all
-#   powershell -File research\cuda\build.ps1 -Only 128        # only the names with this text
+#   powershell -File research\cuda\build.ps1 -Only 128        # only the names holding the text
 #   powershell -File research\cuda\build.ps1 -Run             # build, then time every trial
 #   powershell -File research\cuda\build.ps1 -GenerateOnly    # write the compare lists only
 #
-# It finds nvcc in the CUDA toolkit and the MSVC host compiler the way
+# build.ps1 finds nvcc in the CUDA toolkit and the MSVC host compiler the way
 # tools/mlir/env.ps1 does, with vswhere and vcvars64.bat. The generated compare lists and
 # the built programs go to -OutDir, which is under C:\Temp.
 #
@@ -45,8 +45,8 @@ function Find-Cuda([string]$Given) {
 }
 
 function Enter-Msvc([string]$SdkVersion) {
-    # The same steps as tools/mlir/env.ps1, without the LLVM part. nvcc needs the MSVC
-    # host compiler on PATH, and CCCL needs the standard-conforming preprocessor.
+    # Enter-Msvc runs the steps of tools/mlir/env.ps1, without the LLVM part. nvcc needs the
+    # MSVC host compiler on PATH, and CCCL needs the standard-conforming preprocessor.
     $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
     if (-not (Test-Path $vswhere)) { throw "No vswhere.exe at $vswhere" }
     $vsPath = & $vswhere -latest -prerelease -products * `
@@ -62,9 +62,9 @@ function Enter-Msvc([string]$SdkVersion) {
 }
 
 function Invoke-Tool([string]$Command) {
-    # Runs one tool through cmd, with its progress lines folded into its output, because
-    # $ErrorActionPreference = Stop would turn a line on standard error into a fatal
-    # error. Returns the exit code and the printed lines.
+    # Invoke-Tool runs one tool through cmd, folding the progress lines of the tool into the
+    # output, because $ErrorActionPreference = Stop would turn a line on standard error into
+    # a fatal error. Invoke-Tool returns the exit code and the printed lines.
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     $lines = @(& cmd /c "$Command 2>&1")
@@ -73,8 +73,8 @@ function Invoke-Tool([string]$Command) {
     return [pscustomobject]@{ Code = $code; Lines = $lines }
 }
 
-# A trial is one mapping, one network config, and the source that holds its kernel.
-# The name says how many keys the array holds and how many of them one thread holds, so
+# A trial is one mapping, one network config, and the source file holding the kernel.
+# The name says how many keys the array holds and how many keys one thread holds, so
 # the threads per array follow: lanes = n / keys.
 $trials = @(
     # Mapping A: one key per thread, one warp per array up to 32 keys.
@@ -103,8 +103,8 @@ $trials = @(
     [pscustomobject]@{ Mapping = 'b'; Config = 'net_256_k16'; Source = 'matrix:sort-016:16'; Lanes = 16; Keys = 16; Widths = '32' }
 )
 
-# Mapping C builds its network from its index rules, so these trials name the size alone.
-# The baseline rows name the size alone too.
+# Mapping C builds the network from index rules, so the mapping C trials name the size
+# alone. The baseline rows name the size alone too.
 foreach ($size in 64, 128, 256, 512) {
     $trials += [pscustomobject]@{
         Mapping = 'c'; Config = "bitonic_$size"; Source = ''; Lanes = 0; Keys = 0
@@ -121,9 +121,10 @@ foreach ($size in 16, 32, 64, 128, 256) {
         Defs = @("-DKEYS_N=$size", "-DTRIAL_LABEL=cub_$size")
     }
 }
-# The one-thread baseline: a thread holds the whole array in its own registers and sorts it
-# with a rank sort, so it uses no shuffle and no shared memory. It is timed at 16 keys,
-# and 32 keys shows where it stops paying.
+# Baseline of one thread: a thread holds the whole array in registers of the thread alone
+# and sorts the array with a rank sort, so the baseline uses no shuffle and no shared
+# memory. The trials time the baseline at 16 keys, and 32 keys shows where the baseline
+# stops paying.
 foreach ($size in 16, 32) {
     $trials += [pscustomobject]@{
         Mapping = 'b'; Config = "rank_$size"; Source = ''; Lanes = 0; Keys = 0
@@ -212,8 +213,9 @@ foreach ($trial in $trials) {
     }
     [void]$body.AppendLine('  }')
     [void]$body.AppendLine('};')
-    # The block kernel of mapping A reads the same layers from memory, together with one
-    # flag per layer that says whether a compare of it reaches across a warp boundary.
+    # The block kernel of mapping A reads the layers of the list from memory, together with
+    # one flag per layer that says whether a compare of the layer reaches across a warp
+    # boundary.
     [void]$body.AppendLine("inline constexpr Ce $($trial.Config)_list[] = {")
     $line = '  '
     $layerIndex = 0

@@ -3,12 +3,13 @@
 //
 // The mask policy of one lowering run: what the run asks of the mask of a
 // layer's select beyond keeping the minimum where the bit is true, how to build
-// the mask it asks for, and which value the bits that no pair of the layer
-// decides take. The pass builds one policy per apply and hands it to the plan
-// of a layer and to the emitter of its ops, so the answer about one target
-// stands in one value that both ask. The module answers those questions and
-// builds the mask that needs them: it names no pair, compares no keys, opens no
-// pass option, chooses no lowering and keeps no lane table.
+// the asked mask, and which value the bits that no pair of the layer decides
+// take. The pass builds one policy per apply and hands the policy to the plan
+// of a layer and to the emitter of the ops of the layer, so the answer about
+// one target stands in one value that the planner and the emitter both read.
+// The module answers the questions and builds the mask that needs the answers:
+// the module names no pair, compares no keys, opens no pass option, chooses no
+// lowering and keeps no lane table.
 //
 //===----------------------------------------------------------------------===//
 
@@ -33,40 +34,41 @@
 namespace mlir::sortnet::maskpolicy {
 
 /// `MaskPolicy` is what one lowering run asks of the mask of a layer's select.
-/// A plain select keeps the minimum where its bit is true, and its mask is the
-/// constant the layer's pairs say. A run that hides a mask asks for two things
-/// more, which `docs/llvm-workarounds.md` explains: a
-/// mask that fills one 256-bit half of a 512-bit register with the minimum and
-/// the other half with the maximum goes through an empty inline assembly
-/// statement, and a layer whose split registers all keep the minimum in the low
-/// half takes the maximum instead, for the reason `workarounds::prefersMaximum`
-/// gives. Only a register that is exactly one 512-bit register has two halves
-/// to split, which is why the policy holds the kind of key of the apply.
+/// A plain select keeps the minimum where the bit of the select is true, and
+/// the mask of a plain select is the constant that the pairs of the layer say.
+/// A run that hides a mask asks for two things more, which
+/// `docs/llvm-workarounds.md` explains: a mask that fills one 256-bit half of a
+/// 512-bit register with the minimum and the other half with the maximum goes
+/// through an empty inline assembly statement, and a layer whose split
+/// registers all keep the minimum in the low half takes the maximum instead,
+/// for the reason `workarounds::prefersMaximum` gives. Only a register that is
+/// exactly one 512-bit register has two halves to split, which is why the
+/// policy holds the kind of key of the apply.
 ///
-/// A position that no pair of a layer touches keeps its own value, because its
-/// minimum and its maximum are both that value, so the bit of the select mask
-/// there is free. The run that asks for it takes those free bits from a mask
-/// the run already writes, which is how one written mask register serves
-/// several layers; see `sharedMask`.
+/// A position that no pair of a layer touches keeps the value of the position,
+/// because the minimum and the maximum are both the value, so the bit of the
+/// select mask there is free. The run that asks for sharing takes the free bits
+/// from a mask the run already writes, which is how one written mask register
+/// serves several layers; see `sharedMask`.
 ///
-/// The pass builds one policy per apply, from the options it read and the kind
-/// of key, and hands it to `planner::planWholeLayer` and to the emitter of the
-/// layer. A run that asks nothing beyond the plain select mask, such as the GPU
-/// lowering, asks for `plain`, and every question here then answers for a plain
-/// mask before it reads the kind of key.
+/// The pass builds one policy per apply, from the options of the pass and the
+/// kind of key, and hands the policy to `planner::planWholeLayer` and to the
+/// emitter of the layer. A run that asks nothing beyond the plain select mask,
+/// such as the GPU lowering, asks for `plain`. Every question of `MaskPolicy`
+/// then answers for a plain mask before `MaskPolicy` reads the kind of key.
 class MaskPolicy {
 public:
   /// `MaskPolicy(hideHalfMasks, shareSelectMasks, registerWidth, keys)` is the
-  /// policy of a run of the CPU lowering, which hides the mask of every
-  /// register that splits when `hideHalfMasks` is true, and which takes the
-  /// free bits of a select mask from a mask it already writes when
+  /// policy of a run of the CPU lowering. The run hides the mask of every
+  /// register that splits when `hideHalfMasks` is true, and the run takes the
+  /// free bits of a select mask from a mask the run already writes when
   /// `shareSelectMasks` is true. `registerWidth` is the width of the register
-  /// the run lowers to, which says whether a written mask costs an operation of
-  /// its own. Only a 512-bit register keeps its mask in a register of its own,
-  /// so the policy refuses sharing at every other width: a run there folds the
-  /// select into the compares of the layer, writes no mask register, and gains
-  /// nothing from a shared mask. `keys` is the kind of key the layers of the
-  /// apply compare.
+  /// the run lowers to, which says whether a written mask costs an operation
+  /// that holds nothing else. Only a 512-bit register keeps the mask of a
+  /// select in an operation that holds nothing else, so the policy refuses
+  /// sharing at every other width: a run there folds the select into the
+  /// compares of the layer, writes no mask register, and gains nothing from a
+  /// shared mask. `keys` is the kind of key the layers of the apply compare.
   MaskPolicy(bool hideHalfMasks, bool shareSelectMasks,
              RegisterWidth registerWidth, facets::ElementKind keys)
       : hidesHalfMasks(hideHalfMasks),
@@ -75,21 +77,22 @@ public:
         keys(keys) {}
 
   /// `sharedMask` returns the bits to write for the mask of a select whose
-  /// plain mask is `plain`, copying the bits that `free` marks from one of the
-  /// `written` masks of the same length, so that one written mask register
-  /// serves several layers. A position `free` marks is one no pair of the layer
-  /// touches, where the minimum and the maximum are equal and either bit gives
-  /// the same value, so the copy changes no value of the sort.
+  /// plain mask is `plain`. `sharedMask` copies the bits that `free` marks from
+  /// one of the `written` masks of equal length, so one written mask register
+  /// serves several layers. A position that `free` marks is a position no pair
+  /// of the layer touches, where the minimum and the maximum are equal and
+  /// either bit gives an equal value, so the copy changes no value of the sort.
   ///
-  /// A candidate fits when it agrees with `plain` at every position `free` does
-  /// not mark, and when the run would build it the same way it builds `plain`:
-  /// one that hides a half mask where `plain` needs none, or the other way
-  /// round, is refused, because that hides a mask the plain mask does not need
-  /// hidden. Of the candidates that fit the run takes the one that changes the
-  /// fewest free bits, so that two layers whose plain masks are equal still
-  /// take their bits from the same earlier mask and stay equal. Where no
-  /// candidate fits, and for a run that asks for no sharing or lowers to a
-  /// width that writes no mask register, `plain` comes back unchanged.
+  /// A candidate fits when the candidate agrees with `plain` at every position
+  /// that `free` does not mark, and when the run would build the candidate the
+  /// way the run builds `plain`. A candidate that hides a half mask where
+  /// `plain` needs none is refused, and so is the reverse, because such a
+  /// candidate hides a mask that the plain mask does not need hidden. Of the
+  /// candidates that fit, the run takes the candidate that changes the fewest
+  /// free bits, so two layers with equal plain masks still take the bits from
+  /// an equal earlier mask and stay equal. Where no candidate fits, and for a
+  /// run that asks for no sharing or lowers to a width that writes no mask
+  /// register, `sharedMask` returns `plain` unchanged.
   [[nodiscard]] SmallVector<bool>
   sharedMask(ArrayRef<bool> plain, ArrayRef<bool> free,
              ArrayRef<SmallVector<bool>> written) const {
@@ -111,17 +114,17 @@ public:
   }
 
   /// `plain` is the policy of a run that asks nothing beyond the plain select
-  /// mask: every select keeps the minimum where its bit is true, every mask
-  /// stays the constant the pairs of its layer say, and no layer borrows the
-  /// mask of another. The GPU lowering asks for it, because no x86 lowering
-  /// reads the ops it builds.
+  /// mask: every select keeps the minimum where the bit of the select is true,
+  /// every mask stays the constant that the pairs of the layer say, and no
+  /// layer borrows the mask of a second layer. The GPU lowering asks for
+  /// `plain`, because no x86 lowering reads the ops of the GPU lowering.
   [[nodiscard]] static MaskPolicy plain() { return MaskPolicy(); }
 
   /// `prefersMaximum` tells whether the select of a layer whose mask keeps the
   /// minimum where `keepMin` is true should keep the maximum instead, which is
-  /// the case where every register that the mask splits has its minimum in the
-  /// low half. The reason is the one `workarounds::prefersMaximum` gives, and a
-  /// run that hides no mask keeps the minimum.
+  /// the case where every register that the mask splits has the minimum of the
+  /// register in the low half. `workarounds::prefersMaximum` gives the reason,
+  /// and a run that hides no mask keeps the minimum.
   [[nodiscard]] bool prefersMaximum(ArrayRef<bool> keepMin) const {
     if (!hidesHalfMasks) {
       return false;
@@ -160,10 +163,11 @@ public:
 private:
   /// `freeBitChanges` returns how many of the positions that `free` marks the
   /// mask `candidate` fills with a bit other than the plain mask `plain` holds
-  /// there, or nothing where the candidate cannot stand where `plain` stands: a
-  /// candidate must hold the same bit at every position `free` leaves the pairs
-  /// to decide, and the run must build it the way it builds `plain`. `free` may
-  /// leave the end of the mask out, which the pairs then decide.
+  /// there, or nothing where the candidate cannot stand where `plain` stands. A
+  /// candidate must hold an equal bit at every position that `free` leaves the
+  /// pairs to decide, and the run must build the candidate the way the run
+  /// builds `plain`. `free` may leave the end of the mask out, which the pairs
+  /// then decide.
   [[nodiscard]] std::optional<int64_t>
   freeBitChanges(ArrayRef<bool> plain, ArrayRef<bool> free,
                  ArrayRef<bool> candidate) const {
@@ -186,10 +190,10 @@ private:
     return changes;
   }
 
-  /// `sameHalfSplits` tells whether the masks `a` and `b` split their registers
-  /// the same way, which is what decides which of them the run hides. The
-  /// answer always agrees for a run that hides no mask, so a run that reads no
-  /// kind of key never refuses a candidate on this account.
+  /// `sameHalfSplits` tells whether the masks `a` and `b` split the registers
+  /// of the masks in an equal way, which is what decides which mask the run
+  /// hides. The answer always agrees for a run that hides no mask, so a run
+  /// that reads no kind of key never refuses a candidate for that reason.
   [[nodiscard]] bool sameHalfSplits(ArrayRef<bool> a, ArrayRef<bool> b) const {
     if (!hidesHalfMasks) {
       return true;
@@ -199,18 +203,21 @@ private:
   }
 
   /// The policy of a run that asks nothing beyond the plain select mask, which
-  /// `plain` hands out. It holds no kind of key, which no question reads while
-  /// nothing is hidden and nothing is shared.
+  /// `plain` hands out. The default policy holds no kind of key, and no
+  /// question reads the kind of key while nothing is hidden and nothing is
+  /// shared.
   MaskPolicy() = default;
 
   /// Whether the run hides the mask of every register that splits.
   bool hidesHalfMasks = false;
-  /// Whether the run takes the free bits of a mask from a mask it already
-  /// writes. The pass option asks for it, and only a 512-bit register grants
-  /// it, because only there does a written mask cost an operation of its own.
+  /// Whether the run takes the free bits of a mask from a mask the run already
+  /// writes. A pass option asks for sharing, and only a 512-bit register grants
+  /// sharing, because only there does a written mask cost an operation that
+  /// holds nothing else.
   bool sharesMasks = false;
-  /// The kind of key the layers compare, which says how many of them fill one
-  /// 512-bit register. The run reads it only while it hides a mask.
+  /// The kind of key the layers compare, which says how many keys fill one
+  /// 512-bit register. The run reads the kind of key only while the run hides a
+  /// mask.
   facets::ElementKind keys;
 };
 

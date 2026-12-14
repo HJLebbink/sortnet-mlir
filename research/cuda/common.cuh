@@ -1,6 +1,6 @@
 // common.cuh holds the harness of the mapping trials: the input, the check against
 // std::sort, the timing, and the printed row. Every trial binary runs one mapping at one
-// size, so the harness is written once here and shared by all of them.
+// size, so one harness serves all of the trial binaries.
 #ifndef SORTNET_CUDA_COMMON_CUH
 #define SORTNET_CUDA_COMMON_CUH
 
@@ -27,7 +27,7 @@
     }                                                                          \
   } while (0)
 
-// The four input patterns a kernel must sort before it is timed.
+// The input patterns a kernel must sort before the harness times the kernel.
 enum class Pattern { Random, AllEqual, Sorted, Reversed };
 
 const char *pattern_name(Pattern pattern) {
@@ -44,8 +44,8 @@ const char *pattern_name(Pattern pattern) {
   return "?";
 }
 
-// Rng is the one seeded generator of these trials. SplitMix64, so that the whole 64-bit
-// key range is reachable and a run repeats from its seed.
+// Rng is the single seeded generator of the trials. SplitMix64, so that the whole 64-bit
+// key range is reachable and a run repeats from the seed of the run.
 struct Rng {
   uint64_t state;
 
@@ -71,8 +71,8 @@ void fill_keys(std::vector<Key> &keys, int arrays, int n, Pattern pattern, Rng &
           row[i] = Key(12345);
           break;
         case Pattern::Sorted:
-          // A rising part with a random tie-break inside it, so that the two ordered
-          // patterns differ by more than their order.
+          // A rising part with a random tie-break inside the part, so that the two
+          // ordered patterns differ by more than the order of the values.
           row[i] = Key(rng.next() & 0xffff) + Key(i) * Key(1u << 16);
           break;
         case Pattern::Reversed:
@@ -90,9 +90,10 @@ void fill_keys(std::vector<Key> &keys, int arrays, int n, Pattern pattern, Rng &
   }
 }
 
-// A trial under test: its name, its shape, and how to start it on `arrays` arrays of `n`
-// keys that sit in one device buffer. An in-place trial sorts `src` itself; an
-// out-of-place trial, such as a library sort, writes `dst` and leaves `src` alone.
+// A trial under test: the name of the trial, the shape of the trial, and how to start the
+// trial on `arrays` arrays of `n` keys that sit in one device buffer. An in-place trial
+// sorts `src` in place; an out-of-place trial, such as a library sort, writes `dst` and
+// leaves `src` alone.
 template <typename Key>
 struct Kernel {
   const char *mapping;
@@ -103,10 +104,10 @@ struct Kernel {
   const void *function;  // the __global__ function, for the attribute queries
   size_t shared_bytes;   // shared memory per block
   bool out_of_place = false;
-  // A sorting network is data-oblivious: every repetition of the same input does the same
-  // compares, so refilling the input between them would measure the copy. A trial whose
-  // code looks at the data, a comparison sort for example, sets this flag, and then the
-  // harness copies the pristine input back before every timed launch.
+  // A sorting network is data-oblivious: every repetition of one input does one set of
+  // compares, so refilling the input between the repetitions would measure the copy. A
+  // trial whose code looks at the data, a comparison sort for example, sets the flag, and
+  // then the harness copies the pristine input back before every timed launch.
   bool data_dependent = false;
   void (*launch)(Key *dst, Key *src, int arrays);
 };
@@ -153,7 +154,7 @@ Options parse_options(int argc, char **argv) {
 }
 
 // Fills, launches and reads back one pattern, then compares every array with the host
-// sort of the same input. Returns false on the first mismatch it prints.
+// sort of one input. Returns false on the first mismatch that the function prints.
 template <typename Key, typename Launch>
 bool check_pattern(const char *mapping, const char *config, int n, int arrays, Pattern pattern,
                    uint64_t seed, Key *d_keys, Key *d_other, bool out_of_place, Launch launch) {
@@ -202,11 +203,11 @@ bool check_all(const char *mapping, const char *config, int n, int arrays, const
   return true;
 }
 
-// Times `reps` single launches after `warmup` of them, with CUDA events around each
-// launch, and returns the shortest one in nanoseconds. `d_in` holds the input, which an
-// in-place trial sorts itself. For a trial that needs it, `d_pristine` holds an untouched
-// copy that is put back between two timed launches, outside the two events, so that no
-// repetition sorts what the last one left sorted.
+// Times `reps` single launches after `warmup` warmup launches, with CUDA events around
+// each launch, and returns the shortest launch in nanoseconds. `d_in` holds the input,
+// which an in-place trial sorts in place. For a trial that needs a refill, `d_pristine`
+// holds an untouched copy that the harness puts back between two timed launches, outside
+// the two events, so that no repetition sorts what the previous launch left sorted.
 template <typename Key, typename Launch>
 double time_launches(size_t bytes, int arrays, Key *d_in, Key *d_out, const Key *d_pristine,
                      bool out_of_place, bool refill, Launch launch, int reps, int warmup) {
@@ -246,9 +247,9 @@ int run_trial(const Kernel<Key> &kernel, const Options &options, const char *wid
     arrays = block_arrays;
   }
 
-  // The check runs on 1,000 arrays, which fits in one small pair of buffers of its own.
-  // The count is a multiple of the arrays per block, so that no block starts without all
-  // of its threads.
+  // The check runs on 1,000 arrays, which fits in one small pair of buffers. The count is
+  // a multiple of the arrays per block, so that every block starts with the full set of
+  // threads.
   int check_arrays = options.check_arrays;
   check_arrays += (block_arrays - check_arrays % block_arrays) % block_arrays;
   const size_t check_bytes = size_t(check_arrays) * n * sizeof(Key);
@@ -299,7 +300,7 @@ int run_trial(const Kernel<Key> &kernel, const Options &options, const char *wid
     CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks_per_sm, kernel.function,
                                                              kernel.threads, kernel.shared_bytes));
   } else {
-    // A library sort starts kernels of its own, which this harness cannot name.
+    // A library sort starts kernels that the harness cannot name.
     attrs.numRegs = -1;
     attrs.localSizeBytes = 0;
     blocks_per_sm = -1;

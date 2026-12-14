@@ -1,15 +1,15 @@
-// map_b_rank.cu times the third baseline: one thread sorts a whole array on its own, with
-// no shuffle and no shared memory. The array is a thread's registers, and the sort is a
-// rank sort, because a rank sort does the same work whatever the keys are, so the timing
-// does not depend on the input.
+// map_b_rank.cu times the baseline of one thread per array: one thread sorts a whole
+// array alone, with no shuffle and no shared memory. The array lives in the registers
+// of the sorting thread. The sort is a rank sort, because a rank sort does one amount
+// of work whatever the keys are, so the timing does not depend on the input.
 //
-// Every key gets the number of keys that must come before it. A key equal to this one is
-// ordered by its position, so the numbers come out 0, 1, ... n-1 even when keys repeat, and
-// each key can be written straight to its own position. Both loops run a fixed number of
-// times, so no thread of a warp takes a different path, which is what a comparison sort
-// would do.
+// Every key gets the number of keys that must come before the key. The rank of one of
+// two equal keys follows the position of the key. The ranks come out 0, 1, ... n-1
+// even when keys repeat, so each key can go straight to the position that the rank
+// names. Every loop runs a fixed number of times, so no thread of a warp takes a
+// different path. A comparison sort would take a path that depends on the keys.
 //
-// The build script compiles this file once per size, with -DKEYS_N naming it.
+// build.ps1 compiles map_b_rank.cu once per size, with -DKEYS_N naming the size.
 #include <cstdio>
 
 #include "case.h"
@@ -39,7 +39,7 @@ __global__ void rank_sort(Key * /*dst*/, Key *src, int arrays) {
   int rank[kN];
 #pragma unroll
   for (int i = 0; i < kN; ++i) {
-    // How many keys of this array come before key i.
+    // before counts the keys of the array that come before key i.
     int before = 0;
 #pragma unroll
     for (int j = 0; j < kN; ++j) {
@@ -50,7 +50,8 @@ __global__ void rank_sort(Key * /*dst*/, Key *src, int arrays) {
   Key *to = src + static_cast<size_t>(array) * kN;
 #pragma unroll
   for (int i = 0; i < kN; ++i) {
-    // Every rank is taken exactly once, so each key goes straight to its own position.
+    // The ranks are a permutation, so each key goes straight to the position of the
+    // rank.
     to[rank[i]] = v[i];
   }
 }

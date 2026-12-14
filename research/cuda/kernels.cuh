@@ -8,7 +8,7 @@
 
 // `warp_sort` sorts the arrays of the grid, one array per group of `Net::lanes` threads.
 // Position `r * lanes + lane` of an array is register `r` of the thread's own register
-// file, so a thread reads and writes only its own `Net::keys` keys of the array.
+// file, so a thread reads and writes only the `Net::keys` keys of the thread.
 template <typename Key, typename Net>
 __global__ void warp_sort(Key *keys, int arrays) {
   constexpr int lanes = Net::lanes;
@@ -17,7 +17,7 @@ __global__ void warp_sort(Key *keys, int arrays) {
   const int thread = blockIdx.x * blockDim.x + threadIdx.x;
   const int array = thread / lanes;
   if (array >= arrays) {
-    // Only the warp kernel can leave early: it holds no barrier.
+    // Only the warp kernel can leave early: the warp kernel holds no barrier.
     return;
   }
   const int lane = thread % lanes;
@@ -35,21 +35,22 @@ __global__ void warp_sort(Key *keys, int arrays) {
 }
 
 // `block_sort` sorts the arrays of the grid, one array per `Warps` warps of a block.
-// Every thread owns one position of its array and keeps that key in a register; the
-// shared memory holds two buffers of one key per thread of the block.
+// Every thread owns one position of the array of the thread and keeps the key of
+// the position in a register; the shared memory holds two buffers of one key per
+// thread of the block.
 template <typename Key, int Warps>
 __global__ void block_sort(Key *keys, int arrays, const Ce *net, int count, const uint8_t *cross,
                            int arrays_per_block) {
   // One dynamic shared array of bytes, cast to the key type, because two instantiations
-  // of the template may not declare the same extern array with different element types.
+  // of the template may not declare one extern array with two element types.
   extern __shared__ unsigned char raw[];
   Key *shared = reinterpret_cast<Key *>(raw);
   constexpr int n = Warps * 32;
   const int array_in_block = threadIdx.x / n;
   const int array = blockIdx.x * arrays_per_block + array_in_block;
   if (array >= arrays) {
-    // The caller keeps the array count a multiple of arrays_per_block, so this never
-    // fires. A thread that left here would miss the barriers of its block.
+    // The caller keeps the array count a multiple of arrays_per_block, so the check
+    // never fires. A thread that left here would miss the barriers of the block.
     return;
   }
   const int pos = threadIdx.x % n;

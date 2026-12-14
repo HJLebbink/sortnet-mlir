@@ -1,12 +1,13 @@
 //===- SortnetToVectorPass.cpp - The pass --sortnet-to-vector ------*- C++
 //-*-===//
 //
-// The pass of Passes.td: it walks every `sortnet.apply` of the operation,
-// checks what the op promises, and picks the lowering of that op. Which shape
-// lowers faster is a measured policy per register width, and it lives here. The
-// pass builds the mask policy of the run as well, from its options and the kind
-// of key of the apply, so that the plan of a layer and the emitter of its ops
-// ask one value what the target wants of a select mask.
+// The pass of Passes.td: `SortnetToVector` walks every `sortnet.apply` of the
+// operation, checks what the op promises, and picks the lowering of the op.
+// Which shape lowers faster is a measured policy per register width, and the
+// policy lives here. The pass builds the mask policy of the run as well, from
+// the options of the pass and the kind of key of the apply, so that the plan of
+// a layer and the emitter of the ops of the layer ask one value what the target
+// wants of a select mask.
 //
 //===----------------------------------------------------------------------===//
 
@@ -41,47 +42,47 @@ constexpr unsigned narrowRegisterBits = 128;
 /// `paysToTrack` tells whether the tracked rules of design decision D5 lower
 /// `width` values of `keys` faster than the whole-vector lowering, in registers
 /// of `registerBits` bits. The limits below come from `llvm-mca` over every
-/// generated function of the level, and they are the reason the pass has an
-/// option for the register width instead of one rule for every level.
+/// generated function of the level, and the limits are the reason the pass has
+/// an option for the register width instead of one rule for every level.
 [[nodiscard]] bool paysToTrack(const facets::ElementKind &keys, int64_t width,
                                unsigned registerBits) {
   int64_t lanes = keys.lanes(registerBits);
   const unsigned bits = keys.bits();
   // The tracked rules take the shuffles of a layer away from every register
-  // the layer touches and give them only to the two registers of a pair, so
-  // they pay for themselves once a real share of the pairs cross a register.
-  // `llvm-mca` over every generated AVX-512 function of this crate says that
-  // happens from three registers upwards for an element of 16 bits or more,
-  // and from two registers for an element of 64 bits whose second register
-  // holds at least half a register of values: its sorts of 12 and of 16
-  // values are 3.8 to 5.7% faster. Two registers of a narrower
-  // element do not pay, up to 86% slower for 17 values of 32 bits, and neither
-  // does a second register that holds fewer than half a register of 64-bit
-  // values, up to 2.0% slower for 10 of them. With an element narrower than 16
-  // bits a shuffle of a whole register costs several instructions instead of
-  // one, so the tracked rules save a shuffle that was never one instruction:
-  // the 8-bit sorts of 256 and of 512 values are up to 9.4% and up to 5.6%
-  // slower.
+  // that the layer touches and give the shuffles only to the two registers of a
+  // pair, so the tracked rules pay for the extra work once a real share of the
+  // pairs cross a register. `llvm-mca` over every generated AVX-512 function of
+  // the crate says that the crossing happens from three registers upwards for
+  // an element of 16 bits or more, and from two registers for an element of 64
+  // bits whose second register holds at least half a register of values: the
+  // sorts of 12 and of 16 values of such an element are 3.8 to 5.7% faster. Two
+  // registers of a narrower element do not pay, up to 86% slower for 17 values
+  // of 32 bits, and neither does a second register that holds fewer than half a
+  // register of 64-bit values, up to 2.0% slower for 10 such values. With an
+  // element narrower than 16 bits, a shuffle of a whole register costs several
+  // instructions instead of one, so the tracked rules save a shuffle that was
+  // never one instruction: the 8-bit sorts of 256 and of 512 values are up to
+  // 9.4% and up to 5.6% slower.
   const bool fitsOneRegister = width <= lanes;
   const bool twoRegistersPay = bits == 64 && width - lanes >= lanes / 2;
   const bool tooFewRegisters = !twoRegistersPay && width < 3 * lanes;
   const bool tooNarrowAnElement = bits < 16;
-  // At the 256-bit level the same sweep over every generated AVX2 function
+  // At the 256-bit level, one further sweep over every generated AVX2 function
   // sets other limits. Here `width` counts the padded array, whose
   // registers are a power of two. An element of 32 or 64 bits pays from eight
-  // registers: `llvm-mca` on alderlake models those sorts up to 15.5% and
-  // 19.2% faster, and znver3 models them faster too. Below eight the two
+  // registers: `llvm-mca` on alderlake models the sorts up to 15.5% and
+  // 19.2% faster, and znver3 models the sorts faster too. Below eight the two
   // models disagree on a group, so the group keeps the whole-vector lowering:
   // with four registers the sorts of 20 values of 32 bits model 8.6% slower on
   // znver3, and the sorts of 10 values of 64 bits 6.2% slower on alderlake. An
   // element of 16 bits pays from three registers, the limit above, up to 13.7%
-  // faster, and stops paying past 16 of them: the sorts of 512 of its values
-  // model 12.9% faster on alderlake and 11.9% slower on znver3.
+  // faster, and stops paying past 16 registers: the sorts of 512 values of such
+  // an element model 12.9% faster on alderlake and 11.9% slower on znver3.
   bool outsideTheAvx2Range =
       registerBits == avx2RegisterBits &&
       (bits == 16 ? width < 3 * lanes || width > 16 * lanes
                   : width < 8 * lanes);
-  // At the 128-bit levels, where SSE4.2, NEON and SVE2 share this pass, one
+  // At the 128-bit levels, where SSE4.2, NEON and SVE2 share one pass, one
   // limit serves every element of at least 16 bits: eight registers. `llvm-mca`
   // models the split faster there on every one of the
   // three models, and no row of such a group is slower by more than 1.7%. The
@@ -106,13 +107,15 @@ constexpr unsigned narrowRegisterBits = 128;
 
 /// `lowerApply` builds the ops of every layer of `op` before `op` and returns
 /// the value after the last layer, beside the reordered payload of an apply
-/// that carries one. `workarounds` is the pass option `avx512-permute`, and
-/// `masks` the mask policy the pass built from its other two options.
+/// that carries a vector. `workarounds` is the pass option `avx512-permute`,
+/// and `masks` the mask policy that the pass built from the two other options
+/// of the pass.
 ///
 /// `registerBits` is the width of one register in bits, which [`bitsOf`] reads
 /// from the `register-bits` option. At 0, and for the arrays `paysToTrack`
 /// rejects, the pass lowers the whole vector at once and leaves the split into
-/// registers to LLVM, which measures faster than the tracked rules there.
+/// registers to LLVM, which measures faster than the tracked rules at the
+/// rejected widths.
 [[nodiscard]] lowering::Lowered lowerApply(OpBuilder &builder, ApplyOp op,
                                            lowering::Workarounds workarounds,
                                            const maskpolicy::MaskPolicy &masks,

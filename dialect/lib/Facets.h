@@ -2,12 +2,12 @@
 //-*-===//
 //
 // The five policy choices of the lowering, one small unit each: the kind of the
-// keys, how many keys the array holds, the order of the sort, the one side of a
-// pair a layer still needs, and the positions the caller of the network reads.
-// Every other module asks a facet a question instead of reading a choice of the
-// op or of the network itself (docs/design-rules.md rule 4). The module says
-// what a choice means; it plans no layer, builds no op and reads no register
-// table.
+// keys, how many keys the array holds, the order of the sort, the single side
+// of a pair that a layer still needs, and the positions the caller of the
+// network reads. Every other module asks a facet a question instead of reading
+// a choice of the op or of the network (docs/design-rules.md rule 4). The
+// module says what a choice means. The module plans no layer, builds no op and
+// reads no register table.
 //
 //===----------------------------------------------------------------------===//
 
@@ -25,8 +25,9 @@
 
 namespace mlir::sortnet::facets {
 
-/// `ElementKind` is the type of the keys of an apply: its element, its width,
-/// and its signedness. It answers what a comparison of two keys is.
+/// `ElementKind` is the type of the keys of an apply: the element of a key, the
+/// width of a key, and the signedness of the keys. `ElementKind` answers what a
+/// comparison of two keys is.
 class ElementKind {
 public:
   ElementKind() = default;
@@ -42,7 +43,7 @@ public:
   /// `bits` is the width of one key.
   unsigned bits() const { return keyBits; }
 
-  /// `lanes` returns how many keys of this element fit in a register of
+  /// `lanes` returns how many keys of the element fit in a register of
   /// `registerBits`.
   [[nodiscard]] int64_t lanes(unsigned registerBits) const {
     return registerBits == 0 ? 0 : int64_t(registerBits) / keyBits;
@@ -60,12 +61,12 @@ public:
   /// layer.
   ///
   /// An integer vector takes `arith.minsi`, `arith.minui` and the two maximum
-  /// forms. Each answers with one of its two inputs, so a sort of integers
-  /// keeps every value it was given, bit for bit.
+  /// forms. Each form answers with one of the two inputs of the form, so a sort
+  /// of integers keeps every input value, bit for bit.
   ///
   /// A float vector takes `arith.minnumf` and `arith.maxnumf` with `nnan`,
   /// which LLVM lowers to one instruction of the type, such as `vminbf16`.
-  /// Without the flag LLVM surrounds each with a comparison and two masked
+  /// Without the flag LLVM surrounds each op with a comparison and two masked
   /// moves, and a float layer costs half again what an integer layer costs.
   [[nodiscard]] Value minimum(OpBuilder &builder, Location loc, Value a,
                               Value b) const;
@@ -73,15 +74,15 @@ public:
                               Value b) const;
 
 private:
-  /// The type of one key and its width.
+  /// The type of one key and the width of the key.
   Type keyType;
   unsigned keyBits = 0;
   Signedness signedness = Signedness::Signed;
 };
 
-/// `Array` is the vector an apply sorts. The kind of its keys is `ElementKind`;
-/// this facet answers how many of them there are, so that one cast of the input
-/// type decides what the array of an op means.
+/// `Array` is the vector an apply sorts. `ElementKind` is the kind of the keys
+/// of the array; `Array` answers how many keys the array holds, so that one
+/// cast of the input type decides what the array of an op means.
 class Array {
 public:
   explicit Array(ApplyOp op)
@@ -97,7 +98,7 @@ private:
 };
 
 /// `Direction` is the `order` of an apply: which position of a pair ends up
-/// with the smaller of its two values.
+/// with the smaller of the two values of the pair.
 class Direction {
 public:
   explicit Direction(Order order) : increasing(order == Order::Ascending) {}
@@ -137,11 +138,11 @@ private:
   bool increasing;
 };
 
-/// `OneSided` is the one position of a pair that the rest of the network reads,
-/// as the network attribute reports it for one layer (design decision D26): the
-/// upper position, the lower position, or both. Where it names one position,
-/// the other may hold anything, and the layer costs a permute and one compare
-/// instead of four instructions.
+/// `OneSided` is the single position of a pair that the rest of the network
+/// reads, as the network attribute reports the side for one layer (design
+/// decision D26): the upper position, the lower position, or both. Where
+/// `OneSided` names one position, the other position may hold anything, and the
+/// layer costs a permute and one compare instead of four instructions.
 class OneSided {
 public:
   /// `forLayer` reads the side layer `index` of `network` still needs.
@@ -159,7 +160,7 @@ public:
 
   /// `writesLower` and `writesUpper` tell whether the layer has to write the
   /// register of the lower or of the upper side of a pair. A layer that keeps
-  /// one position leaves the other register the values it already holds.
+  /// one position leaves the other register the values already in the register.
   bool writesLower() const { return side != true; }
   bool writesUpper() const { return side != false; }
 
@@ -179,9 +180,10 @@ private:
 
 namespace {
 
-/// `nnan` is the fast-math flag that says no value of the array is a NaN. It is
-/// what lets a float layer lower to one hardware minimum and one hardware
-/// maximum. See the op description of `sortnet.apply` and design decision D3.
+/// `nnan` is the fast-math flag that says no value of the array is a NaN. The
+/// flag is what lets a float layer lower to one hardware minimum and one
+/// hardware maximum. See the op description of `sortnet.apply` and design
+/// decision D3.
 [[nodiscard]] arith::FastMathFlagsAttr nnan(OpBuilder &builder) {
   return arith::FastMathFlagsAttr::get(builder.getContext(),
                                        arith::FastMathFlags::nnan);

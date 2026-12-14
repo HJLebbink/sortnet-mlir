@@ -2,12 +2,12 @@
 //-*-===//
 //
 // The two temporary LLVM workarounds of `docs/llvm-workarounds.md`, which says
-// when to remove each. Both answer one question about
-// one layer. A path reaches the permute workaround through the pass option
-// alone, and the mask workaround through the mask policy of `MaskPolicy.h`,
-// which the pass builds from that option. The module builds the constant of a
-// workaround and says which register it applies to; it does not read a pass
-// option, choose a lowering or emit the ops of a layer.
+// when to remove each. Both workarounds answer one question about one layer. A
+// path reaches the permute workaround through the pass option alone, and the
+// mask workaround through the mask policy of `MaskPolicy.h`, which the pass
+// builds from the option. The module builds the constant of a workaround and
+// names the register the constant applies to. The module reads no pass option,
+// chooses no lowering and emits no ops of a layer.
 //
 //===----------------------------------------------------------------------===//
 
@@ -33,18 +33,19 @@
 
 namespace mlir::sortnet::workarounds {
 
-/// `HalfSplits` lists the first position of every 512-bit register whose
-/// mask is true in one 256-bit half and false in the other. Index 1 holds the
-/// registers whose low half is true, index 0 the others. A register that the
-/// vector fills only in part is not listed.
+/// `HalfSplits` lists the first position of every 512-bit register whose mask
+/// is true in one 256-bit half and false in the other half. Index 1 holds the
+/// registers whose low half is true, index 0 holds the rest. The list leaves
+/// out a register that the vector fills only in part.
 using HalfSplits = std::array<SmallVector<int64_t>, 2>;
 
 namespace {
 
 /// `keepsDoublewords` reports whether `partner` moves whole doublewords of
-/// 16-bit values, each of them keeping the order of its two words. LLVM lowers
-/// such a shuffle with one `vpermd`, `vpermq` or `vshufi64x2` of the
-/// doublewords instead of the `vpermw` a shuffle of single words costs it.
+/// 16-bit values, with each doubleword keeping the order of the two words of
+/// the doubleword. LLVM lowers a shuffle that keeps doublewords with one
+/// `vpermd`, `vpermq` or `vshufi64x2` of the doublewords, instead of the
+/// `vpermw` that a shuffle of single words needs.
 [[nodiscard]] bool keepsDoublewords(ArrayRef<int64_t> partner) {
   int64_t width = partner.size();
   if (width % 2 != 0 && partner[width - 1] != width - 1) {
@@ -64,8 +65,8 @@ namespace {
 ///
 /// The register LLVM keeps the values in, in values of `bits` bits: up to a
 /// 256-bit register of 8-bit values, up to a 512-bit register of 16-bit values.
-/// Beyond that LLVM splits the vector into registers itself, and a register of
-/// the intrinsic would reach past the values.
+/// Beyond that LLVM splits the vector into separate registers, and a register
+/// of the intrinsic would reach past the values.
 [[nodiscard]] int64_t intrinsicLanes(unsigned bits, int64_t width) {
   return bits == 8 ? 32 : bits == 16 ? (width <= 16 ? 16 : 32) : 0;
 }
@@ -88,8 +89,8 @@ constexpr unsigned permuteLaneBits = 128;
 /// `permuteIndex` returns the constant index of the intrinsic: the element
 /// positions the shuffle of `partner` names, in units of `permuteBits` bits, in
 /// a register of `lanes` values of the type of `current`. The intrinsic takes a
-/// full register, so a position past the end of `partner` keeps its own
-/// element.
+/// full register, so a position past the end of `partner` keeps the element of
+/// the position.
 [[nodiscard]] Value permuteIndex(OpBuilder &builder, lowering::NamedLoc named,
                                  VectorType type, ArrayRef<int64_t> partner,
                                  unsigned permuteBits, int64_t lanes) {
@@ -109,10 +110,10 @@ constexpr unsigned permuteLaneBits = 128;
       cast<TypedAttr>(DenseElementsAttr::get(permuteType, pattern)));
 }
 
-/// `narrowToValues` returns the permuted register as the `width` values the
-/// layer started with. The same cast on the way back, so the layer ends with a
-/// vector of the type it started with and its minimum and maximum see floats,
-/// and then the shuffle that drops the lanes the intrinsic filled.
+/// `narrowToValues` returns the permuted register as the `width` values of the
+/// layer before the permute. A matching bitcast turns the register back into
+/// the element type of the layer, so the minimum and the maximum of the layer
+/// see floats, and a final shuffle drops the lanes that the intrinsic filled.
 [[nodiscard]] Value narrowToValues(OpBuilder &builder, lowering::NamedLoc named,
                                    Value permuted, VectorType wideType,
                                    bool casts, int64_t width, int64_t lanes) {
@@ -139,8 +140,8 @@ constexpr unsigned splitRegisterBits = 512;
 
 /// `splitLanes` returns how many keys of `keys` fill one register of
 /// `splitRegisterBits` bits, which is the register one hidden half mask covers.
-/// The width of a key is the element facet's own fact, so the module asks
-/// facets::ElementKind rather than dividing the register width itself.
+/// The width of a key is a fact of the element kind, so `splitLanes` asks
+/// `facets::ElementKind` rather than dividing the register width.
 [[nodiscard]] int64_t splitLanes(const facets::ElementKind &keys) {
   return keys.lanes(splitRegisterBits);
 }
@@ -157,29 +158,28 @@ constexpr unsigned splitRegisterBits = 512;
 }
 
 // NOTE: temporary workaround for LLVM 23.1.3. `docs/llvm-workarounds.md` says
-// when to remove it.
+// when to remove the workaround.
 //
-// LLVM 23.1.3 lowers a one-source shuffle of 8-bit or 16-bit values slowly
-// when it moves a value between the 128-bit lanes of a register: it emits a
-// two-source permute and a separate blend, or one `vpermw`. `vpermw` takes two
-// micro-operations, one on port 0 and one on port 5, and the minimum and the
-// maximum of the layer also run on port 0, so port 0 decides how long a sort
-// takes. `vpermb` takes one micro-operation, on port 5. A shuffle that LLVM
-// lowers to one instruction of its own costs at most one micro-operation too,
-// so it keeps its `vector.shuffle`: `vpshufb` or `vpshufd` for the shuffle
-// within a 128-bit lane, and `vpermd`, `vpermq`, `vshufi64x2` or `vprold` for
-// the one that moves whole doublewords. Measured in
-// llvm-mca cycles per call on Sapphire Rapids: the 16-bit sort of
-// 32 values drops from 39.71 to 29.73, the 8-bit sort of 32 values from 36.21
-// to 23.03.
+// LLVM 23.1.3 lowers a one-source shuffle of 8-bit or 16-bit values slowly when
+// the shuffle moves a value between the 128-bit lanes of a register: LLVM emits
+// a two-source permute and a separate blend, or one `vpermw`. `vpermw` takes
+// two micro-operations, one on port 0 and one on port 5, and the minimum and
+// the maximum of the layer also run on port 0, so port 0 decides how long a
+// sort takes. `vpermb` takes one micro-operation, on port 5. A shuffle that
+// LLVM lowers to one instruction costs at most one micro-operation too, so the
+// lowering keeps such a `vector.shuffle`: `vpshufb` or `vpshufd` for a shuffle
+// within a 128-bit lane, and `vpermd`, `vpermq`, `vshufi64x2` or `vprold` for a
+// shuffle that moves whole doublewords. Measured in llvm-mca cycles per call
+// on Sapphire Rapids: the 16-bit sort of 32 values drops from 39.71 to 29.73,
+// the 8-bit sort of 32 values from 36.21 to 23.03.
 //
-/// `buildAvx512Permute` returns `current` shuffled by `partner` with that
-/// intrinsic, or a null value when the shuffle does not need it. It permutes
-/// 16-bit values as bytes, whose index takes the bytes `2w` and `2w + 1` of the
-/// register for word `w`, because the byte permute of a 512-bit register costs
-/// port 0 nothing. The intrinsic takes a full register, so a shorter vector is
-/// widened first and narrowed after, and the bytes are cast to and from the
-/// words.
+/// `buildAvx512Permute` returns `current` shuffled by `partner` with the
+/// permute intrinsic, or a null value when the shuffle does not need the
+/// intrinsic. `buildAvx512Permute` permutes 16-bit values as bytes, whose index
+/// takes the bytes `2w` and `2w + 1` of the register for word `w`, because the
+/// byte permute of a 512-bit register costs port 0 nothing. The intrinsic takes
+/// a full register, so `buildAvx512Permute` widens a shorter vector first and
+/// narrows the result after, and casts the bytes to and from the words.
 [[nodiscard]] inline Value buildAvx512Permute(OpBuilder &builder,
                                               lowering::NamedLoc named,
                                               Value current,
@@ -199,9 +199,9 @@ constexpr unsigned splitRegisterBits = 512;
   }
 
   // The element type the intrinsic permutes: bytes, except for 16-bit values
-  // of one 256-bit register. There `vpermw` costs the same one micro-operation
-  // per port as `vpermb`, and the model of every sort of 16 values gives the
-  // word permute 17.29 cycles against the 17.51 of the byte permute.
+  // of one 256-bit register. There `vpermw` costs one micro-operation per port,
+  // as `vpermb` does, and the model of every sort of 16 values gives the word
+  // permute 17.29 cycles against the 17.51 of the byte permute.
   const unsigned permuteBits = bits == 16 && lanes == 16 ? 16 : 8;
   int64_t elements = lanes * (bits / permuteBits);
   const auto wideType = VectorType::get({lanes}, type.getElementType());
@@ -211,10 +211,11 @@ constexpr unsigned splitRegisterBits = 512;
       permuteIndex(builder, named, type, partner, permuteBits, lanes);
   SmallVector<int64_t> widen = llvm::to_vector(llvm::seq<int64_t>(0, width));
   widen.resize(lanes, vector::ShuffleOp::kPoisonIndex);
-  // The intrinsic takes its register and its index as the same integer vector,
-  // so a vector of floats goes to it as the bits of its values and comes back
-  // as floats again. Casting only when the width changes would leave a float
-  // layer holding an integer vector, which `arith.minnumf` rejects.
+  // The intrinsic takes the register operand and the index operand as one
+  // integer vector type, so a vector of floats goes to the intrinsic as the
+  // bits of the values and comes back as floats again. Casting only when the
+  // width changes would leave a float layer holding an integer vector, which
+  // `arith.minnumf` rejects.
   const bool casts =
       permuteBits != bits || isa<FloatType>(type.getElementType());
   Value wide = current;
@@ -247,15 +248,15 @@ constexpr unsigned splitRegisterBits = 512;
 }
 
 // NOTE: temporary workaround for LLVM 23.1.3. `docs/llvm-workarounds.md` says
-// when to remove it.
+// when to remove the workaround.
 //
 // LLVM 23.1.3 lowers a select in a 512-bit register whose mask keeps the
-// minimum in one 256-bit half and the maximum in the other as a shuffle of
-// 128-bit lanes, `vshufi64x2`. It then cannot fold the select into a masked
-// maximum, so the layer costs one instruction more per register. The cause
-// is the order in which `lowerV4X128Shuffle` in `X86ISelLowering.cpp` comes
-// before `lowerShuffleAsBlend`. An empty inline assembly statement that passes
-// the mask through a mask register hides its value from that lowering.
+// minimum in one 256-bit half and the maximum in the other half as a shuffle of
+// 128-bit lanes, `vshufi64x2`. LLVM then cannot fold the select into a masked
+// maximum, so the layer costs one instruction more per register. The cause is
+// the order in which `lowerV4X128Shuffle` in `X86ISelLowering.cpp` comes before
+// `lowerShuffleAsBlend`. An empty inline assembly statement that passes the
+// mask through a mask register hides the value of the mask from the lowering.
 // Measured in llvm-mca cycles per call on Sapphire Rapids: the
 // 64-bit sort of 128 values drops from 812.34 to 797.34.
 //
@@ -296,14 +297,15 @@ inline HalfSplits findHalfSplits(ArrayRef<bool> selectMask,
 }
 
 /// `prefersMaximum` tells whether a select whose mask splits as `splits` costs
-/// the fewer mask-register moves when it keeps the maximum rather than the
+/// fewer mask-register moves when the select keeps the maximum rather than the
 /// minimum, which is the reason `planner::planWholeLayer` picks one of the two.
 /// LLVM 23.1.3 sets a mask register whose low half is true with `kxnor`, on
 /// port 0, which also runs the minimum and the maximum of 32-bit and narrower
 /// values.
 /// A mask whose high half is true comes from a general register through `kmov`,
-/// on port 5. So where every split register keeps the minimum in its low half,
-/// the select takes the maximum instead and every mask keeps its cheap form.
+/// on port 5. So where every split register keeps the minimum in the low half
+/// of the register, the select takes the maximum instead and every mask keeps
+/// the cheap form of the mask.
 [[nodiscard]] inline bool prefersMaximum(const HalfSplits &splits) {
   return splits[0].empty() && !splits[1].empty();
 }

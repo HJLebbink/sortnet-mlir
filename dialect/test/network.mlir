@@ -1,7 +1,7 @@
-// The network attribute prints once, as an alias named after its input count,
-// with its layers in the text format of data/. The op prints its three
-// attributes as `name = value`. Printing and parsing again gives the same
-// text.
+// The network attribute prints once, as an alias named after the input count of
+// the network, with the layers of the network in the text format of data/. The op
+// prints the network, order and signedness attributes as `name = value`. Reprinting
+// the printed text gives the text unchanged.
 
 // RUN: sortnet-opt %s | FileCheck %s
 // RUN: sortnet-opt %s | sortnet-opt | FileCheck %s
@@ -31,11 +31,11 @@ func.func @no_layers(%values: vector<1xi64>) -> vector<1xi64> {
   return %sorted : vector<1xi64>
 }
 
-// A key-value sort names the keys and a payload, and the reordered payload is
-// the second result. The type list after the colon names the two operands, and
-// each result takes the type of the value it reorders. The payload may hold a
-// narrower value than the keys, which is the argsort: its payload holds the
-// positions. The payload of the key's own width is the other form the exported
+// A key-value sort names the keys and a payload, and the reordered payload is the
+// second result. The type list after the colon names the two operands, and each
+// result takes the type of the value the result reorders. The payload may hold a
+// narrower value than the keys, which is the argsort: the payload holds the
+// positions. A payload of the width of the keys is the other form the exported
 // functions take (design decision D18).
 
 // CHECK-LABEL: func.func @carried_positions
@@ -55,11 +55,11 @@ func.func @carried_of_the_key_width(%keys: vector<4xi16>, %value: vector<4xi16>)
 }
 
 // A selection says which positions the caller reads, and which layers need only
-// one position of their pairs. The two largest of eight values are the last two
-// positions, and the second and fourth layers then deliver only what their
-// compares leave at the upper position of a pair. The text carries both lists and
-// round trips. `cargo xtask network select` builds this network, and
-// `SelectionNetwork::selection` proves it.
+// one position of each pair of the layer. The two largest of eight values are the
+// last two positions, and the second and fourth layers deliver only what the
+// compares of the layers leave at the upper position of a pair. The text carries
+// both lists and round trips. `cargo xtask network select` builds the network
+// through `SortingNetwork::selection`, which proves every merge round.
 
 // CHECK-LABEL: func.func @the_two_largest_of_eight
 // CHECK: sortnet.apply %{{.*}} {network = #network8, order = ascending, signedness = unsigned} : vector<8xi32>

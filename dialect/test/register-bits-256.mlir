@@ -1,8 +1,8 @@
 // At `register-bits=256` the pass splits an array into registers only where
 // `llvm-mca` models the split faster at the AVX2 level (design decision D5): an
 // element of 32 or 64 bits from eight registers, and an element of 16 bits from
-// three registers up to sixteen. Every other array is lowered whole, and LLVM
-// chooses its own split for it. Each network holds one pair, from lane 0 of the
+// three registers up to sixteen. The pass lowers every other array whole, and LLVM
+// chooses the split of the vector. Each network holds one pair, from lane 0 of the
 // first register to lane 0 of the second, so a split array shows a layer per
 // register (`layer1_r0`) and a whole array shows one layer (`layer1`).
 

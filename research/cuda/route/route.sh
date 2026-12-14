@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # route.sh builds a hand-written GPU kernel with the tools the project already
-# uses and checks it on a GTX 1630. One case at a time:
+# uses. route.sh runs the kernel on an NVIDIA GeForce GTX 1630. One case at a time:
 #
 #   research/cuda/route/route.sh                      # both kernels
 #   research/cuda/route/route.sh ceswap               # one compare-exchange layer
@@ -19,14 +19,14 @@
 #   4. llc -mtriple=nvptx64-nvidia-cuda      LLVM IR to PTX for sm_75
 #   5. ptxas -arch=sm_75                     PTX to a cubin, which proves the PTX
 #   6. cl                                     build host.cpp, the CUDA driver host
-#   7. host <cubin> <kernel> <mode>           run it and compare with the CPU
+#   7. host <cubin> <kernel> <mode>           run the kernel and compare with the CPU
 #   8. cuobjdump -sass                        the SASS instructions of the cubin
 #
 # Step 2 is needed because mlir-translate leaves the operations of a gpu.module
-# alone: it reports success and writes an LLVM module without the kernel. The
-# unwrap moves the kernel to the top of the module, where the translation does
-# see it. The alternative that stays inside MLIR is --gpu-module-to-binary, which
-# runs its own NVPTX back end and hides the PTX.
+# alone: mlir-translate reports success and writes an LLVM module without the
+# kernel. unwrap_gpu_module moves the kernel to the top of the module, where
+# mlir-translate does see the kernel. The alternative that stays inside MLIR is
+# --gpu-module-to-binary, which runs a separate NVPTX back end and hides the PTX.
 #
 # Every artifact goes to the build folder, never into the worktree:
 # C:/Temp/sort-network-mlir/cuda-route.
@@ -96,8 +96,9 @@ cuobjdump="$cuda/bin/cuobjdump.exe"
 # build_host compiles and links host.cpp with cl. The compiler runs from a batch
 # file that cmd starts, for two reasons: nested quotes through `cmd //c "call
 # \"...\""` reach cmd with the backslashes kept, and bash rewrites an argument
-# such as /O2 into a path before cl ever sees it. An exe that is newer than its
-# source is kept, the way gpu1.sh keeps an exe it has already built.
+# such as /O2 into a path before cl ever sees the argument. An exe that is newer
+# than the source of the exe is kept, the way gpu1.sh keeps an exe that gpu1.sh
+# has already built.
 build_host() {
   local host="$build/host.exe"
   if [ -f "$host" ] && [ "$host" -nt "$here/host.cpp" ]; then

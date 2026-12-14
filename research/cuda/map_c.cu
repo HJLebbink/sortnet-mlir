@@ -1,8 +1,8 @@
 // map_c.cu times mapping C: one block per array, the keys in shared memory, one thread
-// per compare, and a barrier after every layer. The network is the classic bitonic one,
-// built from its index rules.
+// per compare, and a barrier after every layer. The network is the classic bitonic
+// network, which the code builds from index rules.
 //
-// The build script compiles this file once per size, with -DKEYS_N naming the size.
+// build.ps1 compiles map_c.cu once per size, with -DKEYS_N naming the size.
 #include <cstdio>
 
 #include "case.h"
@@ -20,8 +20,8 @@ namespace {
 constexpr int kN = KEYS_N;
 constexpr int kBlock = kN < 256 ? kN : 256;
 
-// `i_of` returns the i-th position whose bit `bit` is clear, so that the positions of a
-// bitonic step can be enumerated without a gap.
+// `i_of` returns the i-th position whose bit `bit` is clear, so the enumeration of a
+// bitonic step has no gap.
 __device__ __forceinline__ int i_of(int c, int bit) {
   return ((c & ~(bit - 1)) << 1) | (c & (bit - 1));
 }
@@ -36,7 +36,8 @@ __global__ void bitonic_sort(Key * /*dst*/, Key *src, int /*arrays*/) {
   }
   __syncthreads();
   // A block of `k` keys is a bitonic sequence whose two halves of `k / 2` are sorted in
-  // opposite directions, so the direction of a compare follows the block it sits in.
+  // opposite directions, so the direction of a compare follows the block of `k` keys
+  // that holds the compare.
   for (int k = 2; k <= kN; k <<= 1) {
     for (int j = k >> 1; j > 0; j >>= 1) {
       for (int c = threadIdx.x; c < kN / 2; c += blockDim.x) {
@@ -64,8 +65,8 @@ __global__ void bitonic_sort(Key * /*dst*/, Key *src, int /*arrays*/) {
 
 template <typename Key>
 void launch_shared(Key * /*dst*/, Key *src, int arrays) {
-  // The kernel sorts in place, so it reads the second argument, which is where the
-  // harness puts an in-place trial.
+  // The kernel sorts in place, so the kernel reads the second argument, which is where
+  // the harness puts an in-place trial.
   bitonic_sort<Key><<<arrays, kBlock, size_t(kN) * sizeof(Key)>>>(nullptr, src, arrays);
   CUDA_CHECK(cudaGetLastError());
 }

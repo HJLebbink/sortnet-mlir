@@ -1,7 +1,7 @@
 //===- Passes.h - The passes of the sortnet dialect ---------------*- C++
 //-*-===//
 //
-// Declares the passes of Passes.td and the function that registers them.
+// Declares the passes of Passes.td and the function that registers the passes.
 //
 //===----------------------------------------------------------------------===//
 
@@ -23,12 +23,12 @@ namespace mlir::sortnet {
 /// `--sortnet-to-vector` names. The pass lowers a vector wider than one
 /// register of that width one register at a time, keeping the table of the
 /// array position each lane holds (design decision D5). `Whole` names no
-/// register: the pass then lowers the vector at once and leaves its split into
-/// registers to LLVM, which is the faster choice for the arrays the measured
-/// limits reject.
+/// register: the pass then lowers the vector at once and leaves the split of
+/// the vector into registers to LLVM, which is the faster choice for the arrays
+/// that the measured limits reject.
 ///
-/// The option takes one of these widths and nothing else, so a run cannot lower
-/// at a width no `llvm-mca` sweep ever measured.
+/// The option takes one of the four widths and nothing else, so a run cannot
+/// lower at a width that no `llvm-mca` sweep ever measured.
 enum class RegisterWidth {
   /// Lower the whole vector at once, naming no register.
   Whole,

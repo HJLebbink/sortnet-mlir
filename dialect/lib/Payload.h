@@ -1,12 +1,13 @@
 //===- Payload.h - The carried vector of an apply ----------------*- C++
 //-*-===//
 //
-// The carried vector of design decision D18: an apply that carries one moves
-// the carried values of every layer beside the keys of that layer, and
-// the answer of which lane moved comes from the keys alone. Both lowerings ask
-// this module for the move, so the two shapes of it sit side by side here. The
-// module moves a carried vector and answers what keys can carry one; it
-// compares no keys, builds no minimum or maximum and chooses no lowering.
+// The carried vector of design decision D18: an apply that carries a vector
+// moves the carried values of every layer beside the keys of the layer, and the
+// answer of which lane moved comes from the keys alone. Both lowerings ask
+// Payload.h for the move, so the two shapes of the move sit side by side here.
+// The module moves a carried vector and answers what keys can carry a vector.
+// The module compares no keys, builds no minimum or maximum and chooses no
+// lowering.
 //
 //===----------------------------------------------------------------------===//
 
@@ -26,13 +27,14 @@
 
 namespace mlir::sortnet::payload {
 
-/// `Payload` is the carried vector of an apply that carries one (design
-/// decision D18). Every layer moves it beside the keys of that layer: a lane
-/// whose key differs from the key it held before the layer took its key from
-/// its partner, so it takes the carried value of that partner too. The answer
-/// comes from the keys alone, so both positions of a pair take one decision,
-/// which keeps both carried values of a pair of equal keys. An apply that
-/// carries none leaves every method here to be asked nothing.
+/// `Payload` is the carried vector of an apply that carries a vector (design
+/// decision D18). Every layer moves the carried vector beside the keys of the
+/// layer. A lane whose key differs from the key that the lane held before the
+/// layer took the key of the lane from the partner of the lane, so the lane
+/// takes the carried value of the partner too. The answer comes from the keys
+/// alone, so both positions of a pair take one decision, which keeps both
+/// carried values of a pair of equal keys. An apply that carries no vector
+/// leaves every method of `Payload` unasked.
 class Payload {
 public:
   Payload() = default;
@@ -41,19 +43,19 @@ public:
       : carried(op.getPayload()), keys(kind) {}
 
   /// `operator bool` tells whether the apply carries a carried vector, which
-  /// decides whether a layer moves one at all.
+  /// decides whether a layer moves a carried vector at all.
   explicit operator bool() const { return bool(carried); }
 
   /// `input` is the carried vector the apply starts from.
   Value input() const { return carried; }
 
-  /// `keysCanCarry` tells whether keys of this kind can keep a value beside
-  /// them. The decision that moves a carried value asks the keys whether they
-  /// differ, which an integer compare answers. A float layer takes the hardware
-  /// minimum and maximum of its type, and those answer with the second value
-  /// for both results of a pair that holds a NaN or two zeros of opposite
-  /// sign, so such a layer cannot keep a value beside its key (design decisions
-  /// D3 and D18).
+  /// `keysCanCarry` tells whether keys of the kind can keep a value beside the
+  /// keys. The decision that moves a carried value asks the keys whether the
+  /// keys differ, which an integer compare answers. A float layer takes the
+  /// hardware minimum and maximum of the float type, and the two ops answer
+  /// with the second value for both results of a pair that holds a NaN or two
+  /// zeros of opposite sign, so such a layer cannot keep a value beside the key
+  /// of the layer (design decisions D3 and D18).
   bool keysCanCarry() const { return !keys.isFloat(); }
 
   /// `movedWithinVector` returns the carried vector of the whole array after
@@ -73,10 +75,10 @@ public:
                                           Value partners) const;
 
   /// `blended` returns the carried value of one register of a two-register
-  /// compare: `won` says which side of each pair kept its minimum, and the two
-  /// blends that read it inversely send the carried values of a side to the
-  /// register that kept that side's minimum, so a pair of equal keys keeps both
-  /// of its carried values.
+  /// compare. `won` says which side of each pair kept the minimum of the side,
+  /// and the two blends that read `won` inversely send the carried values of a
+  /// side to the register that kept the minimum of the side, so a pair of equal
+  /// keys keeps both carried values of the pair.
   [[nodiscard]] Value blended(OpBuilder &builder, lowering::NamedLoc named,
                               Value won, Value first, Value second) const;
 
@@ -90,9 +92,9 @@ Payload::movedWithinVector(OpBuilder &builder, lowering::NamedLoc named,
                            Value keys, Value before, Value ownCarried,
                            llvm::function_ref<Value()> partners) const {
   // The compare of the keys comes before the shuffle of the carried values,
-  // which reads the same pattern as the keys of the layer, so LLVM answers a
-  // narrow carried vector with the byte permute of the register it already
-  // holds the carried values in.
+  // which reads a pattern equal to the pattern of the keys of the layer, so
+  // LLVM answers a narrow carried vector with the byte permute of the register
+  // that already holds the carried values.
   const Value moved = arith::CmpIOp::create(
       builder, named("_moved"), arith::CmpIPredicate::ne, keys, before);
   return arith::SelectOp::create(builder, named("_carried"), moved, partners(),

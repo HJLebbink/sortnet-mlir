@@ -1,6 +1,7 @@
-# Builds FileCheck against an installed LLVM. The LLVM install lacks
-# FileCheck.exe, but it has the LLVMFileCheck library, so only the tool's one
-# source file needs compiling. tools/mlir/build-filecheck.ps1 runs this.
+# The project sortnet-filecheck builds FileCheck against an installed LLVM. The
+# install of the LLVM toolchain lacks FileCheck.exe but holds the LLVMFileCheck
+# library, so the build compiles the one source file of the FileCheck tool.
+# tools/mlir/build-filecheck.ps1 starts the build.
 cmake_minimum_required(VERSION 3.20)
 project(sortnet-filecheck LANGUAGES C CXX)
 

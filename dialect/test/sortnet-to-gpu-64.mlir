@@ -1,13 +1,13 @@
 // An array of 64 keys fills the widest thread the measurement won with, so sixteen keys sit
 // in one thread and four threads share an array. The lane of a thread has two bits, which is
 // what lets a compare end on a split that is not the odd and the even one: positions 0 and 2
-// sit two lanes apart, and their shuffle crosses two lanes. The keys here are signed and 64
-// bits wide and the order is descending, three things the layer plan answers and the kernel
-// asks of `arith`: `arith.minsi` and `arith.maxsi` carry the signedness and the order, and
-// the shuffle carries the width of the key. The layers are small on purpose, since what this
-// file checks is the shape of the kernel and the trials of `research/cuda/gpu1/` run the
-// matrix construction of `cargo xtask network matrix data/sort-016.txt --lanes 4` over the
-// same case.
+// sit two lanes apart, and the shuffle of the pair crosses two lanes. The keys here are signed
+// and 64 bits wide and the order is descending, three things the layer plan answers and the
+// kernel asks of `arith`: `arith.minsi` and `arith.maxsi` carry the signedness and the order,
+// and the shuffle carries the width of the key. The layers are small on purpose, because the
+// file checks the shape of the kernel, and the trials of `research/cuda/gpu1/` run the matrix
+// construction of `cargo xtask network matrix data/sort-016.txt --lanes 4` over the size
+// checked here.
 
 // RUN: sortnet-opt %s --sortnet-to-gpu --mlir-use-nameloc-as-prefix | FileCheck %s
 
@@ -28,9 +28,8 @@ func.func @sort_i64_64_desc(%first: memref<64xi64>, %count: index, %stride: inde
 }
 
 // Four threads of one array: the mask of the and is three, and the two bits of the lane
-// become two predicates, one per bit. The mask of the and is not the number of threads minus
-// one by accident, it is that number minus one because the threads of an array are
-// neighbours in the warp.
+// become two predicates, one per bit. The mask of the and equals the number of threads of an
+// array minus one, because the threads of an array are neighbours in the warp.
 
 // CHECK-LABEL:   gpu.func @sort_i64_64_desc(%arg0: memref<?xi64>, %arg1: i32) kernel
 // CHECK:           %lane_mask = arith.constant 3 : i32
@@ -41,17 +40,17 @@ func.func @sort_i64_64_desc(%first: memref<64xi64>, %count: index, %stride: inde
 // CHECK:           %in_upper_half = arith.cmpi ne, %lane_bit_0, %zero : i32
 // CHECK:           %array = arith.divui %thread, %threads_per_array : i32
 
-// Sixteen registers of four threads: the step between two of them is four, and the last of
-// them starts at position 60 of the array.
+// Sixteen registers of four threads: the step between two neighbouring registers is four,
+// and the last register starts at position 60 of the array.
 
 // CHECK:           %key_r0 = memref.load %arg0
 // CHECK:           %step_4 = arith.constant 4 : i32
 // CHECK:           %step_60 = arith.constant 60 : i32
 
 // The descending order asks the other end of every pair for the other value, so the lower
-// position keeps the maximum: layer 1 ends register 0 with the maximum of the two keys it
-// compared, and the select that picks the register back takes that maximum in the lanes of
-// the pair.
+// position keeps the maximum: layer 1 ends register 0 with the maximum of the two keys of the
+// pair, and the select that picks the register back takes the maximum in the lanes of the
+// pair.
 
 // CHECK:           %layer1_r0_max = arith.maxsi %key_r0, %key_r1 : i64
 // CHECK:           %layer1_r0 = arith.select %in_upper_half, %layer1_r0_max_1, %layer1_r0_max : i64
@@ -63,8 +62,8 @@ func.func @sort_i64_64_desc(%first: memref<64xi64>, %count: index, %stride: inde
 // CHECK:           %xor_2 = arith.constant 2 : i32
 // CHECK:           %layer3_r0_partner, %{{.*}} = gpu.shuffle xor {{.*}}, %xor_2, %warp_threads : i64
 
-// Each register goes back to the position it was read from, and the kernel ends with
-// `gpu.return` outside the guard.
+// Each register goes back to the position the load read the register from, and the kernel ends
+// with `gpu.return` outside the guard.
 
 // CHECK:           memref.store {{.+}}, %arg0[%{{.*}}] : memref<?xi64>
 // CHECK:           gpu.return

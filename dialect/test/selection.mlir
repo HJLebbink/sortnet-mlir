@@ -1,34 +1,35 @@
-// A network that names kept positions is a selection: the caller stores those
+// A network that names kept positions is a selection: the caller stores the kept
 // positions alone, and the pass takes a short path wherever the network allows
-// it (design decision D26). A layer of `upper_only` or `lower_only` needs one
-// position of its pairs only, so it costs a shuffle and one compare instead of a
-// shuffle, a minimum, a maximum and a select. A register that holds no kept
-// position gets no shuffle back to the natural order, because nobody reads it.
+// the short path (design decision D26). A layer of `upper_only` or `lower_only`
+// needs one position of each pair of the layer, so the layer costs a shuffle and
+// one compare instead of a shuffle, a minimum, a maximum and a select. A
+// register that holds no kept position gets no shuffle back to the natural
+// order, because the caller reads no value of the register.
 //
-// The two networks are the same selection, mirrored: the first keeps the two
-// largest of 32 values and the second keeps the two smallest, which is the first
-// with every position turned around. `cargo xtask network select` builds them
-// through `SelectionNetwork::selection`, which proves every merge round it
-// appends; the pass does not repeat that proof. What the pass reads is the kept
-// positions and the two lists of layers, and the attribute checks the lists
-// against its own layers (`invalid.mlir`).
+// The two networks are one selection mirrored: the first keeps the two largest
+// of 32 values and the second keeps the two smallest, which is the first with
+// every position turned around. `cargo xtask network select` builds both
+// networks through `SortingNetwork::selection`, which proves every merge round
+// the builder appends; the pass does not repeat the proof. What the pass reads is
+// the kept positions and the two lists of layers, and the attribute checks the
+// two lists against the layers of the attribute (`invalid.mlir`).
 //
-// The networks are over 32 values of 64 bits, which is four registers of eight
-// lanes, so the pass takes the register-by-register path it takes for the sorts
-// in `register-bits-tracked.mlir`.
+// The two networks hold 32 values of 64 bits, four registers of eight lanes, so
+// the pass takes the register-by-register path of `register-bits-tracked.mlir`.
 
 // RUN: sortnet-opt %s --sortnet-to-vector=register-bits=512 --mlir-use-nameloc-as-prefix | FileCheck %s
 
-// The four layers of `upper_only` bring each lane's partner into its own lane and
-// take the maximum of the two: no minimum, no select, and no mask constant. An
-// unpaired lane takes the maximum of itself, so it keeps its value, and a lane
-// whose pair spans two registers holds the maximum once the other register takes
-// its own maximum too. The four other layers are read on both sides of their
-// pairs and keep the full four instructions.
+// The four layers of `upper_only` bring the partner of each lane into the lane
+// and take the maximum of the two: no minimum, no select, and no mask constant.
+// An unpaired lane takes the maximum of the lane with the lane, which leaves the
+// value the lane already held. A lane whose pair spans two registers holds the
+// maximum once the other register holds the maximum too. The layers outside the
+// two lists are read on both sides of each pair and keep the full four
+// instructions.
 //
-// Only the last register holds a kept position, so no register is shuffled back
-// to the natural order before the store. The three registers that hold none are
-// stored as the one-sided layers left them.
+// Only the last register holds a kept position, so the pass shuffles no register
+// back to the natural order before the store. The other three registers go to
+// the store in the layout the layers of `upper_only` produced.
 
 // CHECK-LABEL: func.func @the_two_largest_of_thirty_two
 // CHECK:       %layer1_r3 = arith.select %layer1_r0_keep_min, %layer1_r3_min, %layer1_r3_max : vector<8xi1>, vector<8xi64>
@@ -49,13 +50,14 @@ func.func @the_two_largest_of_thirty_two(%values: vector<32xi64>) -> vector<32xi
   return %selected : vector<32xi64>
 }
 
-// The mirrored network keeps the two smallest of the same 32 values, in a
-// descending order. Its one-sided layers are of `lower_only`: the lower position
-// of a pair is the one the rest of the network reads, and a descending order
-// sends the larger value there, so these layers take the maximum as well. Were
-// the order ascending, the same list would ask for the minimum.
+// The mirrored network keeps the two smallest of 32 values, in a descending
+// order. The mirrored network names the layers that need one side only in
+// `lower_only`: the rest of the network reads the lower position of each pair,
+// and a descending order sends the larger value to the lower position, so the
+// layers of `lower_only` take the maximum as well. Under an ascending order the
+// list would ask for the minimum.
 //
-// Here the kept positions lie in the first register alone.
+// The kept positions of the mirrored network lie in the first register alone.
 
 // CHECK-LABEL: func.func @the_two_smallest_of_thirty_two
 // CHECK:       %layer2_r0_partner = vector.shuffle %layer1_r0, %layer1_r0 [3, 2, 1, 0, 7, 6, 5, 4] : vector<8xi64>, vector<8xi64>

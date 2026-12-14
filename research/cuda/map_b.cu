@@ -1,10 +1,11 @@
 // map_b.cu times mapping B: several keys per thread. Each thread holds 2, 4, 8 or 16
-// keys in registers of fixed length, so the compares inside a thread need no shuffle and
-// the rest of them use one shuffle per compare. The network is the matrix construction of
-// design decision D1: one column per thread, and one merge of the columns across threads.
+// keys in registers of fixed length. The compares inside one thread need no shuffle,
+// and a compare across two threads uses one shuffle. The network is the matrix
+// construction of design decision D1: one column per thread, and one merge of the
+// columns across threads.
 //
-// The build script compiles this file once per config, with -DNET_CASE naming the
-// network. Run it with no argument for the default sizes.
+// build.ps1 compiles map_b.cu once per config, with -DNET_CASE naming the network.
+// Run map_b.cu with no argument for the default sizes.
 #include <cstdio>
 
 #include "case.h"

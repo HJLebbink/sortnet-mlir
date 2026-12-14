@@ -1,9 +1,9 @@
 //===- Sortnet.td - The sortnet dialect ---------------------*- tablegen -*-===//
 //
-// The sortnet dialect is minimal (design decisions D1 and D2 in docs/design.md):
-// one attribute that holds a sorting network, and one op that applies it to a
-// vector. The dialect chooses no network and touches no memory; the tool that
-// writes the IR does both.
+// The sortnet dialect is minimal (design decisions D1 and D2 in
+// docs/design.md): one attribute holds a sorting network, and one op applies
+// the network to a vector. The dialect chooses no network and touches no
+// memory; the tool that writes the IR does both.
 //
 //===----------------------------------------------------------------------===//
 
@@ -52,18 +52,18 @@ def Sortnet_Signedness : I32EnumAttr<"Signedness",
 def Sortnet_SignednessAttr
     : EnumAttr<Sortnet_Dialect, Sortnet_Signedness, "signedness">;
 
-// The element types `sortnet.apply` accepts. An integer compares as its
-// signedness says. A float compares with the hardware minimum and maximum of
-// its type, which cannot keep a NaN or the sign of a zero, so the two cases
-// carry different promises and the op description states both.
+// The element types `sortnet.apply` accepts. An integer compares as the
+// `signedness` attribute says. A float compares with the hardware minimum and
+// maximum of the float type, which cannot keep a NaN or the sign of a zero, so
+// the two cases carry different promises and the op description states both.
 def Sortnet_Element : AnyTypeOf<[AnySignlessInteger, AnyFloat]>;
 
-// The carried vector of `sortnet.apply`: the vector of values that travels
-// beside the keys and comes out reordered (design decision D18). The operand is
-// named `payload`, and that name is part of the op's text format, so it stays
-// (D18). The op description states the rules of a carried vector, and the
-// verifier checks the two that matter to a pass: the count of its values and
-// the type of the second result.
+// The carried vector of `sortnet.apply`: the values that travel beside the keys
+// and come out reordered (design decision D18). The operand is named `payload`,
+// and the name is part of the op's text format, so the name stays (D18). The op
+// description states the rules of a carried vector, and the verifier checks the
+// two rules that matter to a pass: the count of the payload values and the type
+// of the second result.
 def Sortnet_Payload : FixedVectorOfRankAndType<[1], [AnySignlessInteger]>;
 
 //===----------------------------------------------------------------------===//
@@ -143,20 +143,21 @@ def Sortnet_NetworkAttr : AttrDef<Sortnet_Dialect, "Network"> {
     ::llvm::ArrayRef<uint16_t> getLayer(size_t index) const;
 
     /// `selects` tells whether the attribute promises a selection rather than
-    /// a full sort, which is the case when it names kept positions. A network
-    /// that selects may leave a position it does not name in any state the
-    /// caller can tell apart from a wrong one, because no caller reads it.
+    /// a full sort, which is the case when the attribute names kept positions.
+    /// A network that selects may leave a position outside `keeps` in any
+    /// state the caller can tell apart from a wrong one, because no caller
+    /// reads such a position.
     bool selects() const { return !getKeeps().empty(); }
 
     /// `isKept` tells whether the caller reads position `position` of the
-    /// result. Every position of a sorting network is read.
+    /// result. The caller reads every position of a sorting network.
     bool isKept(uint16_t position) const {
       return getKeeps().empty() || llvm::is_contained(getKeeps(), position);
     }
 
-    /// `onlySide` returns the one position of a pair that layer `index` still
-    /// has to get right: true for the upper position, false for the lower one,
-    /// or nothing when the layer has to get both of them right.
+    /// `onlySide` returns which position of a pair layer `index` still has to
+    /// get right: true for the upper position, false for the lower position,
+    /// or nothing when the layer has to get both positions right.
     ::std::optional<bool> onlySide(uint32_t index) const {
       if (llvm::is_contained(getUpperOnly(), index))
         return true;

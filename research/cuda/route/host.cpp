@@ -1,24 +1,23 @@
-// host.cpp loads a cubin that the route produced and checks its kernel against
-// a sort on the CPU. It is the CUDA driver API only: cuModuleLoadData takes the
-// cubin bytes, cuModuleGetFunction finds the kernel by name, and cuLaunchKernel
-// runs it. No CUDA runtime library and no nvcc are involved, which is the point:
-// the toolchain the project already uses writes the kernel, and this file only
-// loads it.
+// host.cpp loads a cubin that route.sh produced. host.cpp checks the kernel of
+// the cubin against a sort on the CPU. host.cpp calls the CUDA driver API only,
+// never the CUDA runtime library, and no nvcc is involved. The tools of the
+// project write the kernel, and host.cpp only loads the result.
 //
-// One block of 32 threads sorts one array of 32 unsigned 32-bit values, so a
-// launch of n blocks sorts n arrays. Each kernel argument of memref type arrives
-// as the five fields of a memref descriptor, so the host passes the base pointer,
-// the aligned pointer, the offset, the size and the stride of every buffer.
+// One block of 32 threads sorts one array of 32 unsigned 32-bit values. A
+// launch of n blocks sorts n arrays. host.cpp passes each memref argument as
+// the five fields of a memref descriptor: base, aligned, offset, size and
+// stride.
 //
 // Usage: host <cubin> <kernel> <mode> [arrays] [seed]
 // The mode names the check. "ceswap" expects one compare-exchange of the pairs
 // (0,1), (2,3), and so on. "net32" expects the ascending sort of the 14-layer
-// network whose partner table is below, and the host checks that table against
-// std::sort as well, so a wrong table cannot hide behind a wrong kernel.
+// network whose partner table is below. For "net32" host.cpp also checks the
+// partner table against std::sort on the input of the run. The separate check
+// keeps a wrong table from hiding behind a wrong kernel.
 //
-// The random input comes from one seeded generator and the program prints the
-// seed, so a failure can be repeated (design rule 12). The seed argument names
-// the seed of a run, and 0 stands for the default.
+// The random input comes from one seeded generator. host.cpp prints the seed, so
+// a failure can be repeated (rule 12). The seed argument names the seed of a
+// run, and 0 stands for the default.
 
 #include <algorithm>
 #include <cstdio>
@@ -47,8 +46,8 @@ void check(const char *what, CUresult result) {
   }
 }
 
-// Rng is the one seeded generator of this program. It is xorshift64*, so a run
-// repeats from the seed it printed.
+// Rng is the only seeded generator of host.cpp, an xorshift64* generator. A run
+// repeats from the seed that host.cpp printed.
 struct Rng {
   unsigned long long state;
 
@@ -73,7 +72,7 @@ struct Descriptor {
 };
 
 // fill_params writes the five parameters of one memref argument into params. The
-// descriptor must outlive the launch, so the caller owns it.
+// descriptor must outlive the launch, so the caller keeps the descriptor alive.
 void fill_params(Descriptor &descriptor, void **params, int first) {
   params[first + 0] = &descriptor.base;
   params[first + 1] = &descriptor.aligned;
@@ -82,14 +81,13 @@ void fill_params(Descriptor &descriptor, void **params, int first) {
   params[first + 4] = &descriptor.stride;
 }
 
-// layers is the number of layers of the network in net32_kernel.mlir.
+// layers is the number of layers of the network of warp-net32.mlir.
 constexpr int layers = 14;
 
-// partner_table is the permutation of every layer of data/sort-032.txt, one row
-// of 32 entries per layer. Row L, column i holds the lane whose value lane i
-// compares against in layer L: the partner of the pair, or lane i itself when the
-// layer leaves lane i idle. The kernel reads this table, and the host applies it
-// to the same inputs as its model of the network.
+// partner_table holds one row of 32 entries per layer of data/sort-032.txt. Row
+// L, column i names the partner of lane i in layer L, or lane i for an idle
+// lane. The kernel of warp-net32.mlir reads the table from a device copy.
+// host.cpp applies the table as the host model of the net32 kernel.
 const unsigned int kPartners[layers][32] = {
     {/* 1 */ 1,  0,  3,  2,  5,  4,  7,  6,  9,  8,  11, 10, 13, 12, 15, 14,
                 17, 16, 19, 18, 21, 20, 23, 22, 25, 24, 27, 26, 29, 28, 31, 30},
@@ -121,10 +119,11 @@ const unsigned int kPartners[layers][32] = {
                 15, 18, 17, 20, 19, 22, 21, 24, 23, 26, 25, 28, 27, 29, 30, 31},
 };
 
-// apply_layer runs one layer of the network on the CPU: lane i keeps the
-// minimum of its value and its partner's when i is the lower position of the
-// pair, and the maximum otherwise. An idle lane has itself as its partner, so
-// both branches leave its value alone.
+// apply_layer runs one layer of the network on the CPU. Lane i keeps the
+// smaller of the value of lane i and the value of the partner of lane i. The
+// lane keeps the larger value when the lane is the higher position of the pair.
+// An idle lane names the lane as the partner, so both branches leave the value
+// of the lane alone.
 void apply_layer(std::vector<unsigned int> &values, const unsigned int *partner) {
   const std::vector<unsigned int> source = values;
   for (int lane = 0; lane < 32; ++lane) {
@@ -241,10 +240,10 @@ int main(int argc, char **argv) {
   check("cuMemcpyDtoH output",
         cuMemcpyDtoH(output.data(), output_buffer, bytes));
 
-  // The host model of a layer is the rule the kernel applies: lane i and its
-  // partner exchange values, and the lower position of the pair keeps the
-  // minimum. For "net32" the model must also equal std::sort, which is the check
-  // that the network and its table are right.
+  // The host model applies the rule of the kernel: lane i and the partner of
+  // lane i exchange values, and the lower position of the pair keeps the
+  // minimum. For "net32" the model must also equal the std::sort result, which
+  // is the proof that partner_table sorts.
   int failures = 0;
   int model_failures = 0;
   for (int array = 0; array < arrays; ++array) {

@@ -23,9 +23,9 @@ func.func @sort_u32_16_asc(%first: memref<16xi32>, %count: index, %stride: index
   return
 }
 
-// The lane of a thread is the low bit of its number and its array is the rest of it, which
-// is the same rule at every size: the mask of the and comes from the number of threads of
-// one array, and so does the divisor.
+// The lane of a thread is the low bit of the number of the thread, and the array of the
+// thread is the rest of the number, which is one rule at every size: the mask of the and
+// comes from the number of threads of one array, and so does the divisor.
 
 // CHECK-LABEL:   gpu.func @sort_u32_16_asc(%arg0: memref<?xi32>, %arg1: i32) kernel
 // CHECK:           %lane_mask = arith.constant 1 : i32
@@ -35,22 +35,24 @@ func.func @sort_u32_16_asc(%first: memref<16xi32>, %count: index, %stride: index
 // CHECK-NOT:       %in_upper_half =
 // CHECK:           %array = arith.divui %thread, %threads_per_array : i32
 
-// The eight registers of the thread are the strided positions of its array, and the step
-// between two of them is the number of threads of one array.
+// The eight registers of a thread hold the strided positions of the array of the thread, and
+// the step between two neighbouring registers is the number of threads of one array, so the
+// last register starts at position 14 of the array.
 
 // CHECK:           %key_r0 = memref.load %arg0
 // CHECK:           %step_14 = arith.constant 14 : i32
 
-// Layer 1 compares two registers of the same thread, which costs a minimum and a maximum
-// and no shuffle. Layer 7 is the first whose compares cross the two threads of the array,
-// and it is the first shuffle.
+// Layer 1 compares two registers of one thread, which costs a minimum and a maximum and no
+// shuffle. Layer 7 is the first layer whose compares cross the two threads of the array, and
+// layer 7 holds the first shuffle.
 
 // CHECK:           %layer1_r0_min = arith.minui %key_r0, %key_r2 : i32
 // CHECK:           %layer1_r0_max = arith.maxui %key_r0, %key_r2 : i32
 // CHECK:           %layer7_r0_partner, %{{.*}} = gpu.shuffle xor %layer7_r0_send, %xor_1, %warp_threads : i32
 
 // The last layer pairs the two threads of the array in every register, so each register ends
-// with the value of the lane that holds it, and goes back to the position it came from.
+// with the value of the lane that owns the register, and goes back to the position the load
+// read the register from.
 
 // CHECK:           %layer10_r0 = arith.select %is_upper, %layer10_r0_max, %layer10_r0_min : i32
 // CHECK:           memref.store %layer10_r0, %arg0

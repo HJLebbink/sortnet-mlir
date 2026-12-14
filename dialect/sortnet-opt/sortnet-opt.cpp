@@ -1,9 +1,9 @@
 //===- sortnet-opt.cpp - The driver of the sortnet dialect --------*- C++
 //-*-===//
 //
-// mlir-opt with the sortnet dialect and its passes added. It knows every
-// upstream dialect and pass too, so one driver runs the whole lowering to the
-// LLVM dialect.
+// mlir-opt with the sortnet dialect and the sortnet passes added. The driver
+// knows every upstream dialect and pass too, so one binary runs the whole
+// lowering to the LLVM dialect.
 //
 //===----------------------------------------------------------------------===//
 
