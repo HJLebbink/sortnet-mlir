@@ -203,6 +203,105 @@ fn the_edges_of_the_input_answer_the_bytes_of_the_reference() {
     }
 }
 
+/// The options of the two tests below, which name no field beyond the first: a line of these inputs has
+/// one field, so a key that named a second field would read a number on one side and no number on the
+/// other, which the reference answers out of the shape of its own sort.
+const ORDER_OPTIONS: &[&[&str]] = &[
+    &[],
+    &["-r"],
+    &["-u"],
+    &["-r", "-u"],
+    &["-n"],
+    &["-n", "-u"],
+    &["-k", "1,1"],
+    &["-r", "-k", "1,1"],
+    &["-n", "-k", "1,1"],
+    &["-u", "-k", "1,1"],
+];
+
+/// An input the reader already hands over in order is settled by one walk over the neighbours of the
+/// table and never reaches the partitioning, whether the lines stand forwards or backwards. The lines
+/// of one key stand in the order the input gave them, so such lines never read as standing all
+/// backwards, and a table that is turned around keeps the stable answer.
+#[test]
+fn an_input_that_already_stands_in_order_answers_the_bytes_of_the_reference() {
+    let rising = numbered(1, 400, 1);
+    let falling = numbered(400, 400, -1);
+    // One line out of place ends both questions, so this table is partitioned like any other.
+    let almost = {
+        let mut bytes = numbered(1, 399, 1);
+        bytes.extend_from_slice(b"0000\n");
+        bytes
+    };
+    // The lines of one key, which stand in the order the input gave them.
+    let mut ties = Vec::new();
+    for at in 0..300 {
+        ties.extend_from_slice(format!("{:03} same {}\n", at / 3 + 1, at).as_bytes());
+    }
+    // An ordered table whose last line holds no newline.
+    let mut open = numbered(1, 400, 1);
+    open.pop();
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("rising", rising),
+        ("falling", falling),
+        ("almost ordered", almost),
+        ("equal keys", ties),
+        ("no newline", open),
+    ];
+    for (name, input) in &cases {
+        for options in ORDER_OPTIONS {
+            check(name, options, input);
+        }
+    }
+}
+
+/// `numbered` answers `count` lines of the numbers from `first`, stepped by `step`, each padded to four
+/// digits, which is the shape of a table that already stands in the byte order.
+fn numbered(first: i32, count: usize, step: i32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for at in 0..count {
+        bytes.extend_from_slice(format!("{:04}\n", first + step * at as i32).as_bytes());
+    }
+    bytes
+}
+
+/// The first eight bytes of a line stand in the word beside the line, so two words that differ answer
+/// the order of two lines, two equal words of two lines of eight bytes or fewer are answered by the two
+/// lengths, and two longer lines of equal words are read on from their ninth byte. NUL bytes, a line of
+/// exactly eight bytes, a line that is a longer spelling of the same front, high bytes and a shared
+/// twenty byte front all stand among these inputs.
+#[test]
+fn lines_that_share_their_first_bytes_answer_the_bytes_of_the_reference() {
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("short padded", b"ab\nab\0\0\n\0ab\nab\0\n".to_vec()),
+        (
+            "eight bytes",
+            b"12345678\n123456789\n12345678\0\n1234567a\n1234567\n".to_vec(),
+        ),
+        (
+            "nul behind eight",
+            b"aaaa\0\0\0\0a\naaaa\0\0\0\0\naaaa\0\0\0\0b\naaaa\n".to_vec(),
+        ),
+        (
+            "high bytes",
+            b"\xff\n\xff\xff\n\xff\xff\xff\xff\xff\xff\xff\xff\n\xff\xfe\n\xff\xff\xff\xff\xff\xff\xff\xff\0\n"
+                .to_vec(),
+        ),
+        (
+            "shared front",
+            b"src/module/part/b.rs\nsrc/module/part/a.rs\nsrc/module/part/aa.rs\nsrc/module/part/a.rs\n"
+                .to_vec(),
+        ),
+    ];
+    for (name, input) in &cases {
+        for options in ORDER_OPTIONS {
+            check(name, options, input);
+        }
+    }
+    // The same bytes read from two file operands, which is the other way a run meets a NUL byte.
+    check_files("nul files", &[], &["one.txt", "two.txt"], &cases[2].1);
+}
+
 /// Whether the bytes hold a digit anywhere, which is to say whether a run reading `-n` over them can
 /// meet a line that is a number beside a line that is not.
 fn holds_numbers(input: &[u8]) -> bool {
@@ -276,5 +375,169 @@ fn lines_that_a_number_key_leaves_equal_are_ordered_by_the_bytes_of_the_whole_li
         "no last resort under -u",
         &["-u", "-n", "-k", "1,1"],
         b"2 a\n2.0 b\n02 c\n3 z\n",
+    );
+}
+
+/// The options of the two tests below: the plain run, the run of `-u`, the run of `-r`, and the run
+/// of `-r -u`, which are the four the words beside the lines are asked to answer for themselves.
+const WORD_OPTIONS: &[&[&str]] = &[&[], &["-u"], &["-r"], &["-r", "-u"]];
+
+/// `shared` answers the bytes of one input: every line of `tails` written behind the same `count`
+/// copies of `byte`, which is the shape that sends a compare past the word beside the line and on
+/// from window to window. The tails of one case are never given in the order the bytes put them in,
+/// so the walk over the neighbours of the table reads them as an unsorted table and the
+/// partitioning is reached.
+fn shared(count: usize, byte: u8, tails: &[&[u8]]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for tail in tails {
+        for _ in 0..count {
+            bytes.push(byte);
+        }
+        bytes.extend_from_slice(tail);
+        bytes.push(b'\n');
+    }
+    bytes
+}
+
+/// `bordered` answers the bytes of one input whose lines are `len` copies of `p` with one NUL byte
+/// at `nul`, each pair of a window border and the byte behind it standing out of its own order. Two
+/// lines that differ only at such a byte are told apart by it, and a line that ends at the border
+/// ends the window it stands in.
+fn bordered(pairs: &[(usize, usize)]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for &(len, nul) in pairs {
+        for at in 0..len {
+            bytes.push(if at == nul { 0 } else { b'p' });
+        }
+        bytes.push(b'\n');
+    }
+    bytes
+}
+
+/// The first eight bytes of a line stand in the word beside it, and a line that reaches behind them
+/// is read on eight bytes at a time from the window it stands at, so a shared start of any length
+/// is answered one window after another. These inputs share a start of eight, nine, sixteen,
+/// seventeen and one hundred bytes, hold a NUL byte at the border of a window and behind it, let
+/// one line be the prefix of another, and repeat a line outright.
+#[test]
+fn lines_that_share_a_start_past_the_word_answer_the_bytes_of_the_reference() {
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        (
+            "shared start of eight bytes",
+            shared(8, b'h', &[b"a", b"", b"b", b"\0"]),
+        ),
+        (
+            "shared start of nine bytes",
+            shared(9, b'i', &[b"a", b"", b"b", b"\0"]),
+        ),
+        (
+            "shared start of sixteen bytes",
+            shared(16, b'F', &[b"x", b"", b"y", b"\0z", b"\0"]),
+        ),
+        (
+            "shared start of seventeen bytes",
+            shared(17, b'G', &[b"a", b"", b"b\0", b"b", b"\0"]),
+        ),
+        (
+            "shared start of one hundred bytes",
+            shared(100, b'q', &[b"ab", b"", b"b", b"\0a", b"a", b"\0"]),
+        ),
+        (
+            "nul at a window border",
+            bordered(&[(17, 16), (8, 8), (25, 24), (9, 8), (16, 15), (24, 23)]),
+        ),
+        (
+            "nul behind a window border",
+            bordered(&[(10, 8), (18, 16), (26, 24), (17, 9), (11, 8), (19, 16)]),
+        ),
+        (
+            "the prefix of another line",
+            shared(8, b'a', &[b"\0bbbb", b"", b"\0bbbbbbbb", b"\0", b"\0b"]),
+        ),
+        (
+            "equal lines",
+            shared(12, b'e', &[b"2000", b"1000", b"2000", b"1000", b"1000"]),
+        ),
+    ];
+    for (name, input) in &cases {
+        for options in WORD_OPTIONS {
+            check(name, options, input);
+        }
+    }
+    check_files(
+        "shared files",
+        &["-u"],
+        &["one.txt", "two.txt"],
+        &cases[4].1,
+    );
+}
+
+/// The options of the test below, all of them the number order: forwards, backwards, with the
+/// duplicates left out, of one key that names the number order itself, and of one field between
+/// commas.
+const NUMBER_OPTIONS: &[&[&str]] = &[
+    &["-n"],
+    &["-n", "-r"],
+    &["-n", "-u"],
+    &["-n", "-r", "-u"],
+    &["-k", "1,1n"],
+];
+
+/// The word beside a line holds the sign of its number, the weight of its first significant digit
+/// and twelve significant digits four bits apiece, so two words that differ order their two numbers
+/// with no byte of either line, and two equal words that hold every digit are one value, which is
+/// what `-u` asks for. These inputs hold the spellings one word cannot tell apart on its own: two
+/// decimals that differ at the thirteenth significant digit, a number of thirty digits, the several
+/// spellings of zero, a blank before the number, and a line that is no number at all.
+#[test]
+fn numbers_that_differ_behind_the_digits_their_word_holds_answer_the_bytes_of_the_reference() {
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        (
+            "behind the held digits",
+            b"7\n1.0000000000002\n-3\n0.5\n1.0000000000001\n-3.0000000000002\n".to_vec(),
+        ),
+        (
+            "thirty digits",
+            b"999999999999999999999999999991\n250\n999999999999999999999999999990\n-250\n0\n"
+                .to_vec(),
+        ),
+        (
+            "spellings of zero",
+            b"-0\n000\n0\n0.0\n7\n-3\n0000.0000\n".to_vec(),
+        ),
+        (
+            "blanks and no number",
+            b" 7\n-2\n  0.5\nzz\n-0.5\n 007\n".to_vec(),
+        ),
+        (
+            "a point at either end",
+            b"5.\n5\n-.5\n.5\nzz\n-5.\n".to_vec(),
+        ),
+        (
+            "one spelling behind another",
+            b"1\n1.000000000000000\n9\n0.5\n.500000000000000\n-1\n-1.000000000000000\n-0.5\n"
+                .to_vec(),
+        ),
+    ];
+    for (name, input) in &cases {
+        for options in NUMBER_OPTIONS {
+            check(name, options, input);
+        }
+    }
+    check(
+        "number of a separated field",
+        &["-t", ",", "-n", "-k", "2n"],
+        b"z,2.0\na,-3\nb,2\nm,1.0000000000002\nj,.50000000000000000\n",
+    );
+    check(
+        "number of a separated field reversed",
+        &["-t", ",", "-n", "-r", "-k", "2n"],
+        b"z,2.0\na,-3\nb,2\nm,1.0000000000002\nj,.50000000000000000\n",
+    );
+    check_files(
+        "number files",
+        &["-n", "-u"],
+        &["one.txt", "two.txt"],
+        &cases[5].1,
     );
 }

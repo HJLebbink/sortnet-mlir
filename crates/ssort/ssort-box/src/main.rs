@@ -84,7 +84,7 @@ impl Options {
             definitions: [&[]; KEYS_MAX],
             keys: [NO_KEY; KEYS_MAX],
             nkeys: 0,
-            cached: Cached::Nothing,
+            cached: Cached::Prefix,
             files: [&[]; FILES_MAX],
             nfiles: 0,
         }
@@ -98,6 +98,10 @@ struct Run<'a> {
     /// are told apart by the position the input gave them, which the sort carries in `start`.
     table: &'a mut [Line],
     opt: &'a Options,
+    /// Whether the words beside the lines stopped holding their first bytes. The windowing sort
+    /// writes the bytes of one window into a word, so after it no word may be read as the front of
+    /// its line.
+    deep: bool,
 }
 
 impl Run<'_> {
@@ -124,7 +128,9 @@ impl Run<'_> {
                     keys::held_range(b.key, self.input),
                 ),
                 Cached::Number => self.number_cmp(a, b, Some(first)),
-                Cached::Nothing => self.plain_cmp(a, b, Some(first)),
+                // A word of line bytes holds no selection bounds, so the selection of a named key is
+                // read from the line itself.
+                Cached::Prefix => self.plain_cmp(a, b, Some(first)),
             };
             let order = if first.reverse {
                 order.reverse()
@@ -175,7 +181,7 @@ impl Run<'_> {
             Ordering::Equal
         };
         if order == Ordering::Equal && (!self.opt.unique || !self.opt.numeric) {
-            order = keys::bytes(self.bytes_of(a), self.bytes_of(b));
+            order = self.line_cmp(a, b);
         }
         if self.opt.reverse {
             order.reverse()
@@ -184,16 +190,20 @@ impl Run<'_> {
         }
     }
 
-    /// The order two lines take in the number order of their first key, read from the word the index
-    /// keeps beside each line. A line whose word holds nothing is read from the line itself, which is
-    /// the answer for a number too long or too deep in its line for one word.
+    /// The order two lines take in the number order of their first key, read from the word the
+    /// index keeps beside each line. Two words that differ order their two numbers, so neither line
+    /// is read. Two equal words that hold all the significant digits of both numbers are one value,
+    /// which is the answer `-u` asks for. What is left is a number the word cannot hold, or a pair
+    /// whose words hold only the front of both numbers: both are read again from the lines
+    /// themselves.
     fn number_cmp(&self, a: Line, b: Line, key: Option<&Key>) -> Ordering {
-        match (
-            keys::held_number(a.key, self.input, a.start),
-            keys::held_number(b.key, self.input, b.start),
-        ) {
-            (Some(left), Some(right)) => keys::numbers(&left, &right),
-            _ => self.plain_cmp(a, b, key),
+        if keys::unheld(a.key) || keys::unheld(b.key) {
+            return self.plain_cmp(a, b, key);
+        }
+        match a.key.cmp(&b.key) {
+            Ordering::Equal if keys::complete(a.key) => Ordering::Equal,
+            Ordering::Equal => self.plain_cmp(a, b, key),
+            order @ (Ordering::Less | Ordering::Greater) => order,
         }
     }
 
@@ -216,6 +226,30 @@ impl Run<'_> {
         }
     }
 
+    /// The order two whole lines take in the byte order.
+    ///
+    /// Of a run that keeps the first bytes of every line in its word, the two words answer the order
+    /// whenever they differ. Two equal words of two lines of [`keys::PREFIX_MAX`] bytes or fewer are in
+    /// the order of their two lengths, because zeros behind a shorter line never make it greater than a
+    /// longer line that starts with the same bytes. Two longer lines of equal words are compared from
+    /// their ninth byte, where their words stop holding bytes.
+    fn line_cmp(&self, a: Line, b: Line) -> Ordering {
+        if self.opt.cached != Cached::Prefix || self.deep {
+            return keys::bytes(self.bytes_of(a), self.bytes_of(b));
+        }
+        if a.key != b.key {
+            return a.key.cmp(&b.key);
+        }
+        let long_a = a.end - a.start;
+        let long_b = b.end - b.start;
+        if long_a <= keys::PREFIX_MAX as u32 && long_b <= keys::PREFIX_MAX as u32 {
+            return long_a.cmp(&long_b);
+        }
+        let front_a = long_a.min(keys::PREFIX_MAX as u32) as usize;
+        let front_b = long_b.min(keys::PREFIX_MAX as u32) as usize;
+        keys::bytes(&self.bytes_of(a)[front_a..], &self.bytes_of(b)[front_b..])
+    }
+
     /// The order of two lines: their keys, and behind keys that answer equal, the place the input gave
     /// them. No two lines are ever equal, so one run has one order and the answer does not depend on how
     /// the table was walked to reach it.
@@ -234,13 +268,63 @@ impl Run<'_> {
         self.order(a, b) == Ordering::Less
     }
 
-    /// Order `table`, the index of the lines.
+    /// Order `table`, the index of the lines. A table the input already stands in, forwards or
+    /// backwards, is settled by the walk of [`Run::walk_ordered`] and never reaches the partitioning.
     fn sort(&mut self) {
-        let n = self.table.len();
-        if n > 1 {
-            let depth = DEPTH_FACTOR * rt::depth_of(n);
-            self.quick(0, n, depth);
+        if self.walk_ordered() {
+            return;
         }
+        let n = self.table.len();
+        if n <= 1 {
+            return;
+        }
+        let depth = DEPTH_FACTOR * rt::depth_of(n);
+        // The whole line in the byte order is the key of a run that named neither `-k` nor `-n`, so
+        // its compares can be made one window at a time, from the words alone. A table whose
+        // longest line fits inside the window the index wrote needs no deeper window at all: the
+        // words hold those lines whole, and the partitioning of [`Run::quick`] reads each pair of
+        // them once.
+        let wide = self
+            .table
+            .iter()
+            .any(|line| line.end - line.start > keys::PREFIX_MAX as u32);
+        if wide && self.opt.cached == Cached::Prefix {
+            self.deep = true;
+            self.windowed(0, n, 0, 0, depth);
+            return;
+        }
+        self.quick(0, n, depth);
+    }
+
+    /// Whether one walk of `order` settles the table: every line stands before its successor, or
+    /// every line stands after the one before it. A table that stands backwards is turned around in
+    /// place instead of sorted. The walk stops at the first pair that rules both directions out, so a
+    /// table the input shuffled pays a few compares for the question.
+    ///
+    /// Under `order` two lines are never equal, because the position the input gave them tells two
+    /// lines of one key apart. Lines of one key therefore never read as standing backwards, which is
+    /// what keeps the answer of a turned-around table the stable one.
+    fn walk_ordered(&mut self) -> bool {
+        let mut forwards = true;
+        let mut backwards = true;
+        let mut at = 1;
+        while at < self.table.len() {
+            let order = self.order(self.table[at - 1], self.table[at]);
+            if order.is_lt() {
+                backwards = false;
+            }
+            if order.is_gt() {
+                forwards = false;
+            }
+            if !forwards && !backwards {
+                return false;
+            }
+            at += 1;
+        }
+        if backwards {
+            self.table.reverse();
+        }
+        true
     }
 
     /// Partition `table[at..behind]` until every part is short enough for insertion, and heap-sort any
@@ -296,6 +380,386 @@ impl Run<'_> {
                 return;
             }
         }
+    }
+
+    /// How far `line` goes past `depth`, where 9 says that the line goes on behind the window a
+    /// word holds. A line that ends inside the window is worth its own length behind the depth, and
+    /// none of those lengths reaches 9, so such a line stands before a longer line of the same
+    /// window: the zeros behind a line that ended are never greater than a real byte.
+    #[inline]
+    fn past(line: Line, depth: u32) -> u32 {
+        let rest = (line.end - line.start).saturating_sub(depth);
+        if rest >= 9 { 9 } else { rest }
+    }
+
+    /// The order two lines of one part take: the window each word holds, and behind two equal
+    /// windows, how far each line goes past the depth the part stands at. The bytes before that
+    /// depth stand equal in every line of the part, so the two words and the two lengths are all a
+    /// compare needs.
+    #[inline]
+    fn window_cmp(&self, a: Line, b: Line, depth: u32) -> Ordering {
+        let mut order = a.key.cmp(&b.key);
+        if order == Ordering::Equal {
+            order = Self::past(a, depth).cmp(&Self::past(b, depth));
+        }
+        if self.opt.reverse {
+            order.reverse()
+        } else {
+            order
+        }
+    }
+
+    /// The order of two lines of one part, with the place the input gave them behind lines that one
+    /// window cannot tell apart. No two lines are equal in it, so one part has one order.
+    #[inline]
+    fn window_order(&self, a: Line, b: Line, depth: u32) -> Ordering {
+        let order = self.window_cmp(a, b, depth);
+        if order == Ordering::Equal {
+            return a.start.cmp(&b.start);
+        }
+        order
+    }
+
+    /// Write the word of every line of `table[at..behind]` from the window that begins at `depth`,
+    /// with zero bytes behind a line that ends before the window does.
+    fn fill(&mut self, at: usize, behind: usize, depth: u32) {
+        let input = self.input;
+        for slot in &mut self.table[at..behind] {
+            let from = slot.start as usize + depth as usize;
+            let to = (from + keys::PREFIX_MAX).min(slot.end as usize).max(from);
+            slot.key = keys::keep_prefix(&input[from..to]);
+        }
+    }
+
+    /// Part `table[at..behind]`, whose lines all hold the same bytes before `depth` and whose words
+    /// hold the window that begins there, until every part is settled. Two lines of equal windows
+    /// are parted only by how far they go past the depth, so the lines that answer alike stand
+    /// together in a middle part: lines that go on behind the window are read eight bytes deeper
+    /// and parted again, and lines that end inside it hold the one byte string the part has walked
+    /// so far and need only the order the input gave them.
+    ///
+    /// Only the two parts below the largest are reached by recursion, and each of those holds at
+    /// most half the lines of the part it came from, so the walk nests within the binary logarithm
+    /// of the count of lines however long the lines are. The largest part is walked here instead,
+    /// which is what keeps a part that only deepens, and deepens, from adding a level of recursion.
+    fn windowed(&mut self, at: usize, behind: usize, mut depth: u32, nested: u32, mut budget: u32) {
+        let mut at = at;
+        let mut behind = behind;
+        loop {
+            let n = behind - at;
+            if n <= INSERT {
+                let Some((from, to)) = self.short_runs(at, behind, depth, nested, budget) else {
+                    return;
+                };
+                // The largest run of lines the window cannot tell apart is walked here, so a run of
+                // long lines deepens without costing a level of recursion.
+                at = from;
+                behind = to;
+                depth += keys::PREFIX_MAX as u32;
+                self.fill(at, behind, depth);
+                continue;
+            }
+            if budget == 0 {
+                self.heap(at, behind);
+                return;
+            }
+            let pivot = self.window_pivot(at, behind, depth);
+            // One compare sends a line to the front of the part, to its back, or leaves it in the
+            // middle with the lines whose window and length answer alike. The middle walks on past
+            // them.
+            let mut front = at;
+            let mut walk = at;
+            let mut back = behind - 1;
+            while walk <= back {
+                match self.window_cmp(self.table[walk], pivot, depth) {
+                    Ordering::Less => {
+                        if front != walk {
+                            self.table.swap(front, walk);
+                        }
+                        front += 1;
+                        walk += 1;
+                    }
+                    Ordering::Greater => {
+                        self.table.swap(walk, back);
+                        back -= 1;
+                    }
+                    Ordering::Equal => walk += 1,
+                }
+            }
+            let greater = back + 1;
+            let less = front - at;
+            let same = greater - front;
+            let more = behind - greater;
+            let deeper = Self::past(pivot, depth) == 9;
+            // A part that parted on nothing at all holds one window: it either goes deeper as a
+            // whole or is settled, and either way the walk of it owes nothing to the two parts that
+            // are missing.
+            if less == 0 && more == 0 {
+                if !deeper {
+                    self.by_start(at, behind);
+                    return;
+                }
+                depth += keys::PREFIX_MAX as u32;
+                self.fill(at, behind, depth);
+                continue;
+            }
+            budget -= 1;
+            if less >= same && less >= more {
+                if same > 1 {
+                    self.deeper(front, greater, depth, deeper, nested + 1, budget);
+                }
+                if more > 1 {
+                    self.windowed(greater, behind, depth, nested + 1, budget);
+                }
+                if less <= 1 {
+                    return;
+                }
+                behind = front;
+            } else if more >= same {
+                if less > 1 {
+                    self.windowed(at, front, depth, nested + 1, budget);
+                }
+                if same > 1 {
+                    self.deeper(front, greater, depth, deeper, nested + 1, budget);
+                }
+                if more <= 1 {
+                    return;
+                }
+                at = greater;
+            } else {
+                if less > 1 {
+                    self.windowed(at, front, depth, nested + 1, budget);
+                }
+                if more > 1 {
+                    self.windowed(greater, behind, depth, nested + 1, budget);
+                }
+                if same <= 1 {
+                    return;
+                }
+                if !deeper {
+                    self.by_start(front, greater);
+                    return;
+                }
+                depth += keys::PREFIX_MAX as u32;
+                self.fill(front, greater, depth);
+                at = front;
+                behind = greater;
+            }
+        }
+    }
+
+    /// Order the middle part of one partition, the lines whose window and length answer alike.
+    /// Lines that go on behind the window are read eight bytes deeper and parted again; lines that
+    /// end inside it hold the bytes of the whole part already, so the place the input gave each
+    /// line is the only order they need among themselves.
+    fn deeper(
+        &mut self,
+        at: usize,
+        behind: usize,
+        depth: u32,
+        deeper: bool,
+        nested: u32,
+        budget: u32,
+    ) {
+        if !deeper {
+            self.by_start(at, behind);
+            return;
+        }
+        let depth = depth + keys::PREFIX_MAX as u32;
+        self.fill(at, behind, depth);
+        self.windowed(at, behind, depth, nested, budget);
+    }
+
+    /// Finish a short `table[at..behind]` by insertion on the windows at `depth`, which leaves the
+    /// lines one window cannot tell apart standing beside one another. Every run of such lines that
+    /// ends inside the window, and every run but the largest that does not, is ordered here, each
+    /// run in a walk of its own. `None` answers that nothing is left to walk; else the bounds of
+    /// the largest run that goes on behind the window, which its caller deepens and walks again
+    /// without an extra level.
+    ///
+    /// The runs beside the largest hold at most half the lines of the part, which is what keeps the
+    /// nesting of a short part within the binary logarithm of the line count too.
+    fn short_runs(
+        &mut self,
+        at: usize,
+        behind: usize,
+        depth: u32,
+        nested: u32,
+        budget: u32,
+    ) -> Option<(usize, usize)> {
+        for walk in at + 1..behind {
+            let held = self.table[walk];
+            let mut shift = walk;
+            while shift > at {
+                if self.window_order(held, self.table[shift - 1], depth) != Ordering::Less {
+                    break;
+                }
+                self.table[shift] = self.table[shift - 1];
+                shift -= 1;
+            }
+            self.table[shift] = held;
+        }
+        // The runs of lines the window cannot tell apart are walked one after another. The largest
+        // of them is handed back, because a run of long lines is deepened as often as it takes, and
+        // that walk owes no level of recursion. Every other run holds at most half the lines of the
+        // part, so the one level spent on it is one of the log2 the part may spend.
+        let mut big = (at, at, 0u32);
+        let mut walk = at;
+        while walk < behind {
+            let word = self.table[walk].key;
+            let past = Self::past(self.table[walk], depth);
+            let mut after = walk + 1;
+            while after < behind
+                && self.table[after].key == word
+                && Self::past(self.table[after], depth) == past
+            {
+                after += 1;
+            }
+            if after - walk > big.1 - big.0 {
+                big = (walk, after, past);
+            }
+            walk = after;
+        }
+        let mut walk = at;
+        while walk < behind {
+            let word = self.table[walk].key;
+            let past = Self::past(self.table[walk], depth);
+            let mut after = walk + 1;
+            while after < behind
+                && self.table[after].key == word
+                && Self::past(self.table[after], depth) == past
+            {
+                after += 1;
+            }
+            if after - walk > 1 && (walk, after) != (big.0, big.1) {
+                if past == 9 {
+                    self.deeper(walk, after, depth, true, nested + 1, budget);
+                } else {
+                    self.by_start(walk, after);
+                }
+            }
+            walk = after;
+        }
+        if big.1 - big.0 > 1 {
+            if big.2 == 9 {
+                return Some((big.0, big.1));
+            }
+            self.by_start(big.0, big.1);
+        }
+        None
+    }
+
+    /// Order `table[at..behind]`, whose lines all hold the same bytes: the lines of such a part
+    /// differ only in the place the input gave them, so no byte of the input is read to order them.
+    fn by_start(&mut self, at: usize, behind: usize) {
+        let mut at = at;
+        let mut behind = behind;
+        loop {
+            let n = behind - at;
+            if n <= INSERT {
+                for walk in at + 1..behind {
+                    let held = self.table[walk];
+                    let mut shift = walk;
+                    while shift > at {
+                        if self.table[shift - 1].start >= held.start {
+                            break;
+                        }
+                        self.table[shift] = self.table[shift - 1];
+                        shift -= 1;
+                    }
+                    self.table[shift] = held;
+                }
+                return;
+            }
+            let mid = at + n / 2;
+            let last = behind - 1;
+            if self.table[mid].start < self.table[at].start {
+                self.table.swap(at, mid);
+            }
+            if self.table[last].start < self.table[at].start {
+                self.table.swap(at, last);
+            }
+            if self.table[last].start < self.table[mid].start {
+                self.table.swap(mid, last);
+            }
+            let pivot = self.table[mid].start;
+            let mut front = at;
+            let mut walk = at;
+            let mut back = behind - 1;
+            while walk <= back {
+                match self.table[walk].start.cmp(&pivot) {
+                    Ordering::Less => {
+                        if front != walk {
+                            self.table.swap(front, walk);
+                        }
+                        front += 1;
+                        walk += 1;
+                    }
+                    Ordering::Greater => {
+                        self.table.swap(walk, back);
+                        back -= 1;
+                    }
+                    Ordering::Equal => walk += 1,
+                }
+            }
+            // No two lines hold the same place, so the only line equal to the pivot is the pivot
+            // itself, and it stands where the partition left it.
+            let greater = back + 1;
+            if front - at < behind - greater {
+                self.by_start(at, front);
+                at = greater;
+            } else {
+                self.by_start(greater, behind);
+                behind = front;
+            }
+            if behind - at <= 1 {
+                return;
+            }
+        }
+    }
+
+    /// The line a part of windows is parted on: the middle of the three ends of a short part, and
+    /// the middle of nine lines stood across a long one, each put in the order of the windows they
+    /// hold.
+    fn window_pivot(&mut self, at: usize, behind: usize, depth: u32) -> Line {
+        let n = behind - at;
+        let last = behind - 1;
+        if n < NINTHER {
+            let mid = at + n / 2;
+            if self.window_order(self.table[mid], self.table[at], depth) == Ordering::Less {
+                self.table.swap(at, mid);
+            }
+            if self.window_order(self.table[last], self.table[at], depth) == Ordering::Less {
+                self.table.swap(at, last);
+            }
+            if self.window_order(self.table[last], self.table[mid], depth) == Ordering::Less {
+                self.table.swap(mid, last);
+            }
+            return self.table[mid];
+        }
+        let step = n / 8;
+        let mut nine = [self.table[at]; 9];
+        let mut slot = 1;
+        let mut from = at + step;
+        while slot < 8 {
+            nine[slot] = self.table[from];
+            slot += 1;
+            from += step;
+        }
+        nine[8] = self.table[last];
+        for walk in 1..9 {
+            let held = nine[walk];
+            let mut shift = walk;
+            while shift > 0 {
+                if self.window_order(nine[shift - 1], held, depth) != Ordering::Greater {
+                    break;
+                }
+                nine[shift] = nine[shift - 1];
+                shift -= 1;
+            }
+            nine[shift] = held;
+        }
+        nine[4]
     }
 
     /// The line a part is parted on.
@@ -480,6 +944,7 @@ pub fn run() -> i32 {
         input: bytes,
         table,
         opt: &opt,
+        deep: false,
     };
     run.sort();
     run.answer(out);
@@ -648,7 +1113,8 @@ fn read_keys(opt: &mut Options) -> Result<(), i32> {
     }
     // A compare of the key a run leads with stands in every compare the sort makes, so the first key of
     // every line is read once, here, and kept beside the line. The keys behind the first are named by
-    // fewer runs and are read again at the compare.
+    // fewer runs and are read again at the compare. A run that names neither `-k` nor `-n` keeps the
+    // first bytes of the line itself in the word, which is the key of that run.
     opt.cached = if opt.nkeys > 0 {
         if opt.keys[0].numeric {
             Cached::Number
@@ -658,7 +1124,7 @@ fn read_keys(opt: &mut Options) -> Result<(), i32> {
     } else if opt.numeric {
         Cached::Number
     } else {
-        Cached::Nothing
+        Cached::Prefix
     };
     Ok(())
 }
@@ -726,22 +1192,23 @@ fn index_lines(input: &[u8], lines: &mut [Line], bounds: &Bounds, opt: &Options)
 }
 
 /// The word the index keeps for the first key of `line`: the bounds of its selection in the byte order,
-/// the value of its leading number in the number order, or nothing for a run whose key is the whole line
-/// in the byte order. The keys behind the first are read from the line at every compare.
+/// the value of its leading number in the number order, or the first bytes of the line itself for a run
+/// whose key is the whole line in the byte order. The keys behind the first are read from the line at
+/// every compare.
 fn first_key(input: &[u8], line: &Line, opt: &Options) -> u64 {
     let bytes = &input[line.start as usize..line.end as usize];
     match opt.cached {
-        Cached::Nothing => 0,
+        Cached::Prefix => keys::keep_prefix(bytes),
         Cached::Range => {
             let range = keys::selection(bytes, opt.separator, &opt.keys[0]);
             keys::keep_range(range, line.start)
         }
         Cached::Number if opt.nkeys > 0 => {
             let range = keys::selection(bytes, opt.separator, &opt.keys[0]);
-            let num = keys::number(&bytes[range.clone()]);
-            keys::keep_number(&num, range.start as u32)
+            let num = keys::number(&bytes[range]);
+            keys::keep_number(&num)
         }
-        Cached::Number => keys::keep_number(&keys::number(bytes), 0),
+        Cached::Number => keys::keep_number(&keys::number(bytes)),
     }
 }
 

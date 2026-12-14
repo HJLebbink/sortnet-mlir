@@ -30,8 +30,9 @@ pub(crate) struct Line {
     pub start: u32,
     pub end: u32,
     /// The first key of the line, read once when the line was indexed: the bounds of its selection in
-    /// the byte order, or its leading number in the number order. [`crate::keys::keep_range`] and
-    /// [`crate::keys::keep_number`] say the form, and the command decides which one a run asks for.
+    /// the byte order, its leading number in the number order, or its first eight bytes in the byte
+    /// order of the whole line. [`crate::keys::keep_range`], [`crate::keys::keep_number`] and
+    /// [`crate::keys::keep_prefix`] say the form, and the command decides which one a run asks for.
     pub key: u64,
 }
 

@@ -362,8 +362,6 @@ pub(crate) struct Number<'a> {
     exponent: i64,
     /// The digits of the number, from the first significant one to the byte that ended the read.
     digits: &'a [u8],
-    /// The offset of `digits` in the line `number` was given.
-    offset: u32,
 }
 
 /// `number` reads the leading number of `line`: the blanks and one minus sign in front, then the
@@ -419,13 +417,11 @@ pub(crate) fn number(line: &[u8]) -> Number<'_> {
             class: if negative { -1 } else { 1 },
             exponent,
             digits: line.get(at..index).unwrap_or(&[]),
-            offset: at as u32,
         },
         None => Number {
             class: 0,
             exponent: 0,
             digits: &[],
-            offset: 0,
         },
     }
 }
@@ -433,23 +429,18 @@ pub(crate) fn number(line: &[u8]) -> Number<'_> {
 /// The first key of a line, as the index of the run holds it.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Cached {
-    /// Nothing is held: the key of such a run is the whole line, which is where the compare begins
-    /// anyway.
-    Nothing,
     /// The bounds of the first key's selection, as two offsets in the input.
     Range,
     /// The leading number of the first key's selection.
     Number,
+    /// The first [`PREFIX_MAX`] bytes of the whole line, which is the key of a run that names neither
+    /// `-k` nor `-n`. Only such a run reaches this form.
+    Prefix,
 }
 
-/// The word of a line that holds no number: its key is read from the line when two lines are compared.
-const UNHELD: u64 = 0xFFFF;
-
-/// The deepest offset in a line that its word can hold, and the longest run of digits it can hold.
-const HELD_MAX: u64 = 0xFFFE;
-
-/// The bound every held exponent stays within, which is what leaves the class a place in the same word.
-const EXPONENT_BOUND: i64 = 1 << 29;
+/// The most bytes of a line its word holds in the byte order. A line shorter than this is held with
+/// zero bytes behind it.
+pub(crate) const PREFIX_MAX: usize = 8;
 
 /// `keep_range` answers the word that holds the selection `range` of the line that begins at `base`.
 pub(crate) fn keep_range(range: Range<usize>, base: u32) -> u64 {
@@ -463,46 +454,115 @@ pub(crate) fn held_range(word: u64, input: &[u8]) -> &[u8] {
     &input[word as u32 as usize..(word >> 32) as u32 as usize]
 }
 
-/// `keep_number` answers the word that holds the leading number `num` of the selection that begins
-/// `from` bytes into its line, so that the digits are found again from the line's own start and the line
-/// is never read for them. A number whose digits stand deeper than [`HELD_MAX`] bytes into the line, run
-/// longer than [`HELD_MAX`] bytes, or need an exponent outside [`EXPONENT_BOUND`], is answered with
-/// [`UNHELD`] and read again at every compare.
-pub(crate) fn keep_number(num: &Number, from: u32) -> u64 {
-    let offset = u64::from(from) + u64::from(num.offset);
-    let length = num.digits.len() as u64;
-    if offset > HELD_MAX
-        || length > HELD_MAX
-        || num.exponent >= EXPONENT_BOUND
-        || num.exponent <= -EXPONENT_BOUND
-    {
-        return UNHELD;
+/// `keep_prefix` answers the word that holds the first [`PREFIX_MAX`] bytes of `bytes` as a
+/// big-endian number, with zero bytes behind a line shorter than that. Two words that differ stand in
+/// the byte order of the two lines they were read from: a line padded with zeros is never greater
+/// than a longer line that starts with the same bytes.
+pub(crate) fn keep_prefix(bytes: &[u8]) -> u64 {
+    let mut word = [0u8; PREFIX_MAX];
+    let n = bytes.len().min(PREFIX_MAX);
+    let mut at = 0;
+    while at < n {
+        word[at] = bytes[at];
+        at += 1;
     }
-    let class = (num.class + 1) as u64;
-    offset | (length << 16) | (class << 32) | ((num.exponent as u64) << 34)
+    u64::from_be_bytes(word)
 }
 
-/// `held_number` answers the leading number the word of a line holds, reading its digits from `input`,
-/// whose line begins at `start`. It answers `None` for a line that holds no number.
+/// The class of a held number: the two top bits of its word, in the order the number order wants.
+const CLASS_NEGATIVE: u64 = 0;
+const CLASS_ZERO: u64 = 1;
+const CLASS_POSITIVE: u64 = 2;
+
+/// The class of a number the word cannot hold, which sends every compare of it back to the line.
+const CLASS_UNHELD: u64 = 3;
+
+/// The bits below the class that hold one number's weight.
+const PAYLOAD_BITS: u32 = 64 - 2;
+
+/// The mask of those bits.
+const PAYLOAD_TOP: u64 = (1 << PAYLOAD_BITS) - 1;
+
+/// The most significant digits one word holds, four bits each.
+const DIGITS_HELD: usize = 12;
+
+/// The width of the exponent field, and the bias that lifts a negative exponent into it.
+const EXPONENT_BITS: u32 = 13;
+const EXPONENT_BIAS: i64 = 1 << (EXPONENT_BITS - 1);
+
+/// `keep_number` answers the word that holds the leading number `num`, written so that the unsigned
+/// order of two words is the number order of the two numbers: two words that differ order their two
+/// numbers exactly as [`numbers`] does, and two equal words hold two equal numbers unless they say
+/// that more digits follow.
 ///
-/// The word holds the offset of the first significant digit in sixteen bits, the count of bytes the
-/// digits run in the next sixteen, the class in the next two, and the exponent above them, where the
-/// sign of the exponent reaches the top of the word and comes back by the signed shift.
-pub(crate) fn held_number(word: u64, input: &[u8], start: u32) -> Option<Number<'_>> {
-    let offset = word & 0xFFFF;
-    if offset == UNHELD {
-        return None;
+/// The two top bits hold the class: negative, zero, positive, in that order, so that every negative
+/// number stands below every zero and every zero below every positive number. The 62 bits under
+/// them hold the weight of the number as one unsigned field: the exponent first, then the leading
+/// significant digits four bits apiece, most significant first, then one bit saying whether the
+/// digits the word holds are all the number has. The exponent is the weight of the first
+/// significant digit, so it orders the numbers before any digit does; the digits follow in their
+/// own order because a bigger digit at the first place they differ in makes the bigger number; and
+/// a number whose digits run on behind the twelve the word holds outweighs one that stops there
+/// with the same digits, which is what the last bit reads out. A negative number carries the
+/// complement of that field instead, because the bigger its weight the smaller the number, and the
+/// complement turns the weight around.
+///
+/// A number whose exponent does not fit the field is answered with [`CLASS_UNHELD`], whose every
+/// compare is read from the line instead.
+pub(crate) fn keep_number(num: &Number) -> u64 {
+    if num.class != 0 && (num.exponent >= EXPONENT_BIAS || num.exponent <= -EXPONENT_BIAS) {
+        return CLASS_UNHELD << PAYLOAD_BITS;
     }
-    let length = (word >> 16) & 0xFFFF;
-    let class = ((word >> 32) & 3) as i8 - 1;
-    let exponent = (word as i64) >> 34;
-    let from = start as usize + offset as usize;
-    Some(Number {
-        class,
-        exponent,
-        digits: &input[from..from + length as usize],
-        offset: offset as u32,
-    })
+    let class = match num.class {
+        _ if num.class < 0 => CLASS_NEGATIVE,
+        _ if num.class > 0 => CLASS_POSITIVE,
+        _ => CLASS_ZERO,
+    };
+    if num.class == 0 {
+        return CLASS_ZERO << PAYLOAD_BITS;
+    }
+    // The significant digits: the run the read left, with the zeros behind the last weighty digit
+    // left out, and the point passed over.
+    let end = last_significant(num.digits);
+    let mut digits = 0u64;
+    let mut held = 0;
+    let mut at = 0;
+    while at < end && held < DIGITS_HELD {
+        if num.digits[at].is_ascii_digit() {
+            digits = (digits << 4) | u64::from(num.digits[at] - b'0');
+            held += 1;
+        }
+        at += 1;
+    }
+    // A digit that stands behind the twelfth is weighty: none behind the last weighty one is a
+    // zero.
+    let goes_on =
+        u64::from(held == DIGITS_HELD && num.digits[at..end].iter().any(u8::is_ascii_digit));
+    digits <<= 4 * (DIGITS_HELD - held);
+    let exponent = (num.exponent as u64) + EXPONENT_BIAS as u64;
+    let mut payload = (exponent << (4 * DIGITS_HELD + 1)) | (digits << 1) | goes_on;
+    if num.class < 0 {
+        payload = !payload & PAYLOAD_TOP;
+    }
+    (class << PAYLOAD_BITS) | payload
+}
+
+/// Whether the word of a line holds no number, which sends the compare of the number back to the
+/// line.
+pub(crate) fn unheld(word: u64) -> bool {
+    word >> PAYLOAD_BITS == CLASS_UNHELD
+}
+
+/// Whether the word of a line holds all the significant digits of its number, so that two equal
+/// words hold two equal numbers and no byte of the input need be read. A negative number carries
+/// the complement of the weight field, where that answer stands, so its bit reads the other way
+/// round.
+pub(crate) fn complete(word: u64) -> bool {
+    match word >> PAYLOAD_BITS {
+        CLASS_NEGATIVE => word & 1 != 0,
+        CLASS_POSITIVE => word & 1 == 0,
+        _ => true,
+    }
 }
 
 /// `numbers` compares the values of two leading numbers. Two lines that reach no digit are equal, and
