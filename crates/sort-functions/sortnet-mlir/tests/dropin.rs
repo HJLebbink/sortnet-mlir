@@ -6,16 +6,16 @@
 //! the largest generated size, which design decision D21 caps at 512, so the
 //! lengths that go to Rust's sort are checked too. One check covers every length
 //! from 0 to 513 with a guard value on either side of the slice, so a sort that
-//! touches a place its caller does not own fails there.
+//! touches a place the caller does not own fails there.
 
 use sortnet_mlir::{Order, SortElement, sort, sort_unstable};
 use sortnet_testkit::timing::SEED;
 use sortnet_testkit::{Element, Order as Wanted, Rng, edge_input, expected};
 
-/// Every length a test sorts, from 0 to this.
+/// Every length that a test sorts, from 0 to 600.
 const MAX_LENGTH: usize = 600;
 /// The lengths of the unaligned slice: the sizes that need padding and the
-/// sizes beside them, the lengths beside the switch length of a long-list sort,
+/// sizes beside the sizes, the lengths beside the switch length of a long-list sort,
 /// and lengths past the largest generated size.
 const UNALIGNED_LENGTHS: [usize; 17] = [
     0, 1, 2, 3, 5, 16, 17, 33, 100, 128, 129, 200, 256, 257, 512, 513, 600,
@@ -31,9 +31,8 @@ const ORDERED_LENGTHS: [usize; 17] = [
 const GUARDED_MAX_LENGTH: usize = 513;
 
 /// The ten element types the drop-in sort takes, listed once. Each `every_type!`
-/// call applies one check of this file to all of them, which is how a type added
-/// to the drop-in dispatcher joins every check here rather than the ones someone
-/// remembers.
+/// call applies one check of the file to all ten types, which is how a type added
+/// to the drop-in dispatcher joins every check of the file at once.
 macro_rules! every_type {
     ($check:ident $(, $argument:expr)*) => {
         $check::<i8>($($argument),*);
@@ -50,8 +49,8 @@ macro_rules! every_type {
 }
 
 /// `wanted_order` names `order` in the words of `sortnet_testkit::expected`,
-/// which holds the one definition of what the sort promises, the reference sort
-/// and its reverse for a descending order (design decision D3).
+/// which holds the single definition of what the sort promises, the reference sort
+/// and the reverse of the reference sort for a descending order (design decision D3).
 fn wanted_order(order: Order) -> Wanted {
     match order {
         Order::Ascending => Wanted::Ascending,
@@ -114,9 +113,9 @@ fn run<T: Element + SortElement>(order: Order) {
     }
 }
 
-/// `unaligned` sorts a slice that starts inside a larger `Vec`, so that it does
-/// not start at a 64-byte boundary, and checks that the elements on either side
-/// of it keep their values.
+/// `unaligned` sorts a slice that starts inside a larger `Vec`, so that the slice does
+/// not start at a 64-byte boundary, and checks that the elements on either side of the slice
+/// keep the values that the elements held before the sort.
 fn unaligned<T: Element + SortElement>(order: Order, length: usize, rng: &mut Rng) {
     let guard = T::random(rng);
     let data: Vec<T> = (0..length).map(|_| T::random(rng)).collect();
@@ -160,7 +159,7 @@ fn unaligned_every_type(order: Order, length: usize, rng: &mut Rng) {
 }
 
 /// `ordered_input` returns `length` random values sorted ascending, which is
-/// input a sort sees when a caller runs it over an array twice.
+/// input that a sort sees when a caller sorts an array twice.
 fn ordered_input<T: Element + SortElement>(length: usize, rng: &mut Rng) -> Vec<T> {
     let mut values: Vec<T> = (0..length).map(|_| T::random(rng)).collect();
     T::reference(&mut values);
@@ -217,15 +216,15 @@ fn reversed_every_type(length: usize, rng: &mut Rng) {
 
 /// The lengths above the largest generated size, which the guard of the long-list sort
 /// reads before the split rounds or the counting sort take the slice. The residues of
-/// one register of the widest type are spread over them, because the guard walks the
+/// one register of the widest type are spread over the lengths, because the guard walks the
 /// slice a register of pairs at a time.
 const GUARD_LENGTHS: [usize; 8] = [513, 576, 577, 639, 640, 1023, 1024, 1025];
 
 /// `one_value_out_of_order` returns `length` values that read in ascending order except
-/// for the one value that stands where it does not belong, which breaks a pair at the
-/// front of the slice, at its back, or in its middle. Every other pair of neighbors
-/// stands in order, so the slice looks ordered to a guard that reads less of it than it
-/// must.
+/// for a single value that stands where the value does not belong, which breaks a pair at the
+/// front of the slice, at the back of the slice, or in the middle of the slice. Every other
+/// pair of neighbors stands in order, so the slice looks ordered to a guard that reads less of
+/// the slice than the guard must.
 fn one_value_out_of_order<T: Element + SortElement>(
     length: usize,
     rng: &mut Rng,
@@ -249,7 +248,7 @@ fn one_value_out_of_order<T: Element + SortElement>(
             values.push(smallest);
         }
         // Two values of the middle change places, which breaks two pairs there and leaves
-        // every register the guard reads before them in order.
+        // every register that the guard reads before the two pairs in order.
         Where::Middle => {
             let middle = length / 2;
             if middle + 1 < length {
@@ -260,20 +259,20 @@ fn one_value_out_of_order<T: Element + SortElement>(
     values
 }
 
-/// Where the one value that stands out of order breaks the order of the slice.
+/// Where a single value that stands out of order breaks the order of the slice.
 #[derive(Clone, Copy)]
 enum Where {
-    /// In its first pair.
+    /// In the first pair of the slice.
     Front,
-    /// In its last pair.
+    /// In the last pair of the slice.
     Back,
-    /// In a pair of its middle.
+    /// In a pair of the middle of the slice.
     Middle,
 }
 
 /// `out_of_order` checks a slice that reads in order except for one value, in both
 /// orders. The sort may not trust what the guard reads: the slice must come out sorted
-/// whatever the guard decided about it.
+/// whatever the guard decided about the slice.
 fn out_of_order<T: Element + SortElement>(length: usize, rng: &mut Rng) {
     for where_ in [Where::Front, Where::Back, Where::Middle] {
         let input = one_value_out_of_order::<T>(length, rng, where_);
@@ -283,7 +282,8 @@ fn out_of_order<T: Element + SortElement>(length: usize, rng: &mut Rng) {
 }
 
 /// `all_one_value` checks the slice of equal values, which reads in both orders at once:
-/// the guard may answer that it needs no sort, and it may not write beside the slice.
+/// the guard may answer that the slice needs no sort, and the guard may not write beside the
+/// slice.
 fn all_one_value<T: Element + SortElement>(length: usize, rng: &mut Rng) {
     for draw in 0..2 {
         let value = if draw == 0 {
@@ -315,7 +315,7 @@ fn long_ordered_every_type(length: usize, rng: &mut Rng) {
     every_type!(long_ordered, length, rng);
 }
 
-/// `too_short` checks that a slice of one value keeps its value and that an
+/// `too_short` checks that a slice of one value keeps the value and that an
 /// empty slice stays empty, in both orders.
 fn too_short<T: Element + SortElement>(rng: &mut Rng) {
     let wanted = T::random(rng);
@@ -348,7 +348,7 @@ fn too_short_every_type(rng: &mut Rng) {
 
 /// `per_type!` writes one test per element type, each checking the drop-in sort
 /// against Rust's own in both orders over every length. The body stands once; the
-/// name of each test names its type, so a type that fails says which it is.
+/// name of each test names the element type, so a failing test names the type that failed.
 macro_rules! per_type {
     ($($test:ident, $ty:ty;)*) => {$(
         #[test]
@@ -383,10 +383,10 @@ fn a_slice_that_starts_off_a_64_byte_boundary_is_sorted_and_its_neighbours_keep_
     }
 }
 
-/// A slice may go to a generated function of a size above its own length, because the
+/// A slice may go to a generated function of a size above the length of the slice, because the
 /// picker of design decision D21 takes the cheapest listing among the sizes that hold
-/// it. The mask of that listing is what keeps the two guards of `unaligned` intact, so
-/// this catches a listing that reads or writes beside the values its caller owns at
+/// the slice. The mask of that listing is what keeps the two guards of `unaligned` intact, so
+/// the check catches a listing that reads or writes beside the values that the caller owns at
 /// every length the dispatcher sends to a generated sort.
 #[test]
 fn every_length_up_to_one_past_the_largest_generated_size_is_sorted_between_two_guards() {
@@ -409,8 +409,8 @@ fn a_slice_that_arrives_ordered_is_sorted_at_every_size_that_needs_padding() {
 /// Every length above the largest generated size, of every type, in both orders, with
 /// the slice arriving in the asked order, in the opposite one, all of one value, and with
 /// one value out of place at the front, at the back, and in the middle. The ordered
-/// shapes are what the guard of the long-list sort answers for itself, and the last three
-/// are what it must hand to the sort anyway.
+/// shapes are what the guard of the long-list sort answers for alone, and the last three
+/// shapes are what the guard must hand to the sort anyway.
 #[test]
 fn a_long_slice_that_arrives_ordered_is_sorted_at_every_length_above_the_largest_listing() {
     let mut rng = Rng::new(SEED);
@@ -420,8 +420,8 @@ fn a_long_slice_that_arrives_ordered_is_sorted_at_every_length_above_the_largest
 }
 
 /// Every length above the largest generated size, of every type, in both orders, with
-/// the slice holding one value only: it reads in both orders at once, so the guard may
-/// leave it where it stands.
+/// the slice holding one value only: the slice reads in both orders at once, so the guard may
+/// leave the slice where the slice stands.
 #[test]
 fn a_long_slice_of_equal_values_is_sorted_at_every_length_above_the_largest_listing() {
     let mut rng = Rng::new(SEED);
@@ -444,8 +444,9 @@ fn a_slice_shorter_than_two_values_keeps_what_it_holds() {
     too_short_every_type(&mut rng);
 }
 
-/// Every generated size sorts a slice of its own length and of lengths shorter
-/// than it, each of them starting off a 64-byte boundary and guarded on either
+/// Every generated size sorts a slice of the length of the size and of lengths shorter
+/// than the length of the size, each slice starting off a 64-byte boundary and guarded on
+/// either
 /// side. The mask of the length is what lets the generated function move a
 /// slice in place, so a listing that reads or writes past the values the caller
 /// owns fails here (design decisions D4 and D21).
@@ -480,15 +481,17 @@ mod every_generated_size_sorts_a_slice_of_its_own_length_and_shorter_ones {
     ));
 }
 
-// The two edges of a long slice. The slice ends at the last byte the operating system
-// committed, so an access past its end reaches a page nothing committed, and a write
-// before its start changes a byte of the fill. The same slice also starts at the first
-// committed byte of a room with a reserved page in front of it, so a read before its
-// start reaches a page too. A length at or above the switch length of its type goes to
+// The two edges of a long slice. The slice ends at the last byte that the operating system
+// committed, so an access past the end of the slice reaches a page that nothing committed, and
+// a write before the start of the slice changes a byte of the fill. The check also starts a
+// slice at the first committed byte of a room with a reserved page in front of the slice, so a
+// read before the start of the slice reaches the reserved page too. A length at or above the
+// switch length of the type goes to
 // the quicksort of design decision D21, whose split stores whole registers; the two types
 // of 8 bits go to the counting sort, whose runs write the whole slice out again. The
-// short lengths are those a masked listing sorts: it moves the lanes of the slice alone
-// and takes the lanes its network needs beside them from its own filler, so no byte
+// short lengths are the lengths that a masked listing sorts: the listing moves the lanes of
+// the slice alone and takes the lanes that the network of the listing needs beside the lanes
+// of the slice from the filler of the listing, so no byte
 // beside the slice may change there either (design decision D4).
 
 #[cfg(sortnet_asm_x86)]
@@ -504,21 +507,21 @@ mod edge_of_the_long_slice {
     /// bits at a time, so the range holds every remainder of that count four times.
     const LONGEST: usize = 1_100;
     /// The shortest length of the short check: one value above the count that fills one
-    /// register of the widest type, so the walk holds the lengths whose listing can end
-    /// its vector in the middle of a register.
+    /// register of the types of 32 bits, so the walk holds the lengths whose listing can end
+    /// the vector of the listing in the middle of a register.
     const SHORTEST_SHORT: usize = 17;
-    /// The longest length of the short check: two registers of the widest type, above
+    /// The longest length of the short check: two registers of the types of 16 bits, above
     /// which the lengths go to the listings of the next sizes.
     const LONGEST_SHORT: usize = 64;
-    /// The byte the fill leaves in every byte of the committed room that the slice does
-    /// not own, and that no sort writes there: a byte it wrote stands out from the fill.
-    /// The room is read one byte at a time, so a byte the sort wrote beside its count
-    /// stands out whatever width the type of that slice has.
+    /// The byte that the fill leaves in every byte of the committed room that the slice does
+    /// not own, and that no sort writes: a byte that a sort wrote stands out from the fill.
+    /// The room is read one byte at a time, so a byte that a sort wrote beside the count of
+    /// values stands out whatever width the type of the slice has.
     const FILL: u8 = 0xA5;
 
-    /// What the room of a check holds before the sort runs it: values drawn from the
-    /// whole range of the type, or the same values already in ascending or in descending
-    /// order, which are the two shapes the guard of the long-list sort reads before the
+    /// What the room of a check holds before the sort runs the room: values drawn from the
+    /// whole range of the type, or the drawn values already in ascending or in descending
+    /// order, which are the two shapes that the guard of the long-list sort reads before the
     /// split rounds or the counting sort take the slice. The last two shapes hold one
     /// value throughout but for the values beside the copies, which are what the read of
     /// a part has to answer for.
@@ -527,24 +530,30 @@ mod edge_of_the_long_slice {
         Random,
         Ascending,
         Descending,
-        /// Every value of the slice is the one that sorts last of the type, but for the
-        /// value that sorts first of it, which stands at [`Place`]. A split on a pivot of
-        /// the last value leaves behind a part of nothing but copies of it, which is the
-        /// part the rounds have to stop on, and one part that holds the value beside the
-        /// copies, which they must not stop on.
+        /// Every value of the slice is the value that sorts last of the type, but for the
+        /// value that sorts first of the type, which stands at [`Place`]. A split on a pivot
+        /// of
+        /// the last value leaves behind a part of nothing but copies of the last value, which
+        /// is the
+        /// part that the rounds have to stop on, and a single part that holds the value beside
+        /// the
+        /// copies, which the rounds must not stop on.
         OneValue(Place),
         /// Every value of the slice is one draw from the middle of the range of the type,
-        /// but for the value that sorts first of it and the one that sorts last of it,
-        /// which stand at [`Place`] and at the mirror of that place. The sample of such a
+        /// but for the value that sorts first of the type and the value that sorts last of the
+        /// type, which stand at [`Place`] and at the mirror of the place of [`Place`]. The
+        /// sample of such a
         /// slice is one value, so the read of the whole slice runs and has to answer that
-        /// the slice is not one value, which is the answer that spends a round on it.
+        /// the slice is not one value, which is the answer that spends a round on the slice.
         SampleOfOneValue(Place),
     }
 
     /// Where the value beside the copies of one value stands: at the front of the slice,
-    /// in its middle, or at its back. The read of a part walks it one register at a time
-    /// and ends on the last whole register inside it, so the three places are the front,
-    /// the middle, and the tail of that walk.
+    /// in the middle of the slice, or at the back of the slice. The read of a part walks the
+    /// part
+    /// one register at a time and ends on the last whole register inside the part, so the
+    /// three places are the front,
+    /// the middle, and the tail of the walk.
     #[derive(Clone, Copy)]
     enum Place {
         Front,
@@ -565,7 +574,8 @@ mod edge_of_the_long_slice {
 
     /// `the_two_ends` returns the value that sorts first and the value that sorts last of
     /// the type, which are the two ends of the edge values of [`Element::edges`] put in the
-    /// order of the reference sort. For a float these are the two patterns of NaN that the
+    /// order of the reference sort. For a float the two ends are the two patterns of NaN that
+    /// the
     /// keys of design decision D3 put at the two ends of the order, not the infinities.
     fn the_two_ends<T: Element>() -> (T, T) {
         let mut edges = T::edges();
@@ -573,7 +583,7 @@ mod edge_of_the_long_slice {
         (edges[0], edges[edges.len() - 1])
     }
 
-    /// The three shapes of a slice drawn from the whole range of its type.
+    /// The three shapes of a slice drawn from the whole range of the type.
     const DRAWN: [Shape; 3] = [Shape::Random, Shape::Ascending, Shape::Descending];
 
     /// `guarded` reserves one room for `length` values of one type, with a reserved page at
@@ -588,8 +598,10 @@ mod edge_of_the_long_slice {
         }
     }
 
-    /// `sort_in_room` draws `length` values of one type, lays them against `edge` of the
-    /// room that `pages` commits, and sorts them in `order`. It checks the answer against
+    /// `sort_in_room` draws `length` values of one type, lays the values against `edge` of
+    /// the
+    /// room that `pages` commits, and sorts the values in `order`. The check of the room
+    /// compares the answer against
     /// the reference sort, and every byte of the room outside the slice against the fill.
     fn sort_in_room<T: Element + SortElement>(
         pages: &mut Pages,
@@ -644,8 +656,9 @@ mod edge_of_the_long_slice {
 
     /// Every length from [`SHORTEST`] to [`LONGEST`], of every type with a long-list sort,
     /// in both orders and with every [`Shape`] of the input, with the slice ending at the
-    /// last committed byte: the slice comes out sorted, no access passes its end, and no
-    /// byte before its start changes.
+    /// last committed byte: the slice comes out sorted, no access passes the end of the
+    /// slice, and no
+    /// byte before the start of the slice changes.
     #[test]
     fn no_sort_of_a_long_slice_reaches_a_byte_beside_the_slice() {
         for length in SHORTEST..=LONGEST {
@@ -655,9 +668,10 @@ mod edge_of_the_long_slice {
 
     /// Every length from [`SHORTEST`] to [`LONGEST`], of every type with a long-list sort,
     /// in both orders and with every [`Shape`] of the input, with the slice starting at
-    /// the first committed byte and a reserved page in front of it: the sort reads no
-    /// value before its start. A read of one value there stops the run on that page,
-    /// because nothing of this check ever touches it.
+    /// the first committed byte and a reserved page in front of the slice: the sort reads no
+    /// value before the start of the slice. A read of one value on the reserved page stops the
+    /// run on the page,
+    /// because nothing of the check ever touches the page.
     #[test]
     fn no_sort_of_a_long_slice_reads_a_byte_before_its_start() {
         for length in SHORTEST..=LONGEST {
@@ -669,11 +683,12 @@ mod edge_of_the_long_slice {
     /// with a long-list sort, in both orders, with the slice holding one value throughout
     /// but for the values beside the copies at the front, the middle, and the back: the
     /// rounds stop on the part of copies of one value and do not stop on the part beside
-    /// it, so the slice comes out sorted either way. A stride of seven is coprime with the
+    /// the part of copies, so the slice comes out sorted either way. A stride of seven is
+    /// coprime with the
     /// width of every register, so the values beside the copies end at every remainder of
     /// a register length. The slice ends at the last committed byte in one check and starts
-    /// at the first committed byte in the other, so a read of a part that walked past the
-    /// end of it would change a byte of the fill or fault on the reserved page.
+    /// at the first committed byte in the other check, so a read of a part that walked past
+    /// the end of the part would change a byte of the fill or fault on the reserved page.
     #[test]
     fn the_rounds_stop_on_a_part_of_one_value_and_nowhere_else() {
         let shapes: Vec<Shape> = [Place::Front, Place::Middle, Place::Back]
@@ -687,10 +702,11 @@ mod edge_of_the_long_slice {
     }
 
     /// Every length from [`SHORTEST_SHORT`] to [`LONGEST_SHORT`], of every type, in both
-    /// orders, with the slice ending at the last committed byte. These are the lengths a
-    /// masked listing sorts, and that listing pads its vector with its own filler, so a
+    /// orders, with the slice ending at the last committed byte. A masked listing sorts the
+    /// lengths, and the listing pads the vector of the listing with the filler of the listing,
+    /// so a
     /// move that reaches one lane beside the slice changes a byte of the fill or faults on
-    /// the reserved page behind it (design decision D4).
+    /// the reserved page behind the slice (design decision D4).
     #[test]
     fn no_sort_of_a_slice_of_a_masked_length_reaches_a_byte_beside_the_slice() {
         for length in SHORTEST_SHORT..=LONGEST_SHORT {
@@ -700,8 +716,9 @@ mod edge_of_the_long_slice {
 
     /// Every length from [`SHORTEST_SHORT`] to [`LONGEST_SHORT`], of every type, in both
     /// orders, with the slice starting at the first committed byte and a reserved page in
-    /// front of it: the masked read takes the lanes of the slice alone, so it reads no
-    /// value before its start.
+    /// front of the slice: the masked read takes the lanes of the slice alone, so the read
+    /// takes no
+    /// value before the start of the slice.
     #[test]
     fn no_sort_of_a_slice_of_a_masked_length_reads_a_byte_before_its_start() {
         for length in SHORTEST_SHORT..=LONGEST_SHORT {

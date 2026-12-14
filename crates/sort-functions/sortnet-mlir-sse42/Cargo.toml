@@ -9,9 +9,10 @@ readme = "README.md"
 documentation = "https://docs.rs/sortnet-mlir-sse42"
 keywords = ["sort", "sorting-network", "simd", "mlir", "sse42"]
 categories = ["algorithms"]
-# The generated files are not checked in here: `cargo xtask package` copies
-# this level's listings, its bindings and the stamp beside them into
-# `generated/` before it packages the crate (design decision D20).
+# The generated files are not checked in here. `cargo xtask package` copies the
+# listings of the level, the bindings of the level and the stamp of the run beside
+# the bindings into `generated/` before the command packages the crate (design
+# decision D20).
 include = [
     "Cargo.toml",
     "README.md",

@@ -1,43 +1,46 @@
-//! Every generated top-k function of design decision D24 hands back the values the
-//! reference sort keeps at one end of it. A function takes one aligned array
-//! read-only and writes its `k` answers into an array of their own, in any order,
-//! so the check sorts what came out and compares it with the `k` values the
-//! reference holds at the function's end of the sort. The largest form of a shape
-//! answers with the `k` largest of the input. The smallest form applies the same
-//! network with every compare the other way round and answers with its `k`
-//! smallest. One shape has a listing per CPU feature set of the family that pays for
-//! it, and the generated list names those feature sets, so the same checks run the
-//! listing of each of them ([`push_topk_feature_sets!`]).
+//! Every generated top-k function of design decision D24 hands back the values that
+//! the reference sort keeps at one end of the sort. A function takes one aligned
+//! array read-only and writes the `k` answers of the function into an array of the
+//! caller's own, in any order. The check sorts the answer and compares the answer
+//! with the `k` values that the reference holds at the end of the sort that the
+//! function names. The largest form of a shape
+//! answers with the `k` largest of the input. The smallest form applies that
+//! network with every compare the other way round and answers with the `k` smallest.
+//! One shape has a listing per CPU feature set of the family that pays for the
+//! listing, and the generated list names the feature sets, so one set of checks runs the
+//! listing of each feature set ([`push_topk_feature_sets!`]).
 //!
 //! The inputs are the edge values of the type, an
-//! input where one value fills the array, an input in order, its reverse, an input
-//! whose `k` answers all stand in the first register, a random input, and a small
-//! random input. The edge values carry the quiet NaNs and both zeros for the
+//! input where one value fills the array, an input in order, the reverse of an input,
+//! an input whose `k` answers all stand in the first register, a random input, and a
+//! small random input. The edge values carry the quiet NaNs and both zeros for the
 //! floats, which the order of `total_cmp` puts above every number and below the
 //! negatives (design decision D3), and the smallest and largest number for the
 //! integers.
 //!
 //! Two further checks hold the promise of the form beyond the answer: the function
-//! leaves the array it reads exactly as its caller left it, and it writes nothing
-//! outside the `k` values it is given, which the guard values around them catch.
+//! leaves the array that the function reads exactly as the caller left the array, and
+//! writes nothing outside the `k` values given to the function, which the guard values
+//! around the answer catch.
 //!
 //! Five tests run the largest listing of a shape through the reference of the
-//! smallest family, one of them over each shape the family grew by at the AVX-512
-//! feature set and three over the shapes new to one feature set of design decision
-//! D6, which is what shows that the two ends answer differently and that the check
-//! of the smallest forms tells them apart.
+//! smallest family: one over each shape that the family grew by at the AVX-512
+//! feature set, and three over the shapes new to one feature set of design decision
+//! D6. The five tests show that the two ends answer differently and that the check of
+//! the smallest forms tells the two forms apart.
 //!
-//! The pointer form, the multi form, and the tests that name one AVX-512 listing
-//! are built only where the `Avx512` import is built. Those two forms stand at the
-//! AVX-512 feature set alone (`topk_masked_at!`), and an AArch64 Linux build
-//! assembles no x86 listing, so an Arm build keeps none of them. Every other test
-//! asks each CPU feature set of its shape whether this processor runs it, which is
-//! how the NEON and SVE2 listings of design decision D23 are checked on an Arm machine.
+//! The pointer form, the multi form, and the tests that name one AVX-512 listing are
+//! built only where the `Avx512` import is built. The two forms stand at the AVX-512
+//! feature set alone (`topk_masked_at!`), and an AArch64 Linux build
+//! assembles no x86 listing, so an Arm build keeps neither form. Every other test
+//! asks each CPU feature set of the shape whether the processor of the machine runs
+//! the listing of the feature set, which is how the NEON and SVE2 listings of design
+//! decision D23 get checked on an Arm machine.
 //!
-//! The last test runs the same checks on two counts the family table holds no row
-//! for, the 4 largest and the 16 largest of 64 `u32`. `cargo xtask gen` builds them
-//! beside the family, and they are what shows that `k` reaches the network builder,
-//! the listing and the method of the token as one parameter.
+//! The last test runs the checks again on two counts that the family table holds no row
+//! for: the 4 largest and the 16 largest of 64 `u32`. `cargo xtask gen` builds the
+//! two listings beside the family, and the two show that `k` reaches the network
+//! builder, the listing and the method of the token as one parameter.
 
 use sortnet_mlir::Aligned;
 #[cfg(not(sortnet_asm_arm))]
@@ -68,7 +71,7 @@ const MULTI_RANDOM_INPUTS: usize = 20;
 
 /// The kinds of input the checks of the top-k family run. The answers of the shape
 /// stand at the front of one input, which is where a network that reads only the
-/// registers it kept answers wrong.
+/// registers answers wrong.
 const fn shapes(end: End, kept: usize) -> Shapes {
     Shapes {
         edges: true,
@@ -77,13 +80,13 @@ const fn shapes(end: End, kept: usize) -> Shapes {
     }
 }
 
-/// The top-k method of one function, which answers with the `K` values its end of
-/// a plain sort of its `N` values holds.
+/// The top-k method of one function, which answers with the `K` values that the end
+/// of the order of the method holds in a plain sort of the `N` values of the array.
 type TopK<T, const N: usize, const K: usize> = Box<dyn Fn(&Aligned<[T; N]>, &mut [T; K])>;
 
-/// `check` runs `top` on one input and compares what it keeps with what the
+/// `check` runs `top` on one input and compares the answer with the values that the
 /// reference sort keeps at `end`. The answer sits between guard values, so a
-/// function that writes past them is caught too.
+/// function that writes past the guard shows up as a changed guard too.
 fn check<T: Element, const N: usize, const K: usize>(
     name: &str,
     top: &TopK<T, N, K>,
@@ -97,7 +100,7 @@ fn check<T: Element, const N: usize, const K: usize>(
         zero_one: _,
     } = *input;
     let wanted = kept::<T, K>(&input, end);
-    // The memory of the answer, with a guard of the same type on each side. A
+    // The memory of the answer, with a guard of the type of the answer on each side. A
     // write outside the `K` answers shows up as a guard that changed.
     let mut buffer = Guarded::<T>::new(&mut Rng::new(seed), K);
     let values = Aligned(input);
@@ -127,10 +130,11 @@ fn check<T: Element, const N: usize, const K: usize>(
     );
 }
 
-/// `run` checks one shape on every kind of input, at every feature set of its line
-/// this processor runs. Each of them gets its own aligned copy of the input and its
-/// own guard memory, which `check` builds per input; a listing that wrote past one
-/// of its arrays would change the memory of its own run.
+/// `run` checks one shape on every kind of input, at every feature set of the line
+/// that the processor of the machine runs. Each listing gets an aligned copy of the
+/// input and guard memory set aside for the listing, which `check` builds per input;
+/// a listing that wrote past one of the arrays of the listing would change the memory
+/// of the run of the listing.
 fn run<T: Element, const N: usize, const K: usize>(
     name: &str,
     end: End,
@@ -148,9 +152,11 @@ fn run<T: Element, const N: usize, const K: usize>(
 }
 
 /// `push_topk_feature_sets!` adds one entry of `functions` per CPU feature set of
-/// the shape that this processor runs, each holding that feature set's listing of
-/// it. The generated list names those feature sets, the way the sort checks name
-/// theirs (`crates/sort-functions/sortnet-mlir/tests/execution.rs`). The family has no drop-in or multi
+/// the shape that the processor of the machine runs, each holding the listing of that
+/// feature set
+/// of the shape. The generated list names the feature sets, the way the sort checks
+/// name the listings of the sort
+/// (`crates/sort-functions/sortnet-mlir/tests/execution.rs`). The family has no drop-in or multi
 /// form, so one method per feature set is all a shape has; the two Arm ones share a
 /// function, and the `Sve2` token runs the NEON listing wherever the choice of design
 /// decision D23 kept only that one.
@@ -170,12 +176,14 @@ macro_rules! push_topk_feature_sets {
 }
 
 /// `topk_functions_at!` makes one test per generated function of the top-k family that
-/// answers with the `K` values of `$end`, the end of the order its listing keeps. The
-/// line names its method, the type of its values, the length of its array, the number
-/// of values it hands back, and the CPU feature sets that hold a listing of it, which
+/// answers with the `K` values of `$end`, the end of the order that the listing keeps.
+/// The line names the method of the
+/// function, the type of the values, the length of the array, the count of values that
+/// the function hands back, and the CPU feature sets that hold a listing of the
+/// function, which
 /// is every feature set of the family whose instructions compare the type and whose
 /// registers pay for the shape ([`push_topk_feature_sets!`]). A missing feature set is
-/// reported, because its listing then goes untested here.
+/// reported, because the listing of the feature set then goes untested here.
 macro_rules! topk_functions_at {
     ($end:ident, $($method:ident, $ty:ty, $n:literal, $kept:literal, [$($feature_set:ident),* $(,)?];)*) => {$(
         #[test]
@@ -226,12 +234,12 @@ include!(concat!(
     "/../../../generated/rust/topk_smallest_functions.rs"
 ));
 
-/// The two forms of one shape take their answers from opposite ends of the order,
-/// so the check of the smallest forms has to fail a function that kept the largest.
-/// The wrong version here is the largest listing of the shape of 32 `u32` values
-/// answering with 8, which the family holds in both forms: on an input whose two
-/// ends hold different values, its answer is not the `K` smallest of a plain sort,
-/// and a run of the check over such inputs catches every one of them.
+/// The two forms of one shape take the answers of the two forms from opposite ends of
+/// the order, so the check of the smallest forms has to fail a function that kept the
+/// largest. The wrong version here is the largest listing of the shape of 32 `u32`
+/// values answering with 8, which the family holds in both forms: on an input whose two
+/// ends hold different values, the answer of the wrong version is not the `K` smallest
+/// of a plain sort, and a run of the check over such inputs catches every wrong answer.
 #[cfg(not(sortnet_asm_arm))]
 #[test]
 fn a_function_that_kept_the_largest_values_fails_the_check_of_the_smallest_forms() {
@@ -252,9 +260,9 @@ fn a_function_that_kept_the_largest_values_fails_the_check_of_the_smallest_forms
                 u32::reference(&mut sorted);
                 let largest = kept::<u32, K>(&sorted, End::Largest);
                 let smallest = kept::<u32, K>(&sorted, End::Smallest);
-                // The one kind of input both ends answer alike: the sort keeps the same
-                // values whichever end it takes them from, so no check can tell the two
-                // forms apart on it.
+                // One kind of input that both ends answer alike: the values of the input
+                // are all equal, so the sort keeps equal values at either end and no
+                // check can tell the two forms apart on the input.
                 if largest
                     .iter()
                     .zip(&smallest)
@@ -283,9 +291,9 @@ fn a_function_that_kept_the_largest_values_fails_the_check_of_the_smallest_forms
 }
 
 /// `reject_the_other_end` fails when no `what` of `name` told the two ends of the
-/// order apart, or when the listing of one end answered as the other end on any of
-/// them. `checked` counts the inputs that told the two ends apart and `passed` those
-/// the wrong listing answered rightly.
+/// order apart, or when the listing of one end answered as the other end on any input.
+/// `checked` counts the inputs that told the two ends apart and `passed` the inputs
+/// that the wrong listing answered rightly.
 fn reject_the_other_end(what: &str, name: &str, checked: usize, passed: usize, seed: u64) {
     assert!(
         checked > 0,
@@ -300,10 +308,11 @@ fn reject_the_other_end(what: &str, name: &str, checked: usize, passed: usize, s
 
 /// `the_other_end_is_rejected` runs `largest`, the largest listing of one shape,
 /// through the reference of the smallest forms over random inputs whose two ends
-/// hold different values, and fails when that listing answers with the `K` smallest
-/// on any of them. The largest listing of a shape is the wrong version of its own
+/// hold different values, and fails when the listing answers with the `K` smallest
+/// on any input. The largest listing of a shape is the wrong version of the
 /// smallest form, which makes the run a check of the check. An input whose two ends
-/// hold the same values says nothing: no check can tell the two forms apart on it.
+/// hold equal values says nothing: no check can tell the two forms apart on such an
+/// input.
 fn the_other_end_is_rejected<T: Element, const N: usize, const K: usize>(
     name: &str,
     largest: &TopK<T, N, K>,
@@ -327,8 +336,8 @@ fn the_other_end_is_rejected<T: Element, const N: usize, const K: usize>(
             continue;
         }
         checked += 1;
-        // The answers start as random values of the type, because an array of them
-        // may not be built from a parameter. The function writes every one of them.
+        // The answers start as random values of the type, because an array of random
+        // values may not be built from a parameter. The function writes every answer.
         let mut answer: [T; K] = std::array::from_fn(|_| T::random(&mut rng));
         largest(&Aligned(values), &mut answer);
         passed += usize::from(keeps(&answer, &smallest));
@@ -336,11 +345,12 @@ fn the_other_end_is_rejected<T: Element, const N: usize, const K: usize>(
     reject_the_other_end("input", name, checked, passed, seed);
 }
 
-/// The largest listing of a shape is a deliberately wrong version of its own
-/// smallest form, and the check of the smallest forms has to reject it: on an input
+/// The largest listing of a shape is a deliberately wrong version of the smallest
+/// form of the shape, and the check of the smallest forms has to reject the wrong
+/// version: on an input
 /// whose two ends hold different values, the answer of the largest listing is not
-/// the `K` smallest of a plain sort. The shapes here are those the family grew by,
-/// the two counts of `k` beside 8, a new 8-bit width, a new 16-bit one, and the
+/// the `K` smallest of a plain sort. The shapes here are the shapes that the family
+/// grew by, the two counts of `k` beside 8, a new 8-bit width, a new 16-bit one, and the
 /// widest array of the family.
 #[cfg(not(sortnet_asm_arm))]
 #[test]
@@ -369,11 +379,12 @@ fn the_largest_form_of_each_new_shape_fails_the_check_of_its_smallest_form() {
     );
 }
 
-/// The same check of the two ends at one CPU feature set of the family that design
-/// decision D24 did not build, for every feature set the family stands at beside the
-/// AVX-512 one ([`push_topk_feature_sets!`]). The shapes are the two smallest of the
-/// feature set, one of them the widest its entry of `TOPK_REGISTERS` pays for, and
-/// they are new functions of no other feature set: at the AVX2 feature set the 8
+/// The check of the two ends again at one CPU feature set of the family that design
+/// decision D24 did not build, for every feature set that the family stands at beside
+/// the AVX-512 one ([`push_topk_feature_sets!`]). The shapes are the two smallest of
+/// the feature set, the wider of the two the widest that the entry of `TOPK_REGISTERS`
+/// pays for,
+/// and the two are new functions of no other feature set: at the AVX2 feature set the 8
 /// largest of 64 `u32` in two registers and of 32 in four, at the SSE4.2 feature set
 /// the 8 largest of 32 `u8` and of 32 `u16`, at the two Arm feature sets the 4 largest
 /// of 128 `u8` and of 32 `u32`, which the `Sve2` token answers with the NEON listing
@@ -459,14 +470,14 @@ topk_other_end_at!(
     ]
 );
 
-/// The 4 largest and the 16 largest of 64 `u32` answer with what a plain sort of
-/// the same input keeps behind them. `xtask/src/catalog.rs` names the two shapes in
-/// `TOPK_CHECKS`, and `cargo xtask gen` lowers and binds them beside the family;
-/// they are rows of no family table, so this is the one place that calls them. The
-/// counts reach the selection network of design decision D24, its listing and the
-/// method of the token through the same `k` a row of the family takes, and a `k`
-/// that reached only part of that path would answer with the wrong values
-/// (design decision D24).
+/// The 4 largest and the 16 largest of 64 `u32` answer with what a plain sort of the
+/// identical input keeps behind the two counts. `xtask/src/catalog.rs` names the two shapes
+/// in `TOPK_CHECKS`, and `cargo xtask gen` lowers and binds the two beside the family.
+/// The two are rows of no family table, so the test below is the only place that calls
+/// the two. The counts reach the selection network of design decision D24, the listing
+/// of the network and the method of the token through one `k` that a row of the
+/// family takes, and a `k` that reached only part of that path would answer with the
+/// wrong values (design decision D24).
 #[cfg(not(sortnet_asm_arm))]
 #[test]
 fn a_count_outside_the_family_table_answers_the_largest_values_of_its_array() {
@@ -485,8 +496,9 @@ fn a_count_outside_the_family_table_answers_the_largest_values_of_its_array() {
     );
 }
 
-/// The pointer form of one shape, which answers with the `K` values its end of the
-/// first `length` values of the caller's slice holds. The listing reads exactly those
+/// The pointer form of one shape, which answers with the `K` values that the end of the
+/// order of the listing holds in the first `length` values of the slice of the caller.
+/// The listing reads exactly the
 /// `length` values under a mask, which is the promise the guard-page checks of
 /// `crates/sort-functions/sortnet-mlir/tests/multi_guard.rs` hold (design decisions D21 and D4).
 #[cfg(not(sortnet_asm_arm))]
@@ -511,24 +523,25 @@ type TopKStrided<T, const K: usize> = Box<dyn Fn(&[T], usize, &mut [T], usize)>;
 
 /// The three methods of the multi form of one shape at one CPU feature set
 /// (design decision D17): the arrays back to back, one aligned object each, and the
-/// values of a strided multi, whose answers stand at a stride of their own.
+/// values of a strided multi, and the answers of the strided multi, which stand at a
+/// stride set for the answers.
 #[cfg(not(sortnet_asm_arm))]
 struct Multi<T, const N: usize, const K: usize> {
     /// The token the methods belong to, in words.
     feature_set: &'static str,
-    /// The method that takes the arrays back to back and their answers back to back.
+    /// The method that takes the arrays back to back and the answers back to back.
     back_to_back: TopKMulti<T, N, K>,
     /// The method that takes one aligned object per array.
     aligned: TopKAligned<T, N, K>,
     /// The method that takes the values of a strided multi and the values of the
-    /// strided answers beside them.
+    /// strided answers beside the values of the multi.
     strided: TopKStrided<T, K>,
 }
 
 /// `pointer_lengths` returns the counts of values the pointer form of a shape of `n`
 /// values and `k` answers is asked for. Twice the count of answers is the smallest
 /// the family promises an answer for, and the count beside the largest of the row is
-/// where a mask one lane too wide shows itself.
+/// where a mask one lane too wide shows up.
 #[cfg(not(sortnet_asm_arm))]
 fn pointer_lengths(n: usize, k: usize) -> Vec<usize> {
     let floor = 2 * k;
@@ -542,9 +555,9 @@ fn pointer_lengths(n: usize, k: usize) -> Vec<usize> {
 }
 
 /// `pointer_inputs` returns the inputs of one length: the edge values of the type
-/// rotated and spread, an input in order and its reverse, and the random draws of the
-/// run. They are the inputs of the aligned form cut down to `length` values, which is
-/// what lets the two forms answer the same shape from the same draws.
+/// rotated and spread, an input in order and the reverse of an input, and the random
+/// draws of the run. The inputs are the inputs of the aligned form cut down to
+/// `length` values, which is what lets the two forms answer one shape from one draw.
 #[cfg(not(sortnet_asm_arm))]
 fn pointer_inputs<T: Element, const N: usize>(
     length: usize,
@@ -573,11 +586,11 @@ fn pointer_inputs<T: Element, const N: usize>(
     inputs
 }
 
-/// `check_pointer` runs the masked listing of one function over the values it is
-/// given and compares what it keeps with what the reference sort of those values
-/// keeps at `end`. The answer sits between guard values, and the array the function
-/// reads is a copy of its own, so a listing that wrote beside its answers or into the
-/// values it only reads is caught here too.
+/// `check_pointer` runs the masked listing of one function over the values given to the
+/// listing and compares the answer with what the reference sort of the values
+/// keeps at `end`. The answer sits between guard values, and the array that the function
+/// reads is a copy set aside for the check, so a listing that wrote beside the answers or
+/// into the values that the listing only reads is caught here too.
 #[cfg(not(sortnet_asm_arm))]
 fn check_pointer<T, const K: usize>(
     name: &str,
@@ -590,7 +603,7 @@ fn check_pointer<T, const K: usize>(
     T: Element,
 {
     let wanted = kept::<T, K>(values, end);
-    // The memory of the answer, with a guard of the same type on each side.
+    // The memory of the answer, with a guard of the type of the answer on each side.
     let mut buffer = Guarded::<T>::new(&mut Rng::new(seed), K);
     // The caller's slice, which the listing reads and may not write into.
     let mut values = values.to_vec();
@@ -621,7 +634,7 @@ fn check_pointer<T, const K: usize>(
     );
 }
 
-/// `run_pointer` checks the pointer form of one shape at every length it takes and on
+/// `run_pointer` checks the pointer form of one shape at every length that the form takes
 /// every kind of input of that length.
 #[cfg(not(sortnet_asm_arm))]
 fn run_pointer<T, const N: usize, const K: usize>(name: &str, end: End, top: &TopKPtr<T, K>)
@@ -669,8 +682,8 @@ fn check_answers<T, const K: usize>(
 
 /// `check_untouched` compares the values of `after` that stand outside the `count`
 /// answers of `K` values at `stride`, or outside the arrays of a multi a method only
-/// reads, with what `before` holds there, which is what a function that wrote beside
-/// its answers is caught by.
+/// reads, with what `before` holds there, which is where a function that wrote beside
+/// the answers of the function shows up.
 #[cfg(not(sortnet_asm_arm))]
 fn check_untouched<T: Element>(
     name: &str,
@@ -692,7 +705,8 @@ fn check_untouched<T: Element>(
 
 /// `run_multi` checks the three methods of the multi form of one shape at every count
 /// of arrays of [`MULTI_COUNTS`] and at two strides: every answer against the
-/// reference of its own array, the arrays the form reads left as they were, and
+/// reference of the array behind the answer, the arrays that the form reads left as the
+/// caller left the arrays, and
 /// nothing written beside an answer (design decision D17).
 #[cfg(not(sortnet_asm_arm))]
 fn run_multi<T, const N: usize, const K: usize>(name: &str, end: End, methods: &Multi<T, N, K>)
@@ -717,7 +731,7 @@ where
                 .collect()
         };
         for _ in 0..MULTI_RANDOM_INPUTS {
-            // The arrays back to back, and their answers back to back.
+            // The arrays back to back, and the answers back to back.
             let values = drawn.clone();
             let mut buffer = Guarded::<T>::new(&mut rng, count * K);
             let before = buffer.memory().to_vec();
@@ -767,10 +781,10 @@ where
                 seed,
             );
         }
-        // The strided method takes both layouts from its caller, so the stride of
-        // the arrays and that of the answers are its own to be asked about. The
-        // method counts the arrays it works from the room the caller gives it, which
-        // is why the two spans here hold exactly `count` of each.
+        // The strided method takes both layouts from the caller, so the stride of
+        // the arrays and the stride of the answers are the method's own to be asked
+        // about. The method counts the arrays from the room that the caller gives,
+        // which is why the two spans here hold exactly `count` of each.
         for stride in [N, N + 2] {
             let out_stride = K + 1;
             for _ in 0..MULTI_RANDOM_INPUTS {
@@ -821,8 +835,8 @@ where
 }
 
 /// `topk_masked_at!` stands in a line of either list below and refuses a CPU feature
-/// set beside the one that has a masked move, which is the only one either form of the
-/// family stands at (design decisions D21 and D17).
+/// set beside the feature set that has a masked move, which is the only feature set
+/// that either form of the family stands at (design decisions D21 and D17).
 #[cfg(not(sortnet_asm_arm))]
 macro_rules! topk_masked_at {
     (avx512) => {};
@@ -836,7 +850,7 @@ macro_rules! topk_masked_at {
 
 /// `topk_end!` returns the end of the order a line of either list answers from: the
 /// largest form of a shape carries no order marker, and the smallest form carries the
-/// word of [`Order`] in its name ([`topk_smallest_functions!`]).
+/// word of [`Order`] in the name of the form ([`topk_smallest_functions!`]).
 #[cfg(not(sortnet_asm_arm))]
 macro_rules! topk_end {
     (Ascending) => {
@@ -849,9 +863,10 @@ macro_rules! topk_end {
 
 /// `topk_pointer_functions!` makes one test per generated pointer form of the top-k
 /// family of design decision D21, over every length the form takes and every kind of
-/// input of that length. The line names the method of the form, the type of its
-/// values, the largest count of values it reads, the count of values it hands back,
-/// the end of the order its answers come from, and the CPU feature set of its masked
+/// input of that length. The line names the method of the form, the type of the
+/// values of the form, the largest count of values that the form reads, the count of
+/// values that the form hands back, the end of the order that the answers of the form
+/// come from, and the CPU feature set of the masked
 /// listing ([`topk_masked_at!`]).
 macro_rules! topk_pointer_functions {
     ($($method:ident, $ty:ty, $n:literal, $kept:literal, $order:ident,
@@ -875,7 +890,8 @@ macro_rules! topk_pointer_functions {
 }
 
 /// `topk_multi_functions!` makes one test per generated multi form of the top-k family
-/// of design decision D17, running its three methods at every count of arrays and at two
+/// of design decision D17, running the three methods of the form at every count of arrays
+/// and at two
 /// strides. The line names the three methods, the type of the values, the length of an
 /// array, the count of values each answer holds, the end of the order the answers come
 /// from, and the CPU feature set of the listing ([`topk_masked_at!`]).
@@ -918,9 +934,9 @@ include!(concat!(
 
 /// `the_other_end_of_the_pointer_is_rejected` runs the masked listing that answers with
 /// the largest values of a shape through the reference of the smallest forms, over
-/// random inputs whose two ends hold different values, and fails when that listing
-/// answers with the `K` smallest on any of them. The largest listing of a shape is the
-/// deliberately wrong version of its own smallest form, and this is the check of that
+/// random inputs whose two ends hold different values, and fails when the listing
+/// answers with the `K` smallest on any input. The largest listing of a shape is the
+/// deliberately wrong version of the smallest form of the shape, and the run is the check of that
 /// check (design decisions D24 and D21).
 #[cfg(not(sortnet_asm_arm))]
 fn the_other_end_of_the_pointer_is_rejected<T, const K: usize>(
@@ -955,7 +971,8 @@ fn the_other_end_of_the_pointer_is_rejected<T, const K: usize>(
 }
 
 /// The masked listing of a shape that answers with the largest values is the wrong
-/// version of its own smallest form, and the pointer check has to reject it. The shapes
+/// version of the smallest form of the shape, and the pointer check has to reject the
+/// wrong version. The shapes
 /// are the two counts of `k` beside 8 and the widest array of one of the types.
 #[cfg(not(sortnet_asm_arm))]
 #[test]
@@ -1028,7 +1045,8 @@ fn the_other_end_of_the_multi_is_rejected<T, const N: usize, const K: usize>(
 }
 
 /// The multi listing of a shape that answers with the largest values is the wrong
-/// version of its own smallest form, and the check of the multi form has to reject it.
+/// version of the smallest form of the shape, and the check of the multi form has to
+/// reject the wrong version.
 #[cfg(not(sortnet_asm_arm))]
 #[test]
 fn the_largest_multi_form_of_each_shape_fails_the_check_of_its_smallest_form() {
@@ -1053,8 +1071,8 @@ fn the_largest_multi_form_of_each_shape_fails_the_check_of_its_smallest_form() {
 }
 
 /// The strided method refuses a stride with no room for an array, because two arrays
-/// would then share its values, and one with no room for an answer, because two
-/// answers would then be written over one another.
+/// would then share one run of values, and a stride with no room for an answer, because
+/// two answers would then be written over one another.
 #[cfg(not(sortnet_asm_arm))]
 #[test]
 #[should_panic(expected = "has no room for an array of 128 values")]
@@ -1072,7 +1090,7 @@ fn a_multi_stride_with_no_room_for_an_array_panics() {
 }
 
 /// The pointer form refuses more values than the listing was built for, which no read
-/// of the listing reaches and no answer of it could be taken from.
+/// of the listing reaches and no answer could be taken from.
 #[cfg(not(sortnet_asm_arm))]
 #[test]
 #[should_panic(expected = "takes at most 128 values")]

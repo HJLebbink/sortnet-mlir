@@ -1,47 +1,62 @@
 //! The two extra forms of the key-value family of design decision D18 sort the storage
-//! of their caller. The pointer form (`_ptr`, design decision D21) takes the first place
-//! of the two slices of one pair and their length; the multi form (design decision D17)
+//! of the caller. The pointer form (`_ptr`, design decision D21) takes the first place
+//! of the two slices of one pair and the length of the pair; the multi form (design
+//! decision D17)
 //! takes the first array of each kind, a count, and the distance from one array to the
-//! next in values of that array.
+//! next in values of the array.
 //!
 //! Both forms must keep what the array form keeps, and the checks ask the three
-//! questions of `crates/sort-functions/sortnet-mlir/tests/kv.rs` of every one of them: the keys come out as
-//! the reference sort of the order leaves them, every position of the carried array
-//! answers once, and the key at a position entered beside the position the carried
-//! vector holds there. Each array enters as an argsort, holding the positions its own
-//! kind of value counts, so the answer names the source of every sorted key.
+//! questions of `crates/sort-functions/sortnet-mlir/tests/kv.rs` of each form: the keys
+//! come out as
+//! the reference sort of the order leaves the keys, every position of the carried array
+//! answers once, and the key at a position entered beside the position that the carried
+//! vector holds at the position. Each array enters as an argsort, holding the positions
+//! that
+//! the kind of value of the array counts, so the answer names the source of every sorted
+//! key.
 //!
-//! Each form adds what the array form has no need to answer for, and that is what the
-//! checks press on.
+//! Each form adds what the array form has no need to answer for, and the checks press on
+//! the addition of the form.
 //!
-//! - The pointer form moves only what the caller owns. Its mask reaches the first
-//!   `length` places of either slice, so a place past them keeps the value the caller
-//!   left there. The read fills every lane behind them with the key that sorts last,
-//!   beside a carried value nothing reads back, which sends those lanes to the far end
-//!   of the sorted register. A pair of the caller whose own key equals that key cannot
-//!   be told apart from a filled lane, so its carried value can come out as the one a
-//!   filled lane holds. Every other pair keeps its carried value beside its own key,
-//!   and the keys come out as the reference sort leaves them whatever the pair holds
+//! - The pointer form moves only what the caller owns. The mask of the form reaches the
+//!   first
+//!   `length` places of either slice, so a place past the first `length` places keeps the
+//!   value that the caller
+//!   left there. The read fills every lane behind the first `length` places with the key
+//!   that sorts last,
+//!   beside a carried value that nothing reads back, which sends the lanes to the far end
+//!   of the sorted register. A pair of the caller whose key equals the key of the filled
+//!   lanes
+//!   cannot be told apart from a filled lane, so the carried value of the pair can come out
+//!   as the
+//!   value that a filled lane holds. Every other pair keeps the carried value of the pair
+//!   beside the key of the pair,
+//!   and the keys come out as the reference sort leaves the keys whatever the pair holds
 //!   (`holds_the_pairs_of_a_pointer_form`). One test walks every length from 0 to 256
 //!   for one pair of each key width, always through the masked listing of the smallest
-//!   size that holds the length, which is how the drop-in sort picks one
-//!   (`crates/sort-functions/sortnet-mlir/src/dropin.rs`). Another lays the two slices against a page the
+//!   size that holds the length, which is how the drop-in sort picks a listing
+//!   (`crates/sort-functions/sortnet-mlir/src/dropin.rs`). Another test lays the two slices
+//!   against a page that the
 //!   OS never committed, so a read beside the pair stops the run instead of passing
 //!   quietly (`crates/sort-functions/sortnet-mlir/tests/multi_guard.rs`).
-//! - The multi form walks arrays of two kinds at once, and a key and its carried value
-//!   need not be the same width, so the two strides are separate. Every method of the
+//! - The multi form walks arrays of two kinds at once, and a key and the carried value of
+//!   the
+//!   key need not be of equal width, so the two strides are separate. Every method of the
 //!   multi form is therefore run over a multi whose two strides differ: that is where a
 //!   form that gave both arrays one stride loses every pair after the first.
 //!
 //! The last two tests are the deliberate wrongness of the two forms, the way the array
-//! form asks that a carried move deciding each position of a pair on its own fails its
-//! check. One moves the pairs the way a pointer form that stored the whole register of
-//! its listing would; the other places the arrays the way a multi form that gave both
-//! arrays one stride would. Neither passes the check of its form.
+//! form asks that a carried move deciding each position of a pair alone fails the check of
+//! the
+//! position. One test moves the pairs the way a pointer form that stored the whole register
+//! of
+//! the listing of the pointer form would; the other test places the arrays the way a multi
+//! form that gave both
+//! arrays one stride would. Neither test passes the check of the form of the test.
 //!
 //! Both forms stand at the AVX-512 feature set alone, where the masked move of the
-//! pointer form exists and the family has its widest arrays (design decisions D17 and
-//! D21), so this file builds nothing for the Arm feature sets.
+//! pointer form exists and where the family has the widest arrays of the family (design
+//! decisions D17 and D21), so the file builds nothing for the Arm feature sets.
 
 #![cfg(not(sortnet_asm_arm))]
 
@@ -52,17 +67,18 @@ use sortnet_testkit::key::PaddingKey;
 use sortnet_testkit::timing::SEED;
 use sortnet_testkit::{Element, Order, Rng, Shapes, draws, expected};
 
-/// The count of arrays of every multi input. Three keeps the case where the listing
-/// itself still sorts the arrays before the last one, which its method hands to the
+/// The count of arrays of every multi input. Three keeps the case where the masked
+/// listing still sorts the arrays before the last array, which the method of the form hands
+/// to the
 /// array form on a copy.
 const COUNTS: [usize; 2] = [1, 3];
-/// Random inputs per function and kind of draw. One input of these forms already
-/// holds the whole multi of [`COUNTS[1]`] arrays, where the array form holds one
-/// array, so the run of the two extra forms budgets itself, as the pointer and multi
-/// forms of the top-k family do.
+/// Random inputs per function and kind of draw. One input of the forms already holds the
+/// whole multi of [`COUNTS[1]`] arrays, where the array form holds a single array, so the
+/// run of the two extra forms budgets the run of the two forms alone, as the pointer and
+/// multi forms of the top-k family do.
 const MULTI_INPUTS: usize = 40;
-/// The kinds of input these checks run. The equal keys of the input where one key
-/// fills the array are where a carried value parts from its own.
+/// The kinds of input that the checks run. The equal keys of the input where one key
+/// fills the array are where a carried value parts from the key of the value.
 const SHAPES: Shapes = Shapes {
     edges: false,
     kept_in_front: None,
@@ -72,8 +88,9 @@ const SHAPES: Shapes = Shapes {
 /// of design decision D21 sorts.
 const LONGEST: usize = 256;
 
-/// The pointer form of one function: it sorts the pairs it is handed, however many
-/// they are, inside one register of the size the function is built for.
+/// The pointer form of one function: the form sorts the pairs that the form is handed,
+/// however many
+/// pairs stand inside one register of the size that the function is built for.
 type Pointer<K, C> = Box<dyn Fn(&mut [K], &mut [C])>;
 
 /// A multi form of one function over `count` whole arrays of `N` pairs, each array
@@ -85,13 +102,14 @@ type Multi<K, C, const N: usize> = Box<dyn Fn(&mut [[K; N]], &mut [[C; N]])>;
 type AlignedMulti<K, C, const N: usize> =
     Box<dyn Fn(&mut [Aligned<[K; N]>], &mut [Aligned<[C; N]>])>;
 
-/// The multi form over two slices that step by a stride of their own, so that the room
+/// The multi form over two slices that step by a stride of the slice's own, so that the room
 /// after the last key of the last array is not also the room after the last carried
 /// value of the last array.
 type Strided<K, C> = Box<dyn Fn(&mut [K], &mut [C], usize, usize)>;
 
-/// The four methods of one key-value function, all of them the AVX-512 token's. The
-/// types arrive through the closures, which are the generated methods themselves.
+/// The four methods of one key-value function, all under the AVX-512 token of design
+/// decision D6. The
+/// types arrive through the closures, which are the generated methods of the function.
 struct Forms<K, C, const N: usize> {
     pointer: Pointer<K, C>,
     back_to_back: Multi<K, C, N>,
@@ -99,7 +117,8 @@ struct Forms<K, C, const N: usize> {
     strided: Strided<K, C>,
 }
 
-/// `PaddingCarried` is a carried type of the pointer form, and the value its masked read
+/// `PaddingCarried` is a carried type of the pointer form, and the value that the masked
+/// read of the form
 /// puts into every lane behind the count. The key beside such a lane sorts last, so no
 /// move reads the value back, and any value of the type would do. The read fills the
 /// all-ones pattern of the type, which is the greatest value for every carried type of
@@ -110,9 +129,10 @@ trait PaddingCarried: Element {
 }
 
 /// `carried_padding` gives each carried type of the family the value of a lane behind
-/// the count. Every carried type counts the places of the array it is carried beside, so
-/// every one of them is unsigned, and the all-ones pattern of the type is its greatest
-/// value.
+/// the count. Every carried type counts the places of the array beside which the carried
+/// type is carried, so
+/// every carried type is unsigned, and the all-ones pattern of the type is the greatest
+/// value of the type.
 macro_rules! carried_padding {
     ($($ty:ty),* $(,)?) => {$(
         impl PaddingCarried for $ty {
@@ -125,14 +145,19 @@ macro_rules! carried_padding {
 carried_padding!(u8, u16, u32, u64);
 
 /// `holds_the_pairs_of_a_pointer_form` tells whether one pair that the pointer form
-/// sorted keeps its promise, which is the promise of design decision D18 less the pairs a
-/// masked read cannot keep. The keys are what the reference sort of `order` leaves,
+/// sorted keeps the promise of the form, which is the promise of design decision D18 less
+/// the pairs that
+/// a masked read cannot keep. The keys are what the reference sort of `order` leaves,
 /// whatever the pair holds. A pair whose key differs from the key of the lanes behind
-/// the count keeps its own carried value: the place of the answer holds the value that
-/// entered beside the key it holds, and no two places answer with the same pair. A pair
-/// whose key equals that key shares every bit with a lane the read filled, so its carried
-/// value can come out as the value such a lane holds, and only there. `lanes` is the
-/// width of the register the listing sorts, so `lanes` minus the count of pairs is how
+/// the count keeps the carried value of the pair: the place of the answer holds the value
+/// that
+/// entered beside the key that the place holds, and no two places answer with equal pairs.
+/// A pair
+/// whose key equals the key of the filled lanes shares every bit with a lane that the read
+/// filled, so the carried value of the pair can come out as the value such a lane holds,
+/// and only there. `lanes` is the
+/// width of the register that the listing sorts, so `lanes` minus the count of pairs is
+/// how
 /// many lanes the read filled.
 fn holds_the_pairs_of_a_pointer_form<K, C>(
     keys_in: &[K],
@@ -160,15 +185,17 @@ where
     let padding = K::behind(order);
     let filled_value = C::behind();
     // Every filled lane entered the network as one pair, the padding key beside the
-    // value nothing reads back. Each of them can end the sort in the place of one pair
-    // of the caller, and the only pair it cannot be told apart from is one whose key
+    // value that nothing reads back. Each filled lane can end the sort in the place of one
+    // pair
+    // of the caller, and the only pair that a filled lane cannot be told apart from is one
+    // whose key
     // equals the padding key.
     let mut filled = lanes - length;
     let sources = places::<C>(length);
     let mut answered = vec![false; length];
     for (&key, &place) in keys_out.iter().zip(carried) {
         // A place takes the pair of a caller that has answered for nothing else first,
-        // and only then a pair the read filled, because the two can hold one value.
+        // and only then a pair that the read filled, because the two can hold one value.
         let own_pair = sources
             .iter()
             .position(|&here| C::same(here, place))
@@ -185,17 +212,19 @@ where
 }
 
 /// `untouched` tells whether the places of `after` past the first `owned` still hold
-/// what `before` held there. The pointer form moves exactly the pairs of its caller, so
-/// what the caller owns beside them stays where it was.
+/// what `before` held at the places. The pointer form moves exactly the pairs of the
+/// caller, so
+/// what the caller owns beside the pairs stays where the caller left the places.
 fn untouched<T: Element>(before: &[T], after: &[T], owned: usize) -> bool {
     let block = 0..owned;
     first_moved(before, after, std::slice::from_ref(&block)).is_none()
 }
 
-/// `sources` returns, for every value of `sorted`, the place of `keys` it came from,
-/// taking the first place that still holds that value and has answered for nothing
-/// else. The two wrong versions below need the reference answer; a listing works its own
-/// out.
+/// `sources` returns, for every value of `sorted`, the place of `keys` that the value came
+/// from,
+/// taking the first place that still holds the value and has answered for nothing
+/// else. The two wrong versions below need the reference answer; a listing works out the
+/// answer of the listing.
 fn sources<K: Element>(keys: &[K], sorted: &[K]) -> Vec<usize> {
     let mut answered = vec![false; keys.len()];
     let mut out = Vec::with_capacity(sorted.len());
@@ -213,7 +242,7 @@ fn sources<K: Element>(keys: &[K], sorted: &[K]) -> Vec<usize> {
 }
 
 /// One input of a check: `COUNTS[1]` arrays of keys of one length, and the kind of keys
-/// they hold for the message of an assertion.
+/// that the arrays hold for the message of an assertion.
 struct Input<K, const N: usize> {
     /// The arrays of keys.
     keys: Vec<[K; N]>,
@@ -229,11 +258,13 @@ fn chunked<K: Element, const N: usize>(values: &[K]) -> Vec<[K; N]> {
         .collect()
 }
 
-/// `inputs` returns every kind of input one function of the family sees: the same kinds
-/// the checks of the array form run (`crates/sort-functions/sortnet-mlir/tests/kv.rs`), the equal keys among
-/// them, because equal keys are where a carried value parts from its own. One input
-/// holds the whole multi, so every array of a `COUNTS[1]` stands in one draw, and the
-/// shortest count of the run reads the arrays the draw begins with.
+/// `inputs` returns every kind of input that one function of the family sees. The kinds
+/// are the kinds of the checks of the array form, listed in
+/// `crates/sort-functions/sortnet-mlir/tests/kv.rs`.
+/// Equal keys are among the kinds, because equal keys are where a carried value parts
+/// from the key of the value. One input holds the whole multi, so every array of a
+/// `COUNTS[1]` stands in one draw, and the shortest count of the run reads the arrays that
+/// the draw begins with.
 fn inputs<K: Element, const N: usize>(rng: &mut Rng, name: &str) -> Vec<Input<K, N>> {
     draws(rng, N * COUNTS[1], MULTI_INPUTS, name, &SHAPES)
         .into_iter()
@@ -244,8 +275,9 @@ fn inputs<K: Element, const N: usize>(rng: &mut Rng, name: &str) -> Vec<Input<K,
         .collect()
 }
 
-/// `check` asks the promise of design decision D18 of one multi once a form has sorted it
-/// in place, naming the form and the kind of input it sorted.
+/// `check` asks the promise of design decision D18 of one multi once a form has sorted the
+/// multi
+/// in place, naming the form and the kind of input that the form sorted.
 fn check<K, C, const N: usize>(
     name: &str,
     form: &str,
@@ -287,7 +319,7 @@ where
                 kind: input.kind,
             };
 
-            // The back-to-back form, and the aligned form over the same multi.
+            // Forms one after another, and the aligned form over one multi.
             let mut arrays = keys.to_vec();
             let mut carried: Vec<[C; N]> = (0..count).map(|_| indices::<C, N>()).collect();
             (forms.back_to_back)(&mut arrays, &mut carried);
@@ -309,7 +341,8 @@ where
             check(name, "aligned", order, &want, &arrays, &carried);
 
             // The strided form, over a multi whose two strides differ, so the arrays of
-            // one kind stand nowhere the other kind's do. This is where a multi form that
+            // one kind stand nowhere that the arrays of the other kind stand. Here the
+            // a multi form that
             // gave both arrays one stride loses every pair after the first.
             let (stride, carried_stride) = (N + 5, N + 11);
             let zero = C::try_from(0usize).ok().expect("zero counts");
@@ -338,8 +371,9 @@ where
             check(name, "strided", order, &want, &arrays, &carried);
 
             // The pointer form over the first array, at the length of the listing and at
-            // lengths short enough to leave places the caller owns behind the mask. The
-            // listing sorts the first `length` pairs of each slice and nothing beside them.
+            // lengths short enough to leave places that the caller owns behind the mask. The
+            // listing sorts the first `length` pairs of each slice and nothing beside the
+            // first `length` pairs.
             let keys_in = keys[0];
             let carried_in: [C; N] = indices::<C, N>();
             for length in [N, N - 1, N / 2, 1, 0] {
@@ -347,10 +381,12 @@ where
                 let mut carried = carried_in;
                 (forms.pointer)(&mut keys[..length], &mut carried[..length]);
                 // The lanes behind the count enter the network as the pair of the key
-                // that sorts last beside a value nothing reads back, so a pair of the
-                // caller at that key is the one pair the listing cannot keep whole. Every
-                // other pair keeps its own value beside its own key, and the keys come
-                // out as the reference sort leaves them whatever the pair holds
+                // that sorts last beside a value that nothing reads back, so a pair of the
+                // caller at that key is the single pair that the listing cannot keep whole.
+                // Every
+                // other pair keeps the value of the pair beside the key of the pair, and the
+                // keys come
+                // out as the reference sort leaves the keys whatever the pair holds
                 // (`holds_the_pairs_of_a_pointer_form`).
                 assert!(
                     holds_the_pairs_of_a_pointer_form(
@@ -377,7 +413,7 @@ where
 }
 
 /// `forms_of` returns the four methods of one function of the family, and leaves the
-/// test when this processor has no AVX-512 token to ask them of.
+/// test when the processor of the run has no AVX-512 token to ask the methods of.
 macro_rules! forms_of {
     ($ptr:ident, $back:ident, $aligned:ident, $strided:ident) => {{
         sortnet_testkit::with_token!(
@@ -425,8 +461,8 @@ include!(concat!(
 
 // The length sweep of the pointer form.
 
-/// One masked listing of a pair: the longest pair it sorts, and the method that sorts a
-/// pair of slices with it.
+/// One masked listing of a pair: the longest pair that the listing sorts, and the method
+/// that sorts a pair of slices with the listing.
 type Bucket<K, C> = (usize, Box<dyn Fn(&mut [K], &mut [C])>);
 
 /// `buckets_of` returns the masked listings of one pair and order, shortest first, so
@@ -445,22 +481,25 @@ macro_rules! buckets_of {
     }};
 }
 
-/// The keys one pair of the sweep holds. A pair whose key equals the key of the lanes
-/// behind the count is the one pair whose carried value can part from its own key, so the
-/// sweep draws that key on purpose and not only when a draw happens to give it.
+/// The keys that one pair of the sweep holds. A pair whose key equals the key of the lanes
+/// behind the count is the single pair whose carried value can part from the key of the
+/// value, so the
+/// sweep draws the key on purpose and not only when a draw happens to give the key.
 #[derive(Clone, Copy)]
 enum Keys {
     /// Every key drawn from the whole range of the type.
     Any,
     /// The key of the lanes behind the count at every other place, and an edge value of
-    /// the type between them, so that a filled lane stands beside a pair that only just
-    /// stops short of it.
+    /// the type between the places, so that a filled lane stands beside a pair that only
+    /// just
+    /// stops short of the key of the filled lanes.
     AtTheEnd,
     /// The key of the lanes behind the count in every place.
     All,
 }
 
-/// The kinds of keys [`sweep`] lays in a pair, in the order it lays them.
+/// The kinds of keys that [`sweep`] lays in a pair, in the order that the sweep lays the
+/// kinds.
 const KEY_KINDS: [Keys; 3] = [Keys::Any, Keys::AtTheEnd, Keys::All];
 
 impl Keys {
@@ -474,7 +513,7 @@ impl Keys {
     }
 
     /// `key` returns the key of place `at` of the pair, drawing what the kind leaves open
-    /// from `rng`, the one seeded generator of rule 12.
+    /// from `rng`, the single seeded generator of rule 12.
     fn key<K: Element + PaddingKey>(self, rng: &mut Rng, at: usize, order: Order) -> K {
         match self {
             Keys::Any => K::random(rng),
@@ -492,11 +531,11 @@ impl Keys {
 }
 
 /// `sweep` sorts every length from 0 to [`LONGEST`] with the masked listing of the
-/// smallest size that holds it, and asks that the keys come out as the reference sort
-/// leaves them, that every pair whose key differs from the key of the lanes behind the
-/// count kept its own carried value, and that no place past the caller's pairs moved. The
-/// caller owns `length` pairs at the front of an array of `LONGEST`, which is how a caller
-/// of the pointer form reaches a listing of the next size up.
+/// smallest size that holds the length, and asks that the keys come out as the reference
+/// sort leaves the keys, that every pair whose key differs from the key of the lanes behind
+/// the count kept the carried value of the pair, and that no place past the pairs of the
+/// caller moved. The caller owns `length` pairs at the front of an array of `LONGEST`,
+/// which is how a caller of the pointer form reaches a listing of the next size up.
 fn sweep<K, C>(name: &str, order: Order, buckets: &[Bucket<K, C>])
 where
     K: Element + PaddingKey,
@@ -511,10 +550,11 @@ where
                 panic!("{name}: no masked listing of the family holds {length} pairs")
             });
         let size = *size;
-        // The places past the caller's pairs belong to the caller and hold anything: the
-        // masked move of the pointer form may not touch one of them. Only the first
-        // `length` of each array is the pair the caller handed over, and its carried array
-        // holds the places of that pair, so the answer names the source of every key.
+        // The places past the pairs of the caller belong to the caller and hold anything:
+        // the masked move of the pointer form may not touch a place past the pairs. Only
+        // the first `length` of each array is the pair that the caller handed over, and
+        // the carried array of the pair holds the places of the pair, so the answer names
+        // the source of every key.
         let caller_keys: Vec<K> = (0..LONGEST).map(|_| K::random(&mut rng)).collect();
         let caller_carried: Vec<C> = (0..LONGEST).map(|_| C::random(&mut rng)).collect();
         let pair_carried: Vec<C> = places(length);
@@ -551,16 +591,22 @@ where
     }
 }
 
-/// The pointer form of design decision D21 sorts every length the family reaches, with the
-/// masked listing of the smallest size that holds it: one pair of each of the four key
+/// The pointer form of design decision D21 sorts every length that the family reaches, with
+/// the
+/// masked listing of the smallest size that holds the length: one pair of each of the four
+/// key
 /// widths, in both orders, for every length from 0 to 256, and each pair over three kinds
-/// of key. The keys come out as the reference sort leaves them, every pair whose key
-/// differs from the key of the lanes behind the count keeps its own carried value, and no
-/// place past the caller's pairs moves. Two of the kinds draw that key on purpose, once
+/// of key. The keys come out as the reference sort leaves the keys, every pair whose key
+/// differs from the key of the lanes behind the count keeps the carried value of the pair,
+/// and no
+/// place past the pairs of the caller moves. Two of the kinds draw the key of the filled
+/// lanes on purpose, once
 /// beside random keys and once beside the edge values of the type (`Keys`). A float key
-/// reaches its listing through the key map of design decision D3, so the two float pairs of
-/// the family walk the sweep too: their reference is the order of `total_cmp`, and two of
-/// their values count as equal only when their bits are equal.
+/// reaches the listing of the key through the key map of design decision D3, so the two
+/// float pairs of
+/// the family walk the sweep too: the reference of the two float pairs is the order of
+/// `total_cmp`, and two values of a float pair count as equal only when the bits of the two
+/// are equal.
 #[test]
 fn the_pointer_form_sorts_every_length_from_zero_to_256_pairs() {
     // One pair of each key width: a byte, two bytes, four bytes, eight bytes.
@@ -632,14 +678,19 @@ fn the_pointer_form_sorts_every_length_from_zero_to_256_pairs() {
     );
 }
 
-// The two wrong versions. Each is the move a listing would make had it dropped the one
-// thing its form adds, and each fails the check its form runs, the way the wrong carried
+// The two wrong versions. Each version is the move that a listing would make had the
+// listing dropped the single
+// thing that the form of the listing adds, and each version fails the check that the form
+// runs, the way the wrong carried
 // move of `crates/sort-functions/sortnet-mlir/tests/kv.rs` fails the check of the array form.
 
 /// `writes_the_whole_register` moves the pairs the way a pointer form that stored the
-/// whole register of its listing would: it sorts the caller's `length` pairs beside the
+/// whole register of the listing of the form would: the wrong version sorts the pairs of
+/// the caller
+/// beside the
 /// padding of the mask, the key that sorts last beside a carried value of zero, and then
-/// writes back every place of the listing, including the places past the pairs the caller
+/// writes back every place of the listing, including the places past the pairs that the
+/// caller
 /// owns.
 fn writes_the_whole_register(
     keys_in: &[u32; 16],
@@ -647,16 +698,18 @@ fn writes_the_whole_register(
     order: Order,
 ) -> ([u32; 16], [u32; 16]) {
     let pair = &keys_in[..length];
-    // The padding of the mask: the key that sorts last, beside a carried value nothing
-    // reads, sorted in with the caller's pairs.
+    // The padding of the mask: the key that sorts last, beside a carried value that
+    // nothing
+    // reads, sorted in with the pairs of the caller.
     let last = *expected(pair, order)
         .last()
         .expect("the caller owns at least one pair");
     let mut padded: Vec<u32> = pair.to_vec();
     padded.resize(16, last);
     let sorted = expected(&padded, order);
-    // The whole register goes back: the keys the sort left in every one of its places,
-    // and a carried value for each, zero wherever the padding of the mask sits.
+    // The whole register goes back: the keys that the sort left in every place of the
+    // register,
+    // and a carried value for each place, zero wherever the padding of the mask sits.
     let mut keys = [last; 16];
     keys.copy_from_slice(&sorted);
     let mut carried = [0u32; 16];
@@ -669,14 +722,14 @@ fn writes_the_whole_register(
     (keys, carried)
 }
 
-/// A pointer form that stored the whole register of its listing would move the places its
-/// caller owns beside the pairs, which is exactly what the pointer check asks about. The
-/// check fails that form, so the check is worth running.
+/// A pointer form that stored the whole register of the listing of the form would move the
+/// places that the caller owns beside the pairs, which is exactly what the pointer check
+/// asks about. The check fails that form, so the check is worth running.
 #[test]
 fn the_pointer_check_rejects_a_form_that_writes_the_whole_register_of_its_listing() {
     let length = 5;
     let keys_in: [u32; 16] = [7, 3, 11, 1, 9, 4, 12, 2, 8, 0, 6, 10, 13, 5, 14, 15];
-    // The caller left something of its own in every place past the pair.
+    // The caller left something of the caller's own in every place past the pair.
     let carried_in: [u32; 16] = std::array::from_fn(|at| 100 + at as u32);
     let (keys_out, carried_out) = writes_the_whole_register(&keys_in, length, Order::Ascending);
     assert!(
@@ -688,10 +741,10 @@ fn the_pointer_check_rejects_a_form_that_writes_the_whole_register_of_its_listin
 }
 
 /// `one_stride_for_both_arrays` places the arrays of a multi the way a multi form that
-/// took one stride for both kinds would: it walks the keys at the caller's stride and
-/// writes each sorted array of carried values at that same stride, whatever the width of
-/// a carried value is. The caller sized both of its slices for their own strides, which
-/// is the room the naive walk has to work in.
+/// took one stride for both kinds would: the wrong version walks the keys at the stride of
+/// the caller and writes each sorted array of carried values at that same stride, whatever
+/// the width of a carried value is. The caller sized the two slices for the strides of the
+/// two kinds, which is the room the naive walk has to work in.
 fn one_stride_for_both_arrays(
     keys: &[[u32; 16]],
     stride: usize,
@@ -713,14 +766,14 @@ fn one_stride_for_both_arrays(
     (flat_keys, flat_carried)
 }
 
-/// A multi form that gave the carried arrays the caller's stride for the keys leaves the
-/// carried answer of every array after the first out of reach of the check, which reads
-/// each array at the stride it was given. The check fails that form, so the check of the
-/// strided form is worth running.
+/// A multi form that gave the carried arrays the stride of the caller for the keys leaves
+/// the carried answer of every array after the first out of reach of the check, which reads
+/// each array at the stride given to that array. The check fails that form, so the check of
+/// the strided form is worth running.
 #[test]
 fn the_multi_check_rejects_a_form_that_gives_both_arrays_one_stride() {
     const N: usize = 16;
-    // The caller's two strides, as the method takes them.
+    // The two strides of the caller, the strides that the method was given.
     let (stride, carried_stride) = (N + 5, N + 7);
     let keys: Vec<[u32; N]> = chunked(
         &(0..3 * N)
@@ -731,7 +784,8 @@ fn the_multi_check_rejects_a_form_that_gives_both_arrays_one_stride() {
         one_stride_for_both_arrays(&keys, stride, carried_stride, Order::Ascending);
     let mut caught = false;
     for (index, array) in keys.iter().enumerate() {
-        // The check reads each carried array at its own stride, as the method does.
+        // The check reads each carried array at the stride of the carried array, as the
+        // method does.
         let at = index * carried_stride;
         let carried: Vec<u32> = flat_carried[at..at + N].to_vec();
         let sorted = expected(array, Order::Ascending);
@@ -748,8 +802,9 @@ fn the_multi_check_rejects_a_form_that_gives_both_arrays_one_stride() {
 }
 
 // The guard page beside the pointer form: the pair of slices ends at the last byte the OS
-// committed, so a read beside it reaches a page that holds nothing. The check is that this
-// file finishes, which an assert cannot say for a read that should never have happened
+// committed, so a read beside the pair reaches a page that holds nothing. The check is
+// that the file finishes, which an assert cannot say for a read that should never have
+// happened
 // (`crates/sort-functions/sortnet-mlir/tests/multi_guard.rs`).
 
 #[cfg(sortnet_asm_x86)]
@@ -767,10 +822,10 @@ mod edge_of_the_pairs {
 
     /// `pairs_at_the_page_edge` places the `length` pairs of one function so that the
     /// array named `keys_last` ends at the last committed byte of the guard, the other
-    /// array of the pair at the far end of the same committed page, sorts them with the
+    /// array of the pair at the far end of one committed page, sorts the pairs with the
     /// pointer form, and compares the keys with the reference sort of the order. A form
-    /// that read beside its last pair reaches the page nothing committed, and the run
-    /// stops there: the check is that this line is reached.
+    /// that read beside the last pair of the array reaches a page that nothing committed,
+    /// and the run stops there: the check is that the run of the test reaches the end.
     fn pairs_at_the_page_edge<K, C>(
         name: &str,
         length: usize,
@@ -793,12 +848,13 @@ mod edge_of_the_pairs {
         let mut rng = Rng::new(SEED);
         let keys: Vec<K> = (0..length).map(|_| K::random(&mut rng)).collect();
         let carried: Vec<C> = (0..length).map(|_| C::random(&mut rng)).collect();
-        // The array that ends at the last committed byte starts a whole number of its own
-        // values short of it, so it is aligned: the page end is aligned, and the count of
-        // bytes of an array is a multiple of the width of its value. The other array of
-        // the pair needs no such care, because the pointer form takes the two of them
-        // wherever the caller put them: it stands at the far end of the page, where a
-        // read beside the first array cannot reach it.
+        // The array that ends at the last committed byte starts a whole number of values
+        // of the array short of that byte, so the array is aligned: the page end is
+        // aligned, and the count of bytes of an array is a multiple of the width of the
+        // value of the array. The other array of the pair needs no such care, because the
+        // pointer form takes the two arrays wherever the caller put the two: the second
+        // array stands at the far end of the page, where a read beside the first array
+        // cannot reach the second array.
         let edge_start = pages.writable_end() - at_edge;
         let far_start = pages.writable_start();
         let (keys_at, carried_at) = if keys_last {
@@ -806,9 +862,9 @@ mod edge_of_the_pairs {
         } else {
             (far_start, edge_start)
         };
-        // SAFETY: each region covers `bytes` of the committed page, the two of them
-        // together no more than the page holds, and nothing else holds this storage while
-        // the check runs.
+        // SAFETY: each region covers `bytes` of the committed page, the two regions
+        // together hold no more than the page holds, and nothing else holds the storage
+        // while the check runs.
         let (keys_slice, carried_slice) = unsafe {
             let keys = std::slice::from_raw_parts_mut(keys_at as *mut K, length);
             let carried = std::slice::from_raw_parts_mut(carried_at as *mut C, length);
@@ -828,12 +884,12 @@ mod edge_of_the_pairs {
         );
     }
 
-    /// The pointer form of design decision D21 moves exactly the pairs of its caller, so
-    /// neither array is read beside its last pair: with either of them laid against a page
-    /// nothing committed, the run still finishes and every key still comes out in the order
-    /// the reference sort leaves it. The pair is long enough to need the masked listing of
-    /// the next size up at the shorter length, which is where a read beside the last pair
-    /// would show.
+    /// The pointer form of design decision D21 moves exactly the pairs of the caller, so
+    /// neither array of the pair is read beside the last pair of the array: with either
+    /// array laid against a page that nothing committed, the run still finishes and every
+    /// key still comes out in the order that the reference sort leaves the key. The pair is
+    /// long enough to need the masked listing of the next size up at the shorter length,
+    /// which is where a read beside the last pair would show.
     #[test]
     fn a_pointer_sort_reads_no_byte_past_the_last_pair_of_its_caller() {
         sortnet_testkit::with_token!(

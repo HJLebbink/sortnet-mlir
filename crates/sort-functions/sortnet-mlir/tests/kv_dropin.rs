@@ -1,23 +1,25 @@
 //! The key-value drop-in sort of design decision D21 sorts a pair of slices and keeps every
-//! pair: the keys come out as Rust's sort leaves them, and every key stands beside the value
-//! that entered beside it, whatever the key holds.
+//! pair: the keys come out as Rust's sort leaves the keys, and every key stands beside the value
+//! that entered beside the key, whatever the key holds.
 //!
 //! Six pairs of types, both orders, every length from 0 to 300, and seven kinds of key. Two of
-//! the kinds hold the key a masked read fills a lane behind the count with, which a caller
-//! cannot tell apart from one of its own pairs (design decision D21), so they are laid out on
-//! purpose rather than left to a draw that happens to give them. Two more start the pair in one
-//! key, and two more hand the sort a pair that is already in the order it is asked for or in
-//! the other one. Past the 256 pairs of the largest generated size of the key-value family the
-//! split rounds of the long-list sort take the pair (`crates/sort-functions/sortnet-mlir/src/qsort.rs`), so the
-//! lengths of those rounds are checked one by one from 257 to 1,100 and at four counts past
-//! them; on a processor without AVX-512 the same lengths go to Rust's sort of the pairs.
+//! the kinds hold the key that a masked read fills a lane behind the count with, which a caller
+//! cannot tell apart from a pair of the caller's own (design decision D21), so the two kinds
+//! stand laid out on purpose rather than left to a draw that happens to give the key. Two more
+//! start the pair in one key, and two more hand the sort a pair that already stands in the
+//! order that the check asks for or in the opposite order. Past the 256 pairs of the largest
+//! generated size of the key-value family the
+//! split rounds of the long-list sort take the pair
+//! (`crates/sort-functions/sortnet-mlir/src/qsort.rs`), so the
+//! lengths of the rounds are checked one by one from 257 to 1,100 and at four counts past
+//! 1,100; on a processor without AVX-512 the lengths go to Rust's sort of the pairs.
 //!
-//! Two questions decide a pass. The keys answer the first: they equal what the reference sort
-//! of the order leaves, which gives the floats the order of `total_cmp` (design decision D3).
-//! The pairs answer the second: the multiset of `(key, value)` pairs that leaves equals the
+//! Two questions decide a pass. The keys answer the first: the keys equal what the reference
+//! sort of the order leaves, which gives the floats the order of `total_cmp` (design decision
+//! D3). The pairs answer the second: the multiset of `(key, value)` pairs that leaves equals the
 //! multiset that entered, counted by the bits of both. An answer that gave one key the value
-//! of another does not pass, and neither does one that left a filled pair in place of a pair
-//! the caller handed over.
+//! of another does not pass, and neither does an answer that left a filled pair in place of a
+//! pair that the caller handed over.
 
 use std::collections::HashMap;
 
@@ -35,8 +37,8 @@ const MAX_LENGTH: usize = 300;
 const PAST_THE_FAMILY: usize = 257;
 /// The largest length of the every-length check of the split rounds.
 const LONG_MAX_LENGTH: usize = 1_100;
-/// The lengths past the every-length check that a check still sorts, because a pair of them
-/// costs a sort of its own.
+/// The lengths past the every-length check that a check still sorts, because a pair of the
+/// lengths costs a sort of the length's own.
 const LARGE_LENGTHS: [usize; 4] = [1_024, 4_096, 8_192, 65_536];
 /// The largest length the guard of the two slices stands behind.
 #[cfg(sortnet_asm_x86)]
@@ -62,26 +64,29 @@ enum Kind {
     Any,
     /// A few values, so that equal keys are common.
     Few,
-    /// The key a masked read fills a lane behind the count with, in every place.
+    /// The key that a masked read fills a lane behind the count with, in every place.
     AllAtTheLimit,
-    /// That same key in every other place, and a key drawn from the whole range between.
+    /// That key in every other place, and a key drawn from the whole range between.
     LimitHereAndThere,
     /// One key drawn from the whole range, in every place.
     AllEqual,
-    /// The key the answer ends at in every place but the last, which holds the key that sorts
-    /// first of them. The split rounds have to stop on a part of nothing but copies of the key
-    /// the answer ends at, and must not stop on the part that holds the other. Only the x86 tests
-    /// draw it.
+    /// The key that the answer ends at in every place but the last, which holds the key that
+    /// sorts
+    /// first of the keys. The split rounds have to stop on a part of nothing but copies of the
+    /// key
+    /// that the answer ends at, and the rounds must not stop on the part that holds the other
+    /// key. Only the x86 tests
+    /// draw the kind.
     #[cfg(sortnet_asm_x86)]
     OneKeyBesideCopies,
     /// Keys already in the order the check asks for, which is the best case of a split.
     Sorted,
-    /// The same keys in the other order, which is the worst case of a split that takes the
-    /// first of them as its pivot.
+    /// The keys of the check in the opposite order, which is the worst case of a split that
+    /// takes the first key as the pivot.
     Reversed,
 }
 
-/// Every kind of key, in the order a check lays them.
+/// Every kind of key, in the order that a check lays the kinds.
 const KINDS: [Kind; 7] = [
     Kind::Any,
     Kind::Few,
@@ -92,8 +97,10 @@ const KINDS: [Kind; 7] = [
     Kind::Reversed,
 ];
 
-/// The kinds a check of the long lengths lays, which leaves out the two that share their keys
-/// with another kind of every shorter length, to keep a pair of 65,536 of them affordable.
+/// The kinds that a check of the long lengths lays, which leaves out the two kinds that share
+/// the keys of the two kinds with another kind of every shorter length, to keep a pair of
+/// 65,536
+/// pairs affordable.
 const LONG_KINDS: [Kind; 5] = [
     Kind::Any,
     Kind::Few,
@@ -129,13 +136,14 @@ fn wanted_order(order: Order) -> Wanted {
 }
 
 /// `keys_of` returns `length` keys of `kind`, drawing what the kind leaves open from `rng`,
-/// the one seeded generator of rule 12. The limit key is the key a masked read fills a lane
+/// the single seeded generator of rule 12. The limit key is the key that a masked read fills a
+/// lane
 /// behind the count with, which a pair of the caller at that key cannot be told apart from:
 /// the limit of the masked form of design decision D21.
 fn keys_of<Key: PaddingKey>(kind: Kind, length: usize, order: Order, rng: &mut Rng) -> Vec<Key> {
     let mut equal: Option<Key> = None;
-    // The key the answer of `order` ends at, and the key that sorts first of them: the two
-    // ends of the order, which the kind of copies holds beside the first of them.
+    // The key that the answer of `order` ends at, and the key that sorts first of the keys: the
+    // two ends of the order, which the kind of copies holds beside the first key.
     #[cfg(sortnet_asm_x86)]
     let (last, first) = match order {
         Order::Ascending => (
@@ -160,8 +168,8 @@ fn keys_of<Key: PaddingKey>(kind: Kind, length: usize, order: Order, rng: &mut R
                     Key::random(rng)
                 }
             }
-            // The one key of the kind is drawn once, so that every place holds what the
-            // answer has to leave in every place.
+            // The single key of the kind is drawn once, so that every place holds what the
+            // answer has to leave in the place.
             Kind::AllEqual => *equal.get_or_insert_with(|| Key::random(rng)),
             #[cfg(sortnet_asm_x86)]
             Kind::OneKeyBesideCopies => {
@@ -175,8 +183,9 @@ fn keys_of<Key: PaddingKey>(kind: Kind, length: usize, order: Order, rng: &mut R
         })
         .collect();
     if matches!(kind, Kind::Sorted | Kind::Reversed) {
-        // A check asks for one order, so the keys that are already in it need no work, and
-        // the keys of the other order are those read backwards.
+        // A check asks for a single order, so the keys that are already in the order need no
+        // work, and
+        // the keys of the opposite order are the keys read backwards.
         keys = expected(&keys, wanted_order(order));
         if kind == Kind::Reversed {
             keys.reverse();
@@ -185,8 +194,8 @@ fn keys_of<Key: PaddingKey>(kind: Kind, length: usize, order: Order, rng: &mut R
     keys
 }
 
-/// `bits` is the bits of a key or of a value as far as they reach into 64 of them. Two pairs
-/// count as one when both of their values hold the same bits, which is what the order of
+/// `bits` is the bits of a key or of a value as far as the bits reach into 64 bits. Two pairs
+/// count as one when the two values of a pair hold equal bits, which is what the order of
 /// `total_cmp` promises of a float key (design decision D3).
 trait Bits: Copy {
     /// `bits` returns the bits of `self`.
@@ -213,7 +222,7 @@ bits_of! {
     f64 => |value: f64| value.to_bits(),
 }
 
-/// `pairs_of` returns the pairs of the two slices, in the order they stand.
+/// `pairs_of` returns the pairs of the two slices, in the order that the two slices stand.
 fn pairs_of<Key: Copy, Value: Copy>(keys: &[Key], values: &[Value]) -> Vec<(Key, Value)> {
     keys.iter()
         .zip(values)
@@ -221,7 +230,7 @@ fn pairs_of<Key: Copy, Value: Copy>(keys: &[Key], values: &[Value]) -> Vec<(Key,
         .collect()
 }
 
-/// `counted` returns how often each pair of `pairs` stands in it, keyed by the bits of the
+/// `counted` returns how often each pair of `pairs` stands in `pairs`, keyed by the bits of the
 /// key and of the value of a pair.
 fn counted<Key: Bits, Value: Bits>(pairs: &[(Key, Value)]) -> HashMap<(u64, u64), usize> {
     let mut counts: HashMap<(u64, u64), usize> = HashMap::new();
@@ -231,7 +240,8 @@ fn counted<Key: Bits, Value: Bits>(pairs: &[(Key, Value)]) -> HashMap<(u64, u64)
     counts
 }
 
-/// `answer` is the two slices a check sorted, beside what entered them, which the message of
+/// `answer` is the two slices a check sorted, beside what entered the two slices, which the
+/// message of
 /// an assertion prints when one of the two questions is answered wrong.
 struct Answer<'a, Key: Copy, Value: Copy> {
     keys_in: &'a [Key],
@@ -285,8 +295,9 @@ impl<Key: Element + Bits, Value: Element + Bits> Answer<'_, Key, Value> {
 }
 
 /// `check` sorts one pair of slices in `order` with [`sort_kv`], and with
-/// [`sort_kv_unstable`] in the ascending direction, which owes the same answer, and asks the
-/// two questions of each. `wanted` is what the reference sort of `order` leaves of `keys_in`.
+/// [`sort_kv_unstable`] in the ascending direction, which owes an equal answer, and asks the
+/// two questions of the two sorts. `wanted` is what the reference sort of `order` leaves of
+/// `keys_in`.
 fn check<Key>(keys_in: &[Key], values_in: &[Key::Value], wanted: &[Key], order: Order, what: &str)
 where
     Key: PaddingKey + KvElement + Bits,
@@ -323,7 +334,8 @@ where
 
 /// `over_the_values_of` checks the pair of `keys_in` beside the values that name the places
 /// the keys entered at, and `draws` times beside values drawn from the whole range of the value
-/// type, which may hold one value at several places and the greatest of them at any.
+/// type, which may hold one value at several places and the greatest of the values at any
+/// place.
 fn over_the_values_of<Key>(keys_in: &[Key], order: Order, kind: Kind, draws: usize, rng: &mut Rng)
 where
     Key: PaddingKey + KvElement + Bits,
@@ -331,8 +343,9 @@ where
 {
     let length = keys_in.len();
     let wanted = expected(keys_in, wanted_order(order));
-    // The pair as an argsort: the value of each place names the place itself, so an answer
-    // that moved a value off its key answers with one place twice, and an answer that let a
+    // The pair as an argsort: the value of each place names the place, so an answer
+    // that moved a value off the key of the value answers with one place twice, and an answer
+    // that let a
     // filled pair in answers with a place no key entered at.
     let places_in = places::<Key::Value>(length);
     check(
@@ -372,7 +385,7 @@ where
 }
 
 /// How many pairs of slices a check of the long lengths lays at one length. A long pair costs
-/// more to sort and shows a lost pair sooner, so the longest of them stand for themselves.
+/// more to sort and shows a lost pair sooner, so the longest lengths stand alone.
 fn long_draws(length: usize) -> usize {
     match length {
         PAST_THE_FAMILY..=384 => 2,
@@ -382,8 +395,10 @@ fn long_draws(length: usize) -> usize {
 
 /// `run_long` checks one pair of types in one order over every count of pairs past the largest
 /// size of the key-value family, which the split rounds of the long-list sort take, and over the
-/// lengths past that check which one sort of its own still affords. The two questions are the
-/// ones of every shorter length: the keys come out as the reference sort leaves them, and the
+/// lengths past that check which a sort of the length's own still affords. The two questions
+/// are
+/// the questions of every shorter length: the keys come out as the reference sort leaves the
+/// keys, and the
 /// multiset of pairs that leaves is the multiset that entered.
 fn run_long<Key>(order: Order)
 where
@@ -406,8 +421,9 @@ where
 }
 
 /// `per_pair!` writes one test per pair of types, each running every length, every kind of key
-/// and both orders over the `run` of the caller. The name of each test names its pair, so a
-/// pair that fails says which it is.
+/// and both orders over the `run` of the caller. The name of each test names the pair of types,
+/// so a
+/// failing test names the pair that failed.
 macro_rules! per_pair {
     ($run:ident => $($test:ident, $key:ty, $value:ty;)*) => {$(
         #[test]
@@ -430,8 +446,9 @@ per_pair! {
 }
 
 // The counts of pairs above the largest size of the key-value family run the split rounds of
-// the long-list sort, which owe the same two answers: `run_long` asks them of every length from
-// 257 pairs to 1,100, and of the four lengths past that.
+// the long-list sort, which owe an equal pair of answers: `run_long` asks the two answers of
+// every length from
+// 257 pairs to 1,100, and of the four lengths past 1,100.
 per_pair! {
     run_long =>
     the_long_key_value_sort_keeps_every_pair_of_u32_keys_and_u32_values, u32, u32;
@@ -444,28 +461,33 @@ per_pair! {
 
 // Two codes cover the counts of pairs that the largest listing of the key-value family reaches
 // and the split rounds of the long-list sort reach: the masked listing of 256 pairs, and one
-// split followed by the listings of the two parts it leaves. For the three pairs whose value is
-// 64 bits wide the rounds sort the shorter of those counts in less time and the longer ones in
-// more, so each of those pairs names the count its window stops at. `docs/research-kv.md` holds
-// the runs of both routes that put the three counts where they stand. The checks below pin the
-// three, because a count moved by one pair hands a whole stretch of pairs to other code.
+// split followed by the listings of the two parts that the split leaves. For the three pairs
+// whose value is
+// 64 bits wide the rounds sort the shorter counts of a window in less time and the longer
+// counts in more, so each of the three pairs names the count that the window of the pair stops
+// at. `docs/research-kv.md` holds
+// the runs of both routes that put the three counts where the counts stand. The checks below
+// pin
+// the three counts, because a count moved by one pair hands a whole stretch of pairs to other
+// code.
 
 /// The largest count of pairs that a generated listing of the key-value family holds.
 const LARGEST_LISTING: usize = PAST_THE_FAMILY - 1;
 /// The largest count of pairs that a listing narrower than [`LARGEST_LISTING`] holds. A pair of
-/// that count or a shorter one goes to the listing of the size that holds it, which does less
+/// the count or a shorter count goes to the listing of the size that holds the pair, which does
+/// less
 /// work than the listing of 256 pairs does, so the two routes of a pair never meet there.
 const LARGEST_NARROW_LISTING: usize = 128;
 
 /// The largest count of pairs that the split rounds sort in less time than the listing of 256
 /// pairs does, for `u64` keys beside `u64` values.
 const U64_PAIR_WINDOW: usize = 232;
-/// The same count for `i64` keys beside `u64` values.
+/// The count of the window for `i64` keys beside `u64` values.
 const I64_PAIR_WINDOW: usize = 232;
-/// The same count for `f64` keys beside `u64` values.
+/// The count of the window for `f64` keys beside `u64` values.
 const F64_PAIR_WINDOW: usize = 232;
 
-/// Every pair of the drop-in sort beside the window its types name.
+/// Every pair of the drop-in sort beside the window that the types of the pair name.
 const WINDOWS: [(&str, usize); 6] = [
     ("u32 keys of u32 values", u32::ROUNDS_LARGEST),
     ("i32 keys of u32 values", i32::ROUNDS_LARGEST),
@@ -475,9 +497,10 @@ const WINDOWS: [(&str, usize); 6] = [
     ("f64 keys of u64 values", F64_PAIR_WINDOW),
 ];
 
-/// The window the library gives each of the six pairs is the one the times measured, and the
+/// The window that the library gives each of the six pairs is the window of the measured times,
+/// and the
 /// three pairs with a 32-bit value still name none: over every count that the listing of 256
-/// pairs covers, neither route led the other by more than the noise of a pinned run.
+/// pairs covers, neither route leads the other by more than the noise of a pinned run.
 #[test]
 fn the_window_of_every_pair_of_types_is_the_count_the_two_routes_measured() {
     assert_eq!(
@@ -494,10 +517,12 @@ fn the_window_of_every_pair_of_types_is_the_count_the_two_routes_measured() {
     );
 }
 
-/// A window reaches no count that the rounds cannot finish: it starts above the largest count a
+/// A window reaches no count that the rounds cannot finish: the window starts above the largest
+/// count that a
 /// narrower listing holds, where the rounds split the pair once and every part has a listing of
-/// its own, and it stops at or before the largest count of the family. A pair that names no
-/// window names zero, which is past every count the listing of 256 pairs is asked to sort.
+/// the part's own, and the window stops at or before the largest count of the family. A pair
+/// that names no
+/// window names zero, which is past every count that the listing of 256 pairs is asked to sort.
 #[test]
 fn a_window_leaves_both_routes_a_count_of_pairs_to_sort() {
     for (pair, window) in WINDOWS {
@@ -512,8 +537,8 @@ fn a_window_leaves_both_routes_a_count_of_pairs_to_sort() {
     }
 }
 
-/// A pair of one pair, and an empty pair, keep what they hold in both orders, and a sort of
-/// them would leave nothing to sort.
+/// A pair of one pair, and an empty pair, keep what the pair holds in both orders, and a sort
+/// of the two would leave nothing to sort.
 #[test]
 fn a_pair_shorter_than_two_pairs_keeps_what_it_holds() {
     let mut rng = Rng::new(SEED);
@@ -537,7 +562,8 @@ fn a_pair_shorter_than_two_pairs_keeps_what_it_holds() {
 }
 
 /// `sort_kv` of two slices of a different count panics, because a value that stands beside no
-/// key has nowhere to go, and a key with no value beside it would take one from nowhere.
+/// key has nowhere to go, and a key with no value beside the key would take a value from
+/// nowhere.
 #[test]
 #[should_panic(expected = "the two slices hold the same count of pairs")]
 fn a_pair_whose_two_slices_differ_in_length_panics() {
@@ -546,7 +572,8 @@ fn a_pair_whose_two_slices_differ_in_length_panics() {
     sort_kv(&mut keys, &mut values, Order::Ascending);
 }
 
-/// The descending answer of a pair is its ascending answer read backwards, pairs included.
+/// The descending answer of a pair is the ascending answer of the pair read backwards, pairs
+/// included.
 #[test]
 fn the_descending_answer_of_a_pair_is_its_ascending_answer_reversed() {
     let mut rng = Rng::new(SEED);
@@ -573,9 +600,11 @@ fn the_descending_answer_of_a_pair_is_its_ascending_answer_reversed() {
     }
 }
 
-/// The value of each place of an argsort names the place its own key entered at, which is what
+/// The value of each place of an argsort names the place that the key of the value entered at,
+/// which is what
 /// an argsort answers: the check reads every value back as a place and asks whether the key
-/// that entered at that place is the key the answer leaves there, once for each place.
+/// that entered at the place is the key that the answer leaves at the place, once for each
+/// place.
 #[test]
 fn the_values_of_a_pair_name_the_source_of_their_own_keys() {
     let mut rng = Rng::new(SEED);
@@ -597,23 +626,26 @@ fn the_values_of_a_pair_name_the_source_of_their_own_keys() {
 }
 
 // The guard behind each of the two slices: a slice ends at the last byte the OS committed, so
-// a read beside it reaches a page nothing committed, and a write beside it leaves a byte of
-// the fill behind. That the check of a read is that this file finishes, which an assert cannot
-// say for an access that should never have happened (`crates/sort-functions/sortnet-mlir/tests/kv_forms.rs`, which
-// lays its pair against a guard the same way).
+// a read beside the slice reaches a page that nothing committed, and a write beside the slice
+// leaves a byte of
+// the fill behind. The check of a read is that the check of the file finishes, which an assert
+// cannot
+// say for an access that should never have happened
+// (`crates/sort-functions/sortnet-mlir/tests/kv_forms.rs`, which
+// lays the pair against a guard in that way).
 
 #[cfg(sortnet_asm_x86)]
 mod edge_of_the_pair {
     use super::*;
     use sortnet_testkit::guard::{Edge, Pages};
 
-    /// The byte the fill leaves in every byte of the committed page that the slice does not
-    /// own, and that no sort writes there: a byte it wrote stands out from the fill, and a
+    /// The byte that the fill leaves in every byte of the committed page that the slice does not
+    /// own, and that no sort writes: a byte that a sort wrote stands out from the fill, and a
     /// byte of the fill answers for the pair.
     const FILL: u8 = 0xA5;
 
     /// The six key types of the key-value drop-in sort, listed once. Each `every_pair!` call
-    /// applies one check of this module to the pair of each of them.
+    /// applies one check of the module to the pair of each of the six key types.
     macro_rules! every_pair {
         ($check:ident $(, $argument:expr)*) => {
             $check::<u32>($($argument),*);
@@ -626,8 +658,9 @@ mod edge_of_the_pair {
     }
 
     /// `guarded` reserves one room for each of the two slices of `length` pairs of one pair of
-    /// types, with a reserved page at `edge` of each, and sorts a pair of every kind of keys of
-    /// `kinds` in both orders there, each slice standing against that edge.
+    /// types, with a reserved page at `edge` of each room, and sorts a pair of every kind of
+    /// keys of
+    /// `kinds` in both orders there, each slice standing against the edge.
     fn guarded<Key>(length: usize, edge: Edge, kinds: &[Kind])
     where
         Key: PaddingKey + KvElement + Bits,
@@ -650,9 +683,10 @@ mod edge_of_the_pair {
     }
 
     /// `sort_in_rooms` places the `length` pairs of one pair of types so that `edge` of each of
-    /// the two slices stands against the reserved page of its own room, sorts the pair, and
-    /// asks the two questions of the answer beside the one question of the fill: no byte
-    /// outside the slice holds anything but the byte the fill left in it.
+    /// the two slices stands against the reserved page of the room of the slice, sorts the pair,
+    /// and
+    /// asks the two questions of the answer beside the single question of the fill: no byte
+    /// outside the slice holds anything but the byte that the fill left in the byte.
     fn sort_in_rooms<Key>(
         keys_guard: &mut Pages,
         values_guard: &mut Pages,
@@ -670,9 +704,11 @@ mod edge_of_the_pair {
             (0..length).map(|_| Key::Value::random(&mut rng)).collect();
         keys_guard.fill(FILL);
         values_guard.fill(FILL);
-        // Each slice of the pair stands against the reserved page of its own guard, so neither
-        // has a committed byte at the edge it is laid at. The fill is read one byte at a time,
-        // so a byte the sort wrote beside its count stands out whatever width the type of that
+        // Each slice of the pair stands against the reserved page of the guard of the slice, so
+        // the slice has no committed byte at the edge where the slice is laid. The fill is read
+        // one byte at a time,
+        // so a byte that the sort wrote beside the count of the slice stands out whatever width
+        // the type of the
         // slice has.
         let keys = keys_guard.slice_at::<Key>(length, edge);
         let values = values_guard.slice_at::<Key::Value>(length, edge);
@@ -714,8 +750,10 @@ mod edge_of_the_pair {
 
     /// Every length from 0 to 256 pairs, of every pair of types the drop-in sort takes, in both
     /// orders, over the kind of keys that fills the pair with the limit key and the kind that
-    /// scatters it. No read and no write reaches a byte beside the two slices, so the run
-    /// finishes and every key still comes out in the order the reference sort leaves it.
+    /// scatters the keys across the range. No read and no write reaches a byte beside the two
+    /// slices, so the run
+    /// finishes and every key still comes out in the order that the reference sort leaves the
+    /// key.
     #[test]
     fn no_sort_of_the_key_value_drop_in_reaches_a_byte_beside_the_pair() {
         for length in 0..=GUARDED_MAX_LENGTH {
@@ -728,11 +766,13 @@ mod edge_of_the_pair {
         }
     }
 
-    /// The counts of pairs the split rounds of the long-list sort take, each of them so that
-    /// both of the two slices end at the last committed byte of its own guard. No read and no
-    /// write of a round, and no read and no write of the listing that finishes its part,
+    /// The counts of pairs that the split rounds of the long-list sort take, each count so that
+    /// both of the two slices end at the last committed byte of the guard of the slice. No read
+    /// and no
+    /// write of a round, and no read and no write of the listing that finishes the part of the
+    /// round,
     /// reaches a byte beside either slice, so the run finishes and every key still comes out in
-    /// the order the reference sort leaves it.
+    /// the order that the reference sort leaves the key.
     #[test]
     fn no_long_key_value_sort_reaches_a_byte_beside_either_slice() {
         for length in GUARDED_LONG_LENGTHS {
@@ -745,10 +785,13 @@ mod edge_of_the_pair {
         }
     }
 
-    /// The counts of pairs a check of the two routes of a pair stands at: the largest count the
-    /// listing of 128 pairs still holds and the first count past it, which the listing of 256
-    /// pairs takes; the two counts beside the count a pair hands back from the split rounds to
-    /// that listing; and the first count the rounds take on their own, past the largest listing.
+    /// The counts of pairs that a check of the two routes of a pair stands at: the largest count
+    /// that the
+    /// listing of 128 pairs still holds and the first count past the count, which the listing
+    /// of 256
+    /// pairs takes; the two counts beside the count that a pair hands back from the split rounds
+    /// to
+    /// the listing; and the first count that the rounds take alone, past the largest listing.
     fn counts_of_the_routes(window: usize) -> Vec<usize> {
         let mut counts = vec![
             LARGEST_NARROW_LISTING,
@@ -766,12 +809,15 @@ mod edge_of_the_pair {
 
     /// The three pairs whose value is 64 bits wide hand a window of counts to the split rounds
     /// of the long-list sort and leave the rest of the counts that the listing of 256 pairs
-    /// covers to that listing. Every count on either side of the two handovers is therefore
-    /// checked as carefully as the lengths of the library itself: with the kind of keys that
-    /// fills the pair with the key that sorts last and the kind that scatters it, in both
-    /// orders, and with each of the two slices laid against a reserved page at its end and at
-    /// its start. A window one pair wider or narrower changes which of the two codes answers for
-    /// a count, and neither of them may reach a byte beside a pair or lose a pair.
+    /// covers to the listing. Every count on either side of the two handovers is therefore
+    /// checked as carefully as the lengths of the library: with the kind of keys that
+    /// fills the pair with the key that sorts last and the kind that scatters the keys, in both
+    /// orders, and with each of the two slices laid against a reserved page at the end of the
+    /// slice and at
+    /// the start of the slice. A window one pair wider or narrower changes which of the two
+    /// codes
+    /// answers for
+    /// a count, and neither code may reach a byte beside a pair or lose a pair.
     #[test]
     fn the_pair_at_the_count_where_a_route_changes_keeps_every_pair_and_stays_inside_its_own() {
         at_the_counts_of_the_routes::<u64>();
@@ -780,7 +826,7 @@ mod edge_of_the_pair {
     }
 
     /// `at_the_counts_of_the_routes` runs the check of the two routes over one pair of types:
-    /// every count of [`counts_of_the_routes`] of its own window, against both edges.
+    /// every count of [`counts_of_the_routes`] of the window of the pair, against both edges.
     fn at_the_counts_of_the_routes<Key>()
     where
         Key: PaddingKey + KvElement + Bits,
@@ -793,14 +839,18 @@ mod edge_of_the_pair {
         }
     }
 
-    /// The counts of pairs the split rounds take, of the three pairs whose key is 32 or 64
+    /// The counts of pairs that the split rounds take, of the three pairs whose key is 32 or 64
     /// bits wide, in both orders, with the keys all the key that the answer ends at but for
-    /// the one that sorts first of them at the back of the pair, and with them all one key
+    /// the key that sorts first of the keys at the back of the pair, and with the keys all one
+    /// key
     /// drawn from the whole range: the rounds stop on the part of copies of one key and do
-    /// not stop on the part that holds the other, so every pair still comes out in the order
-    /// the reference sort leaves it. Each of the two slices stands against a reserved page at
-    /// the edge it is laid at, so a read of a part that walked past the end of it would change
-    /// a byte of the fill or fault on that page.
+    /// not stop on the part that holds the other key, so every pair still comes out in the order
+    /// that the reference sort leaves the pair. Each of the two slices stands against a reserved
+    /// page at
+    /// the edge where the slice is laid, so a read of a part that walked past the end of the
+    /// part
+    /// would change
+    /// a byte of the fill or fault on the page.
     #[test]
     fn the_rounds_of_a_pair_stop_on_a_part_of_one_key_and_nowhere_else() {
         let mut counts = GUARDED_LONG_LENGTHS.to_vec();

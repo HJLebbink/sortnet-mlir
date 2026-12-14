@@ -1,79 +1,86 @@
 //! The counting sort of the drop-in sort of design decision D21: above the largest
-//! generated listing, a slice of `u8` or `i8` is sorted by a histogram of the whole key
-//! space of its type and one run of equal values per value the slice holds.
+//! generated listing, a slice of `u8` or `i8` goes to a histogram of the whole key
+//! space of the type of the slice, and to one run of equal values per value the slice
+//! holds.
 //!
-//! The histogram says how many copies of each value the slice holds, so the answer is
-//! written straight out of the counters. The read of the slice is the histogram and its
-//! write is the runs, which leaves no third pass over the values and no compare of one
-//! value with another. The counters stand on the stack of the call and nothing is
-//! allocated.
+//! The histogram counts how many copies of each value the slice holds, so the runs
+//! write the answer straight out of the counters. The read of the slice is the
+//! histogram, and the write of the slice is the runs, which leaves no third pass over
+//! the values and no compare of one value with another. The counters stand on the stack
+//! of the call, and the sort allocates nothing.
 //!
-//! The code is portable Rust: no compress instruction reaches a value of 8 bits, so no
-//! capability token stands behind it and every processor counts these two types
-//! (`docs/design-rules.md` rule 10).
+//! The code is portable Rust. No compress instruction reaches a value of 8 bits, so no
+//! capability token stands behind the counting sort, and every processor counts the two
+//! types of 8 bits (`docs/design-rules.md` rule 10).
 
 use crate::dropin::{LARGEST_GENERATED, Order};
 
 /// The count of distinct values of a type of 8 bits, which is the count of counters one
-/// bank of its histogram needs, and the stride from one bank to the next.
+/// bank of the histogram of the type needs, and the stride from one bank to the next.
 const COUNTERS: usize = 1 << 8;
 
-/// The banks of counters the histogram of a long slice spreads its increments over.
+/// The banks of counters over which the histogram of a long slice spreads the
+/// increments.
 const BANKS: usize = 8;
 
-/// The shortest slice that the histogram counts with [`BANKS`] banks of counters. A shorter
-/// slice uses one bank.
+/// The shortest slice that the histogram counts with [`BANKS`] banks of counters. A
+/// shorter slice uses one bank.
 ///
 /// The banks cost 8 kilobytes of counters on the stack and a pass that adds the banks
-/// together. That pass runs over every key from the lowest to the highest key that the
-/// slice holds. The banks pay for it when a key repeats. With one bank, each increment of a
-/// repeated key waits for the store of the one before. With the banks, [`BANKS`] other
-/// increments stand between two increments of one counter.
+/// together. The add pass runs over every key from the lowest to the highest key that
+/// the slice holds. The banks pay for the add pass when a key repeats. With one bank,
+/// each increment of a repeated key waits for the store that came before. With the
+/// banks, [`BANKS`] other increments stand between two increments of one counter.
 ///
-/// The times come from a Xeon w5-2455X. One process ran pinned to one logical processor.
-/// Two builds of one tree, which differ in this constant alone, ran one behind the other
-/// in the same window. "Less time" and "more time" compare the banks with one bank.
+/// The times come from the Intel Xeon w5-2455X, in one process pinned to one logical
+/// processor. Two builds of one tree that differ in the `BANKS_FROM` constant alone run
+/// one behind the other in one window. "Less time" and "more time" compare the banks
+/// with one bank.
 ///
-/// - `i8` with a few distinct values: 15.3 to 17.6 % less time at every size from 2,000 to
-///   3,500 values. At 2,000 values the banks take 1,285 ns and one bank takes 1,524 ns.
+/// - `i8` with a few distinct values: 15.3 to 17.6 % less time at every size from 2,000
+///   to 3,500 values. At 2,000 values the banks take 1,285 ns and one bank takes 1,524
+///   ns.
 /// - `u8`: 1.5 to 10.6 % less time from 2,500 values, for random values and for a few
 ///   distinct values.
-/// - Random values: `i8` takes 0.7 to 4.6 % more time from 2,000 to 3,000 values. Below 2,000
-///   values both types take 8.6 to 18.8 % more time.
-/// - `u8` with a few distinct values at both ends of the key space, such as 0 to 3 and 252 to
-///   255: the pass that adds the banks then runs over all 256 keys of every bank. At 1,000
-///   values the banks take 965 ns and one bank takes 756 ns, which is 27.6 % more time.
-/// - Above the sizes measured here the banks are cheaper. They take 11 to 22 % out of the
-///   time per value at 10,000 values, and 19 to 69 % at 100,000 and at a million values.
+/// - Random values: `i8` takes 0.7 to 4.6 % more time from 2,000 to 3,000 values. Below
+///   2,000 values both types take 8.6 to 18.8 % more time.
+/// - `u8` with a few distinct values at both ends of the key space, such as 0 to 3 and
+///   252 to 255: the pass that adds the banks then runs over all 256 keys of every bank.
+///   At 1,000 values the banks take 965 ns and one bank takes 756 ns, which is 27.6 %
+///   more time.
+/// - Above the sizes measured here the banks are cheaper. The banks take 11 to 22 % out
+///   of the time per value at 10,000 values, and 19 to 69 % at 100,000 and at a million
+///   values.
 ///
-/// The switch stands at the size with the smallest largest loss. The loss of a slice is the
-/// extra time it takes on its side of the switch, against the faster of the two tables.
-/// At 2,000 values the largest loss is 12.8 %: an `i8` slice of 1,000 values with a few
-/// distinct values takes 716 ns with one bank and 635 ns with the banks. A switch at 1,000
-/// values would cost 27.6 % for a `u8` slice of that kind. A switch at 2,500 values would
-/// cost 18.6 % for an `i8` slice of 2,000 values of that kind.
+/// The switch stands at the size with the smallest largest loss. The loss of a slice is
+/// the extra time the slice takes on the side of the switch where the slice falls,
+/// against the faster of the two tables. At 2,000 values the largest loss is 12.8 %: an
+/// `i8` slice of 1,000 values with a few distinct values takes 716 ns with one bank and
+/// 635 ns with the banks. A switch at 1,000 values would cost 27.6 % for a `u8` slice of
+/// that kind. A switch at 2,500 values would cost 18.6 % for an `i8` slice of 2,000
+/// values of that kind.
 ///
-/// A slice that already reads in order never reaches the histogram, because the guard of
-/// the `ordered` module sorts it first. The ordered shapes therefore do not
+/// A slice that already reads in order never reaches the histogram, because the guard
+/// of the `ordered` module sorts the slice first. The ordered shapes therefore do not
 /// decide the switch.
 const BANKS_FROM: usize = 2_000;
 
 /// `Counted` is the element type of [`Counted::sort`]. The two types of 8 bits have the
-/// counting sort. Above them a type holds too many distinct values for one table of
-/// counters to stand on the stack of a caller, so the long slices of those types go to
-/// the split rounds or to Rust's sort instead.
+/// counting sort. Above the two types, a type holds too many distinct values for one
+/// table of counters to stand on the stack of a caller, so the long slices of the types
+/// go to the split rounds or to Rust's sort instead.
 pub(crate) trait Counted: Copy {
-    /// `sort` sorts `values` with the counting sort in `order` and returns whether it
-    /// sorted them. It answers that it did not for a slice that a generated listing
-    /// already holds, and for a type that has no counting sort.
+    /// `sort` sorts `values` with the counting sort in `order` and returns whether the
+    /// counting sort ran. The method declines a slice that a generated listing already
+    /// holds, and declines a type that has no counting sort.
     fn sort(values: &mut [Self], order: Order) -> bool {
         let _ = (values, order);
         false
     }
 }
 
-/// `Key` is a type of 8 bits that the histogram counts: the mapping from a value to its
-/// place in the key space of [`COUNTERS`] keys and back.
+/// `Key` is a type of 8 bits that the histogram counts: the mapping from a value to the
+/// place of the value in the key space of [`COUNTERS`] keys, and the inverse mapping.
 trait Key: Copy {
     /// `key` returns the place of `self` in the order of the type, from `0` to one below
     /// [`COUNTERS`].
@@ -84,12 +91,12 @@ trait Key: Copy {
 }
 
 /// `counted!` writes the [`Counted`] and [`Key`] impls of one type of 8 bits: the key of
-/// its values, which is their bits in the order of the type, and the runs that write the
-/// slice back.
+/// a value, which is the bits of the value in the order of the type, and the runs that
+/// write the slice back.
 ///
-/// `$key` maps a value to its place in the order of the type and `$value` is its
-/// inverse, which for a signed type flips the sign bit so that the order of the keys is
-/// the order of the type.
+/// `$key` maps a value to the place of the value in the order of the type, and `$value`
+/// is the inverse mapping, which for a signed type flips the sign bit so that the order
+/// of the keys is the order of the type.
 macro_rules! counted {
     ($ty:ty, $key:expr, $value:expr) => {
         impl Key for $ty {
@@ -107,8 +114,9 @@ macro_rules! counted {
                 if values.len() <= LARGEST_GENERATED {
                     return false;
                 }
-                // One bank of counters is a kilobyte and is the cheaper table of a slice
-                // short enough that its histogram does not pay for the extra banks.
+                // One bank of counters is a kilobyte and is the cheaper table of a
+                // slice short enough that the histogram of the slice does not pay for
+                // the extra banks.
                 if values.len() < BANKS_FROM {
                     let mut counters = [0u32; COUNTERS];
                     histogram_and_runs::<Self, 1>(values, &mut counters, order);
@@ -156,8 +164,8 @@ fn histogram_and_runs<T: Key, const BANKS: usize>(
         std::any::type_name::<T>()
     );
     let (low, high) = histogram::<T, BANKS>(values, counters);
-    // The banks counted the places of the slice that are BANKS apart from one another,
-    // so the count of one key is the sum of its counters of every bank.
+    // The banks count the places of the slice that are BANKS apart from one another, so
+    // the count of one key is the sum of the counters of the key in every bank.
     for key in low..=high {
         let mut count = counters[key];
         for bank in 1..BANKS {
@@ -188,19 +196,19 @@ fn histogram_and_runs<T: Key, const BANKS: usize>(
 /// `histogram` counts how many values of `values` hold each key, into `BANKS` banks of
 /// counters, and returns the lowest and the highest key the slice holds.
 ///
-/// The values of one bank are those whose place in the slice differs by a multiple of
-/// `BANKS`, so a value that repeats reaches one counter only every `BANKS` values. The
-/// load and the store of that counter then stand behind `BANKS` other increments rather
-/// than behind none, which is what a histogram of random values spends its time on. The
-/// two keys the ends of the slice reach let the runs skip the counters of the values the
-/// slice does not hold.
+/// The values of one bank are the values whose place in the slice differs by a multiple
+/// of `BANKS`, so a value that repeats reaches one counter only every `BANKS` values.
+/// The load and the store of the counter then stand behind `BANKS` other increments
+/// rather than behind none, which is where a histogram of random values spends the
+/// time. The two keys the ends of the slice reach let the runs skip the counters of the
+/// values the slice does not hold.
 fn histogram<T: Key, const BANKS: usize>(values: &[T], counters: &mut [u32]) -> (usize, usize) {
     let mut low = COUNTERS - 1;
     let mut high = 0;
     let mut at = 0;
     while at + BANKS <= values.len() {
-        // The values of a round are read before any of them is counted, so that the
-        // increments of one round stand apart from one another.
+        // The code reads the values of a round before counting any value of the round,
+        // so the increments of one round stand apart from one another.
         let mut keys = [0usize; BANKS];
         for (bank, key) in keys.iter_mut().enumerate() {
             *key = values[at + bank].key();
@@ -223,7 +231,7 @@ fn histogram<T: Key, const BANKS: usize>(values: &[T], counters: &mut [u32]) -> 
 }
 
 /// `run` writes the copies that `counters` counted for `key` at place `at` of `values`,
-/// and returns the place behind its last copy.
+/// and returns the place behind the last copy.
 fn run<T: Key>(values: &mut [T], counters: &[u32], key: usize, at: usize) -> usize {
     let copies = counters[key] as usize;
     if copies == 0 {
@@ -241,9 +249,9 @@ mod tests {
     use super::*;
     use crate::shapes::check_shapes;
 
-    /// The counting sort answers as `sort_unstable` does at every length of both tables:
-    /// the lengths of one bank of counters, the lengths beside the switch to [`BANKS`]
-    /// banks, and the lengths above them, from every shape of input.
+    /// The counting sort answers as `sort_unstable` does at every length of both
+    /// tables: the lengths of one bank of counters, the lengths beside the switch to
+    /// [`BANKS`] banks, and the lengths above the switch, from every shape of input.
     #[test]
     fn the_counting_sort_sorts_the_two_types_as_rusts_sort_does_at_every_table() {
         let mut rng = Rng::new(SEED);
@@ -258,8 +266,8 @@ mod tests {
         }
     }
 
-    /// The histogram counts every value of the slice into one of its banks, whatever the
-    /// count of banks, and names the two keys the ends of the slice reach.
+    /// The histogram counts every value of the slice into one bank of the histogram,
+    /// whatever the count of banks, and names the two keys the ends of the slice reach.
     fn check_histogram<T: Key + Element, const BANKS: usize>(length: usize) {
         let mut rng = Rng::new(SEED + length as u64);
         let values: Vec<T> = (0..length).map(|_| T::small(&mut rng)).collect();

@@ -9,9 +9,10 @@ readme = "README.md"
 documentation = "https://docs.rs/sortnet-mlir-core"
 keywords = ["sort", "sorting-network", "simd", "mlir", "avx512"]
 categories = ["algorithms"]
-# The package holds no generated file: the crate reads no listing, and the
-# listings of a CPU level go into that level's crate (design decision D20). Its
-# build script holds its half of the target rule as code, so it ships alone.
+# The package holds no generated file: the crate reads no listing, and the listings
+# of a CPU level go into the crate of the level (design decision D20). The build
+# script of the core crate holds the half of the target rule of the crate as code, so
+# the core crate ships alone.
 include = [
     "Cargo.toml",
     "README.md",

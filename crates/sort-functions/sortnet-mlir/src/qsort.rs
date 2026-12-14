@@ -1,54 +1,59 @@
-//! The long-list sort of the drop-in sort of design decision D21: from the switch length
-//! of its type a slice is split around a pivot until its parts are short enough for the
-//! generated sorts, which then finish them.
+//! `qsort` is the long-list sort of the drop-in sort of design decision D21. From the
+//! switch length of the element type, the rounds split a slice around a pivot until the
+//! parts are short enough for the generated sorts, and the generated sorts finish the
+//! parts.
 //!
-//! A split step loads one register of values, compares them with the pivot, and moves
-//! the two sides with two compressing stores. The block loop works on a region that is
-//! a whole number of registers: the values that do not fill a register are moved to the
-//! end of the part by a scalar peel first, and they already stand on the side they
-//! belong on. The pivot is the middle value of a sample taken at the middle of each
-//! bucket of the part, so the two sides of a split stay near equal and the count of
-//! rounds stays down.
+//! A split step loads one register of values, compares the values with the pivot, and
+//! moves the two sides with two compressing stores. The block loop works on a region
+//! that is a whole number of registers. A scalar peel first moves the values that do not
+//! fill a register to the end of the part, because the values already stand on the
+//! side where the values belong. The pivot is the middle value of a sample taken at the
+//! middle of each bucket of the part, so the two sides of a split stay near equal and the
+//! count of rounds stays down.
 //!
-//! Two rules hold a split step together. The first is that a store may only ever write
-//! a value the step has read already. The peel leaves the values that do not fill a
-//! register at the end of the part, where they belong anyway, and the step keeps the
-//! registers it has read and not yet stored in memory of its own, so that both store
-//! cursors stay behind both read cursors. The second is that the count a store needs is
-//! read from a register that no earlier store waits for: the block loop takes all of
-//! the mask registers and all of the counts of one block before it stores any of them,
-//! because the count of one register decides where the stores of the whole block go,
-//! and one such chain per block rather than one per register is what leaves the stores
-//! room to overlap.
+//! Two rules hold a split step together. The first rule says that a store may write only
+//! a value that the step has read already. The peel leaves the values that do not fill a
+//! register at the end of the part, where the values belong anyway. The step keeps the
+//! registers that the step has read and not yet stored in memory of the step, so that
+//! both store cursors stay behind both read cursors. The second rule says that the count
+//! a store needs comes from a register that no earlier store waits for. The block loop
+//! takes all the mask registers and all the counts of one block before the loop stores
+//! any of the registers, because the count of one register decides where the stores of
+//! the whole block go. One such chain per block, rather than one per register, is what
+//! leaves the stores room to overlap.
 //!
-//! A part is split at most [`DEPTH_LIMIT`] times: a split that goes wrong has then cost
-//! more than a whole sort of the part would, and Rust's sort, which guards against such
-//! an input itself, takes the part over. A part the rounds leave short enough goes to
-//! the generated sort of the smallest generated size that holds it, so the rounds and
-//! the networks together sort a slice of any length.
+//! The rounds split a part at most [`DEPTH_LIMIT`] times. A split that goes wrong has
+//! then cost more than a whole sort of the part would, and Rust's sort takes the part
+//! over, because Rust's sort guards against an input that splits badly. A part that the
+//! rounds leave
+//! short enough goes to the generated sort of the size that the dispatcher of the type
+//! picks for the length of the part, so the rounds and the networks together sort a
+//! slice of any length.
 //!
-//! The code reads and writes only the values of the slice its caller handed over. The
-//! peel touches single values, and every register move of a split step is masked, so no
-//! byte beside the slice is read or written (design decision D4).
+//! The code reads and writes only the values of the slice that the caller handed over.
+//! The peel touches single values, and every register move of a split step is masked, so
+//! no byte beside the slice is read or written (design decision D4).
 //!
 //! The split compares the keys of design decision D3, so the two float types need no key
-//! pass of their own: a step maps the register it loaded as it compares it. A
-//! descending order is split the other way round, which costs no pass either.
+//! pass of the types' own: a step maps the register that the step loaded as the step
+//! compares the register. A descending order is split the other way round, which costs no
+//! pass either.
 //!
-//! The same rounds sort two slices: the keys and the values that stand beside them, which
-//! is the key-value drop-in sort above the largest size of the key-value family. A step of
-//! that shape moves a value under the same mask and to the same place as its own key, so a
-//! part of at most 256 pairs goes to the key-value dispatch, where every pair is kept (design
-//! decision D21). The two shapes share the pivot, the block loop and the split guard, and
-//! differ by the one const generic that says whether a value moves beside the key.
+//! One set of rounds sorts two slices: the keys and the values that stand beside the
+//! keys. That shape is the key-value drop-in sort above the largest size of the key-value
+//! family. A step of that shape moves a value under the mask of the key and to the place
+//! of the key, so a part of at most 256 pairs goes to the key-value dispatch, where the
+//! dispatch keeps every pair (design decision D21). The two shapes share the pivot, the
+//! block loop and the split guard, and differ by the single const generic that says
+//! whether a value moves beside the key.
 //!
-//! A compress store names a value of 16, 32 or 64 bits, so those eight types have split
-//! rounds for their long slices. The store of 16 bits is the one that stands outside
-//! what the [`Avx512`] token proves, needing AVX-512 VBMI2 as well, and
-//! [`Part::split_supported`] is how the two types of that width answer for it themselves:
-//! on a processor without VBMI2, their long slices keep Rust's sort. The two types of 8
-//! bits have no compress instruction that reaches a value and are counted instead, in the
-//! `counting` module.
+//! A compress store names a value of 16, 32 or 64 bits, so the eight types of the three
+//! widths have split rounds for the long slices of the types. The compress store of 16
+//! bits stands outside what the [`Avx512`] token proves, because the store needs AVX-512
+//! VBMI2 as well. [`Part::split_supported`] is how the two types of that width answer for
+//! the extra extension: on a processor without VBMI2, the long slices of the two types
+//! keep Rust's sort. The two types of 8 bits have no compress instruction that reaches a
+//! value, so the counting module counts the two types instead.
 
 #![allow(unsafe_code, reason = "a split step is AVX-512 intrinsics")]
 
@@ -61,49 +66,50 @@ use crate::kvdropin::KvElement;
 use crate::kvdropin::kv_dispatch::{LARGEST_KV_GENERATED, SECOND_LARGEST_KV_GENERATED};
 
 /// The registers one round of the block loop reads, holds and stores. Eight is what
-/// x86-simd-sort reads at a time too, and it is enough that the stores of one block
-/// overlap the counts of the next.
+/// x86-simd-sort reads at a time too, and eight is enough that the stores of one block
+/// overlap the counts of the next block.
 const BLOCK: usize = 8;
 
-/// The registers a step reads before it stores any of them: the registers that do not
-/// fill a block, the first block of the region and the last one.
+/// The registers a step reads before the step stores any register: the registers that do
+/// not fill a block, the first block of the region and the last block.
 const HELD: usize = 3 * BLOCK;
 
-/// The shortest region the block loop runs on, counted in registers. A part of fewer
-/// registers is worked on one register at a time.
+/// The shortest region the block loop runs on, counted in registers. The loop works on a
+/// part of fewer registers one register at a time.
 const MIN_BLOCK_REGISTERS: usize = 3 * BLOCK;
 
 /// The values the pivot is the middle of: one from the middle of each bucket of the part,
 /// in order.
 const BUCKETS: usize = 8;
 
-/// The most times one part is split before Rust's sort takes it over.
+/// The most times the rounds split one part before Rust's sort takes the part over.
 const DEPTH_LIMIT: usize = 64;
 
 /// `split_step!` writes the split step of one element type, one comparison and one
-/// strictness. The steps of a type differ in the comparison alone: the strict one sends
-/// the values that sort before the pivot to the front, the non-strict one sends those
-/// and the copies of the pivot there too, and the two orders read the order the other
-/// way round.
+/// strictness. The steps of a type differ in the comparison alone. The strict step sends
+/// the values that sort before the pivot to the front. The non-strict step sends the
+/// values before the pivot and the copies of the pivot to the front too, and the
+/// descending order reads the comparison the other way round.
 ///
 /// A step of `PAIRS` moves the value that entered beside each key as well as the key, and
-/// reads nothing of the values otherwise. The two shapes are one body, because a value
-/// moves exactly where its own key moves: the count every store needs comes from the keys,
-/// so the cursors of the values and those of the keys are one pair of cursors.
+/// reads nothing of the values otherwise. The two shapes share one body, because a value
+/// moves exactly where the key of the value moves. The count that every store needs comes
+/// from the keys, so the cursors of the values and the cursors of the keys are one pair of
+/// cursors.
 ///
-/// - `$ty` is the element type, `$lanes` its values per register, and `$signed` the
-///   integer that the instructions of that width name. `$value` is the type of what stands
-///   beside a key, of the same width.
-/// - `$name` is the function, `$cmp` the compare into a mask register whose kept values
-///   go to the front, and `$keeps` the answer of the same relation for one value, which
-///   the scalar peel of the head of the part asks. `$relation` names that relation in the
-///   words the doc comment of the step reads.
-/// - `$pivot` writes the pivot beside `$cmp` into a register, and `$compress`, `$load`
-///   and `$mask` are the two moves and the mask type of that width. They move a key and a
-///   value alike, because the two are of one width.
-/// - Every step is AVX-512F code with the population count. A width whose compare, load
-///   or compress store stands outside that pair names the extension in `$($feature)*`, so
-///   that the attribute of the step covers every instruction of it.
+/// - `$ty` is the element type, `$lanes` is the count of values of the type per register,
+///   and `$signed` is the integer that the instructions of the width name. `$value` is the
+///   type of the value that stands beside a key, of equal width.
+/// - `$name` is the function, `$cmp` is the compare into a mask register whose kept values
+///   go to the front, and `$keeps` is the answer of the relation for one value, which the
+///   scalar peel of the head of the part asks. `$relation` names the relation in the words
+///   that the doc comment of the step reads.
+/// - `$pivot` writes the pivot beside `$cmp` into a register. `$compress`, `$load` and
+///   `$mask` are the two moves and the mask type of the width. The two moves handle a key
+///   and a value alike, because the key and the value share one width.
+/// - Every step is AVX-512F code with the population count. A width whose compare, load or
+///   compress store stands outside that pair names the extension in `$($feature)*`, so
+///   that the attribute of the step covers every instruction of the width.
 macro_rules! split_step {
     (
         $name:ident, $ty:ty, $value:ty, $lanes:expr, $signed:ty, $mask:ty, $cmp:path,
@@ -123,9 +129,9 @@ macro_rules! split_step {
             values: &mut [$value],
             pivot: $ty,
         ) -> usize {
-            // SAFETY: the attribute of this function says that its body is AVX-512F
-            // code, and the token that every caller here takes proves that the
-            // processor runs it.
+            // SAFETY: the attribute of the function says that the body of the function
+            // is AVX-512F code, and the token that every caller here takes proves that
+            // the processor runs the code.
             unsafe {
                 debug_assert!(
                     !PAIRS || values.len() == keys.len(),
@@ -150,8 +156,9 @@ macro_rules! split_step {
                     return front;
                 }
                 let base = region.as_mut_ptr();
-                // The values of the region stand beside its keys, so they start where its
-                // keys start. The pointer of a step that moves no value is never read.
+                // The values of the region stand beside the keys of the region, so the
+                // values start where the keys start. A step that moves no value never
+                // reads the pointer.
                 let value_base = if PAIRS {
                     values.as_mut_ptr().add(front).cast::<$signed>()
                 } else {
@@ -162,18 +169,20 @@ macro_rules! split_step {
                 let mut low = 0usize;
                 let mut high = whole;
                 // The registers the step has read and not stored yet. The block loop
-                // fills this from both ends of the region, and the short region fills it
-                // with the first register and, when there is room, the last one. The
-                // values a key register carries stand in the same place of `held_values`.
+                // fills the array from both ends of the region, and the short region
+                // fills the array with the first register and, when room remains, the
+                // last register. The values that a key register carries stand at the
+                // matching place of `held_values`.
                 let mut held = [_mm512_setzero_si512(); HELD];
                 let mut held_values = [_mm512_setzero_si512(); HELD];
                 let mut count = 0usize;
                 let mut read_front;
                 let mut read_back;
-                // `hold` stores one register the step read earlier, with the two
-                // cursors it moves. The registers of a step are always read whole, so
-                // the two masks of a register are a mask and its inverse. A value that
-                // moves goes under the mask of its own key, to the place that key takes.
+                // `hold` stores one register that the step read earlier, with the two
+                // cursors that the store moves. The step always reads the registers whole,
+                // so the two masks of a register are one mask and the inverse of the
+                // mask. A value that moves goes under the mask of the key of the value, to
+                // the place that the key takes.
                 let hold = |moved: __m512i,
                             moved_values: __m512i,
                             low: &mut usize,
@@ -195,8 +204,8 @@ macro_rules! split_step {
                 };
                 let registers = whole / $lanes;
                 // `read_at` loads the register of the region that starts at the place
-                // `at`, beside the values of the same places when the part carries them,
-                // behind the registers the step holds already.
+                // `at`, beside the values of the places when the part carries values,
+                // behind the registers that the step holds already.
                 let mut read_at = |at: usize| {
                     held[count] = $load(full, base.add(at) as *const $signed);
                     if PAIRS {
@@ -205,8 +214,8 @@ macro_rules! split_step {
                     count += 1;
                 };
                 if registers >= MIN_BLOCK_REGISTERS {
-                    // The registers that do not fill a block are read at the front with
-                    // the first block, so that every later read is a whole block.
+                    // The step reads the registers that do not fill a block at the front
+                    // with the first block, so that every later read is a whole block.
                     let odd = registers % BLOCK;
                     for index in 0..odd {
                         read_at(index * $lanes);
@@ -222,9 +231,10 @@ macro_rules! split_step {
                     read_back = BLOCK * $lanes;
                     while whole - read_front - read_back >= BLOCK * $lanes {
                         // The block comes from the back for as long as the back store
-                        // cursor has less than a block of room behind its read cursor,
-                        // and from the front once it has a block of room again. Reading
-                        // an end is the only thing that lets that end's stores move.
+                        // cursor has less than a block of room behind the read cursor of
+                        // the back, and from the front once the room again reaches a
+                        // block. Reading one end is the only step that lets the stores of
+                        // that end move.
                         let slack_back = high - (whole - read_back);
                         let from = if slack_back < BLOCK * $lanes {
                             read_back += BLOCK * $lanes;
@@ -306,15 +316,15 @@ macro_rules! split_step {
     };
 }
 
-/// `block_round!` writes one round of the block loop: it reads one block of registers,
-/// compares each of them with the pivot, counts what each of them keeps, and only then
-/// stores the block. A round of `pairs` reads and stores the values of each register too,
-/// under the mask of its own keys.
+/// `block_round!` writes one round of the block loop. The round reads one block of
+/// registers, compares each register with the pivot, counts what each register keeps, and
+/// only then stores the block. A round of `pairs` reads and stores the values of each
+/// register too, under the mask of the keys of the register.
 ///
-/// Every register, every mask and every count of the block is a variable of its own
+/// Every register, every mask and every count of the block is a variable of the round
 /// rather than an element of an array. An array lets the compiler keep the block in
-/// memory and read it back at each store, so that every value is loaded from the array
-/// three times instead of once.
+/// memory and read the block back at each store, so the compiler loads every value from
+/// the array three times instead of once.
 macro_rules! block_round {
     (
         block = $block:expr, base = $base:expr, vbase = $vbase:expr, pairs = $pairs:expr,
@@ -324,9 +334,9 @@ macro_rules! block_round {
         cmp = $cmp:path, compress = $compress:path, load = $load:path,
         registers = [$($reg:ident, $kept:ident, $to_front:ident, $values:ident, $at:expr);+ $(;)?]
     ) => {{
-        // The round reads one register per entry of the list, while the loop moves its
-        // cursors by `block` registers, so the two must be the same number. A list of
-        // the wrong length would leave values unread.
+        // The round reads one register per entry of the list, while the loop moves the
+        // cursors by `block` registers, so the two counts must match. A list of the wrong
+        // length would leave values unread.
         const _: () = assert!($block == [$($at),+].len());
         $(
             let $reg = $load($full, $base.add($from + ($at * $lanes)) as *const $signed);
@@ -363,16 +373,16 @@ macro_rules! block_round {
     }};
 }
 
-/// `one_value!` writes the read that answers whether a part holds one value only: it
-/// loads one register of the part at a time, compares every lane with that value, and
-/// stops at the first register that holds a value beside it. The read is what a part
-/// whose pivot sample is one value costs before a round is spent on it, so it walks the
-/// part no further than it must.
+/// `one_value!` writes the read that answers whether a part holds one value only. The
+/// read loads one register of the part at a time, compares every lane with the value, and
+/// stops at the first register that holds another value. The read is what a part whose
+/// pivot sample is one value costs before the rounds spend a round on the part, so the
+/// read walks the part no further than the read must.
 ///
-/// - `$ty` is the element type and `$lanes` its values per register. `$equal` compares
-///   two registers and keeps the lanes that hold one value, on the bits of an integer and
-///   on the keys of design decision D3 for a float, and `$pivot` writes that value into a
-///   register beside them.
+/// - `$ty` is the element type and `$lanes` is the count of values of the type per
+///   register. `$equal` compares two registers and keeps the lanes that hold one value, on
+///   the bits of an integer and on the keys of design decision D3 for a float. `$pivot`
+///   writes the value into a register beside the keys.
 /// - The instructions of a width beyond what the AVX-512 token of the caller proves name
 ///   that extension in `$($feature)*`.
 macro_rules! one_value {
@@ -392,16 +402,18 @@ macro_rules! one_value {
                 keys.len() >= $lanes,
                 "the part holds a whole register of the type"
             );
-            // SAFETY: the attribute of this function says that its body is AVX-512 code,
-            // and the token that every caller of the rounds holds proves that the
-            // processor runs it. Every lane of every read is a value of the part.
+            // SAFETY: the attribute of the function says that the body of the function is
+            // AVX-512 code, and the token that every caller of the rounds holds proves
+            // that the processor runs the code. Every lane of every read is a value of
+            // the part.
             unsafe {
                 let compared = $pivot(value);
                 let full = !0 as $mask;
                 let base = keys.as_ptr();
                 // The place of the last register that stands whole inside the part. The
-                // loop reads the registers before it; the read below covers the values
-                // they left, reading a few of them a second time.
+                // loop reads the registers before the last register. The read below
+                // covers the values that the loop left, reading a few of the values a
+                // second time.
                 let last = keys.len() - $lanes;
                 let mut read = 0;
                 while read < last {
@@ -418,22 +430,22 @@ macro_rules! one_value {
     };
 }
 
-/// `element!` writes the four split steps of one element type and its [`Part`] impl, so
-/// that the element type, the count of its values per register, and the instructions of
-/// that width stand beside each other. The four comparisons are the two of the ascending
-/// order and the two of the descending one, each of them strict and non-strict: the
-/// strict one splits the part, and the non-strict one gathers the copies of a pivot that
-/// turned out to be an edge value of the part.
+/// `element!` writes the four split steps of one element type and the [`Part`] impl of
+/// the type, so that the element type, the count of values per register, and the
+/// instructions of the width stand beside each other. The four comparisons are the two of
+/// the ascending order and the two of the descending order, each strict and non-strict.
+/// The strict step splits the part, and the non-strict step gathers the copies of a pivot
+/// that turned out to be an edge value of the part.
 ///
-/// `$key` is the whole number whose order stands in the order of the type, which is what
-/// the pivot sample sorts on and what the scalar peel of a split step compares, so that
-/// the peel of a step and its vector compare answer the same question. `$dispatch` is the
-/// dispatcher of the type, which finishes a part of keys the rounds leave short enough.
-/// `$switch` and `$stop` are the two lengths
-/// that decide which code a slice of keys gets, and are named beside the type they hold.
-/// `split_supported` names the extra proof the four steps of a type need beyond the
-/// [`Avx512`] token, where they need one, and the trailing literals name the extensions
-/// their instructions stand in.
+/// `$key` is the whole number whose order stands in the order of the type. The pivot
+/// sample sorts on the number, and the scalar peel of a split step compares the number, so
+/// the peel of a step and the vector compare of the step answer one question. `$dispatch`
+/// is the dispatcher of the type, which finishes a part of keys that the rounds leave short
+/// enough. `$switch` and `$stop` are the two lengths that decide which code a slice of keys
+/// gets, and each length stands named beside the type of the key. `split_supported` names
+/// the extra proof that the four steps of a type need beyond the [`Avx512`] token, where
+/// the steps need one, and the trailing literals name the extensions that the instructions
+/// of the type stand in.
 macro_rules! element {
     (
         $ty:ty, $value:ty, $lanes:expr, $signed:ty, $mask:ty, $key:path, $dispatch:ident,
@@ -518,10 +530,11 @@ macro_rules! element {
             $(, $feature)*
         );
 
-        // A part longer than the largest listing is one no listing can finish, and a
-        // slice longer than it that the switch length leaves to the dispatcher would
-        // reach neither. The pair a type was measured with stands inside both bounds,
-        // and the bound of the band above the stop length is a length a listing holds.
+        // A part longer than the largest listing is a part that no listing can finish, and
+        // a longer slice that the switch length leaves to the dispatcher would reach
+        // neither the listings nor the rounds. The pair of lengths that a type carries
+        // stands inside both bounds, and the bound of the band above the stop length is a
+        // length that a listing holds.
         const _: () = assert!(
             $stop <= LARGEST_GENERATED
                 && $switch <= LARGEST_GENERATED + 1
@@ -531,8 +544,8 @@ macro_rules! element {
         impl Rounds for $ty {
             const SWITCH: usize = $switch;
 
-            // Inline, so that the rounds stand in the drop-in sort of the type alone and
-            // the method is not also emitted as a function of its own.
+            // Inline, so the rounds stand in the drop-in sort of the type alone, and the
+            // compiler emits the method no second time as a function of the type.
             #[inline]
             fn sort(token: Avx512, values: &mut [Self], order: Order) -> bool {
                 sort(token, values, order)
@@ -556,9 +569,9 @@ macro_rules! element {
                 // The token is the proof of the call, not an argument.
                 let _ = token;
                 // SAFETY: the token proves that the processor has the AVX-512F
-                // instructions the four steps above are made of. The extensions a
-                // width needs beyond them are the subject of `split_supported`,
-                // which every caller of a split answers for itself first.
+                // instructions of the four steps above. The extensions that a width needs
+                // beyond the AVX-512F instructions are the subject of `split_supported`,
+                // and every caller of a split answers for the extensions first.
                 unsafe {
                     match (order, keeps_equal) {
                         (Order::Ascending, false) => $below::<PAIRS>(keys, values, pivot),
@@ -577,7 +590,8 @@ macro_rules! element {
                 // The token is the proof of the call, not an argument.
                 let _ = token;
                 // SAFETY: the token proves that the processor runs the instructions of
-                // the read of this type, which are the instructions of its split steps.
+                // the read of the type, which are the instructions of the split steps of
+                // the type.
                 unsafe { $one_value(keys, value) }
             }
 
@@ -587,8 +601,8 @@ macro_rules! element {
                 }
             )?
 
-            // Inline, so that the dispatcher call stands in the rounds alone and the method
-            // is not also emitted as a function of its own.
+            // Inline, so the dispatcher call stands in the rounds alone, and the compiler
+            // does not emit the method a second time as a function of the type.
             #[inline]
             fn finish(token: Avx512, keys: &mut [Self], order: Order) -> bool {
                 dispatch::$dispatch(token, keys, order)
@@ -598,19 +612,22 @@ macro_rules! element {
 }
 
 /// `Rounds` is the element type of [`Rounds::sort`]: the length at which the split rounds
-/// take a slice of the type from the generated listings, and the sort that takes it. The
-/// eight types of [`Part`] have the rounds, and the two types of 8 bits keep the answers
-/// of a type without them.
+/// take a slice of the type from the generated listings, and the sort that takes the
+/// slice. The eight types of [`Part`] have the rounds, and the two types of 8 bits keep
+/// the answers of a type without the rounds.
 pub(crate) trait Rounds: SortElement {
-    /// `SWITCH` is the shortest length the split rounds take from the generated
-    /// listings: a slice of keys of that length or more is split around a pivot, and a
-    /// shorter one goes to the listing of the smallest size that holds it. The table in
-    /// `docs/research-large-arrays.md` names it beside [`Part::STOP`] and [`Part::LISTED`],
-    /// because the three lengths decide the same trade between a listing and a round.
+    /// `SWITCH` is the shortest length that the split rounds take from the generated
+    /// listings. The rounds split a slice of keys of the length or more around a pivot,
+    /// and a shorter slice goes to the dispatcher of the type, which picks the cheapest
+    /// priced size among the sizes that hold the slice. The table in
+    /// `docs/research-large-arrays.md` names the length beside [`Part::STOP`] and
+    /// [`Part::LISTED`], because each of the three lengths decides where a listing ends and
+    /// a round begins.
     const SWITCH: usize = LARGEST_GENERATED + 1;
 
     /// `sort` sorts `values` in `order` with the split rounds and the generated sorts, and
-    /// returns whether it sorted them. A type without the rounds answers that it did not.
+    /// returns whether the rounds sorted the values. A type without the rounds declines
+    /// the call.
     fn sort(token: Avx512, values: &mut [Self], order: Order) -> bool {
         let _ = (token, values, order);
         false
@@ -618,35 +635,35 @@ pub(crate) trait Rounds: SortElement {
 }
 
 /// `Part` is the code the split rounds need of one element type: the four split steps,
-/// the generated sort that finishes a part, and the key the pivot sample sorts on. Only
-/// the eight types whose values one compress instruction reaches have them, and
-/// [`SortElement`] is sealed, so a program cannot add a ninth.
+/// the generated sort that finishes a part, and the key that the pivot sample sorts on.
+/// Only the eight types whose values one compress instruction reaches have the steps,
+/// and [`SortElement`] is sealed, so a program cannot add a ninth type.
 ///
-/// Every method that reads the two arrays carries `PAIRS`, the shape of the part the
+/// Every method that reads the two arrays carries `PAIRS`, the shape of the part that the
 /// rounds were called on: the keys alone, or the keys beside the values of the pair. A
-/// method of not-`PAIRS` reads nothing of the values, and its caller hands an empty slice.
+/// method of not-`PAIRS` reads nothing of the values, and the caller hands such a method
+/// an empty slice.
 pub(crate) trait Part: Rounds {
-    /// The values of one register of this type.
+    /// The values of one register of the element type.
     const LANES: usize;
 
-    /// `STOP` is the longest part of keys a generated listing finishes: the rounds split a
-    /// longer part and hand a part of this length or less to the listing of the smallest
-    /// size that holds it.
+    /// `STOP` is the longest part of keys that a generated listing finishes. The rounds
+    /// split a longer part and hand a part of the length or less to the dispatcher of the
+    /// type.
     const STOP: usize = LARGEST_GENERATED;
 
     /// `LISTED` is the shortest part, longer than [`Part::STOP`], that the rounds hand back
-    /// to the widest generated listing instead of splitting: a part of `LISTED` to 512
-    /// values goes to the listing of the size that holds it, a longer one is split again,
-    /// and a type whose rounds split every part above the stop length names no bound, by
-    /// answering with the largest length there is. The band above the stop length exists
-    /// because the masked listing of 512 values runs half of its network over places that
-    /// hold nothing, which for the comparison and the key of one type costs less than a
-    /// round and the two listings of the two parts a round makes, and for the others costs
-    /// more.
+    /// to the widest generated listing instead of splitting: the dispatcher finishes a part
+    /// of `LISTED` to 512 values, a longer part is split again, and a type whose rounds
+    /// split every part above the stop length names no bound, by answering with the largest
+    /// length there is. The band above the stop length exists because the masked listing of
+    /// 512 values runs half of the network of the listing over places that hold nothing,
+    /// which for the comparison and the key of one type costs less than a round and the two
+    /// listings of the two parts a round makes, and for the others costs more.
     const LISTED: usize = usize::MAX;
 
     /// `Value` is the type of what stands beside a key of the pair shape. The two types of
-    /// 16 bits hold `()` here, because they have no key-value sort.
+    /// 16 bits hold `()` here, because the two types have no key-value sort.
     type Value: Copy;
 
     /// `split` moves the keys that sort before `pivot` in `order` to the front of `keys`
@@ -668,28 +685,28 @@ pub(crate) trait Part: Rounds {
     fn key(value: Self) -> i64;
 
     /// `all_equal` reports whether every key of the part is `value`, which is the state
-    /// that needs no round and no listing: the part already reads in the order its caller
+    /// that needs no round and no listing: the part already reads in the order the caller
     /// asked for. The caller passes a part of at least one register of the type.
     fn all_equal(token: Avx512, keys: &[Self], value: Self) -> bool;
 
-    /// `split_supported` reports whether this processor runs the split steps of the
-    /// type. The [`Avx512`] token of the caller proves the moves that every type with a
-    /// long-list sort shares. A type whose steps need an extension beyond that token
-    /// answers for it here, and a processor that does not offer it keeps Rust's sort for
-    /// its slices.
+    /// `split_supported` reports whether the processor runs the split steps of the type.
+    /// The [`Avx512`] token of the caller proves the moves that every type with a long-list
+    /// sort shares. A type whose steps need an extension beyond that token answers for the
+    /// extension here, and a processor that does not offer the extension keeps Rust's sort
+    /// for the slices of the type.
     fn split_supported() -> bool {
         true
     }
 
-    /// `finish` sorts one part of keys alone with the generated sort of the smallest
-    /// generated size that holds it, and returns whether it sorted them.
+    /// `finish` sorts one part of keys alone with the generated listing that the dispatcher
+    /// of the type prices for the length of the part, and returns whether the listing ran.
     fn finish(token: Avx512, keys: &mut [Self], order: Order) -> bool;
 }
 
 /// `keeps_below` tells whether `value` sorts below `pivot`. The scalar peel at the head
 /// of a part asks the four relations of [`Part::key`] one value at a time, because the
 /// key holds the order of every type the rounds take. Each vector compare of a split
-/// step is the same relation over a whole register.
+/// step asks the relation over a whole register.
 fn keeps_below<T: Part>(value: T, pivot: T) -> bool {
     T::key(value) < T::key(pivot)
 }
@@ -711,30 +728,32 @@ fn keeps_at_or_above<T: Part>(value: T, pivot: T) -> bool {
 }
 
 /// `pivot` returns the middle value of a sample of the part: the value at the middle of
-/// each of its [`BUCKETS`] buckets, in order. A pivot taken from the whole part keeps
-/// the two sides of a split near equal, which is what keeps the count of rounds down.
-/// The sample is small and only its order matters, so it is ordered by the inlined sort
-/// of the standard library rather than by a call into the generated sorts, which costs
-/// more than these few values are worth.
+/// each of [`BUCKETS`] buckets of the part, in order. A pivot taken from the whole part
+/// keeps the two sides of a split near equal, which is what keeps the count of rounds
+/// down. The sample is small and only the order of the sample matters, so the inlined
+/// sort of the standard library orders the sample. A call into the generated sorts costs
+/// more than the few values of the sample are worth.
 ///
 /// The middle of the sample stands for the middle of the part only while the sample holds
-/// keys on both sides of it. A round of `order` moves every pair to one side when the
-/// pivot is the key at the end of the sample that order empties: the smallest key of the
-/// part for the ascending order, its largest key for the descending one. Where the middle
-/// slot holds that key, the key fills at least half the sample, so it may well be the
-/// whole of that end of the part, and the round is followed by the pass that brings the
-/// copies of the pivot together: two passes over the part where one does the work. The
-/// pivot then goes to the nearest slot of the sample on the far side of the middle that
-/// holds another key, which is the nearest key the sample carries beyond the one it
-/// replaces, and both sides of the round have something in them. The other end of the
-/// sample is left as it was, because a round at the key there does move the rest of the
-/// part. Where the whole sample is one key the pivot stays where it is, because the read of
-/// the part answers for that part and no round is spent on it.
+/// keys on both sides of the middle. A round of `order` moves every pair to one side when
+/// the pivot is the key at the end of the sample that `order` empties: the smallest key of
+/// the part for the ascending order, the largest key of the part for the descending one.
+/// Where the middle slot holds the key of that end, the key fills at least half the
+/// sample, so the key may well be the whole of that end of the part, and the round is
+/// followed by the pass that brings the copies of the pivot together. That is two passes
+/// over the part where one pass does the work. The pivot then goes to the nearest slot of
+/// the sample on the far side of the middle that holds another key, which is the nearest
+/// key the sample carries beyond the key the pivot replaces, and both sides of the round
+/// have something to move. The pivot keeps the key at the other end of the sample, because
+/// a round at the key there does move the rest of the part. Where the whole sample is one
+/// key the pivot stays in the middle, because the read of the part answers for the part,
+/// and no round is spent on the part.
 ///
 /// The second answer says whether the whole sample is one value, which is the question
-/// that asks [`Part::all_equal`] whether the part is too, before a round is spent on it.
-/// The sample cannot answer that question itself: it reads a part of two distinct values
-/// as one value one time in two to the power of its count.
+/// that asks [`Part::all_equal`] whether the part holds that value too, before a round is
+/// spent on the part. The sample cannot answer the question alone: the sample reads a part
+/// of two distinct values as one value one time in two to the power of the count of the
+/// sample.
 fn pivot<T: Part>(values: &[T], order: Order) -> (T, bool) {
     let length = values.len();
     let count = BUCKETS.min(T::LANES).min(length);
@@ -746,8 +765,8 @@ fn pivot<T: Part>(values: &[T], order: Order) -> (T, bool) {
     sample[..count].sort_unstable_by_key(|&value| T::key(value));
     let one_value = T::key(sample[0]) == T::key(sample[count - 1]);
     let middle = count / 2;
-    // The end of the sample whose key leaves a round of this order with nothing to move,
-    // and whether the sample holds its other keys above that slot or below it.
+    // The end of the sample whose key leaves a round of the order with nothing to move,
+    // and the side of the middle slot where the other keys of the sample sit.
     let (end, above) = match order {
         Order::Ascending => (0, true),
         Order::Descending => (count - 1, false),
@@ -769,21 +788,22 @@ fn pivot<T: Part>(values: &[T], order: Order) -> (T, bool) {
     (sample[slot], one_value)
 }
 
-/// `quicksort` sorts `keys` so that it reads in `order`: a part longer than `stop` is
-/// split around a pivot, and a part of at most `stop` goes to the generated sort of the
+/// `quicksort` sorts `keys` so that the keys read in `order`: a part longer than `stop`
+/// is split around a pivot, and a part of at most `stop` goes to the generated sort of the
 /// type. The widest listing of the keys shape finishes a part above `stop` too, where the
-/// type names one, and `PAIRS` decides which shape a part has, because a pair has no
-/// listing wider than the largest key-value one. The smaller of the two parts of a split
-/// is sorted before the larger one, so the calls that nest are the short ones and the
-/// arrays they touch are still in the cache.
+/// type names a bound, and `PAIRS` decides which shape a part has, because no listing of a
+/// pair is wider than the largest key-value listing. The smaller of the two parts of a
+/// split is sorted before the larger part, so the calls that nest are the short calls and
+/// the arrays that the calls touch are still in the cache.
 /// The loop is the larger part of the last split, which is the part that would otherwise
-/// cost a call per level, and `depth` counts the splits this part has been through.
+/// cost a call per level, and `depth` counts the splits that the part has been through.
 ///
-/// The rounds are the same for the two shapes of a part: the keys alone, or the keys beside
-/// the values of the pair. `PAIRS` decides which, and `stop` counts keys or pairs by it. The
-/// two steps that finish a part come from the caller in the shape of its part: `listing`
-/// sorts a part with the generated sort of the size that holds it and answers whether it
-/// did, and `reference` sorts a part the way Rust does.
+/// The two shapes of a part share the rounds: the keys alone, or the keys beside the
+/// values of the pair. `PAIRS` decides which shape a part has, and `stop` counts keys or
+/// pairs by the shape. The two steps that finish a part come from the caller in the shape
+/// of the part: `listing` sorts a part with the generated listing that the dispatcher of
+/// the type prices for the part and answers whether the listing ran, and `reference` sorts
+/// a part the way Rust does.
 #[allow(
     clippy::too_many_arguments,
     reason = "a round needs the part, its order, its depth, its stop length and the two steps \
@@ -803,19 +823,21 @@ fn quicksort<T: Part, const PAIRS: bool>(
     let mut values = values;
     let mut depth = depth;
     // The widest listing finishes a part of the keys alone above the stop length, which
-    // the dispatcher of a pair never does: that one declines above the largest key-value
-    // listing, so a pair keeps being split until the rounds' own stop length.
+    // the dispatcher of a pair never does: the dispatcher of a pair declines above the
+    // largest key-value listing, so the rounds keep a pair splitting until the rounds' own
+    // stop length.
     let listed = if PAIRS { usize::MAX } else { T::LISTED };
     loop {
-        // A part of at most the stop length goes to the listing of the size that holds it.
-        // Above it, a part that the widest listing covers goes to that listing instead of
-        // another round, because for some types the half of the network that the padding
-        // wastes costs less than a round and the two listings of the parts a round makes.
+        // A part of at most the stop length goes to the dispatcher of the type. Above the
+        // stop length, a part that the widest listing covers goes to a listing instead of
+        // another round, because for some types the half of the network that the padding of
+        // the listing wastes costs less than a round and the two listings of the parts a
+        // round makes.
         if keys.len() <= stop || (listed..=LARGEST_GENERATED).contains(&keys.len()) {
             // A part that holds one key reads in order already. With few distinct keys the
-            // rounds make such parts below the stop length, where the stop on one value
-            // further down never sees them. The read ends at the first key that differs,
-            // so an ordinary part pays one register.
+            // rounds make such parts below the stop length, where the equal read a step
+            // further down never sees the parts. The read ends at the first key that
+            // differs, so an ordinary part pays one register.
             if keys.len() >= T::LANES && T::all_equal(token, keys, keys[0]) {
                 return;
             }
@@ -824,7 +846,7 @@ fn quicksort<T: Part, const PAIRS: bool>(
         }
         if depth >= DEPTH_LIMIT {
             // A split that goes wrong has cost more than a whole sort of the part would.
-            // Rust's sort has guards of its own against such an input.
+            // Rust's sort carries guards against an input that splits badly.
             reference(keys, values, order);
             counted();
             return;
@@ -832,17 +854,18 @@ fn quicksort<T: Part, const PAIRS: bool>(
         depth += 1;
         let (pivot, sample_is_one_value) = pivot::<T>(keys, order);
         // A part whose whole sample is one value may be all of that value, which is the
-        // state a round has nothing left to do: such a part already reads in the order
-        // its caller asked for, whatever the order of its copies is. The read of the part
-        // answers for the sample, which is too small to answer for itself.
+        // state a round has nothing left to do: the part already reads in the order the
+        // caller asked for, whatever the order of the copies of the pivot is. The read of
+        // the part answers for the sample, which is too small to answer alone.
         if sample_is_one_value && T::all_equal(token, keys, pivot) {
             return;
         }
         let mid = T::split::<PAIRS>(token, keys, values, pivot, order, false);
         if mid == 0 {
             // Nothing sorts before the pivot, so the pivot is the first value of the
-            // part in this order. One more split brings all of its copies together at
-            // the front, and they are sorted as they stand.
+            // part in the order of the call. One more split brings all of the copies of
+            // the pivot together at the front, and the copies are sorted as the copies
+            // stand.
             let copies = T::split::<PAIRS>(token, keys, values, pivot, order, true);
             let (_, rest_keys, _, rest_values) = cut::<T, PAIRS>(keys, values, copies);
             keys = rest_keys;
@@ -880,10 +903,10 @@ fn quicksort<T: Part, const PAIRS: bool>(
     }
 }
 
-/// `cut` divides the keys of a part and its values at `mid`, the count the rounds split
-/// the part at. A part that moves no value is given an empty slice of values, and an empty
-/// slice is still empty however it is cut, so `mid` is only checked against the length of
-/// the values when they travel beside their keys.
+/// `cut` divides the keys of a part and the values of the pair at `mid`, the count the
+/// rounds split the part at. The rounds hand a part that moves no value an empty slice of
+/// values, and an empty slice stays empty however the slice is cut, so `cut` checks `mid`
+/// against the length of the values only when the values travel beside the keys.
 #[allow(
     clippy::type_complexity,
     reason = "the answer is the two halves of a part, each of them a slice of keys beside \
@@ -920,7 +943,8 @@ fn finish<T: Part>(
 }
 
 /// `keys_listing` and `keys_reference` are the two steps that finish a part of keys alone,
-/// in the shape [`quicksort`] calls them with: such a part hands an empty slice of values.
+/// in the shape that [`quicksort`] calls the two steps with: such a part hands an empty slice
+/// of values.
 fn keys_listing<T: Part>(token: Avx512, keys: &mut [T], _: &mut [T::Value], order: Order) -> bool {
     T::finish(token, keys, order)
 }
@@ -930,7 +954,7 @@ fn keys_reference<T: Part>(keys: &mut [T], _: &mut [T::Value], order: Order) {
     T::sort_reference(keys, order);
 }
 
-/// `counted` records that a part went to Rust's sort because the rounds had split it too
+/// `counted` records that a part went to Rust's sort because the rounds split the part too
 /// many times, which is what the test of the guard reads.
 fn counted() {
     #[cfg(test)]
@@ -939,37 +963,37 @@ fn counted() {
 
 #[cfg(test)]
 thread_local! {
-    /// The parts this thread has seen the rounds give to Rust's sort because of the split
-    /// guard.
+    /// The count of parts of the thread that the rounds gave to Rust's sort because of the
+    /// split guard.
     static FALLBACKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// `fallbacks` returns the count of parts this thread has seen the rounds give to Rust's
-/// sort because it had split them [`DEPTH_LIMIT`] times.
+/// `fallbacks` returns the count of parts of the thread that the rounds gave to Rust's
+/// sort because the rounds split the parts [`DEPTH_LIMIT`] times.
 #[cfg(test)]
 fn fallbacks() -> u32 {
     FALLBACKS.with(std::cell::Cell::get)
 }
 
-/// `sort` sorts `values` with the split rounds and the generated sorts, and returns
-/// whether it sorted them. The rounds take a slice of the switch length of its type or
-/// more, and a part of the stop length of that type or less goes to a generated listing.
-/// The type is one the rounds take, and one whose steps this processor runs: a type that
-/// needs an extension beyond the [`Avx512`] token declines here.
+/// `sort` sorts `values` with the split rounds and the generated sorts, and returns whether
+/// the rounds took the slice. The rounds take a slice of the switch length of the type or
+/// more, and a part of the stop length of the type or less goes to a generated listing. The
+/// rounds take the type only when the processor runs the split steps of the type: a type
+/// that needs an extension beyond the [`Avx512`] token declines the call.
 ///
-/// A descending part is split so that the values which sort first stand at the front of
-/// it, which is the same walk the ascending order makes. The alternative, the ascending
-/// sort of the whole slice and a reverse of the answer, walks the slice once more and
-/// costs more than the compare the split already makes; so does mapping the bits of a
-/// float to its keys, sorting them, and mapping them back, beside mapping the register
-/// a step loaded as it compares it. Both were timed against this form on every type and
-/// at every size (`docs/research-large-arrays.md`).
+/// A descending part is split so that the values which sort first stand at the front of the
+/// part, which is the walk of the ascending order. The alternative, the ascending sort of
+/// the whole slice and a reverse of the answer, walks the slice once more and costs more
+/// than the compare that the split already makes. Mapping the bits of a float to the keys of
+/// the float, sorting the keys, and mapping the keys back costs more too, beside the extra
+/// mapping of the register that a step loads as the step compares the register
+/// (`docs/research-large-arrays.md`).
 pub(crate) fn sort<T: Part>(token: Avx512, values: &mut [T], order: Order) -> bool {
     if values.len() < T::SWITCH || !T::split_supported() {
         return false;
     }
-    // The shape of the keys alone reads nothing of the values, so an empty slice stands
-    // for the array this call has none of.
+    // The shape of the keys alone reads nothing of the values, so an empty slice stands for
+    // the array of values that the call lacks.
     quicksort::<T, false>(
         token,
         values,
@@ -984,19 +1008,20 @@ pub(crate) fn sort<T: Part>(token: Avx512, values: &mut [T], order: Order) -> bo
 }
 
 /// `sort_pairs` sorts `keys` in `order` and moves the value of `values` that entered beside
-/// each of them, with the split rounds and the generated key-value sorts of the parts, and
-/// returns whether it sorted them. The key type is one the rounds take. `window` is the largest
-/// count of pairs for which the rounds are the route of the key-value drop-in sort (`kvdropin`),
-/// measured for that pair of types; zero names a pair that never takes them inside the family.
+/// each key, with the split rounds and the generated key-value sorts of the parts, and
+/// returns whether the rounds took the call. The rounds take the key type. `window` is the
+/// largest count of pairs for which the rounds are the route of the key-value drop-in sort
+/// (`kvdropin`), the figure of the measurements of that pair of types; zero names a pair of
+/// types that never takes the rounds inside the family.
 ///
-/// A pair takes the same rounds, the same pivot and the same split guard as the keys alone. A
-/// pair with a window splits down to [`SECOND_LARGEST_KV_GENERATED`] pairs at every count,
-/// because every part of that count or fewer goes to the listing of the size that holds it and
-/// keeps its pairs, and a part of up to the window costs less in another round than in the
-/// listing of 256 pairs. A pair without a window splits down to [`LARGEST_KV_GENERATED`] pairs
-/// rather than the 512 values of the keys alone, because above that count no key-value listing
-/// exists to keep the pairs, and for that pair the listing of 256 pairs is the cheaper route
-/// at every count of the family.
+/// A pair takes the rounds, the pivot and the split guard of the keys alone. A pair with a
+/// window splits down to [`SECOND_LARGEST_KV_GENERATED`] pairs at every count, because every
+/// part of that count or fewer goes to the listing of the size that holds the part and keeps
+/// the pairs of the part, and a part of up to the window costs less in another round than in
+/// the listing of 256 pairs. A pair without a window splits down to [`LARGEST_KV_GENERATED`]
+/// pairs rather than the 512 values of the keys alone, because above the count no key-value
+/// listing exists to keep the pairs, and for the pair the listing of 256 pairs is the
+/// cheaper route at every count of the family.
 pub(crate) fn sort_pairs<T: Part + KvElement<Value = <T as Part>::Value>>(
     token: Avx512,
     keys: &mut [T],
@@ -1026,11 +1051,11 @@ pub(crate) fn sort_pairs<T: Part + KvElement<Value = <T as Part>::Value>>(
     true
 }
 
-/// `vbmi2` tells whether this processor runs `vpcompressw`, the compress store of 16-bit
-/// values. The check of [`Avx512`] stops short of AVX-512 VBMI2, so the long-list sort of
-/// the two types of 16 bits asks this question of the processor itself. The answer is read
-/// once and kept, as every feature check of the tokens is (`docs/design-rules.md`
-/// rule 10).
+/// `vbmi2` tells whether the processor runs `vpcompressw`, the compress store of 16-bit
+/// values. The check of [`Avx512`] stops short of AVX-512 VBMI2, so the long-list sort of the
+/// two types of 16 bits asks the question of the processor. The check reads the processor
+/// once and keeps the answer, as every feature check of the tokens does
+/// (`docs/design-rules.md` rule 10).
 fn vbmi2() -> bool {
     #[cfg(test)]
     if let Some(answer) = VBMI2.with(|asked| asked.get()) {
@@ -1069,7 +1094,7 @@ fn f32_key(value: f32) -> i64 {
     i64::from(key_bits(value.to_bits()))
 }
 
-/// The keys the split of `f64` compares: the same mapping of design decision D3 over the
+/// The keys that the split of `f64` compares: design decision D3 over the
 /// 64 bits of the type.
 fn f64_key(value: f64) -> i64 {
     let mut key = value.to_bits() as i64;
@@ -1095,13 +1120,14 @@ pub(crate) unsafe fn map64(bits: __m512i) -> __m512i {
 /// `key_compare!` writes one comparison of a register of float values with the key
 /// `pivot`, which the split step already holds as a key: `$map` turns the bits of the
 /// register into the keys of design decision D3, and `$compare` keeps the lanes whose key
-/// stands in its relation to the pivot.
+/// stands in the relation to the pivot.
 macro_rules! key_compare {
     ($name:ident, $mask:ty, $map:ident, $compare:path) => {
         #[doc = concat!("`", stringify!($name), "` keeps the lanes whose key `", stringify!($compare), "` relates to `pivot`.")]
         #[target_feature(enable = "avx512f")]
         unsafe fn $name(values: __m512i, pivot: __m512i) -> $mask {
-            // SAFETY: as for [`map`].
+            // SAFETY: the token of the split step that calls the comparison proves the
+            // AVX-512F instructions of `$map` and of the integer compare `$compare`.
             unsafe { $compare($map(values), pivot) }
         }
     };
@@ -1115,15 +1141,16 @@ key_compare!(below_keys64, __mmask8, map64, _mm512_cmplt_epi64_mask);
 key_compare!(at_or_below_keys64, __mmask8, map64, _mm512_cmple_epi64_mask);
 key_compare!(above_keys64, __mmask8, map64, _mm512_cmpgt_epi64_mask);
 key_compare!(at_or_above_keys64, __mmask8, map64, _mm512_cmpge_epi64_mask);
-// Two values of a float type hold one key only when their bits are one, so the read of a
-// part with the two equal comparisons does not answer for the two zeros or for two
-// payloads of NaN, which the order of design decision D3 tells apart.
+// Two values of a float type hold one key only when the bits of the two values are one, so
+// the read of a part with the two equal comparisons does not answer for the two zeros or
+// for two payloads of NaN, which the order of design decision D3 tells apart.
 key_compare!(equal_keys, __mmask16, map, _mm512_cmpeq_epi32_mask);
 key_compare!(equal_keys64, __mmask8, map64, _mm512_cmpeq_epi64_mask);
 
 /// `pivot_reg!` writes the function that puts one pivot of an element type into a
-/// register beside the comparisons of its split steps. The integer types write their own
-/// bits, which are the bits the compare of their width reads.
+/// register beside the comparisons of the split steps of the type. An integer type writes
+/// the bits of the type, which are the bits that the compare of the width of the type
+/// reads.
 macro_rules! pivot_reg {
     ($name:ident, $ty:ty, $signed:ty, $splat:path $(, $feature:literal)*) => {
         #[doc = concat!("`", stringify!($name), "` writes `pivot` of `", stringify!($ty), "` into a register.")]
@@ -1142,7 +1169,7 @@ pivot_reg!(pivot_u16, u16, i16, _mm512_set1_epi16, "avx512bw");
 pivot_reg!(pivot_i16, i16, i16, _mm512_set1_epi16, "avx512bw");
 
 /// `pivot_f32` writes the key of design decision D3 that [`below_keys`] reads, so that a
-/// step compares the keys of the values it loaded with the key of the pivot.
+/// step compares the keys of the loaded values with the key of the pivot.
 #[target_feature(enable = "avx512f")]
 unsafe fn pivot_f32(pivot: f32) -> __m512i {
     _mm512_set1_epi32(key_bits(pivot.to_bits()))
@@ -1154,10 +1181,11 @@ unsafe fn pivot_f64(pivot: f64) -> __m512i {
     _mm512_set1_epi64(f64_key(pivot))
 }
 
-// The two types of 16 bits. Their compare and their load are AVX-512BW code, and the
-// compress store that reaches a value of 16 bits is VBMI2 code on top of that, which is
-// why their steps name the two extensions and their `Part` answers for them with
-// [`vbmi2`], the one [`Part::split_supported`] that is not always true.
+// The two types of 16 bits. The compare and the load of the two types are AVX-512BW code,
+// and the compress store that reaches a value of 16 bits is VBMI2 code on top of the BW
+// code. The split steps of the two types name the two extensions for that reason, and the
+// [`Part::split_supported`] of the two types answers with [`vbmi2`], the only
+// [`Part::split_supported`] that is not always true.
 element!(
     u16,
     (),
@@ -1373,7 +1401,8 @@ element!(
 );
 
 // The two types of 8 bits have no split rounds: no compress instruction reaches a value of
-// 8 bits, and the counting sort of the `counting` module takes their long slices.
+// 8 bits, and the counting sort of the `counting` module takes the long slices of the two
+// types.
 impl Rounds for i8 {}
 impl Rounds for u8 {}
 
@@ -1385,15 +1414,18 @@ mod tests {
     use super::*;
     use crate::shapes::{check_shapes, wanted_order};
 
-    /// The longest length of the short split check, one past the shortest region the
-    /// block loop runs on for the 32-bit types, so that both loops of a step are covered.
+    /// The longest length of the short split check: three blocks of the width of 32 bits and
+    /// 40 values past the last block, which is past the shortest region the block loop runs on
+    /// for every width, so both loops of a step are covered.
     const SHORT_LENGTH: usize = 3 * MIN_BLOCK_REGISTERS * 16 + 40;
 
-    /// The lengths of the long split check: past a block of each width and past the
-    /// largest generated size, which is where the rounds take a slice over.
+    /// The lengths of the long split check: the shortest region the block loop runs on for
+    /// the width of 64 bits, the last length of [`SHORT_LENGTH`], and two lengths past the
+    /// largest generated size, which is the length that the rounds take a slice over.
     const LONG_LENGTHS: [usize; 4] = [MIN_BLOCK_REGISTERS * 8, SHORT_LENGTH, 1_000, 10_000];
 
-    /// `token` returns the processor the rounds need, and nothing when it is missing.
+    /// `token` returns the processor that the rounds need, and nothing when the processor is
+    /// missing.
     fn token() -> Option<Avx512> {
         let found = crate::dropin::avx512();
         if found.is_none() {
@@ -1402,9 +1434,10 @@ mod tests {
         found
     }
 
-    /// `check_split` splits `length` values around one of them and holds the step to its
-    /// promise: every value that sorts before the pivot stands below the split the step
-    /// returned, the rest above it, and the slice holds the values it held before.
+    /// `check_split` splits `length` values around a pivot and holds the step to the promise
+    /// of the step: every value that sorts before the pivot stands below the split that the
+    /// step returned, the rest of the values above the split, and the slice holds the values
+    /// that the slice held before the call.
     fn check_split<T: Part + Element>(
         token: Avx512,
         length: usize,
@@ -1415,8 +1448,8 @@ mod tests {
         let mut input: Vec<T> = if length.is_multiple_of(2) {
             (0..length).map(|_| T::random(rng)).collect()
         } else {
-            // Values drawn from few distinct ones, so that copies of the pivot are
-            // common and the split of the copies is covered too.
+            // Values drawn from few distinct values, so that copies of the pivot are common
+            // and the check covers the split of the copies too.
             (0..length).map(|_| T::small(rng)).collect()
         };
         let wanted = expected(&input, Wanted::Ascending);
@@ -1466,11 +1499,11 @@ mod tests {
         );
     }
 
-    /// The eight types the rounds take, listed once. Each `every_round_type!` call applies
-    /// one check of this module to all of them, which is how a type that joins the rounds
-    /// joins every check here rather than the ones someone remembers. The two types of 16
-    /// bits stand only where the processor runs the compress store their steps are built
-    /// from, which the read of a part shares with them.
+    /// The eight types that the rounds take, listed once. Each `every_round_type!` call
+    /// applies one check of the module to all eight types, which is how a type that joins
+    /// the rounds joins every check of the module at once. The two types of 16 bits stand
+    /// only where the processor runs the compress store that the steps of the two types are
+    /// built from, which the read of a part shares with the steps.
     macro_rules! every_round_type {
         ($check:ident $(, $argument:expr)*) => {
             $check::<u32>($($argument),*);
@@ -1486,9 +1519,9 @@ mod tests {
         };
     }
 
-    /// Every split step of every type leaves each value on the side it belongs on, at
-    /// every length from one value past the block loop of the 32-bit types and at the
-    /// long lengths the rounds work on.
+    /// Every split step of every type leaves each value on the side that the order of the
+    /// call puts the value, at every length from one value to [`SHORT_LENGTH`] and at the
+    /// lengths of [`LONG_LENGTHS`].
     #[test]
     fn a_split_leaves_every_value_on_the_side_it_belongs_on() {
         let Some(token) = token() else { return };
@@ -1503,12 +1536,12 @@ mod tests {
         }
     }
 
-    /// `check_one_value` holds the read of a part to its two answers. A part that is
-    /// `length` copies of the value that sorts last is that value to the read, which is
-    /// the answer that stops the rounds on it. The same part with one other edge value put
-    /// at `place` is not, which is the answer that sends it to a round. A read that missed
-    /// one value of the part would answer the second question as it answers the first, and
-    /// the round that follows would never run.
+    /// `check_one_value` holds the read of a part to the two answers of the read. A part that
+    /// is `length` copies of the value that sorts last is that value to the read, which is
+    /// the answer that stops the rounds on the part. The part with one other edge value put
+    /// at `place` is not that value to the read, which is the answer that sends the part to a
+    /// round. A read that missed one value of the part would answer the second question as
+    /// the read answers the first, and the round that follows would never run.
     fn check_one_value<T: Part + Element>(token: Avx512, length: usize, place: usize) {
         let mut edges = T::edges();
         T::reference(&mut edges);
@@ -1536,8 +1569,8 @@ mod tests {
     }
 
     /// `check_one_value_over_lengths` runs [`check_one_value`] of one type at the lengths
-    /// around one register of that type and at the lengths the rounds take, with the value
-    /// beside the copies at the front, in the middle, and at the back.
+    /// around one register of the type and at the lengths that the rounds take, with the
+    /// other edge value beside the copies at the front, in the middle, and at the back.
     fn check_one_value_over_lengths<T: Part + Element>(token: Avx512) {
         for length in [
             T::LANES,
@@ -1554,19 +1587,19 @@ mod tests {
         }
     }
 
-    /// The read of a part sees every value of it: it answers for a part of copies of the
-    /// value that sorts last, and against a part of the same length that holds one other
-    /// edge value at its front, in its middle, or at its back.
+    /// The read of a part sees every value of the part: the read answers for a part of copies
+    /// of the value that sorts last, and against a part of equal length that holds one other
+    /// edge value at the front, in the middle, or at the back of the part.
     #[test]
     fn the_read_of_a_part_sees_every_value_of_it() {
         let Some(token) = token() else { return };
         every_round_type!(check_one_value_over_lengths, token);
     }
 
-    /// The split check walks every length up to [`SHORT_LENGTH`], which is past the
-    /// shortest region the block loop runs on for every width. A range that stopped
-    /// short of that would check the one register loop alone, because the block loop
-    /// needs a region of [`MIN_BLOCK_REGISTERS`] registers.
+    /// The split check walks every length up to [`SHORT_LENGTH`], which is past the shortest
+    /// region the block loop runs on for every width. A range that stopped short of the
+    /// length would check the single register loop alone, because the block loop needs a region
+    /// of [`MIN_BLOCK_REGISTERS`] registers.
     #[test]
     fn the_split_checks_reach_the_block_loop_of_every_width() {
         for (element, lanes) in [
@@ -1583,9 +1616,9 @@ mod tests {
         }
     }
 
-    /// The special values of the two float types split in the order of `total_cmp`: the
-    /// keys of design decision D3 put NaN of either sign, both infinities, both zeros and
-    /// the largest and smallest normal values in one order that the split agrees with.
+    /// The special values of the two float types split in the order of `total_cmp`: the keys
+    /// of design decision D3 put NaN of either sign, both infinities, both zeros, and the
+    /// largest and smallest normal values in one order that the split agrees with.
     #[test]
     fn the_edges_of_the_float_types_split_in_the_order_of_total_cmp() {
         let Some(token) = token() else { return };
@@ -1616,9 +1649,8 @@ mod tests {
         }
     }
 
-    /// `rounds` sorts `values` with the split rounds and returns whether they took the
-    /// slice. A test that reaches it has already been told to stop when the processor
-    /// lacks AVX-512.
+    /// `rounds` sorts `values` with the split rounds and returns whether the rounds took the
+    /// slice. The caller stops before the call when the processor lacks AVX-512.
     fn rounds<T: Part>(values: &mut [T], order: Order) -> bool {
         sort(
             token().expect("the caller checked for AVX-512"),
@@ -1633,10 +1665,10 @@ mod tests {
         check_shapes(rng, length, order, rounds::<T>);
     }
 
-    /// The eight types the rounds take, each sorted in both orders from every shape of
-    /// input. Every length from one past the largest generated size to 2,000 values is
-    /// sorted, so that no length in the range the rounds take over is untried, beside the
-    /// lengths well above it.
+    /// The eight types that the rounds take, each sorted in both orders from every shape of
+    /// input. The check sorts every length from one past the largest generated size to 2,000
+    /// values, so no length in the range that the rounds take over is untried, beside the
+    /// lengths well above the range.
     #[test]
     fn the_rounds_sort_the_eight_types_as_rusts_sort_does() {
         if token().is_none() {
@@ -1651,11 +1683,13 @@ mod tests {
         }
     }
 
-    /// The three lengths that decide where a part goes, each at its own boundary and one
-    /// value on either side: the shortest length the rounds take, the shortest part the
-    /// widest listing finishes above the stop length, the largest size a listing holds,
-    /// and one past it. A part of a longer slice reaches those boundaries by the split
-    /// itself, which is why a slice of a thousand values stands beside the short ones.
+    /// The three lengths that decide where a part goes, at the boundary and one value past
+    /// the boundary: the shortest length that the rounds take and the largest size that a
+    /// listing holds, and the shortest part that the widest listing finishes above the stop
+    /// length, which the check also takes with one value below the bound. Only `f64` names
+    /// the bound of the three types that the check runs. A part of a longer slice reaches the
+    /// boundaries by the split of the rounds, which is why a slice of a thousand values stands
+    /// beside the short slices.
     #[test]
     fn the_boundaries_of_the_three_lengths_sort_as_rusts_sort_does() {
         if token().is_none() {
@@ -1671,9 +1705,9 @@ mod tests {
         }
     }
 
-    /// A part the rounds have already split [`DEPTH_LIMIT`] times goes to Rust's sort and
-    /// is counted, and the same part at the first level is sorted by the networks and is
-    /// not. This is the guard that keeps a bad input off a quadratic run.
+    /// A part that the rounds enter at [`DEPTH_LIMIT`] depth goes to Rust's sort and the
+    /// count of fallbacks rises to one, and the part at depth zero is sorted by the networks
+    /// and the count stays zero. The guard keeps a bad input off a quadratic run.
     #[test]
     fn a_part_split_past_the_guard_goes_to_rusts_sort_and_is_counted() {
         let Some(token) = token() else { return };
@@ -1728,8 +1762,8 @@ mod tests {
         }
     }
 
-    /// The two types of 8 bits answer that they have no long-list sort, which is what
-    /// leaves their long slices to the counting sort instead.
+    /// The two types of 8 bits decline the long-list sort, which is what leaves the long
+    /// slices of the two types to the counting sort.
     #[test]
     fn the_two_types_of_8_bits_have_no_long_list_sort() {
         let Some(token) = token() else { return };
@@ -1740,8 +1774,8 @@ mod tests {
         }
     }
 
-    /// `check_no_long_sort` answers that `T` has no long-list sort and leaves the slice it
-    /// was handed alone.
+    /// `check_no_long_sort` answers that `T` has no long-list sort and leaves the handed slice
+    /// unchanged.
     fn check_no_long_sort<T: Rounds + Element>(token: Avx512, rng: &mut Rng, order: Order) {
         let input: Vec<T> = (0..1_000).map(|_| T::random(rng)).collect();
         let mut values = input.clone();
@@ -1757,11 +1791,10 @@ mod tests {
         );
     }
 
-    /// A processor without `vpcompressw` leaves the long slices of the two types of 16
-    /// bits to Rust's sort: the rounds decline them and write nothing into the slice, and
-    /// the drop-in sort returns the answer of Rust's sort all the same. The override of
-    /// [`vbmi2`] stands in for such a processor, because a machine that lacks the
-    /// extension is not a machine this project runs on.
+    /// A processor without `vpcompressw` leaves the long slices of the two types of 16 bits
+    /// to Rust's sort: the rounds decline the slices and write nothing into the slices, and
+    /// the drop-in sort returns the answer of Rust's sort. The override of [`vbmi2`] stands
+    /// in for the processor, because no machine that runs the project lacks the extension.
     #[test]
     fn a_processor_without_the_wide_compress_leaves_the_two_types_to_rusts_sort() {
         let Some(token) = token() else { return };
@@ -1775,7 +1808,7 @@ mod tests {
     }
 
     /// `ask_processor` runs `body` while [`vbmi2`] gives `answer` instead of asking the
-    /// processor, and puts the question back afterwards.
+    /// processor, and restores the earlier answer of [`vbmi2`] after `body` returns.
     fn ask_processor<R>(answer: bool, body: impl FnOnce() -> R) -> R {
         let asked = VBMI2.with(|processor| processor.replace(Some(answer)));
         let answer = body();
@@ -1783,10 +1816,10 @@ mod tests {
         answer
     }
 
-    /// `check_declines` holds a processor that was asked the question of [`vbmi2`] to its
-    /// promise for `T`: the rounds answer that they did not sort the slice and leave every
-    /// value where they found it, and the drop-in sort of the type still returns what
-    /// Rust's sort returns.
+    /// `check_declines` holds a processor whose answer of [`vbmi2`] the test overrides to the
+    /// promise for `T`: the rounds decline the slice and leave every value of the slice where
+    /// the rounds found the value, and the drop-in sort of the type returns what Rust's sort
+    /// returns.
     fn check_declines<T: Part + Element>(token: Avx512, rng: &mut Rng, order: Order) {
         let input: Vec<T> = (0..1_000).map(|_| T::random(rng)).collect();
         let mut values = input.clone();

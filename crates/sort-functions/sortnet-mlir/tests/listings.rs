@@ -1,20 +1,21 @@
-//! Checks on the generated listings.  Every CPU feature set has a
+//! Checks on the generated listings. Every CPU feature set has a
 //! listing of every sort function, so that the picker of design decision D6 can
-//! choose the fastest one the processor runs. The SVE2 feature set is the exception:
-//! it ships the listing of a form only where `llvm-mca` models it with fewer
-//! cycles per call than the NEON listing of that form, and the `Sve2` token
+//! choose the fastest listing that the processor runs. The SVE2 feature set is the exception:
+//! the SVE2 feature set ships the listing of a form only where `llvm-mca` models the
+//! listing with fewer cycles per call than the NEON listing of the form, and the `Sve2` token
 //! calls the NEON listing otherwise (design decision D23). The instruction counts
-//! of a listing are not checked here: `cargo xtask gen` writes them into
+//! of a listing are not checked here: `cargo xtask gen` writes the counts into
 //! `generated/instruction-counts.md`. The capability token of an x86 feature set
-//! tests every feature the `llc` flags of the feature set turn on, which the xtask
+//! tests every feature that the `llc` flags of the feature set turn on, which the xtask
 //! test `every_feature_the_llc_flags_turn_on_reaches_a_check_of_the_token` guards.
 
 use std::path::{Path, PathBuf};
 
-/// The CPU feature set facts the checks ask about: the two arrays of names, one per
-/// instruction-set family, and the table of what each set must hold. `cargo xtask gen`
-/// writes both from the table the listings come from, so a feature set joins these
-/// checks with its listings and needs no edit here.
+/// The CPU feature set facts that the checks ask about: the two arrays of names, one per
+/// instruction-set family, and the table of what each feature set must hold. `cargo xtask gen`
+/// writes both the arrays and the table from the table that the listings come from, so a
+/// feature set joins the checks with the listings of the feature set and needs no edit in the
+/// file.
 mod feature_sets {
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -30,19 +31,19 @@ fn feature_sets() -> impl Iterator<Item = &'static str> {
 }
 
 /// `row` returns the row that `cargo xtask gen` wrote for `feature_set`: the statement of
-/// what the folder of its listings must hold. The rows carry every feature set of the
-/// table the listings are lowered from, so a name without one is a mistake in a check.
+/// what the folder of the listings of the feature set must hold. The rows carry every feature
+/// set that the listings are lowered from, so a name without a row is a mistake in a check.
 fn row(feature_set: &str) -> &'static feature_sets::Set {
     SETS.iter()
         .find(|row| row.name == feature_set)
         .unwrap_or_else(|| panic!("{feature_set} carries no row of the generated table"))
 }
 
-/// `masked_move` returns the name of the one CPU feature set whose row holds the masked
+/// `masked_move` returns the name of the single CPU feature set whose row holds the masked
 /// move of design decisions D21 and D4. The pointer form of a family, the drop-in module,
-/// and the two extra forms of the key-value family stand at that set alone, because LLVM
-/// has no masked move at another and its listing of one of those forms would read a
-/// slice one value at a time.
+/// and the two extra forms of the key-value family stand at the feature set alone, because
+/// LLVM has no masked move at another feature set, and a listing of such a form at another
+/// feature set would read a slice one value at a time.
 fn masked_move() -> &'static str {
     let mut holders = SETS
         .iter()
@@ -65,8 +66,8 @@ fn listing_dir(feature_set: &str) -> PathBuf {
         .join(feature_set)
 }
 
-/// Every listing of one feature set, as its file stem without the feature set after it and
-/// its text.
+/// Every listing of a feature set, as the file stem of the listing without the feature set
+/// name after the stem, and the text of the listing.
 fn listings(feature_set: &str) -> Vec<(String, String)> {
     let mut listings: Vec<(String, String)> = std::fs::read_dir(listing_dir(feature_set))
         .expect("the listing folder is readable")
@@ -86,7 +87,8 @@ fn listings(feature_set: &str) -> Vec<(String, String)> {
     listings
 }
 
-/// The file stem of every listing of one feature set, without the feature set after it.
+/// The file stem of every listing of a feature set, without the feature set name after the
+/// stem.
 fn names(feature_set: &str) -> Vec<String> {
     listings(feature_set)
         .into_iter()
@@ -96,53 +98,59 @@ fn names(feature_set: &str) -> Vec<String> {
 
 /// The start of the name of every listing of the top-k family of design decision
 /// D24, which the checks of the sorts leave out: the family stands at the feature
-/// sets whose instructions compare its values, and its pointer form and its multi
-/// form stand beside the plain listing of a row of its table at the AVX-512
+/// sets whose instructions compare the values of the family, and the pointer form and the
+/// multi form of the family stand beside the plain listing of a row of the table of the
+/// family at the AVX-512
 /// feature set alone, which the check below of the family holds.
 const TOP_K: &str = "sortnet_topk_";
 
-/// The listings of the two shapes the check of the parameter builds: the 4 largest
-/// and the 16 largest of 64 `u32` (`xtask/src/catalog.rs` names them `TOPK_CHECKS`).
-/// `cargo xtask gen` writes them beside the family, and no row of the family table
-/// holds them, so the checks of the family listings count them here alone.
+/// The listings of the two shapes that the check of the parameter builds: the 4 largest
+/// and the 16 largest of 64 `u32` (`xtask/src/catalog.rs` names the two shapes
+/// `TOPK_CHECKS`).
+/// `cargo xtask gen` writes the two listings beside the family, and no row of the family table
+/// holds the two listings, so the checks of the family listings count the two listings in the
+/// file alone.
 const TOP_K_CHECKS: [&str; 2] = ["sortnet_topk_u32_64_k16", "sortnet_topk_u32_64_k4"];
 
 /// The start of the name of every listing of the key-value family of design decision
-/// D18, which the checks of the sorts leave out: the family has its own checks of the
-/// carried vector in `tests/kv.rs`, and its two extra forms of design decisions D21 and
+/// D18, which the checks of the sorts leave out: the carried vector has checks of the
+/// family's own in `tests/kv.rs`, and the two extra forms of design decisions D21 and
 /// D17 stand at the feature set with the masked move alone, where `tests/kv_forms.rs`
-/// runs them. The rows of the two key-value bindings lists hold its feature sets and
-/// its counts of keys.
+/// runs the two forms. The rows of the two key-value bindings lists hold the feature sets and
+/// the counts of keys of the family.
 const KEY_VALUE: &str = "sortnet_kv_";
 
 /// The start of the name of every listing of the stable key-value family of design
-/// decision D18, which the checks of the sorts leave out for the same reason: it
+/// decision D18, which the checks of the sorts leave out for one reason: the family
 /// holds the aligned form alone, at three sizes outside the AVX-512 feature set.
 const STABLE_KEY_VALUE: &str = "sortnet_kvs_";
 
 /// The start of the name of every listing of the top-k family that answers beside
-/// its values, the meeting of the two families above (design decisions D24 and D18),
-/// which the checks of the sorts and of the plain top-k family leave out: this
-/// family has one feature set, and it has neither the drop-in nor the multi form.
+/// the values of the family, the meeting of the two families above (design decisions D24 and
+/// D18), which the checks of the sorts and of the plain top-k family leave out: the family
+/// has one feature set, and the family has neither the drop-in nor the multi form.
 const TOP_K_KV: &str = "sortnet_topk_kv_";
 
-/// The start of every symbol of the catalog, before the method of its function.
+/// The start of every symbol of the catalog, before the method of the function.
 const SYMBOL: &str = "sortnet_";
 
 /// The start of the name of every listing of the merge family, which the checks of the
 /// sorts leave out: the family merges two sorted arrays into an answer array of the
-/// caller. It has neither the pointer form of design decision
-/// D21 nor the multi form of design decision D17, and its own execution checks are in
-/// `tests/merge.rs`. The rows of its bindings list hold its feature sets and its sizes.
+/// caller. The family has neither the pointer form of design decision
+/// D21 nor the multi form of design decision D17, and the execution checks of the family are
+/// in
+/// `tests/merge.rs`. The rows of the bindings list of the family hold the feature sets and
+/// the sizes of the family.
 const MERGE: &str = "sortnet_merge_";
 
 /// `listing_rows!` writes the rows of one generated bindings list into the constant
-/// `$rows`: the method of each function, the end of the order it stands in, and the CPU
-/// feature sets that build it. Each generated list names the macro it calls, so the three
-/// macros below pass the name of the constant that holds their rows.
+/// `$rows`: the method of each function, the end of the order that a row stands in, and the CPU
+/// feature sets that build the function. Each generated list names the macro that the list
+/// calls, so the three
+/// macros below pass the name of the constant that holds the rows of the list.
 macro_rules! listing_rows {
     ($rows:ident, $($method:ident, $order:ident, [$($feature_set:ident),* $(,)?];)*) => {
-        /// The rows of the bindings list, in the order the list holds them.
+        /// The rows of the bindings list, in the order that the list holds the rows.
         const $rows: &[(&str, &str, &[&str])] = &[$((
             stringify!($method),
             stringify!($order),
@@ -151,9 +159,10 @@ macro_rules! listing_rows {
     };
 }
 
-/// `merge_functions!` holds the rows of the list of the merge family. A row carries its
-/// element type and its two counts beside the method, which the execution checks of the
-/// family read and these checks leave to the name of the listing.
+/// `merge_functions!` holds the rows of the list of the merge family. A row carries the
+/// element type and the two counts of the row beside the method, which the execution checks of
+/// the
+/// family read and the checks of the file leave to the name of the listing.
 macro_rules! merge_functions {
     ($($method:ident, $ty:ty, $half:literal, $length:literal, $order:ident,
       [$($feature_set:ident),* $(,)?];)*) => {
@@ -162,9 +171,10 @@ macro_rules! merge_functions {
 }
 
 /// `kv_functions!` holds the rows of the list of the key-value family that sorts integer
-/// keys, and [`kv_float_functions!`] those of the list that sorts float keys. The two
-/// lists together hold the whole family. A row carries the network each feature set applies
-/// beside its name, which these checks leave to the checks of the network.
+/// keys, and [`kv_float_functions!`] the rows of the list that sorts float keys. The two
+/// lists together hold the whole family. A row carries the network that each feature set
+/// applies beside the name of the row, which the checks of the file leave to the checks of the
+/// network.
 macro_rules! kv_functions {
     ($($method:ident, $key:ty, $carried:ty, $length:literal, $order:ident,
       [$($feature_set:ident $spec:literal),* $(,)?];)*) => {
@@ -200,17 +210,19 @@ include!(concat!(
 /// walks as one family: the list of the integer keys and the list of the float keys.
 const KEY_VALUE_ROWS: &[&[(&str, &str, &[&str])]] = &[KV_ROWS, KV_FLOAT_ROWS];
 
-/// `SORT` is the start of the method of a function whose listing drops it from the name of
+/// `SORT` is the start of the method of a function whose listing drops the start from the name
+/// of
 /// the listing: the method `sort_kv_u32_i32_16` answers to the listing
 /// `sortnet_kv_u32_i32_16_asc`.
 const SORT: &str = "sort_";
 
 /// `listed_stems` returns the listing stems that the rows of the generated bindings lists
-/// name at `feature_set`, in order: the method of every row that names that feature set,
-/// with the [`SORT`] of a method of the crate swapped for the [`SYMBOL`] every listing
-/// starts at, and the word of the order behind a method that leaves it out. The name of a
-/// row pins the order it says it stands in, because a listing of one order carries the word
-/// of that order.
+/// name at `feature_set`, in order: the method of every row that names the feature set,
+/// with the [`SORT`] of a method of the crate swapped for the [`SYMBOL`] that every listing
+/// starts at, and the word of the order behind a method that leaves the word out. The name of
+/// a
+/// row pins the order that the row stands in, because a listing of one order carries the word
+/// of the order.
 fn listed_stems(lists: &[&[(&str, &str, &[&str])]], feature_set: &str) -> Vec<String> {
     let mut stems: Vec<String> = lists
         .iter()
@@ -241,7 +253,8 @@ fn listed_stems(lists: &[&[(&str, &str, &[&str])]], feature_set: &str) -> Vec<St
 }
 
 /// `stands_beside` checks that `feature_set` holds a listing of a family, and checks the
-/// listings it holds against the stems the rows of that family name there.
+/// listings of the feature set against the stems that the rows of the family name at the
+/// feature set.
 fn stands_beside(
     feature_set: &str,
     family: &str,
@@ -256,14 +269,16 @@ fn stands_beside(
     holds_what_the_rows_name(feature_set, family, held, &listed_stems(lists, feature_set));
 }
 
-/// `holds_what_the_rows_name` checks the listings a family holds at `feature_set` against
-/// `expected`, the sorted stems the rows of that family name there, which is the one place
+/// `holds_what_the_rows_name` checks the listings that a family holds at `feature_set`
+/// against `expected`, the sorted stems that the rows of the family name at the feature set,
+/// which is the single place
 /// the checks ask what a feature set must hold. A feature set that writes every listing
-/// itself holds every listing of its rows and no other. A feature set that lets the listing
-/// of `stands_in` stand in for its own ships one of a form only where the model makes it
-/// the cheaper of the two, so it holds a subset of its rows, and every listing it ships has
-/// the listing of `stands_in` of the same stem beside it, which is what its token calls
-/// where it ships none of its own (design decision D23).
+/// holds every listing of the rows of the feature set and no other. A feature set that lets
+/// the listing of `stands_in` stand in for the listing of the feature set ships a form only
+/// where the model makes the form the cheaper of the two, so the feature set holds a subset of
+/// the rows, and every listing that the feature set ships has the listing of `stands_in` of
+/// the matching stem beside the listing, which is what the token of the feature set calls
+/// where the feature set ships none of the form (design decision D23).
 fn holds_what_the_rows_name(feature_set: &str, family: &str, held: &[String], expected: &[String]) {
     let stands_in = row(feature_set).stands_in;
     if stands_in.is_empty() {
@@ -287,8 +302,9 @@ fn holds_what_the_rows_name(feature_set: &str, family: &str, held: &[String], ex
     }
 }
 
-/// `sort_names` without the merge family: the merge listings are plain ones of a family
-/// of their own, which no multi form and no pointer form of the checks below stands beside.
+/// `sort_names` without the merge family: the merge listings are plain listings of a
+/// separate family, which no multi form and no pointer form of the checks below stands
+/// beside.
 fn plain_sort_names(feature_set: &str) -> Vec<String> {
     sort_names(feature_set)
         .into_iter()
@@ -297,10 +313,10 @@ fn plain_sort_names(feature_set: &str) -> Vec<String> {
 }
 
 /// Every merge listing stands at a feature set whose row of the merge bindings list builds
-/// the function, at one of the sizes that list names, and in its one form: the family has
+/// the function, at one of the sizes that the list names, and in a single form: the family has
 /// no pointer form and no multi form, because the first would need a count per array and
 /// the second is a loop over a shape the checks of the family have to see unlooped first.
-/// It stands at none of the two feature sets that exist for the types the hardware
+/// The family stands at none of the two feature sets that exist for the types the hardware
 /// compares, which the family hands to no function.
 #[test]
 fn a_merge_listing_stands_at_a_feature_set_of_the_family_and_at_one_of_its_sizes() {
@@ -327,9 +343,9 @@ fn sort_names(feature_set: &str) -> Vec<String> {
 }
 
 /// The aligned listings of the key-value family of one feature set. A check of one of
-/// the two extra forms takes the family by itself: both of them stand at the AVX-512
+/// the two extra forms takes the family alone: both forms stand at the AVX-512
 /// feature set alone, where the masked move of design decision D21 exists and where the
-/// family of design decision D18 is measured at its widest arrays.
+/// family of design decision D18 has the measurements of the widest arrays of the family.
 fn kv_names(feature_set: &str) -> Vec<String> {
     names(feature_set)
         .into_iter()
@@ -341,13 +357,15 @@ fn kv_names(feature_set: &str) -> Vec<String> {
 
 /// `topk_rows!` writes the rows of one top-k bindings list of design decision D24
 /// into the constant `$rows`: the method of each function, the number of values of
-/// its array, the number of values it hands back, and the CPU feature sets that
-/// hold a listing of it. Each generated list names the macro it calls, so the two
-/// macros below pass the name of the constant that holds their rows.
+/// the array of the function, the number of values that the function hands back, and the CPU
+/// feature sets that
+/// hold a listing of the function. Each generated list names the macro that the list calls, so
+/// the two
+/// macros below pass the name of the constant that holds the rows of the list.
 macro_rules! topk_rows {
     ($rows:ident, $($method:ident, $ty:ty, $n:literal, $kept:literal,
       [$($feature_set:ident),* $(,)?];)*) => {
-        /// The rows of the bindings list, in the order the list holds them.
+        /// The rows of the bindings list, in the order that the list holds the rows.
         const $rows: &[(&str, u16, u16, &[&str])] = &[$((
             stringify!($method),
             $n,
@@ -392,7 +410,7 @@ fn instructions(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-/// The first word of an instruction line: its mnemonic.
+/// The first word of an instruction line: the mnemonic of the instruction.
 fn mnemonic(line: &str) -> &str {
     line.split_whitespace().next().unwrap_or_default()
 }
@@ -409,11 +427,11 @@ fn names_sve_register(line: &str) -> bool {
         })
 }
 
-/// The aligned listings of every feature set are the same functions, so that the picker of
-/// design decision D6 has one listing of each function to choose among. A feature set that
-/// lets the listing of another stand in for its own holds a subset: its listing of a form
-/// goes into the package only where the model makes it faster than the listing it stands
-/// in for (design decision D23).
+/// The aligned listings of every feature set cover one set of functions, so that the picker
+/// of design decision D6 has one listing of each function to choose among. A feature set that
+/// lets the listing of another feature set stand in holds a subset: the listing of a form
+/// goes into the package only where the model makes the listing faster than the listing that
+/// the listing stands in for (design decision D23).
 #[test]
 fn every_feature_set_has_the_same_functions() {
     let aligned = |feature_set: &str| -> Vec<String> {
@@ -450,11 +468,13 @@ fn every_feature_set_has_the_same_functions() {
     }
 }
 
-/// The token of a feature set that lets the listing of another stand in for its own offers
-/// every function of the crate: where the set ships no listing of a form, the method calls
-/// the listing it stands in for, because a CPU that runs the set runs that one too (design
-/// decision D23). The listings of the set that stands in therefore cover every function at
-/// every form, and a listing of the other set never stands alone.
+/// The token of a feature set that lets the listing of another feature set stand in offers
+/// every function of the crate: where the feature set ships no listing of a form, the method
+/// calls the listing that the feature set stands in for, because a CPU that runs the feature
+/// set runs the other feature set too (design
+/// decision D23). The listings of the feature set that stands in therefore cover every
+/// function at
+/// every form, and a listing of the other feature set never stands alone.
 #[test]
 fn every_sve2_listing_stands_beside_a_neon_listing_of_the_same_name() {
     for feature_set in feature_sets() {
@@ -481,23 +501,28 @@ fn every_sve2_listing_stands_beside_a_neon_listing_of_the_same_name() {
 }
 
 /// The multi form of design decision D17 exists for every function of the sorts at every
-/// feature set that writes every listing itself, and at a feature set that lets the listing
-/// of another stand in for its own only where the model makes that form the cheaper of the
+/// feature set that writes every listing in person, and at a feature set that lets the listing
+/// of another feature set stand in only where the model makes the form the cheaper of the
 /// two (design decision D23). A multi
-/// sorts its arrays one after another, which every feature set can do, and its moves
-/// need no mask, so no feature set is left out the way the drop-in form leaves the
-/// other x86 feature sets. The key-value family holds its multi form at the feature set
+/// sorts the arrays of the function one after another, which every feature set can do, and the
+/// moves
+/// of a multi need no mask, so no feature set is left out the way the drop-in form leaves the
+/// other x86 feature sets. The key-value family holds the multi form of the family at the
+/// feature set
 /// with the masked move alone, beside the masked listing of the pointer form of design
-/// decision D21, the one feature set where the family is measured with its widest arrays.
+/// decision D21, the single feature set where the family has the measurements of the widest
+/// arrays of the family.
 #[test]
 fn the_multi_form_exists_for_every_function_at_every_feature_set() {
     let multi = |feature_set: &str| -> Vec<String> {
         names(feature_set)
             .into_iter()
             // The two families of design decision D24 are counted by the check below of
-            // their listings: the top-k family holds a multi form at the feature set with
-            // the masked move alone, the one it is built at and the one whose masked move
-            // that form is written with, and the family beside it that carries a value
+            // the listings of the two families: the top-k family holds a multi form at the
+            // feature set with
+            // the masked move alone, the feature set that the family is built at and the
+            // feature set whose masked move
+            // writes the form, and the family beside the top-k family that carries a value
             // beside every key holds neither form.
             .filter(|name| !name.starts_with(TOP_K))
             .filter(|name| name.ends_with("_multi"))
@@ -541,8 +566,10 @@ fn the_multi_form_exists_for_every_function_at_every_feature_set() {
 
 /// Every key-value listing stands at a feature set whose row of the two key-value bindings
 /// lists builds the function, and at none other. Below the feature set with the masked move
-/// the family reaches only the counts of keys those rows name, because a longer array of one
-/// of those feature sets spends its registers on the carried vector (design decision D18).
+/// the family reaches only the counts of keys that the rows name, because a longer array of a
+/// lower feature set spends the registers of the lower feature set on the carried vector
+/// (design
+/// decision D18).
 /// Neither of the two feature sets that exist for the types the hardware compares holds one,
 /// because no key of the family is such a type.
 #[test]
@@ -560,7 +587,7 @@ fn a_key_value_listing_stands_at_a_feature_set_the_plan_opens_and_a_size_it_allo
 /// `drop_in_calls!` writes the element type and size of every masked listing that an arm of
 /// a drop-in dispatcher calls, in either end of the order, into `DROP_IN_CALLS`. The
 /// dispatchers of the key-value family stand in no line: the checks of `tests/kv_forms.rs`
-/// hold their listings.
+/// hold the listings of the key-value dispatchers.
 macro_rules! drop_in_calls {
     ($($name:ident, $size:literal;)*) => {
         /// The element type and size of every masked listing a drop-in dispatcher calls.
@@ -576,11 +603,11 @@ include!(concat!(
 /// The listing stems of the masked sort family that the drop-in pickers call: the size that
 /// an arm of either dispatcher names, in both ends of the order. The picker of design decision
 /// D21 sends every length of one type and one order to the size of the fewest modelled cycles
-/// among the sizes that hold it, so a size no arm names stands behind no call, and the run
-/// writes neither of its two listings. A size that one end names holds both listings in a
-/// package too, which is the answer `cargo xtask package` gives under design decision D25, so
-/// the folder of the run and a package hold the same masked listings. `cargo xtask gen`
-/// writes the list of the called sizes from the answer the arms come from, which is why this
+/// among the sizes that hold the length, so a size that no arm names stands behind no call, and
+/// the run writes neither listing of the size. A size that one end names holds both listings in
+/// a package too, which is the answer `cargo xtask package` gives under design decision D25, so
+/// the folder of the run and a package hold an equal set of masked listings. `cargo xtask gen`
+/// writes the list of the called sizes from the answer that the arms come from, which is why the
 /// file states what the drop-in form must cover and not the folder of the listings.
 fn called_drop_in_stems() -> Vec<String> {
     let mut stems: Vec<String> = DROP_IN_CALLS
@@ -593,21 +620,23 @@ fn called_drop_in_stems() -> Vec<String> {
     stems
 }
 
-/// The drop-in form of design decision D21 stands at the feature set whose row holds the masked
-/// move, and at no other. It stands there for both ends of the order of every size an arm of
-/// either dispatcher calls, and for no other masked size: the drop-in sort calls only that
-/// feature set, and a lower feature set has no masked move, so its listing would read a slice
-/// one value at a time, while a size no arm names stands behind no call of the crate (design
-/// decision D25). The key-value family of design decision D18 has the form at the same single
-/// feature set, the masked listing of a longer array being what a pair of slices shorter than
-/// its own is sorted with.
+/// The drop-in form of design decision D21 stands at the feature set whose row holds the
+/// masked move, and at no other feature set. The form stands at the feature set for both ends
+/// of the order of every size that an arm of either dispatcher calls, and for no other masked
+/// size: the drop-in sort calls only the feature set, and a lower feature set has no masked
+/// move, so a listing of the drop-in form at the lower feature set would read a slice
+/// one value at a time, while a size that no arm names stands behind no call of the crate
+/// (design decision D25). The key-value family of design decision D18 has the form at the
+/// single feature set too, because the masked listing of a longer array sorts a pair of slices
+/// shorter than the longer array.
 #[test]
 fn the_drop_in_form_exists_for_every_size_an_arm_calls_at_the_avx512_feature_set_only() {
     let drop_in = |feature_set: &str| -> Vec<String> {
         names(feature_set)
             .into_iter()
-            // The top-k family of design decision D24 has a pointer form at this very
-            // feature set, which its own check below counts, and the family beside it
+            // The top-k family of design decision D24 has a pointer form at the very
+            // feature set, which the check of the family below counts, and the family beside
+            // the top-k family
             // holds neither form.
             .filter(|name| !name.starts_with(TOP_K))
             .filter(|name| name.ends_with("_ptr"))
@@ -637,20 +666,23 @@ fn the_drop_in_form_exists_for_every_size_an_arm_calls_at_the_avx512_feature_set
 }
 
 /// The top-k family of design decision D24 has one listing per function and per CPU
-/// feature set whose bindings row builds the shape, and holds none at any other feature
+/// feature set whose bindings row builds the shape, and holds no listing at any other feature
 /// set: the feature sets whose instructions compare the type and whose registers pay for
-/// the shape. Both forms of a shape, the one that answers with the largest values and
-/// the one that answers with its smallest, are in the list. A feature set that lets the
-/// listing of another stand in for its own holds a listing of a shape beside that set's
-/// own, and may go without one of its own, whose method then calls that listing (design
+/// the shape. Both forms of a shape are in the list: the form that answers with the largest
+/// values and the form that answers with the smallest values of the array. A feature set that
+/// lets the
+/// listing of another feature set stand in holds a listing of a shape beside the listing of
+/// the other feature set, and may go without a listing of the shape, in which case the method
+/// calls the listing of the other feature set (design
 /// decision D23). The family
-/// has neither the drop-in nor the multi form, because a function that hands its
-/// answers to an array of the caller's own needs no masked move and no loop over
+/// has neither the drop-in nor the multi form, because a function that hands the answers of
+/// the function to an array of the caller needs no masked move and no loop over
 /// arrays. Every other shape of the family holds the pointer form and the multi form at
-/// the feature set with the masked move alone: the pointer form reads its whole count of
-/// values with a masked move, which no lower feature set has (design decision D21), and the
-/// multi form walks the arrays at a stride behind the one masked move that writes the
-/// answer alone (design decisions D17 and D26).
+/// the feature set with the masked move alone: the pointer form reads the whole count of
+/// values of the form with a masked move, which no lower feature set has (design decision
+/// D21), and
+/// the multi form walks the arrays at a stride behind the single masked move that writes the
+/// answer (design decisions D17 and D26).
 #[test]
 fn the_top_k_family_has_one_listing_per_function_and_feature_set() {
     assert!(
@@ -658,17 +690,17 @@ fn the_top_k_family_has_one_listing_per_function_and_feature_set() {
         "the bindings lists hold no function of the top-k family"
     );
     let masked = masked_move();
-    // The listings the bindings list names at one feature set, the two shapes the
-    // check of the parameter builds standing beside them at the feature set with the
-    // masked move alone, where the check builds them.
+    // The listings that the bindings list names at one feature set, the two shapes the
+    // check of the parameter builds standing beside the listings at the feature set with the
+    // masked move alone, where the check builds the two shapes.
     let expected = |feature_set: &str| -> Vec<String> {
         let mut expected: Vec<String> = TOP_K_ROWS
             .iter()
             .chain(TOP_K_SMALLEST_ROWS)
             .filter(|(_, _, _, feature_sets)| feature_sets.contains(&feature_set))
             .map(|(method, _, kept, _)| {
-                // The descending form hands back the same count of values, its
-                // name only carries `_desc` behind that count.
+                // The descending form hands back an equal count of values, the
+                // name of the form only carries `_desc` behind that count.
                 let counted = method.strip_suffix("_desc").unwrap_or(method);
                 assert!(
                     counted.ends_with(&format!("_k{kept}")),
@@ -685,9 +717,9 @@ fn the_top_k_family_has_one_listing_per_function_and_feature_set() {
             );
             expected.extend(TOP_K_CHECKS.iter().map(|name| (*name).to_string()));
             // The pointer form and the multi form stand beside every row of the
-            // family table that this feature set builds. A row of the narrower feature sets alone
+            // family table that the feature set builds. A row of the narrower feature sets alone
             // holds no form, because both forms are written with the masked
-            // move only this feature set has.
+            // move that only the feature set has.
             expected.extend(
                 TOP_K_ROWS
                     .iter()
@@ -723,15 +755,17 @@ fn the_top_k_family_has_one_listing_per_function_and_feature_set() {
 }
 
 /// `topk_kv_rows!` writes the rows of one top-k bindings list of the family that
-/// answers beside its values into the constant `$rows`: the method of each
-/// function, the count of keys of its arrays, the count of values it hands back,
-/// and the CPU feature set of its listing. Each generated list names the macro it
-/// calls, so the two macros below pass the name of the constant that holds their
-/// rows.
+/// answers beside the values of the family into the constant `$rows`: the method of each
+/// function, the count of keys of the arrays of the function, the count of values that the
+/// function hands back,
+/// and the CPU feature set of the listing of the function. Each generated list names the macro
+/// that
+/// the list calls, so the two macros below pass the name of the constant that holds the rows of
+/// the list.
 macro_rules! topk_kv_rows {
     ($rows:ident, $($method:ident, $key:ty, $value:ty, $n:literal, $kept:literal, $spec:literal,
       [$($feature_set:ident),* $(,)?];)*) => {
-        /// The rows of the bindings list, in the order the list holds them.
+        /// The rows of the bindings list, in the order that the list holds the rows.
         const $rows: &[(&str, u16, u16, &str)] = &[$((
             stringify!($method),
             $n,
@@ -742,14 +776,14 @@ macro_rules! topk_kv_rows {
 }
 
 /// `topk_kv_functions!` holds the rows of the list of the form that answers with
-/// the largest values of its arrays.
+/// the largest values of the arrays.
 macro_rules! topk_kv_functions {
     ($($tokens:tt)*) => { topk_kv_rows! { TOP_K_KV_ROWS, $($tokens)* } };
 }
 
 /// `topk_kv_smallest_functions!` holds the rows of the list of the form of the
-/// same family that answers with its smallest values, whose methods carry `_desc`
-/// behind the count of values they hand back.
+/// family that answers with the smallest values, whose methods carry `_desc`
+/// behind the count of values that the methods hand back.
 macro_rules! topk_kv_smallest_functions {
     ($($tokens:tt)*) => { topk_kv_rows! { TOP_K_KV_SMALLEST_ROWS, $($tokens)* } };
 }
@@ -764,15 +798,17 @@ include!(concat!(
     "/../../../generated/rust/topk_kv_smallest_functions.rs"
 ));
 
-/// The top-k family that answers beside its values (design decisions D24 and D18) has
-/// one listing per function, at the one CPU feature set whose instructions compare
-/// its keys and move a carried value: the feature set whose row holds the masked move.
+/// The top-k family that answers beside the values of the family (design decisions D24 and
+/// D18) has one listing per function, at the single CPU feature set whose instructions compare
+/// the keys of the family and move a carried value: the feature set whose row holds the masked
+/// move.
 /// No other feature set
-/// has a listing of it, and it has neither the drop-in nor the multi form, because a
-/// function that reads two arrays and hands its answers to two arrays of the
-/// caller's own needs no masked move and no loop over arrays. Both forms of a shape,
-/// the one that answers with the largest values of its arrays and the one that answers
-/// with its smallest, are in the lists.
+/// has a listing of the family, and the family has neither the drop-in nor the multi form,
+/// because a
+/// function that reads two arrays and hands the answers of the function to two arrays of the
+/// caller needs no masked move and no loop over arrays. Both forms of a shape,
+/// the form that answers with the largest values of the arrays and the form that answers
+/// with the smallest values of the arrays, are in the lists.
 #[test]
 fn the_top_k_family_that_carries_values_has_its_listing_at_the_avx512_feature_set_only() {
     assert!(
@@ -789,8 +825,8 @@ fn the_top_k_family_that_carries_values_has_its_listing_at_the_avx512_feature_se
                 "the bindings list {method} at another feature set than {masked}, the one \
                  whose masked move moves a carried value"
             );
-            // The smallest form hands back the same count of values, its name only
-            // carries `_desc` behind that count.
+            // The smallest form hands back an equal count of values, the name of the
+            // form only carries `_desc` behind that count.
             let counted = method.strip_suffix("_desc").unwrap_or(method);
             assert!(
                 counted.ends_with(&format!("_k{kept}")),
@@ -822,8 +858,9 @@ fn the_top_k_family_that_carries_values_has_its_listing_at_the_avx512_feature_se
 }
 
 /// A listing may call only `__chkstk`, the stack probe of a frame above one
-/// page: Windows provides it, and the core crate
-/// (`crates/sort-functions/sortnet-mlir-core/src/lib.rs`) defines it for Linux. A call of any other
+/// page: Windows provides the probe, and the core crate
+/// (`crates/sort-functions/sortnet-mlir-core/src/lib.rs`) defines the probe for Linux. A call of
+/// any other
 /// function would not link on one of the two systems.
 #[test]
 fn every_call_in_an_x86_listing_is_the_stack_probe() {
@@ -864,8 +901,8 @@ fn an_arm_listing_calls_no_function() {
     );
 }
 
-/// `call_lines` returns the one-based line number and the code of every line of
-/// `text` that makes a call: `call` at x86, `bl` or `blr` at AArch64.
+/// `call_lines` returns the number of every line of `text` that makes a call, counting the
+/// lines from one, and the code of the line: `call` at x86, `bl` or `blr` at AArch64.
 fn call_lines(text: &str) -> Vec<(usize, String)> {
     text.lines()
         .enumerate()
@@ -884,7 +921,7 @@ fn call_lines(text: &str) -> Vec<(usize, String)> {
         .collect()
 }
 
-/// `callee` returns the name a call line calls, or `None` for a line that calls
+/// `callee` returns the name that a call line calls, or `None` for a line that calls
 /// nothing.
 fn callee(code: &str) -> Option<&str> {
     let mut words = code.split_whitespace();
@@ -913,9 +950,9 @@ fn a_neon_listing_names_no_sve_register() {
     );
 }
 
-/// An SVE2 listing leaves the baseline only where the SVE2 token proves it: every
+/// An SVE2 listing leaves the baseline only where the SVE2 token proves the leave: every
 /// mnemonic that no NEON listing uses names an SVE register, or scales by the
-/// vector length (`addvl`), which is the SVE feature the token tests.
+/// vector length (`addvl`), which is the SVE feature that the token tests.
 #[test]
 fn an_sve2_listing_leaves_the_baseline_only_where_the_token_proves_it() {
     let neon_mnemonics: std::collections::BTreeSet<String> = listings("neon")

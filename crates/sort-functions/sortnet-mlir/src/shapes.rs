@@ -15,8 +15,9 @@ pub(crate) fn wanted_order(order: Order) -> Wanted {
     }
 }
 
-/// `check` sorts `input` with `sort` in `order` and compares the answer with the reference
-/// sort. `sort` returns whether it sorted the slice, and a sort that declines fails.
+/// `check` sorts `input` with `sort` in `order` and compares the answer with the
+/// reference sort. `sort` returns whether the sort sorted the slice, and a sort that
+/// declines fails.
 fn check<T: Element>(what: &str, input: &[T], order: Order, sort: fn(&mut [T], Order) -> bool) {
     let wanted = expected(input, wanted_order(order));
     let mut values = input.to_vec();
