@@ -1,10 +1,12 @@
 //! The timing step of `cargo xtask gen --dynamic-select` (design decision D22).
 //!
-//! [`files`] makes the listing of every candidate, each renamed to a name of
-//! its own, and the list of them for the program `crates/tools/sortnet-select`; the
-//! generator writes both into `generated/select/`. [`time`] then builds that
-//! program, runs it on one core, and reads the fastest time per call of each
-//! candidate. The program times only the feature sets that the processor has.
+//! [`files`] makes a listing of every candidate, where the listing renames the
+//! candidate to a link name of the candidate's own. [`files`] also makes the list
+//! of candidates that the program `crates/tools/sortnet-select` reads. The
+//! generator writes both texts into `generated/select/`. [`time`] then builds the
+//! timing program, runs the timing program on one core, and reads the fastest time
+//! per call of each candidate. The timing program times only the feature sets that
+//! the processor has.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -17,7 +19,7 @@ use crate::listing;
 /// The package of the timing program.
 const PACKAGE: &str = "sortnet-select";
 
-/// The columns that the timing program prints, in this order.
+/// The columns that the timing program prints, in printed order.
 const HEADER: &str = "function,feature_set,candidate,min_ns";
 
 /// `time` returns the fastest time per call of each candidate, in
@@ -30,22 +32,23 @@ pub(crate) fn time(root: &Path, rows: &[TimingRow]) -> Result<BTreeMap<usize, Ve
 }
 
 /// `link_name` returns the name of candidate `index` of `symbol` at the
-/// feature set `feature_set` in the timing program. It differs from every name that the
-/// crate `sortnet-mlir` defines, which end in the crate version.
+/// feature set `feature_set` in the timing program. The name differs from every
+/// name that the crate `sortnet-mlir` defines, because the names of the crate end
+/// in the crate version.
 fn link_name(symbol: &str, feature_set: &str, index: usize) -> String {
     format!("{symbol}_{feature_set}_candidate{index}")
 }
 
 /// `files` returns the text of `candidates.s`, every candidate listing renamed
-/// to its link name, and of `candidates.rs`, one row of the macro
+/// to the link name of the candidate, and of `candidates.rs`, one row of the macro
 /// `candidates!` per function and feature set. A row names the function, the feature set,
 /// the capability token of the feature set, the element type, the length, the order
 /// and the link names. The timing program runs on the machine that ran the
 /// generator, so the listings take the lines of that machine's object format, as
-/// the build script of a feature set crate does for its target (design decision
-/// D6). The listings of `llc` are COFF, and a program that the ELF assembler
+/// the build script of a feature set crate does for the target of the crate (design
+/// decision D6). The listings of `llc` are COFF, and a program that the ELF assembler
 /// builds takes neither the `.seh_` lines of Windows unwind information nor the
-/// COFF line that opens a function in a section of its own.
+/// COFF line that opens a function in a section of the function's own.
 pub(crate) fn files(rows: &[TimingRow]) -> (String, String) {
     let mut listings = String::new();
     let mut list = String::from("candidates! {\n");
@@ -88,7 +91,7 @@ pub(crate) fn files(rows: &[TimingRow]) -> (String, String) {
 }
 
 /// `parse` reads the output of the timing program. Each function and feature set
-/// must list all of its candidates, in order.
+/// must list all of the candidates of the row, in order.
 fn parse(output: &str, rows: &[TimingRow]) -> Result<BTreeMap<usize, Vec<f64>>, String> {
     let index: BTreeMap<(&str, &str), usize> = rows
         .iter()
@@ -151,10 +154,11 @@ mod tests {
         );
     }
 
-    /// Each candidate listing defines its own link name, and the list names
-    /// the function, the feature set, its token, the element type, the length, the
-    /// order and the link names, in the form the macro `candidates!` of
-    /// `crates/tools/sortnet-select` takes (`docs/design-rules.md` rule 9).
+    /// Each candidate listing defines the link name of the candidate, and the list
+    /// names the function, the feature set, the token of the feature set, the
+    /// element type, the length, the order and the link names, in the form the macro
+    /// `candidates!` of `crates/tools/sortnet-select` takes (`docs/design-rules.md`
+    /// rule 9).
     #[test]
     fn every_candidate_gets_a_name_of_its_own() {
         let function = function();
@@ -171,9 +175,9 @@ mod tests {
         );
     }
 
-    /// The output gives each timed function its times in candidate order. An
-    /// output that leaves out a candidate, lists them out of order, or names a
-    /// function it was not given cannot be trusted.
+    /// The output gives each timed function the times of the function in candidate
+    /// order. An output that leaves out a candidate, lists candidates out of order,
+    /// or names a function that the rows do not hold cannot be trusted.
     #[test]
     fn the_output_gives_every_candidate_in_order() {
         let function = function();

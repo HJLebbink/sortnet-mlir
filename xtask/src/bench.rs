@@ -1,17 +1,17 @@
 //! `cargo xtask bench` runs the benchmarks of design decision D9:
 //!
 //! - `cargo xtask bench [-f REGEX] [-r N]` builds the benchmark program
-//!   (`crates/tools/sortnet-bench`) in release mode, runs it pinned to one CPU core, stores
-//!   its rows in `bench/results/<cpu>.csv`, writes the table of the focus set
-//!   into `README.md`, and prints an ascending table of the run. `-r` defaults
-//!   to [`REPETITIONS`] batches. A run that measured the key-value
-//!   family of design decision D18 alone stores its rows in
-//!   `bench/results/<cpu>-kv.csv` and leaves the table in `README.md` alone,
-//!   because the table counts the plain sorts.
-//! - `cargo xtask bench -c` runs nothing. It compares the results file of this
+//!   (`crates/tools/sortnet-bench`) in release mode, runs the program pinned to one CPU
+//!   core, stores the rows of the run in `bench/results/<cpu>.csv`, writes the table of
+//!   the focus set into `README.md`, and prints an ascending table of the run. `-r`
+//!   defaults to [`REPETITIONS`] batches. A run that measured the key-value family of
+//!   design decision D18 alone stores the rows of the run in
+//!   `bench/results/<cpu>-kv.csv` and leaves the table in `README.md` alone, because the
+//!   table counts the plain sorts.
+//! - `cargo xtask bench -c` runs nothing. The command compares the results file of the
 //!   processor with the version in the last commit.
-//! - `cargo xtask bench -m` runs nothing. It writes the table in `README.md`
-//!   from the results file of this processor.
+//! - `cargo xtask bench -m` runs nothing. The command writes the table in `README.md`
+//!   from the results file of the processor.
 //!
 //! Every option has a one-letter form. The two that run nothing, `-c` and
 //! `-m`, take no filter or repetition count.
@@ -29,8 +29,8 @@ use crate::toolchain::{Toolchain, run_command};
 
 /// The options of `cargo xtask bench`. The benchmark options go to the
 /// benchmark program; `-c` and `-m` run nothing and work from the results file
-/// instead. Each option has a one-letter form, none of them `-h` or `-V`, the
-/// two clap reserves for help and version.
+/// instead. Each option has a one-letter form, and no form is `-h` or `-V`, the
+/// two forms that clap reserves for help and version.
 #[derive(clap::Args)]
 pub(crate) struct Args {
     /// Measure only the functions whose name matches the case-insensitive
@@ -38,8 +38,9 @@ pub(crate) struct Args {
     #[arg(short = 'f', long, value_name = "REGEX")]
     filter: Option<String>,
     /// Time each function N independent repetitions, the timed blocks whose
-    /// fastest gives the floor of the code and whose spread gives its noise.
-    /// A row that rests a decision on its time wants more of them.
+    /// fastest gives the floor of the code and whose spread gives the noise of the
+    /// code. A row that rests a decision on the time of the row wants more
+    /// repetitions.
     #[arg(short = 'r', long, value_name = "N", default_value_t = default_repetitions())]
     repetitions: u32,
     /// Print the measurements that changed against the last commit, and run
@@ -51,18 +52,18 @@ pub(crate) struct Args {
     readme: bool,
     /// Write ID in the `commit` column of the results instead of the git commit of
     /// the tree. A copy of the tree that holds no git metadata, timed on another
-    /// machine, then still says in its rows which code they timed.
+    /// machine, then still says in the rows of the run which code the run timed.
     #[arg(long, value_name = "ID")]
     commit: Option<String>,
     /// The folder of the LLVM and MLIR toolchain, shared with every command that
-    /// runs a tool of it.
+    /// runs a tool of the toolchain.
     #[command(flatten)]
     llvm: crate::cli::LlvmRoot,
 }
 
 impl Args {
     /// `benchmark_options` returns the benchmark options to pass on to the
-    /// benchmark program, in the form it expects.
+    /// benchmark program, in the form that the benchmark program expects.
     fn benchmark_options(&self) -> Vec<String> {
         let mut options = Vec::new();
         if let Some(filter) = &self.filter {
@@ -79,23 +80,23 @@ pub(crate) const RESULTS_DIR: &str = "bench/results";
 const README: &str = "README.md";
 
 /// `default_repetitions` returns the repetitions of a row when `cargo xtask bench` runs
-/// without `-r`: [`REPETITIONS`], which the benchmark program takes as its own default.
-/// It is the rule of design decision D9 for a time that a choice rests on. A row whose
-/// repetitions still disagree asks for a larger number, and a number below three leaves
-/// the mean of the row without an interval.
+/// without `-r`: [`REPETITIONS`], which the benchmark program takes as the default of
+/// the program. The rule of design decision D9 asks for that count for a time that a
+/// choice rests on. A row whose repetitions still disagree asks for a larger number, and
+/// a number below three leaves the mean of the row without an interval.
 fn default_repetitions() -> u32 {
     u32::try_from(REPETITIONS).expect("the default count of repetitions fits a u32")
 }
 
-/// The two lines in `README.md` that enclose the table this module writes.
-/// Everything between them is replaced on every run; everything outside them
-/// is left as it is.
+/// The two lines in `README.md` that enclose the table that the module writes. The
+/// command replaces the text between the two lines on every run and leaves the text
+/// outside the two lines unchanged.
 const README_START: &str =
     "<!-- cargo xtask bench writes the text from here to the end marker. Do not edit it. -->";
 const README_END: &str = "<!-- End of the text that cargo xtask bench writes. -->";
 
-/// The focus set, which the `README.md` table shows: these
-/// element types and sizes, ascending, at AVX-512.
+/// The focus set that the `README.md` table shows: the element types and sizes below,
+/// ascending, at AVX-512.
 const FOCUS_ELEMENTS: [&str; 3] = ["u32", "u64", "f32"];
 const FOCUS_SIZES: [u32; 3] = [16, 64, 128];
 
@@ -103,13 +104,14 @@ const FOCUS_SIZES: [u32; 3] = [16, 64, 128];
 /// `parse_results` keeps to one field for every column of [`columns::STORED`].
 ///
 /// The columns of a results file, of the line the benchmark program prints, and of the
-/// four that describe a run are those of [`sortnet_testkit::columns`]: the benchmark
-/// program prints its header from the same list this module reads a row by, and the two
-/// programs cannot share it any other way, because `cargo xtask bench` builds that
-/// program, and its build needs the lists `cargo xtask gen` has written. A row is read
-/// by its [`Column`], so the heading of a column of the printed table cannot come to
-/// stand over the times of another (rule 9 of `docs/design-rules.md`). `bench/README.md`
-/// explains what each column holds.
+/// four that describe a run all come from [`sortnet_testkit::columns`]. The benchmark
+/// program prints the header from the list that the module also reads a row by, and the
+/// two programs cannot share the list any other way, because `cargo xtask bench` builds
+/// the benchmark program, and the build of the program needs the lists that `cargo
+/// xtask gen` wrote. A row is read by the [`Column`] of the row, so the heading of a
+/// column of the printed table cannot come to stand over the times of another column
+/// (rule 9 of `docs/design-rules.md`). `bench/README.md` explains what each column
+/// holds.
 fn stored(row: &[String], column: Column) -> &str {
     columns::field(row, &columns::STORED, column)
         .expect("parse_results keeps a row only with one field per stored column")
@@ -133,16 +135,17 @@ fn listing(name: &str) -> String {
 }
 
 /// The `implementation` column of the three baselines the printed table shows beside the
-/// listings of this project: Rust's own sort, Intel's library, and the Arm baseline of
-/// design decision D23 that the library of Google Highway gives. None of them is a listing
-/// of a CPU feature set of the catalog, so none of them takes the name [`listing`] gives.
+/// listings of the project: Rust's own sort, Intel's library, and the Arm baseline of
+/// design decision D23 that the library of Google Highway gives. None of the three is a
+/// listing of a CPU feature set of the catalog, so none takes the name that [`listing`]
+/// gives.
 const RUST_SORT: &str = "rust-sort_unstable";
 const XSS_SORT: &str = "x86-simd-sort";
 const VQSORT: &str = "highway-vqsort";
 
 /// `affinity_mask` returns the affinity mask of a pinned run as the text that
-/// `[System.Diagnostics.Process]::ProcessorAffinity` takes: the one bit of
-/// [`PINNED_CORE`].
+/// `[System.Diagnostics.Process]::ProcessorAffinity` takes: the bit of
+/// [`PINNED_CORE`] and no other bit.
 fn affinity_mask() -> String {
     (1usize << PINNED_CORE).to_string()
 }
@@ -151,22 +154,22 @@ fn affinity_mask() -> String {
 const ARM_IMPLEMENTER: u64 = 0x41;
 
 /// The Arm core types of design decision D23, by the part number in bits 4 to 15
-/// of `midr_el1`. The NVIDIA GB10 holds the first two, five cores of each kind, so the
-/// part number is what tells a big core from a small one there.
+/// of `midr_el1`. The NVIDIA GB10 holds the first two kinds, five cores of each kind, so
+/// the part number tells a big core from a small core there.
 const ARM_CORES: [(u64, &str); 3] = [
     (0xd85, "Cortex-X925"),
     (0xd87, "Cortex-A725"),
     (0xd4f, "Neoverse V2"),
 ];
 
-/// The most a pinned program may run before `run_pinned` stops it. A full run of
-/// the benchmark, all 380 functions at the default number of repetitions, takes
-/// about a minute on this machine, so the limit is never a limit for a run that
-/// works. It is there for a run that cannot finish, such as a program that waits
-/// on something it should not, and xtask would wait for.
+/// The most that a pinned program may run before `run_pinned` stops the program. A full
+/// run of the benchmark at the default number of repetitions takes about a minute, so
+/// the limit is never a limit for a run that works. The limit stands for a run that
+/// cannot finish, such as a program that waits on a resource that the program should
+/// not wait on, and that xtask would wait for.
 const RUN_LIMIT: Duration = Duration::from_secs(30 * 60);
 
-/// A change in `--compare` below this fraction counts as noise.
+/// A change that `--compare` weighs below the fraction of `NOISE` counts as noise.
 const NOISE: f64 = 0.03;
 
 /// The order of the element types in the printed table: the widest type first.
@@ -195,7 +198,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let measured = parse_measured(&output)?;
     let repetitions = usize::try_from(args.repetitions).unwrap_or(usize::MAX);
     // The four facts stand in the order of [`columns::RUN_FACTS`], which a results file
-    // holds after those of [`columns::MEASURED`].
+    // holds after the fields of [`columns::MEASURED`].
     let facts = [
         commit(root, args.commit.as_deref()),
         llvm_version(args.llvm.llvm_root.as_deref()),
@@ -219,8 +222,8 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     print!("{}", table(&measured, Cell::Mean, repetitions));
     println!("wrote {} rows to {relative}", measured.len());
     // The tables in `README.md` count the plain sorts of the focus set of
-    // `docs/design.md`, which a key-value run does not measure. The run stores its rows and
-    // leaves the tables to a run that measured what they show.
+    // `docs/design.md`, which a key-value run does not measure. The run stores the rows
+    // of the run and leaves the tables to a run that measured the plain sorts.
     if key_value_run(&measured) {
         return Ok(());
     }
@@ -237,18 +240,18 @@ fn results_file(cpu: &str) -> String {
 }
 
 /// The front of the `implementation` column of a row of the key-value family of design
-/// decision D18. A row of the family carries a second array beside its keys, so it
-/// measures another job from a plain sort and keeps a file of its own.
+/// decision D18. A row of the family carries a second array beside the keys of the row,
+/// so the row measures another job from a plain sort and keeps a file of the family.
 const KV_IMPLEMENTATION: &str = "sortnet-kv-";
 
 /// The word that tells the results file of the key-value family from the results file
-/// of the plain sorts of the same processor.
+/// of the plain sorts of that processor.
 const KV_SUFFIX: &str = "-kv";
 
-/// `in_key_value_family` tells whether a row with this `implementation` belongs to the
-/// key-value family of design decision D18: a row of the family itself, one of its
-/// baselines (Rust's comparison sort of pairs and the two key-value programs of
-/// x86-simd-sort), or its control, which is one plain sort.
+/// `in_key_value_family` tells whether a row with the given `implementation` belongs to
+/// the key-value family of design decision D18: a row of the family, a baseline
+/// of the family (Rust's comparison sort of pairs and the two key-value programs of
+/// x86-simd-sort), or the control of the family, which is a plain sort.
 fn in_key_value_family(implementation: &str) -> bool {
     implementation.starts_with(KV_IMPLEMENTATION)
         || implementation.starts_with("x86-simd-sort-")
@@ -258,8 +261,8 @@ fn in_key_value_family(implementation: &str) -> bool {
 
 /// `key_value_run` tells whether `measured` holds the key-value family alone, which is
 /// what a run of `--filter kv` measures. A run that also measured a plain sort, such
-/// as a run with no filter, is not a key-value run: its rows keep going to the file of
-/// the plain sorts.
+/// as a run with no filter, is not a key-value run: the rows of such a run keep going to
+/// the file of the plain sorts.
 fn key_value_run(measured: &[Vec<String>]) -> bool {
     let implementations = || {
         measured
@@ -271,10 +274,11 @@ fn key_value_run(measured: &[Vec<String>]) -> bool {
 }
 
 /// `results_file_for` returns the results file of a run that measured `measured`, the
-/// same rule on either architecture: the file of the key-value family when the run
-/// measured the family alone, and the file of the plain sorts of the same processor
-/// otherwise. A row of the family is not a row of the plain sorts of its element type
-/// and size, so the two families keep two files and do not overwrite each other.
+/// one rule on either architecture: the file of the key-value family when the run
+/// measured the family alone, and the file of the plain sorts of the processor
+/// otherwise. A row of the family is not a row of the plain sorts of the element type
+/// and size of the row, so the two families keep two files and do not overwrite one
+/// another.
 fn results_file_for(cpu: &str, measured: &[Vec<String>]) -> String {
     if key_value_run(measured) {
         return format!("{RESULTS_DIR}/{}{KV_SUFFIX}.csv", file_name(cpu));
@@ -282,13 +286,14 @@ fn results_file_for(cpu: &str, measured: &[Vec<String>]) -> String {
     results_file(cpu)
 }
 
-/// `build_release` builds `package` in release mode, naming the binaries `bins` when
-/// the run needs some of them and nothing when it needs them all.
+/// `build_release` builds `package` in release mode, naming the binaries `bins` when the
+/// run needs a part of the binaries and naming nothing when the run needs every binary.
 ///
-/// `cargo xtask bench` names the one binary it runs. The package holds the research
-/// programs of the long-list sort too, and those call the AVX-512 listings directly, so
-/// they build on x86-64 alone; a run that asked for every binary of the package would
-/// fail on an Arm machine before it timed a row.
+/// `cargo xtask bench` names the single binary that the command runs. The package holds
+/// the research programs of the long-list sort too, and the research programs call the
+/// AVX-512 listings directly, so the research programs build on x86-64 alone; a run that
+/// asked for every binary of the package would fail on an Arm machine before the run
+/// timed a row.
 pub(crate) fn build_release(root: &Path, package: &str, bins: &[&str]) -> Result<(), String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut command = Command::new(cargo);
@@ -313,18 +318,19 @@ fn build_bench_program(root: &Path) -> Result<(), String> {
 }
 
 /// `run_pinned` runs the release build of the program of `package` on one
-/// logical processor, at high priority, and returns what it printed to
-/// stdout. Its progress on stderr goes straight to the terminal. It fails when
-/// the program fails, and stops it when it runs past [`RUN_LIMIT`].
+/// logical processor, at high priority, and returns what the program printed to
+/// stdout. The progress of the program on stderr goes straight to the terminal.
+/// `run_pinned` fails when the program fails, and stops the program when the program
+/// runs past [`RUN_LIMIT`].
 pub(crate) fn run_pinned(root: &Path, package: &str, args: &[String]) -> Result<String, String> {
     let release = crate::target_dir(root).join("release");
     let program = release.join(format!("{package}{}", std::env::consts::EXE_SUFFIX));
     if args.iter().any(|arg| arg.contains([' ', '\'', '"'])) {
         return Err("a benchmark argument must not hold spaces or quotes".to_string());
     }
-    // The program writes its rows to this file on both systems. A pipe would
-    // fill its buffer on a long run and leave the child blocked with no way for
-    // the wait to notice.
+    // The program writes the rows to the file on both systems. A pipe would fill the
+    // buffer of the pipe on a long run and leave the child blocked with no way for the
+    // wait to notice.
     let file = release.join(format!("{package}-output.csv"));
     let limit = if RUN_LIMIT.as_millis() < 1000 {
         format!("{} ms", RUN_LIMIT.as_millis())
@@ -333,13 +339,13 @@ pub(crate) fn run_pinned(root: &Path, package: &str, args: &[String]) -> Result<
     };
     let stopped = || format!("{package} ran for {limit} without finishing, so xtask stopped it");
     let (status, output) = if cfg!(windows) {
-        // A process inherits the affinity of the process that starts it, so
-        // PowerShell pins itself first. Start-Process reports the exit code,
-        // which `cmd /C start /WAIT` does not pass on, but it writes stdout
-        // only to a file. The wait polls `HasExited` rather than calling
-        // `WaitForExit` with a time out: on a process that `Start-Process`
-        // returned, that method comes back true while the program is still
-        // running, and the exit code it then reports is not yet there.
+        // A process inherits the affinity of the process that starts the process, so
+        // PowerShell pins the PowerShell process first. Start-Process reports the exit
+        // code, which `cmd /C start /WAIT` does not pass on, but Start-Process writes
+        // stdout only to a file. The wait polls `HasExited` rather than calling
+        // `WaitForExit` with a time out: on a process that `Start-Process` returned,
+        // that method comes back true while the program is still running, and the exit
+        // code that `Start-Process` then reports is not yet there.
         let arguments = if args.is_empty() {
             String::new()
         } else {
@@ -412,10 +418,9 @@ pub(crate) fn run_pinned(root: &Path, package: &str, args: &[String]) -> Result<
         .map_err(|_| "the benchmark program wrote non-UTF-8".to_string())
 }
 
-/// `parse_measured` reads the output of the benchmark program, finds its
-/// columns by name, and returns each row with the columns of
-/// [`columns::MEASURED`] in that order, which is the order the results file
-/// keeps them in.
+/// `parse_measured` reads the output of the benchmark program, finds the columns of the
+/// output by name, and returns each row with the columns of [`columns::MEASURED`] in that
+/// order, which is the order that the results file keeps the rows in.
 fn parse_measured(text: &str) -> Result<Vec<Vec<String>>, String> {
     let mut lines = text.lines();
     let header: Vec<&str> = lines
@@ -448,8 +453,8 @@ fn parse_measured(text: &str) -> Result<Vec<Vec<String>>, String> {
         .collect()
 }
 
-/// `key` returns the columns of `row` that identify its measurement, which are those
-/// of [`columns::KEY`].
+/// `key` returns the columns of `row` that identify the measurement of the row, which
+/// are the columns of [`columns::KEY`].
 fn key(row: &[String]) -> Result<Key, String> {
     let size = stored(row, Column::Size)
         .parse()
@@ -463,7 +468,7 @@ fn key(row: &[String]) -> Result<Key, String> {
     ))
 }
 
-/// `parse_results` reads a results file. Its first line must hold exactly
+/// `parse_results` reads a results file. The first line of the file must hold exactly
 /// [`columns::STORED`].
 fn parse_results(text: &str) -> Result<Results, String> {
     let mut lines = text.lines();
@@ -516,15 +521,15 @@ const NORMAL_T: f64 = 1.96;
 /// spread, and one gives none at all.
 const MIN_SAMPLES: usize = 3;
 
-/// Which time of a row a printed table puts in its cells.
+/// Which time of a row a printed table puts in the cells of the table.
 #[derive(Clone, Copy)]
 enum Cell {
     /// The fastest repetition: the floor of the code, which the published
     /// numbers of other implementations are too.
     Floor,
-    /// The mean of the repetitions, with the half width of its 95% interval. The
-    /// width shows how far apart the repetitions were, so a comparison of two
-    /// rows can say whether their difference is bigger than the noise.
+    /// The mean of the repetitions, with the half width of the 95% interval of the
+    /// mean. The width shows the spread of the repetitions, so a comparison of two rows
+    /// can say whether the difference of the rows is bigger than the noise.
     Mean,
 }
 
@@ -565,10 +570,10 @@ fn table(measured: &[Vec<String>], cell: Cell, repetitions: usize) -> String {
             size,
         )
     });
-    // The two baselines of the architecture are named by the code itself: Rust's own
-    // sort and Intel's library. A column of this project's listings takes its name from
-    // the CPU feature set whose listing it shows, by the same rule the benchmark program
-    // names the row that timed one.
+    // The code names the two baselines of the architecture: Rust's own sort and Intel's
+    // library. A column of the listings of the project takes the name of the CPU feature
+    // set whose listing the column shows, by the rule that the benchmark program also
+    // uses to name the row that timed a listing.
     let mut columns: Vec<(String, String, &str)> = vec![
         ("sort".to_string(), RUST_SORT.to_string(), "throughput"),
         ("avx512".to_string(), listing("avx512"), "throughput"),
@@ -578,10 +583,10 @@ fn table(measured: &[Vec<String>], cell: Cell, repetitions: usize) -> String {
         ("avx2".to_string(), listing("avx2"), "throughput"),
         ("sse4.2".to_string(), listing("sse42"), "throughput"),
     ];
-    // The Arm rows of design decision D23 join the table in the run that measured
-    // them, because a column of dashes would say nothing on the other
-    // architecture: the two feature sets and Google Highway's VQSort, the
-    // baseline the library gives. The columns above stay where they are.
+    // The Arm rows of design decision D23 join the table in the run that measured the
+    // Arm feature sets, because a column of dashes would say nothing on the other
+    // architecture: the two feature sets and Google Highway's VQSort, the baseline
+    // that the library gives. The columns above stay in place.
     let mut timed = vec![
         ("neon", listing("neon")),
         ("sve2", listing("sve2")),
@@ -639,11 +644,11 @@ fn table(measured: &[Vec<String>], cell: Cell, repetitions: usize) -> String {
     text
 }
 
-/// `interval` returns the mean of `mean` with the half width of its 95%
-/// interval, from the standard deviation `sd` of `samples` repetitions. The width
-/// is `t` times the standard deviation over the square root of the count, where
-/// `t` comes from [`STUDENT_T`]. Below [`MIN_SAMPLES`] repetitions the mean has
-/// too few samples behind it to carry a width, so it is printed on its own.
+/// `interval` returns the mean of `mean` with the half width of the 95% interval of the
+/// mean, from the standard deviation `sd` of `samples` repetitions. The width is `t`
+/// times the standard deviation over the square root of the count, where `t` comes from
+/// [`STUDENT_T`]. Below [`MIN_SAMPLES`] repetitions the mean has too few samples behind
+/// the mean to carry a width, so `interval` prints the mean alone.
 fn interval(mean: &str, sd: &str, samples: usize) -> String {
     let (Ok(mean), Ok(sd)) = (mean.parse::<f64>(), sd.parse::<f64>()) else {
         return String::from("-");
@@ -658,8 +663,9 @@ fn interval(mean: &str, sd: &str, samples: usize) -> String {
 
 /// `update_readme` writes the tables of the focus set, made from the results files
 /// below `root` that [`README_TABLES`] names, between the two marker lines of
-/// `README.md`. It reads the files as they stand, so a run that has stored its rows
-/// shows them, and a run on a processor of no table changes nothing.
+/// `README.md`. `update_readme` reads the files as the files stand, so a run that has
+/// stored the rows of the run shows the rows, and a run on a processor of no table
+/// changes nothing.
 fn update_readme(root: &Path) -> Result<(), String> {
     let path = root.join(README);
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{README}: {e}"))?;
@@ -679,7 +685,7 @@ fn update_readme(root: &Path) -> Result<(), String> {
 /// stand exactly once in `readme`, the start before the end, so a run never
 /// writes into the wrong part of the file. The table goes in with LF line ends,
 /// which `.gitattributes` gives `README.md` on every checkout, so a run that
-/// changes no value writes the same bytes again.
+/// changes no value writes byte-identical text again.
 fn replace_between_markers(readme: &str, table: &str) -> Result<String, String> {
     for marker in [README_START, README_END] {
         let count = readme.matches(marker).count();
@@ -702,7 +708,7 @@ fn replace_between_markers(readme: &str, table: &str) -> Result<String, String> 
     ))
 }
 
-/// The side of its column that a cell of the `README.md` table sits against.
+/// The side of the column that a cell of the `README.md` table sits against.
 #[derive(Clone, Copy)]
 enum Alignment {
     /// The cell starts at the left of the column: the name of an element type.
@@ -714,14 +720,14 @@ enum Alignment {
 
 /// The fewest characters of a column of the `README.md` table. Three dashes are the
 /// shortest cell that makes the separator row a table to Markdown, so a column stays
-/// this wide even when nothing of its own is longer.
+/// three characters wide even when no cell of the column is longer.
 const MIN_COLUMN_WIDTH: usize = 3;
 
 /// The side the cells of each column of a `README.md` table sit against, in the order
 /// of the columns: the element type, the size, and the four times. `readme_table`
-/// writes the headings, because two of them name the baseline of the table. No width
-/// stands here, because the cells say it. A column is as wide as the widest of its
-/// heading and its cells.
+/// writes the headings, because two of the headings name the baseline of the table. No
+/// width stands in the constant, because the cells decide the width. A column is as wide
+/// as the widest of the heading of the column and the cells of the column.
 const README_ALIGNMENTS: [Alignment; 6] = [
     Alignment::Left,
     Alignment::Right,
@@ -731,8 +737,8 @@ const README_ALIGNMENTS: [Alignment; 6] = [
     Alignment::Right,
 ];
 
-/// One column of the table while it is laid out: how its cells are aligned, and the
-/// width they are padded to.
+/// One column of the table while the table is laid out: the alignment of the cells of
+/// the column, and the width to which the layout pads the cells.
 struct TableColumn {
     alignment: Alignment,
     width: usize,
@@ -760,10 +766,10 @@ impl TableColumn {
 }
 
 /// `markdown_table` returns the Markdown source of a table: the heading row, the
-/// separator row below it, and one row per entry of `rows`. Every cell is padded to
-/// the width of its column, which is the widest of the heading, the cells, and
-/// [`MIN_COLUMN_WIDTH`], so that the columns line up in the plain text and a run that
-/// changes no number writes the same bytes.
+/// separator row below the heading row, and one row per entry of `rows`. Every cell is
+/// padded to the width of the column of the cell, which is the widest of the heading,
+/// the cells, and [`MIN_COLUMN_WIDTH`], so that the columns line up in the plain text
+/// and a run that changes no number writes byte-identical text again.
 fn markdown_table(columns: &[(&str, Alignment)], rows: &[Vec<String>]) -> String {
     let mut layout: Vec<TableColumn> = columns
         .iter()
@@ -792,7 +798,7 @@ fn markdown_table(columns: &[(&str, Alignment)], rows: &[Vec<String>]) -> String
 }
 
 /// `table_line` returns one row of a Markdown table: every cell padded to the width
-/// of its column, with a pipe on both sides of it.
+/// of the column of the cell, with a pipe on both sides of the row.
 fn table_line<'a>(cells: impl Iterator<Item = &'a str>, layout: &[TableColumn]) -> String {
     let mut line = String::from("|");
     for (cell, column) in cells.zip(layout) {
@@ -805,7 +811,8 @@ fn table_line<'a>(cells: impl Iterator<Item = &'a str>, layout: &[TableColumn]) 
 
 /// `mean_with_deviation` returns the cell of the `README.md` table for a row whose
 /// repetitions have the mean `mean` and the sample standard deviation `sd`, as in
-/// `6.09 ± 0.03`. It returns `None` for a row that holds no such pair of numbers.
+/// `6.09 ± 0.03`. `mean_with_deviation` returns `None` for a row that holds no pair of
+/// mean and standard deviation.
 fn mean_with_deviation(mean: &str, sd: &str) -> Option<String> {
     let (Ok(mean), Ok(sd)) = (mean.parse::<f64>(), sd.parse::<f64>()) else {
         return None;
@@ -814,23 +821,24 @@ fn mean_with_deviation(mean: &str, sd: &str) -> Option<String> {
 }
 
 /// One comparison that the section "Speed" of `README.md` shows: the listings of one
-/// CPU feature set of this project against the library sort that is the baseline of
-/// that architecture.
+/// CPU feature set of the project against the library sort that is the baseline of the
+/// architecture.
 struct Comparison {
     /// The name the feature set carries in a folder of `generated/asm/`.
     feature_set: &'static str,
-    /// The name of the feature set as a reader knows it.
+    /// The name of the feature set as a reader knows the feature set.
     feature_set_title: &'static str,
     /// The `implementation` column of the rows of the baseline.
     baseline: &'static str,
-    /// The name of the baseline as a reader knows it.
+    /// The name of the baseline as a reader knows the baseline.
     baseline_title: &'static str,
 }
 
 /// The tables of the section "Speed" of `README.md`, in order: the name of the results
-/// file of the processor a table was timed on, and the comparison the table shows. The
-/// section shows the processors this project is timed on, whatever machine writes it.
-/// A run on another processor therefore stores its rows and leaves the section alone.
+/// file of the processor that a table times, and the comparison that the table shows.
+/// The section shows the processors that the project times, whatever machine writes the
+/// section. A run on another processor therefore stores the rows of the run and leaves
+/// the section alone.
 const README_TABLES: [(&str, Comparison); 2] = [
     (
         "xeon-w5-2455x",
@@ -869,16 +877,16 @@ fn readme_tables(root: &Path) -> Result<String, String> {
 }
 
 /// `readme_table` returns the text of one table of `README.md`: a heading that names
-/// the comparison, the processor, the commit of the code that was timed, the results
-/// file, and a table of the focus set. A commit tells a reader which code a time
-/// belongs to, which a date does not. The commit stands as the results file holds it,
-/// so a run on a tree with uncommitted changes shows its `+dirty` mark. The table
-/// gives the mean of the repetitions of this project's code and
-/// of the baseline in both modes, each with the standard deviation of those
-/// repetitions. The deviation lets a reader judge whether two times differ by more
-/// than the noise of the run. Every fact comes from `results`, so the text changes
-/// only when the results file does. A measurement that `results` lacks shows as `-`,
-/// and a file that holds no time of the comparison gives no table at all.
+/// the comparison, the processor, the commit of the code that the run timed, the
+/// results file, and a table of the focus set. A commit tells a reader which code a
+/// time belongs to, which a date does not. The commit stands as the results file
+/// holds the commit, so a run on a tree with uncommitted changes shows the `+dirty`
+/// mark of the run. The table gives the mean of the repetitions of the code of the
+/// project and of the baseline in both modes, each with the standard deviation of
+/// the repetitions. The deviation lets a reader judge whether two times differ by
+/// more than the noise of the run. Every fact comes from `results`, so the text
+/// changes only when the results file does. A measurement that `results` lacks shows
+/// as `-`, and a file that holds no time of the comparison gives no table at all.
 fn readme_table(results: &Results, source: &str, comparison: &Comparison) -> Option<String> {
     let mut cpus = BTreeSet::new();
     let mut commits = BTreeSet::new();
@@ -911,7 +919,7 @@ fn readme_table(results: &Results, source: &str, comparison: &Comparison) -> Opt
         }
     }
     if commits.is_empty() {
-        // No cell holds a time, so the file has nothing of this comparison to show.
+        // No cell holds a time, so the file has nothing of the comparison to show.
         return None;
     }
     let commit = commits.into_iter().collect::<Vec<_>>().join(" and ");
@@ -997,7 +1005,7 @@ fn compare(root: &Path) -> Result<(), String> {
 /// `commit` returns the short hash of the last commit, with `+dirty` when a tracked
 /// file has changes. The `--commit` option names the commit of the run, given here as
 /// `named`, and wins over git: a copy of the tree timed on another machine can hold
-/// no git metadata, and the results file then still says which code it timed. An
+/// no git metadata, and the results file then still says which code the run timed. An
 /// empty value names no commit, so git decides.
 fn commit(root: &Path, named: Option<&str>) -> String {
     if let Some(commit) = named.filter(|commit| !commit.is_empty()) {
@@ -1027,13 +1035,13 @@ fn llvm_version(llvm_root: Option<&Path>) -> String {
         .unwrap_or_else(|_| "unknown".to_string())
 }
 
-/// `cpu_name` returns the name of the core type that a timed run of this machine
+/// `cpu_name` returns the name of the core type that a timed run of the machine
 /// runs on, such as `Intel(R) Xeon(R) w5-2455X` or `Cortex-X925`, without commas.
 pub(crate) fn cpu_name() -> Result<String, String> {
     Ok(pin()?.name.replace(',', " "))
 }
 
-/// The core one timed run runs on, and the name of its core type.
+/// The core one timed run runs on, and the name of the core type of the core.
 struct Pin {
     /// The core number `taskset --cpu-list` takes.
     core: u32,
@@ -1042,12 +1050,12 @@ struct Pin {
 }
 
 /// `pin` returns the core `run_pinned` pins the timed program to, with the name
-/// of the core type that then runs it.
+/// of the core type that then runs the timed program.
 ///
 /// An x86 machine has cores of one kind, so the run takes [`PINNED_CORE`]. A
 /// big.LITTLE Arm machine has two kinds of core, and a row of nanoseconds means
-/// nothing until the reader knows which kind produced it, so the Arm path reads the
-/// cores from sysfs, keeps the fastest one, and names it.
+/// nothing until the reader knows which kind produced the row, so the Arm path reads
+/// the cores from sysfs, keeps the fastest core, and names the fastest core.
 fn pin() -> Result<Pin, String> {
     if !cfg!(windows) && cfg!(target_arch = "aarch64") {
         let core = fastest_core()?;
@@ -1086,8 +1094,8 @@ fn windows_name() -> Result<String, String> {
 }
 
 /// `linux_name` returns the `model name` line of `/proc/cpuinfo`, which an x86
-/// kernel writes and an Arm kernel does not. The Arm path names its core by its
-/// part number instead ([`arm_core_name`]).
+/// kernel writes and an Arm kernel does not. The Arm path names the core by the part
+/// number instead ([`arm_core_name`]).
 fn linux_name() -> Result<String, String> {
     let read = std::fs::read_to_string("/proc/cpuinfo").ok();
     read.as_deref()
@@ -1103,10 +1111,10 @@ fn linux_name() -> Result<String, String> {
 }
 
 /// `fastest_core` returns the online core that boosts to the highest frequency,
-/// which on a big.LITTLE machine is a core of the big type: the NVIDIA GB10 runs its
-/// Cortex-X925 cores to 3.9 GHz and its Cortex-A725 cores to 2.8 GHz. It fails
-/// when no core reports a frequency, because a row timed on a small core must not
-/// read like a row timed on a big one.
+/// which on a big.LITTLE machine is a core of the big type: the NVIDIA GB10 runs the
+/// Cortex-X925 cores to 3.9 GHz and the Cortex-A725 cores to 2.8 GHz. `fastest_core`
+/// fails when no core reports a frequency, because a row timed on a small core must
+/// not read like a row timed on a big core.
 fn fastest_core() -> Result<u32, String> {
     const ONLINE: &str = "/sys/devices/system/cpu/online";
     let list = std::fs::read_to_string(ONLINE).map_err(|e| format!("{ONLINE}: {e}"))?;
@@ -1149,7 +1157,7 @@ fn cpu_list(list: &str) -> Result<Vec<u32>, String> {
 }
 
 /// `arm_core_name` returns the name of the core type of core `core`, read from
-/// the `midr_el1` register value the kernel reports for it.
+/// the `midr_el1` register value that the kernel reports for the core.
 fn arm_core_name(core: u32) -> Result<String, String> {
     let path = format!("/sys/devices/system/cpu/cpu{core}/regs/identification/midr_el1");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
@@ -1160,9 +1168,9 @@ fn arm_core_name(core: u32) -> Result<String, String> {
 }
 
 /// `core_name` names the core type that a `midr_el1` value describes. Bits 4 to
-/// 15 hold the part number and the top byte the implementer. A part this project
-/// does not know, or a core of another implementer, is named by its number rather
-/// than given a name to borrow.
+/// 15 hold the part number and the top byte the implementer. A part that the project
+/// does not know, or a core of another implementer, gets the number of the part as the
+/// name, rather than a borrowed name.
 fn core_name(midr: u64) -> String {
     let part = (midr >> 4) & 0xfff;
     let known = ARM_CORES
@@ -1175,8 +1183,8 @@ fn core_name(midr: u64) -> String {
     }
 }
 
-/// `file_name` turns a processor name into the name of its results file:
-/// `Intel(R) Xeon(R) w5-2455X` becomes `xeon-w5-2455x`.
+/// `file_name` turns a processor name into the name of the results file of the
+/// processor: `Intel(R) Xeon(R) w5-2455X` becomes `xeon-w5-2455x`.
 pub(crate) fn file_name(cpu: &str) -> String {
     let lower = cpu.to_lowercase().replace("(r)", " ").replace("(tm)", " ");
     let words: Vec<String> = lower
@@ -1236,8 +1244,9 @@ mod tests {
         );
     }
 
-    /// Writing a results file and reading it back gives the same rows. A row may leave
-    /// its mean and its standard deviation empty, and it keeps them empty.
+    /// Writing a results file and reading the file back gives the rows again unchanged.
+    /// A row may leave the mean and the standard deviation empty, and the round trip
+    /// keeps the two fields empty.
     #[test]
     fn results_round_trip() {
         let text = format!(
@@ -1253,8 +1262,8 @@ mod tests {
         assert_eq!(parse_results(&written).unwrap(), results);
     }
 
-    /// The benchmark program's columns are found by name, in any order, and a row
-    /// comes back in the order the results file keeps them in.
+    /// The columns of the benchmark program are found by name, in any order, and a row
+    /// comes back in the order that the results file keeps the columns in.
     #[test]
     fn measured_columns_found_by_name() {
         let text = "size,element,order,implementation,mode,sd_ns,median_ns,min_ns,mean_ns\n\
@@ -1276,9 +1285,9 @@ mod tests {
         );
     }
 
-    /// The printed table keeps its seven x86 columns and gains the two Arm feature sets
-    /// of design decision D23 only in a run that measured them, so the same command
-    /// reads well on both architectures.
+    /// The printed table keeps the seven x86 columns of the table and gains the two Arm
+    /// feature sets of design decision D23 only in a run that measured the Arm rows, so
+    /// one command reads well on both architectures.
     #[test]
     fn the_table_shows_the_arm_feature_sets_only_when_the_run_measured_them() {
         let x86 = table_header(&measured_rows(&["sortnet-avx512"]));
@@ -1299,9 +1308,9 @@ mod tests {
         assert!(arm.contains("neon") && arm.contains("sve2 lat"));
     }
 
-    /// The column of Google Highway's VQSort joins the table only in the run that
-    /// measured it, so an x86 run keeps the columns it has and an Arm run shows
-    /// the baseline beside its own rows.
+    /// The column of Google Highway's VQSort joins the table only in the run that timed
+    /// the VQSort rows, so an x86 run keeps the columns of the x86 table and an Arm run
+    /// shows the baseline beside the Arm rows.
     #[test]
     fn the_table_shows_the_vqsort_column_only_when_the_run_measured_it() {
         let x86 = table_header(&measured_rows(&["sortnet-avx512", "x86-simd-sort"]));
@@ -1343,8 +1352,8 @@ mod tests {
             .to_string()
     }
 
-    /// The mean of a row carries the width of its 95% interval, and a row with
-    /// too few repetitions to have one says so by leaving it off.
+    /// The mean of a row carries the width of the 95% interval of the mean, and a row
+    /// with too few repetitions to have an interval says so by leaving the width off.
     #[test]
     fn a_mean_carries_the_width_of_its_samples() {
         // Five repetitions give four degrees of freedom, so the width is
@@ -1385,17 +1394,18 @@ mod tests {
         (key(&row).unwrap(), row)
     }
 
-    /// `at_commit` returns `row` with the commit of its run set to `commit`.
+    /// `at_commit` returns `row` with the commit of the run of the row set to `commit`.
     fn at_commit((key, mut row): (Key, Vec<String>), commit: &str) -> (Key, Vec<String>) {
         row[columns::position(&columns::STORED, Column::Commit)
             .expect("a results file holds the commit of its run")] = commit.to_string();
         (key, row)
     }
 
-    /// The README table gives the mean of both implementations in both modes, each
-    /// with the standard deviation of its repetitions, and `-` for a measurement the
-    /// file lacks. A row that holds no mean shows as `-` too, and adds neither its
-    /// processor nor its commit to the lines above the table.
+    /// The README table gives the mean of both implementations in both modes, each with
+    /// the standard deviation of the repetitions of the measurement, and `-` for a
+    /// measurement that the file lacks. A row that holds no mean shows as `-` too, and
+    /// adds neither the processor of the row nor the commit of the row to the lines
+    /// above the table.
     #[test]
     fn readme_table_compares_with_x86_simd_sort() {
         let mut results: Results = [
@@ -1430,7 +1440,7 @@ mod tests {
         assert!(text.contains("- Processor: Intel Xeon\n- Measured at commit: `abc`\n"));
 
         // Rows of two runs name both commits, and a tree with uncommitted changes
-        // keeps its mark.
+        // keeps the `+dirty` mark of the tree.
         results.extend([at_commit(
             ascending_row("u64", 64, "x86-simd-sort", "latency", "80.000", "0.400"),
             "def+dirty",
@@ -1440,10 +1450,11 @@ mod tests {
         assert!(text.contains("- Measured at commit: `abc` and `def+dirty`\n"));
     }
 
-    /// Each table names its own feature set and its own baseline in its heading and in
-    /// its columns, and a results file gives a table only for a comparison it holds a
-    /// time of. The Arm table therefore stays out of `README.md` until a run on that
-    /// processor has stored the mean of a row.
+    /// Each table names the feature set of the table and the baseline of the table in
+    /// the heading and in the columns of the table, and a results file gives a table
+    /// only for a comparison that the file holds a time of. The Arm table therefore
+    /// stays out of `README.md` until a run on the Arm processor has stored the mean of
+    /// a row.
     #[test]
     fn a_table_shows_the_comparison_its_file_holds_times_of() {
         let (_, avx512) = &README_TABLES[0];
@@ -1496,10 +1507,10 @@ mod tests {
         assert!(readme_table(&without_means, "bench/results/y.csv", sve2).is_none());
     }
 
-    /// Every column of the README table is as wide as the widest of its heading and
-    /// its cells, its numbers sit at the right of their column and its type names at
-    /// the left of theirs, so the table a run writes is the table `README.md` holds,
-    /// character for character.
+    /// Every column of the README table is as wide as the widest of the heading of the
+    /// column and the cells of the column. The numbers of a column sit at the right of
+    /// the column, and the type names sit at the left, so the table that a run writes is
+    /// the table that `README.md` holds, character for character.
     #[test]
     fn the_readme_table_pads_its_columns_to_the_widest_cell_of_each() {
         let results: Results = [
@@ -1521,9 +1532,9 @@ mod tests {
             "the table lost a row of the focus set"
         );
 
-        // The heading row and the separator row of a run are the two the file holds:
-        // every column is as wide as its own longest word, and the separator fills
-        // the column with dashes up to the colon of a number.
+        // The heading row and the separator row of a run are the two rows that the file
+        // holds: every column is as wide as the longest word of the column, and the
+        // separator fills the column with dashes up to the colon of a number.
         assert_eq!(
             &written[..2],
             &committed[..2],
@@ -1531,7 +1542,8 @@ mod tests {
         );
 
         // Lining up means every row is as long as the heading, and sitting at the
-        // right of a column means a space stands between its pipe and a number.
+        // right of a column means a space stands between the pipe of the column and a
+        // number.
         let width = written[0].chars().count();
         for line in &written {
             assert_eq!(line.chars().count(), width, "the row is not padded: {line}");
@@ -1558,8 +1570,9 @@ mod tests {
             .collect()
     }
 
-    /// `committed_table` returns the table rows that `README.md` holds between its
-    /// two marker lines, the form every run of the writer has to write again.
+    /// `committed_table` returns the table rows that `README.md` holds between the two
+    /// marker lines of the file, the form that every run of the writer has to write
+    /// again.
     fn committed_table() -> Vec<String> {
         let readme = crate::read_file(&crate::fixtures::root().join(README))
             .unwrap_or_else(|e| panic!("{e}"));
@@ -1576,7 +1589,7 @@ mod tests {
     }
 
     /// A run replaces only the text between the markers, and a second run
-    /// with the same results changes nothing.
+    /// with equal results changes nothing.
     #[test]
     fn readme_text_outside_the_markers_stays() {
         let readme = format!("intro\n{README_START}\nold\n{README_END}\noutro\n");
@@ -1627,10 +1640,10 @@ mod tests {
     }
 
     /// The rows of the key-value family of design decision D18 keep a results file of
-    /// their own beside the plain sorts of the same core type, by one rule that holds
-    /// on either architecture, when a run measured the family alone. A run of the plain
-    /// sorts keeps the file it always had, and so does a run that measured both kinds
-    /// of row, such as a run with no filter.
+    /// the family beside the plain sorts of that core type, by one rule that holds on
+    /// either architecture, when a run measured the family alone. A run of the plain
+    /// sorts keeps the file of the plain sorts, and so does a run that measured both
+    /// kinds of row, such as a run with no filter.
     #[test]
     fn the_key_value_run_writes_a_results_file_of_its_own() {
         let plain = measured_rows(&["sortnet-neon", "sortnet-sve2", "rust-sort_unstable"]);
@@ -1677,20 +1690,21 @@ mod tests {
         );
     }
 
-    /// The part number of `midr_el1` names the core type, and a part this project
-    /// does not know is named by its number instead of given a name to borrow.
-    /// The two values are the ones the NVIDIA GB10 reports for its own cores.
+    /// The part number of `midr_el1` names the core type, and a part that the project
+    /// does not know gets the number of the part as the name, rather than a borrowed
+    /// name. The two values come from the cores of the NVIDIA GB10.
     #[test]
     fn the_part_number_of_midr_names_the_arm_core_type() {
         assert_eq!(core_name(0x0000_0000_410f_d851), "Cortex-X925");
         assert_eq!(core_name(0x0000_0000_410f_d871), "Cortex-A725");
         assert_eq!(core_name(0x0000_0000_410f_d4f0), "Neoverse V2");
         assert_eq!(core_name(0x0000_0000_410f_d0d0), "arm-part-d0d");
-        // The same part number under another implementer is not that core.
+        // A part number that stands under another implementer is not the core type
+        // of the first implementer.
         assert_eq!(core_name(0x0000_0000_c05f_d851), "arm-part-d85");
     }
 
-    /// A Linux core list holds single cores and ranges of them, and a list that
+    /// A Linux core list holds single cores and ranges of cores, and a list that
     /// means neither is an error rather than a silent empty choice.
     #[test]
     fn a_core_list_names_cores_and_ranges() {
@@ -1703,8 +1717,9 @@ mod tests {
     }
 
     /// The mask of a pinned run is the text that PowerShell casts to
-    /// `ProcessorAffinity`, and its one set bit is that of [`PINNED_CORE`], the number
-    /// `taskset --cpu-list` takes. A mask written down by hand could name another core
+    /// `ProcessorAffinity`, and the single set bit of the mask is the bit of
+    /// [`PINNED_CORE`], the number that `taskset --cpu-list` takes. A mask written down
+    /// by hand could name another core
     /// than that number, and only the run on one of the two systems would be the wrong
     /// one (rule 9 of `docs/design-rules.md`).
     #[test]
@@ -1728,8 +1743,9 @@ mod tests {
         assert_eq!(civil_date(19_782), (2024, 2, 29));
     }
 
-    /// Every bench option answers to its one-letter form with the same effect as
-    /// the long form. `-m` stands for `--readme` because `-r` is the repetitions.
+    /// Every bench option answers to the short form of the long option, with the
+    /// effect of the long form. `-m` stands for `--readme` because `-r` is the
+    /// repetitions.
     #[test]
     fn the_short_flags_mean_the_same_as_the_long_ones() {
         let short = bench_from(&["-f", "u32_16", "-r", "5"]);
@@ -1754,8 +1770,8 @@ mod tests {
         assert!(rejects(&["-c", "--filter", "u32"]));
     }
 
-    /// The `--commit` option reaches the `commit` column of the run and decides it on
-    /// its own, whatever the git metadata of the tree says.
+    /// The `--commit` option reaches the `commit` column of the run and decides the
+    /// column alone, whatever the git metadata of the tree says.
     #[test]
     fn the_commit_option_names_the_commit_that_a_run_writes() {
         let args = bench_from(&["--commit", "abc123"]);
@@ -1779,8 +1795,8 @@ mod tests {
         );
     }
 
-    /// `bench_from` parses the flags of `cargo xtask bench` as the real command
-    /// line would, and returns what the parser made of them.
+    /// `bench_from` parses the flags of `cargo xtask bench` as the real command line
+    /// would, and returns what the parser made of the flags.
     fn bench_from(flags: &[&str]) -> Args {
         use clap::Parser;
         let argv = bench_argv(flags);
@@ -1791,14 +1807,14 @@ mod tests {
         args
     }
 
-    /// `rejects` says whether the real parser refuses these bench flags. A run
+    /// `rejects` says whether the real parser refuses the given bench flags. A run
     /// that measures and a run that only prints cannot be combined.
     fn rejects(flags: &[&str]) -> bool {
         use clap::Parser;
         crate::cli::Cli::try_parse_from(bench_argv(flags)).is_err()
     }
 
-    /// `bench_argv` is `cargo xtask bench` with these flags, in the form clap
+    /// `bench_argv` is `cargo xtask bench` with the given flags, in the form clap
     /// parses: the command name first, then one argument per flag and value.
     fn bench_argv(flags: &[&str]) -> Vec<String> {
         let mut argv = vec!["cargo-xtask".to_string(), "bench".to_string()];

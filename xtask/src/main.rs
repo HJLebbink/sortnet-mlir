@@ -1,7 +1,8 @@
-//! `cargo xtask` runs the steps that a plain `cargo build` cannot: generate the
-//! sort functions and check them, test and time them, lower an experiment,
-//! build the network files those steps read, and package the crate for
-//! crates.io (design decisions D7 and D8). The first four need the LLVM toolchain.
+//! `cargo xtask` runs the steps that a plain `cargo build` cannot. The commands
+//! generate the sort functions and check the functions, test and time the
+//! functions, lower one experiment, build the network files that the steps read,
+//! and package the crate for crates.io (design decisions D7 and D8). The first
+//! four steps need the LLVM toolchain.
 //! `network` needs none, and sits here so that one command line reaches
 //! everything the project builds.
 //!
@@ -48,7 +49,7 @@ use crate::cli::{Cli, Command};
 fn main() -> ExitCode {
     // A bare `cargo xtask` is not an error: print the commands and succeed.
     // clap already handles `--help`, `-h`, `help` and every parse error, in
-    // color, so only this one case needs care.
+    // color, so only the case without a subcommand needs care.
     if std::env::args_os().nth(1).is_none() {
         let _ = Cli::command().print_help();
         println!();
@@ -88,8 +89,8 @@ pub(crate) fn repository_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// `shown` returns a path relative to the repository root with `/` between
-/// its parts, as the documentation writes paths.
+/// `shown` returns a path relative to the repository root with `/` between the
+/// parts of the path, as the documentation writes paths.
 pub(crate) fn shown(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
@@ -107,18 +108,18 @@ pub(crate) fn read_file(path: &Path) -> Result<String, String> {
     })
 }
 
-/// `write_file` writes `bytes` to `path` and makes the folder that holds it first.
-/// A path that names a file of the current folder, with no folder in front of it,
-/// has nothing to make. The bytes go out as they stand, so a file that ends in a
-/// line feed keeps that ending.
+/// `write_file` writes `bytes` to `path` and makes the folder that holds the file
+/// first. A path that names a file of the current folder, with no folder in front
+/// of the path, has nothing to make. The bytes go out as the bytes stand, so a
+/// file that ends in a line feed keeps that ending.
 pub(crate) fn write_file(bytes: impl AsRef<[u8]>, path: &Path) -> Result<(), String> {
     make_parents(path)?;
     std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// `make_parents` makes the folder that holds `path`, so that a write or a copy to
-/// `path` finds its folder there. A path with no folder in front of it names the
-/// current folder, which is already there.
+/// `path` finds the folder there. A path with no folder in front of the path names
+/// the current folder, which is already there.
 pub(crate) fn make_parents(path: &Path) -> Result<(), String> {
     let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) else {
         return Ok(());
@@ -127,17 +128,17 @@ pub(crate) fn make_parents(path: &Path) -> Result<(), String> {
 }
 
 /// `files_below` returns every file below `dir`, in the order the file system
-/// gives them. A file counts when its extension is one of `extensions`, or when
-/// `extensions` is empty and every file counts. The read of a folder that cannot
-/// be read is an error that names the folder.
+/// gives the files. A file counts when the extension of the file is one of
+/// `extensions`, or when `extensions` is empty and every file counts. The read of a
+/// folder that cannot be read is an error that names the folder.
 pub(crate) fn files_below(dir: &Path, extensions: &[&str]) -> Result<Vec<PathBuf>, String> {
     let mut found = Vec::new();
     collect_below(dir, extensions, &mut found)?;
     Ok(found)
 }
 
-/// `collect_below` adds every file of `dir`, and of every folder below it, whose
-/// extension `extensions` allows, as [`files_below`] reads them.
+/// `collect_below` adds every file of `dir`, and of every folder below the folder,
+/// whose extension `extensions` allows, as [`files_below`] reads the files.
 fn collect_below(dir: &Path, extensions: &[&str], found: &mut Vec<PathBuf>) -> Result<(), String> {
     let entries = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for entry in entries {
@@ -155,11 +156,11 @@ fn collect_below(dir: &Path, extensions: &[&str], found: &mut Vec<PathBuf>) -> R
     Ok(())
 }
 
-/// `target_dir` returns the folder cargo writes its output to, which the
+/// `target_dir` returns the folder cargo writes build output to, which the
 /// environment names for a build run through `cargo xtask`. A relative
 /// `CARGO_TARGET_DIR` counts from the folder the run started in, because that is
-/// where cargo stood when it read the variable: cargo itself builds into
-/// `<current folder>/<relative name>`, and a program the run launches from a
+/// where cargo stood when cargo read the variable: cargo builds into
+/// `<current folder>/<relative name>`, and a program that the run launches from a
 /// different folder, such as a PowerShell started in the repository root, would
 /// else look for the build in a folder cargo never wrote.
 pub(crate) fn target_dir(root: &Path) -> PathBuf {
@@ -178,14 +179,14 @@ pub(crate) fn target_dir(root: &Path) -> PathBuf {
     }
 }
 
-/// The file name that means standard input. The commands that read a network
-/// file accept it, and read standard input when given no file at all, so a
-/// command that prints to stdout can feed the next one:
+/// The file name that means standard input. The commands that read a network file
+/// accept the name `-`, and read standard input when given no file, so a command
+/// that prints to stdout can feed the next command:
 /// `cargo xtask network matrix data/sort-004.txt -l 4 | cargo xtask lower -e u32`.
 pub(crate) const STDIN_NAME: &str = "-";
 
-/// `input_path` returns the file a command should read: the one it was given,
-/// or [`STDIN_NAME`] when it was given none.
+/// `input_path` returns the file a command should read: the file the arguments
+/// name, or [`STDIN_NAME`] when the arguments name none.
 pub(crate) fn input_path(file: Option<PathBuf>) -> PathBuf {
     file.unwrap_or_else(|| PathBuf::from(STDIN_NAME))
 }
@@ -207,8 +208,8 @@ mod tests {
     use super::read_file;
     use std::path::Path;
 
-    /// `read_file` names a missing file and says it is not found, not the raw
-    /// operating-system message.
+    /// `read_file` names a missing file and calls the file not found, rather than
+    /// the raw operating-system message.
     #[test]
     fn a_missing_file_reads_as_not_found() {
         let name = "no-such-file-for-xtask-tests.txt";

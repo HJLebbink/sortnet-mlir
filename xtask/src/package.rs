@@ -1,53 +1,58 @@
 //! `cargo xtask package` builds the packages of the sort-function crates for
-//! crates.io, and `--publish` publishes them (design decision D20).
+//! crates.io. The `--publish` option publishes the packages (design decision
+//! D20).
 //!
-//! The crates read their listings from `generated/` at the repository root, and
-//! a package holds only the files inside its own crate folder. So the command
+//! The crates read listings from `generated/` at the repository root, and a
+//! package holds only the files inside the folder of that crate. So the command
 //! regenerates every file, copies into each crate folder the listings and the
 //! bindings of that crate alone and the license files, runs `cargo package` or
-//! `cargo publish` over the crates in the order that publishes them, and removes
-//! the copies again. That order is the core, then the CPU feature sets, then
-//! `sortnet-mlir`, because a package can only go up once the packages it depends
-//! on are up. The copies never stay behind, because a build script prefers them
-//! over the root folder, and a stale copy would hide a newer `cargo xtask gen`.
+//! `cargo publish` over the crates in publish order, and removes the copies
+//! again. Publish order means the core first, then the single CPU feature set,
+//! then `sortnet-mlir`, because a package can only go up once the packages that
+//! the package depends on are up. The copies never stay behind, because a build
+//! script prefers a copy in the crate folder over the root folder, and a stale
+//! copy would hide a newer `cargo xtask gen` run.
 //!
-//! A package holds the drop-in sorts of the first release and nothing else: the masked
-//! listings of the one CPU feature set that runs them, of every element type that feature
-//! set builds, in both orders, and the masked key-value listings of the six pairs the
-//! drop-in key-value sort covers (design decision D25). No other feature set runs a listing
-//! the release keeps, so the command packages no crate of the other six, and the manifest
-//! of the drop-in crate names none of them either: a program that depends on a released
-//! crate resolves every dependency that crate names, whether or not it is published. A
-//! test holds the command to these three packages, so a package that gains a listing or a
-//! crate outside this scope fails.
+//! A package holds the drop-in sorts of the first release and nothing else: the
+//! masked listings of the single CPU feature set that runs the drop-in sorts, of
+//! every element type that feature set builds, in both orders, and the masked
+//! key-value listings of the six pairs the drop-in key-value sort covers
+//! (design decision D25). No other feature set runs a listing the release keeps,
+//! so the command packages no crate of the other six feature sets, and the
+//! manifest of the drop-in crate names none of the other six either. A program
+//! that depends on a released crate resolves every dependency that crate names,
+//! whether or not crates.io holds the dependency. A test holds the command to
+//! the three packages, so a package that gains a listing or a crate outside the
+//! scope fails.
 //!
-//! A package holds no listing that its crate does not assemble. The bindings of a crate
-//! name the listings its own folder holds and no others, which is what lets a package
-//! carry no `cfg` switch to hide a method whose listing it left out.
+//! A package holds no listing that the crate of the package does not assemble.
+//! The bindings of a crate name the listings that the folder of that crate holds
+//! and no others, which is what lets a package carry no `cfg` switch to hide a
+//! method whose listing is absent.
 //!
 //! A package holds the selection design decision D25 names, and [`release`]
-//! answers whether one listing is in it. The command applies that answer twice,
-//! to the listings it copies and to the bindings it writes, so that a package
-//! holds no method whose listing it left out and needs no `cfg` switch to hide
-//! one. What it leaves out stays reachable: `cargo xtask gen` writes every
-//! listing into `generated/` at the root of the repository, and a program that
-//! needs one depends by path on the crates of a checkout that ran the
-//! generator, whose build scripts read that folder. The crate's README gives
-//! the steps.
+//! answers whether a listing belongs to the selection. The command applies that
+//! answer twice, to the copied listings and to the written bindings, so a package
+//! holds no method whose listing is absent and needs no `cfg` switch to hide an
+//! absent listing. What the command leaves out stays reachable: `cargo xtask gen`
+//! writes every listing into `generated/` at the root of the repository, and a
+//! program that needs a left out listing depends by path on the crates of a
+//! checkout that ran the generator, whose build scripts read that folder. The
+//! README of the crate gives the steps.
 //!
 //! The copies of the listings carry no assembler comment (design decision D20).
-//! `llc` writes them for the person who reads a listing in `generated/`, and
-//! they are a third of the listing text and a sixth of the compressed package.
-//! A comment cannot change an instruction, so the package loses nothing a
-//! compiler needs.
+//! `llc` writes the assembler comments for the reader of a listing in
+//! `generated/`, and the comments are a third of the listing text and a sixth of
+//! the compressed package. An assembler comment cannot change an instruction, so
+//! the package loses nothing a compiler needs.
 //!
 //! Cargo puts a file of a crate folder into the `.crate` file only when the
-//! `include` list of that crate reaches it. The list therefore has to name every
-//! file [`stage`] writes, the listings, the bindings, the stamp of the run that
-//! wrote them and the license files, beside the build script that reads them. A
-//! file the list leaves out stays in this repository, and the build script of the
-//! first crate cargo compiles in a program that depends on the released crate
-//! stops on the missing file.
+//! `include` list of that crate reaches the file. The list therefore has to name
+//! every file [`stage`] writes: the listings, the bindings, the stamp of the run
+//! that wrote the listings, and the license files, beside the build script that
+//! reads the copies. A file the list leaves out stays in the repository, and the
+//! build script of the first crate cargo compiles in a program that depends on
+//! the released crate stops on the missing file.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -64,46 +69,49 @@ use crate::toolchain::run_command;
 const ASM: &str = "asm";
 /// The generated Rust files the packages need, relative to `generated/`.
 const RUST: &str = "rust";
-/// The one line that names the version the run wrote the generated files at,
-/// which the build script of a crate compares with its own crate version. It goes
-/// with the generated files a package copies, because a package whose stamp says
-/// another version does not build (design decision D25).
+/// The line that names the version the run wrote the generated files at. The
+/// build script of a crate compares the stamp version with the version of that
+/// crate. The stamp goes with the generated files a package copies, because a
+/// package whose stamp says another version does not build (design decision D25).
 const VERSION_TXT: &str = "version.txt";
 /// The folder of the generated files, relative to the repository root.
 const GENERATED: &str = "generated";
 /// The license files at the repository root that every package carries.
 const LICENSES: [&str; 1] = ["LICENSE-MIT"];
-/// The version every package of the family carries, from the workspace. Cargo
-/// names the file of a package after it.
+/// The version every package of the family carries, taken from the workspace.
+/// Cargo names the `.crate` file after the package name and the version.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// One crate that goes to crates.io: its package name, its folder, and the
-/// generated files that its build script needs and that therefore go into its
-/// folder while it is packaged.
+/// One crate that goes to crates.io: the package name, the crate folder, and the
+/// generated files that the build script of the crate needs. The generated files
+/// go into the crate folder while cargo packages the crate.
 struct Crate {
     package: &'static str,
     dir: &'static str,
-    /// The [`FeatureSet::name`] of each CPU feature set whose every listing the crate
-    /// assembles into its own unit.
+    /// The [`FeatureSet::name`] of each CPU feature set whose every listing the
+    /// crate assembles into the compilation unit of that crate.
     feature_sets: &'static [&'static str],
     /// The generated Rust files that the build script of the crate copies into
     /// `OUT_DIR`.
     rust: &'static [&'static str],
-    /// Whether the manifest this run packages drops the dependency lines of the crates
-    /// of the family that no package of this run carries. The crate of a feature set
-    /// depends on the core alone and carries its manifest as it stands; the drop-in
-    /// crate re-exports the tokens of every feature set of its instruction set, so its
-    /// manifest may only name the crates this run publishes.
+    /// Whether the packaged manifest drops the dependency lines of the crates of
+    /// the family that no package of the run carries. A feature set crate depends
+    /// on the core alone and keeps the manifest as written; the drop-in crate
+    /// re-exports the tokens of every feature set of the instruction set of the
+    /// drop-in crate, so the manifest of the drop-in crate may only name the
+    /// crates the run publishes.
     published_only: bool,
 }
 
-/// Every package of the release, in the order that publishes them: the core, because
-/// every other crate depends on it, then the one CPU feature set whose listings the
-/// drop-in sorts call, and `sortnet-mlir` last, because it depends on both (design
-/// decisions D20 and D25). The release holds the drop-in sorts alone, so it publishes
-/// no crate of a feature set that they never call: the repository still builds, tests
-/// and generates every other feature set, and a program that wants one of them works in
-/// the repository, where every crate of the family is a path dependency.
+/// Every package of the release, in publish order: the core first, because every
+/// other crate depends on the core; then the single CPU feature set whose
+/// listings the drop-in sorts call; and `sortnet-mlir` last, because
+/// `sortnet-mlir` depends on both (design decisions D20 and D25). The release
+/// holds the drop-in sorts alone, so the release publishes no crate of a feature
+/// set that the drop-in sorts never call. The repository still builds, tests and
+/// generates every other feature set, and a program that wants a crate of an
+/// unpublished feature set works in the repository, where every crate of the
+/// family is a path dependency.
 const CRATES: [Crate; 3] = [
     Crate {
         package: "sortnet-mlir-core",
@@ -133,16 +141,17 @@ const CRATES: [Crate; 3] = [
     },
 ];
 
-/// `packaged_manifest` returns the `Cargo.toml` text cargo writes the package of
-/// `package` from: the manifest of its crate folder without the dependency lines of the
-/// crates that no package of this run carries. A manifest may not name a crate that
-/// crates.io does not hold, because a program that depends on the released crate
-/// resolves every dependency of its own dependencies, and an unpublished name stops
-/// that resolution. The `include` list cannot do this: it decides which files reach the
-/// package, not what its manifest may name.
+/// `packaged_manifest` returns the `Cargo.toml` text that cargo writes a package
+/// from: the manifest of a crate folder without the dependency lines of the
+/// crates that no package of the run carries. A manifest may not name a crate
+/// that crates.io does not hold, because a program that depends on the released
+/// crate resolves every dependency of the dependencies of that program, and an
+/// unpublished name stops the resolution. The `include` list cannot drop a
+/// dependency: the `include` list decides which files reach the package, not what
+/// the manifest of the package may name.
 ///
-/// `unpublished` answers for one line of the manifest, which lets a test answer it
-/// without a file system.
+/// `unpublished` answers for a single line of the manifest, which lets a test
+/// check the filtering without a file system.
 fn packaged_manifest(text: &str, unpublished: impl Fn(&str) -> bool) -> String {
     let lines: Vec<&str> = text.lines().filter(|line| !unpublished(line)).collect();
     let mut kept = lines.join("\n");
@@ -152,15 +161,16 @@ fn packaged_manifest(text: &str, unpublished: impl Fn(&str) -> bool) -> String {
     kept
 }
 
-/// `unpublished` tells whether `line` is a dependency on a crate of the family that no
-/// package of this run carries.
+/// `unpublished` tells whether `line` is a dependency on a crate of the family that
+/// no package of the run carries.
 fn unpublished(line: &str) -> bool {
     family_crate(line).is_some_and(|name| !CRATES.iter().any(|package| package.package == name))
 }
 
-/// `family_crate` returns the name of the crate of the family that `line` depends on, when
-/// it names one. A dependency line names its crate as its first word; a table header, a
-/// comment and a blank line name none.
+/// `family_crate` returns the name of the crate of the family that `line` names,
+/// when `line` names a crate of the family. A dependency line names the crate of
+/// the dependency as the first word of the line; a table header, a comment and a
+/// blank line name no crate.
 fn family_crate(line: &str) -> Option<&str> {
     let name = line
         .trim()
@@ -190,12 +200,13 @@ pub(crate) struct Args {
     #[arg(last = true, allow_hyphen_values = true)]
     cargo: Vec<String>,
     /// The folder of the LLVM and MLIR toolchain, shared with every command that
-    /// runs a tool of it. The `gen` run of a package build reads the listings with
-    /// these tools.
+    /// runs a tool of the toolchain. The `gen` run of a package build reads the
+    /// listings with the tools of the toolchain.
     #[command(flatten)]
     llvm: crate::cli::LlvmRoot,
-    /// The folder of the CUDA toolkit, shared with every command that locates one.
-    /// The `gen` run of a package build asks its two tools what each kernel costs.
+    /// The folder of the CUDA toolkit, shared with every command that locates the
+    /// toolkit. The `gen` run of a package build asks the CUDA tools what each
+    /// kernel costs.
     #[command(flatten)]
     cuda: crate::cli::CudaHome,
 }
@@ -204,26 +215,27 @@ pub(crate) struct Args {
 /// family, or `cargo publish` with `--publish`, and reports the compressed size
 /// of every package.
 ///
-/// Cargo counts the copies as uncommitted changes, so it always gets
-/// `--allow-dirty`. Instead, `run` itself refuses a repository with uncommitted
-/// changes after `gen`, unless `--allow-dirty`. A package therefore holds
-/// committed code and up-to-date listings.
+/// Cargo counts the copies as uncommitted changes, so cargo always gets
+/// `--allow-dirty`. Instead, `run` refuses a repository with uncommitted changes
+/// after `gen`, unless the caller passes `--allow-dirty`. A package therefore
+/// holds committed code and up-to-date listings.
 ///
 /// Cargo also always gets `--no-verify`, which skips the build of the packaged
-/// copy it would otherwise check: the copy holds no copy of the crate it depends
-/// on, so that build would have to fetch it from crates.io, where nothing is
-/// until the first release. The ignored test of this module builds the staged
-/// copies instead.
+/// copy that cargo would otherwise check: the copy holds no copy of the crate
+/// that the copy depends on, so that build would have to fetch the dependency
+/// from crates.io, where nothing is until the first release. The ignored test of
+/// the module builds the staged copies instead.
 ///
 /// Cargo re-resolves the workspace `Cargo.lock` while a staged manifest names
-/// fewer crates than the checked-in one, and the file it writes holds no line of a
-/// crate that the staged manifest leaves out. `run` therefore reads the lock before
-/// the first stage and writes that text back with the manifests, on every path out
-/// of the loop, so the command leaves the file as it found it.
+/// fewer crates than the checked-in manifest, and the lock file that cargo writes
+/// holds no line of a crate that the staged manifest leaves out. `run` therefore
+/// reads the lock before the first stage and writes the saved text back with the
+/// manifests, on every path out of the loop, so the command leaves the lock file
+/// unchanged.
 ///
 /// A `cargo package` also gets the registry name of every crate of the family
-/// pointed at its folder, which is what lets one crate depend on another before
-/// either is published.
+/// pointed at the folder of that crate, which is what lets a crate of the family
+/// depend on a second crate of the family before either is published.
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let subcommand = if args.publish { "publish" } else { "package" };
     generation::write(
@@ -244,21 +256,21 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
             .cloned(),
     );
     let target = crate::target_dir(root);
-    // The catalog of the run and the listings it wrote at the feature set of the package
-    // decide what the bindings of each package declare, the same two facts a run of
-    // `cargo xtask gen` reads.
+    // The catalog of the run and the listings that the run wrote at the feature
+    // set of the package decide what the bindings of each package declare, the two
+    // facts that a run of `cargo xtask gen` also reads.
     let catalog = generation::catalog_functions(root)?;
-    // The picker of design decision D21 compares the modelled cycles of the run that wrote
-    // the listings, so the package picks a size as that run picked it. The answer of that
-    // picker is also what the release rule reads for the sizes a dispatcher calls, so the
-    // package carries a masked listing exactly where one of its dispatchers calls it (design
-    // decision D25).
+    // The picker of design decision D21 compares the modelled cycles of the run
+    // that wrote the listings, so the package picks a size as that run picked the
+    // size. The answer of that picker is also what the release rule reads for the
+    // sizes a dispatcher calls, so the package carries a masked listing exactly
+    // where a dispatcher of the package calls the listing (design decision D25).
     let cycles = generation::modelled_cycles_of_last_run()?;
     let plan = DropInPlan::of(&catalog, &cycles)?;
     let (functions, listings) = package_catalog(catalog, &plan);
     let lock = save_lock(root)?;
-    // The manifests `stage` replaces are read before the first stage too, so every path
-    // out of the loop holds the text to write back.
+    // `run` reads the manifests that `stage` replaces before the first stage too, so
+    // every path out of the loop holds the text to write back.
     let manifests = CRATES
         .iter()
         .map(|package| save_manifest(&root.join(package.dir), package))
@@ -283,14 +295,14 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     Ok(())
 }
 
-/// `package_catalog` returns the two facts of the catalog a package reads: the functions
-/// with a listing the release keeps, which are the ones whose bindings the run writes,
-/// and the name of every listing any family builds, which lets the walk of a folder
-/// account for every file it finds and for every listing it must find. One build answers
-/// both, because a build reads every network of `data/` and proves every merge of the
-/// family again. `plan`, the answer of the drop-in picker, is the third fact the rule
-/// reads, so the functions kept are the functions of the listings kept (design decision
-/// D25).
+/// `package_catalog` returns the two catalog facts that a package reads: the
+/// functions with a listing the release keeps, whose bindings the run writes, and
+/// the name of every listing that the family builds, which lets the walk of a
+/// folder account for every file the walk finds and for every listing the walk
+/// must find. A single build answers both, because a build reads every network of
+/// `data/` and proves every merge of the family again. `plan`, the answer of the
+/// drop-in picker, is the third fact that the release rule reads, so the kept
+/// functions are the functions of the kept listings (design decision D25).
 fn package_catalog(catalog: Vec<Function>, plan: &DropInPlan) -> (Vec<Function>, Listings) {
     let listings = Listings::built(&catalog);
     let functions = catalog
@@ -301,15 +313,15 @@ fn package_catalog(catalog: Vec<Function>, plan: &DropInPlan) -> (Vec<Function>,
 }
 
 /// `family_patches` returns the cargo arguments that point the registry name of
-/// every crate of the family at its folder. The package of one crate has to
-/// resolve the crate it depends on by name and version, which cargo would
-/// otherwise ask crates.io for, where nothing is before the first release. The
-/// argument changes no package: cargo writes a path dependency into a package as
-/// a dependency on a name and a version anyway.
+/// every crate of the family at the folder of that crate. The package of a crate
+/// has to resolve the crate that the package depends on by name and version,
+/// which cargo would otherwise ask crates.io for, where nothing is before the
+/// first release. The argument changes no package: cargo writes a path dependency
+/// into a package as a dependency on a name and a version anyway.
 ///
-/// `cargo publish` does not get them, because a package may only go up once the
-/// packages it depends on are up, and then cargo has to find them in the registry
-/// or the release is wrong.
+/// `cargo publish` does not get the patch arguments, because a package may only go
+/// up once the packages that the package depends on are up, and then cargo has to
+/// find the dependencies in the registry or the release is wrong.
 fn family_patches() -> Vec<String> {
     let mut args = Vec::new();
     for package in CRATES.iter() {
@@ -341,31 +353,34 @@ fn clean(root: &Path) -> Result<(), String> {
     }
 }
 
-/// The dispatchers of the drop-in sort, which `crates/sort-functions/sortnet-mlir/src/dropin.rs` includes
-/// (design decision D21).
+/// The dispatchers of the drop-in sort, which `crates/sort-functions/sortnet-mlir/src/dropin.rs`
+/// includes (design decision D21).
 const DISPATCH_RS: &str = "rust/dispatch.rs";
 /// The element list of the drop-in sort, which the package carries beside the
-/// dispatchers it names (design decision D21).
+/// dispatchers that name the elements (design decision D21).
 const DISPATCH_STUB_RS: &str = "rust/dispatch_stub.rs";
 /// The dispatchers of the key-value drop-in sort, which
-/// `crates/sort-functions/sortnet-mlir/src/kvdropin.rs` includes (design decision D21).
+/// `crates/sort-functions/sortnet-mlir/src/kvdropin.rs` includes (design decision
+/// D21).
 const KV_DISPATCH_RS: &str = "rust/kv_dispatch.rs";
-/// The pair list of the key-value drop-in sort, which the package carries beside the
-/// dispatchers it names (design decision D21).
+/// The pair list of the key-value drop-in sort, which the package carries beside
+/// the dispatchers that name the pairs (design decision D21).
 const KV_DISPATCH_STUB_RS: &str = "rust/kv_dispatch_stub.rs";
 
 /// `stage` copies the generated listings a crate assembles and the license files
-/// into that crate, and writes the generated Rust files of its package. The
-/// listings go without their assembler comments, and only the ones the release
-/// holds go at all (design decision D25). The bindings name the listings that are
-/// there and no others, which is why the packaged crate needs no `cfg` to leave
-/// out a method. `stage` stops on a file whose name no listing of the catalog has, and
-/// on a listing the release keeps whose file a folder does not hold.
+/// into the crate folder, and writes the generated Rust files of the package. The
+/// copied listings carry no assembler comment, and only the listings that the
+/// release holds get copied at all (design decision D25). The bindings name the
+/// listings that the folder holds and no others, which is why the packaged crate
+/// needs no `cfg` to leave out a method. `stage` stops on a file whose name no
+/// listing of the catalog has, and on a listing the release keeps whose file a
+/// folder does not hold.
 ///
-/// `manifest` is the text of the `Cargo.toml` of a crate whose manifest may only name the
-/// packages of this run, as [`save_manifest`] read it, and `None` for every other crate.
-/// `stage` writes the packaged manifest from that text, and `unstage` writes the text
-/// back, which puts the crate folder back as `stage` found it.
+/// `manifest` is the text of the `Cargo.toml` of a crate whose manifest may only
+/// name the packages of the run, as [`save_manifest`] read the text, and `None`
+/// for every other crate. `stage` writes the packaged manifest from that text,
+/// and `unstage` writes the saved text back, which puts the crate folder back as
+/// `stage` found the folder.
 fn stage(
     root: &Path,
     crate_dir: &Path,
@@ -395,8 +410,9 @@ fn stage(
         });
     }
     check_held(listings, package, &folders, plan)?;
-    // The formatter of the generated Rust reads every one of these files, so they go
-    // through the cached route a run of `cargo xtask gen` takes, on its threads.
+    // The formatter of the generated Rust reads every one of the files, so the
+    // files go through the cached route a run of `cargo xtask gen` takes, on the
+    // formatter threads of the generator.
     let files = package
         .rust
         .iter()
@@ -404,8 +420,8 @@ fn stage(
         .collect::<Result<Vec<(PathBuf, String)>, String>>()?;
     generation::format_package_files(root, &files)?;
     if !package.rust.is_empty() {
-        // The stamp of the run that wrote the files above, which the build script of
-        // the crate reads beside them.
+        // The stamp of the run that wrote the files above, which the build script
+        // of the crate reads beside the generated Rust files.
         copy(
             &from.join(RUST).join(VERSION_TXT),
             &to.join(RUST).join(VERSION_TXT),
@@ -423,10 +439,10 @@ fn stage(
     Ok(())
 }
 
-/// `save_manifest` reads the `Cargo.toml` of a crate whose manifest may only name the
-/// packages of this run, before [`stage`] replaces it, and gives [`unstage`] the text to
-/// put back. It reads nothing for every other crate, whose manifest a package build leaves
-/// as it stands.
+/// `save_manifest` reads the `Cargo.toml` of a crate whose manifest may only name
+/// the packages of the run, before [`stage`] replaces the file, and gives
+/// [`unstage`] the text to put back. `save_manifest` reads nothing for every other
+/// crate, whose manifest a package build leaves unchanged.
 fn save_manifest(crate_dir: &Path, package: &Crate) -> Result<Option<String>, String> {
     if !package.published_only {
         return Ok(None);
@@ -434,16 +450,17 @@ fn save_manifest(crate_dir: &Path, package: &Crate) -> Result<Option<String>, St
     crate::read_file(&crate_dir.join("Cargo.toml")).map(Some)
 }
 
-/// `release_rust_file` returns the generated Rust text the package holds under
-/// `file`: the bindings of the feature set its name names, or the dispatchers of the
-/// drop-in sort. Both come from the generators of `crate::bindings` read at the
-/// release scope, so a package declares exactly the listings it carries (design
-/// decision D25) and no method exists whose listing it left out. `plan` is the answer of
-/// the picker of design decision D21, read from the modelled cycles of the run that wrote
-/// the listings the package stages, and the same answer the release rule reads for the
-/// sizes a dispatcher calls. The pair list of the key-value drop-in sort
-/// is the one file a package carries whole: its two sort functions are part of the
-/// crate's API there too.
+/// `release_rust_file` returns the generated Rust text that the package holds
+/// under `file`: the bindings of the feature set that the file name names, or the
+/// dispatchers of the drop-in sort. Both come from the generators of
+/// `crate::bindings` read at the release scope. A package therefore declares
+/// exactly the listings that the package carries (design decision D25), and no
+/// method exists whose listing is absent. `plan` is the answer of the picker of
+/// design decision D21, read from the modelled cycles of the run that wrote the
+/// listings that the package stages. The release rule reads that answer too, for
+/// the sizes a dispatcher calls. The pair list of the key-value drop-in sort is
+/// the single file a package carries whole: the two key-value sort functions
+/// belong to the public API of the crate there too.
 fn release_rust_file(
     file: &str,
     functions: &[Function],
@@ -472,9 +489,10 @@ fn release_rust_file(
     ))
 }
 
-/// `unstage` removes what `stage` copied, and does nothing when it is gone. It writes
-/// `manifest`, the text [`save_manifest`] read, back over the `Cargo.toml` that `stage`
-/// replaced, when one is given.
+/// `unstage` removes what `stage` copied, and does nothing when the copies are
+/// already gone. `unstage` writes `manifest`, the text that [`save_manifest`] read,
+/// back over the `Cargo.toml` that `stage` replaced, when the caller passes the
+/// text of a manifest.
 fn unstage(crate_dir: &Path, manifest: Option<&str>) -> Result<(), String> {
     let generated = crate_dir.join("generated");
     if generated.exists() {
@@ -494,27 +512,27 @@ fn unstage(crate_dir: &Path, manifest: Option<&str>) -> Result<(), String> {
 
 /// The workspace lock file, which cargo re-writes during a package build. While a
 /// staged manifest names only the crates of the release, the build that cargo
-/// resolves reaches no crate that the staged manifest leaves out, and the lock it
-/// writes holds no line of one.
+/// resolves reaches no crate that the staged manifest leaves out, and the lock
+/// file that cargo writes holds no line for such a crate.
 const CARGO_LOCK: &str = "Cargo.lock";
 
-/// `save_lock` reads the workspace `Cargo.lock` as it stands, before a stage or a
-/// cargo call can change it, and gives [`restore_lock`] the text to put back. A lock
-/// that cannot be read stops the command before it stages anything, so every path
-/// after this one holds a copy of the file to write back.
+/// `save_lock` reads the workspace `Cargo.lock` as the file stands, before a stage
+/// or a cargo call can change the file, and gives [`restore_lock`] the text to put
+/// back. A lock that cannot be read stops the command before the command stages
+/// anything, so every later path holds a copy of the file to write back.
 fn save_lock(root: &Path) -> Result<String, String> {
     crate::read_file(&root.join(CARGO_LOCK))
 }
 
-/// `restore_lock` writes `text`, as [`save_lock`] read it, back over the workspace
-/// `Cargo.lock`, which is what puts the crates that the staged manifest left out of
-/// the resolve in the file again.
+/// `restore_lock` writes `text`, as [`save_lock`] read the text, back over the
+/// workspace `Cargo.lock`. The write puts back the lines of the crates that the
+/// staged manifest left out of the resolve.
 fn restore_lock(root: &Path, text: &str) -> Result<(), String> {
     crate::write_file(text, &root.join(CARGO_LOCK))
 }
 
-/// `cargo` runs `cargo <subcommand> -p <package> <args>` in `root`, with its
-/// output on the terminal.
+/// `cargo` runs `cargo <subcommand> -p <package> <args>` in `root`, with the
+/// output of cargo on the terminal.
 fn cargo(root: &Path, subcommand: &str, package: &Crate, args: &[String]) -> Result<(), String> {
     let program = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     remove_crate_file(&crate::target_dir(root), package)?;
@@ -544,7 +562,7 @@ fn report(target: &Path, package: &Crate) -> Result<(), String> {
 
 /// `crate_file` returns the path of the file of `package`, which cargo writes
 /// into the `package` folder of the target directory and names after the package
-/// and its version.
+/// name and the version.
 fn crate_file(target: &Path, package: &Crate) -> Result<PathBuf, String> {
     Ok(target
         .join("package")
@@ -561,8 +579,9 @@ fn remove_crate_file(target: &Path, package: &Crate) -> Result<(), String> {
     Ok(())
 }
 
-/// `size_text` renders a compressed byte count the way a package is compared, in
-/// the unit that fits it, with the exact count beside it.
+/// `size_text` renders a compressed byte count the way a reader compares packages:
+/// in the unit that fits the count, with the exact byte count beside the rounded
+/// value.
 fn size_text(bytes: u64) -> String {
     const MIB: u64 = 1024 * 1024;
     if bytes < MIB {
@@ -573,11 +592,12 @@ fn size_text(bytes: u64) -> String {
 }
 
 /// `copy_listings` writes every listing below `from` that the release holds to the
-/// same place below `to`, without the assembler comments `llc` writes, and returns the
-/// stem of every listing file the folder holds. The release rule answers for the listing
-/// the name of a file states, read at `plan`, the answer of the drop-in picker (design
-/// decision D25). A file whose name the catalog does not hold is a file no function of
-/// the build wrote, and the run says so with its path.
+/// matching place below `to`, without the assembler comments that `llc` writes, and
+/// returns the stem of every listing file that the folder holds. The release rule
+/// answers for the listing that the name of a file states, read at `plan`, the
+/// answer of the drop-in picker (design decision D25). A file whose name the
+/// catalog does not hold is a file that no function of the build wrote, and the run
+/// reports the path of such a file.
 fn copy_listings(
     from: &Path,
     to: &Path,
@@ -615,27 +635,29 @@ fn copy_listings(
     Ok(stems)
 }
 
-/// The listing files of one folder of `generated/asm/`, as the walk of it found them.
+/// The listing files of one folder of `generated/asm/`, as the walk of the folder
+/// found the files.
 #[derive(Clone)]
 struct Folder {
     /// The folder the walk read.
     path: PathBuf,
     /// The CPU feature set the folder names.
     feature_set: &'static FeatureSet,
-    /// The stem of every listing file it holds.
+    /// The stem of every listing file that the folder holds.
     stems: BTreeSet<String>,
 }
 
-/// `check_held` fails when the release keeps a listing of one of `package`'s feature sets
-/// and the folders the package stages hold no file for it. `stage` reads one folder per
-/// feature set of the package into `folders`. The bindings of a crate name
-/// one method per listing the release keeps at its feature set, and the build script of
-/// the crate assembles the files that folder holds, so a kept listing without a file is a
-/// method that calls a symbol nothing defines. Where a feature set runs the listing of
-/// another one in place of its own, the run writes no file of that form at all, and the
-/// crate assembles the listing of the other feature set instead (design decision D23).
-/// `plan` is the drop-in picker's answer that both the rule and the dispatchers of the
-/// package were written from.
+/// `check_held` fails when the release keeps a listing of a feature set of
+/// `package` and the folders that the package stages hold no file for the listing.
+/// `stage` reads one folder per feature set of the package into `folders`. The
+/// bindings of a crate name one method per listing that the release keeps at the
+/// feature set of the method, and the build script of the crate assembles the files
+/// that the folder holds, so a kept listing without a file is a method that calls a
+/// symbol that nothing defines. Where a feature set runs the listing of a second
+/// feature set in place of a listing of the first feature set, the run writes no
+/// file of that form at all, and the crate assembles the listing of the second
+/// feature set instead (design decision D23). `plan` is the answer of the drop-in
+/// picker that the release rule and the dispatchers of the package both rest on.
 fn check_held(
     listings: &Listings,
     package: &Crate,
@@ -660,9 +682,9 @@ fn check_held(
     Ok(())
 }
 
-/// `feature_set_of` returns the CPU feature set of the folder that holds a listing. The
-/// folder names the feature set, and the feature set decides the comment marker of its
-/// listings, together with the forms and the sizes the release holds.
+/// `feature_set_of` returns the CPU feature set of the folder that holds a listing.
+/// The folder names the feature set, and the feature set decides the comment marker
+/// of the listings, together with the forms and the sizes the release holds.
 fn feature_set_of(listing: &Path) -> Result<&'static FeatureSet, String> {
     let folder = listing
         .parent()
@@ -678,7 +700,7 @@ fn feature_set_of(listing: &Path) -> Result<&'static FeatureSet, String> {
     })
 }
 
-/// `feature_set_named` returns the CPU feature set of this build that `name` names.
+/// `feature_set_named` returns the CPU feature set of the build that `name` names.
 fn feature_set_named(name: &str) -> Result<&'static FeatureSet, String> {
     FeatureSet::named(name)
         .ok_or_else(|| format!("{name}: no CPU feature set of this build carries that name"))
@@ -689,7 +711,7 @@ fn files(dir: &Path) -> Result<Vec<PathBuf>, String> {
     crate::files_below(dir, &[]).map_err(|e| format!("{e}. Run cargo xtask gen first."))
 }
 
-/// `copy` copies one file and makes its folder first.
+/// `copy` copies one file and makes the folder of the target file first.
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
     make_parents(to)?;
     std::fs::copy(from, to)
@@ -702,11 +724,12 @@ mod tests {
     use super::*;
     use crate::catalog::ListingId;
 
-    /// The packages of the release are the three of the drop-in scope, in the order
-    /// that publishes them: the core first, because every other crate depends on it,
-    /// the one feature set the drop-in sorts run beside it, and the drop-in crate last,
-    /// because it calls their listings. A package that gains a crate, or a feature set
-    /// other than the one the drop-in sorts run, fails here (design decision D25).
+    /// The packages of the release are the three of the drop-in scope, in publish
+    /// order: the core first, because every other crate depends on the core; the
+    /// single feature set that the drop-in sorts run, beside the core; and the
+    /// drop-in crate last, because the drop-in crate calls the listings of the
+    /// feature set. A package that gains a crate, or a feature set other than the
+    /// feature set that the drop-in sorts run, fails here (design decision D25).
     #[test]
     fn the_packages_of_the_release_are_the_three_of_the_drop_in_scope() {
         let names: Vec<&str> = CRATES.iter().map(|package| package.package).collect();
@@ -729,10 +752,9 @@ mod tests {
         }
     }
 
-    /// A package build resolves the crates of the family from their folders,
-    /// because nothing of the family is on crates.io before the first release.
-    /// Every flag carries a value, and every crate of the family is named by one
-    /// of them.
+    /// A package build resolves the crates of the family from the crate folders,
+    /// because nothing of the family is on crates.io before the first release. One
+    /// flag carries a value, and one flag names every crate of the family.
     #[test]
     fn a_package_build_resolves_the_family_from_the_folders() {
         let patches = family_patches();
@@ -754,12 +776,12 @@ mod tests {
         }
     }
 
-    /// The folder of a package is named after it, and a package holds the
-    /// listings and the bindings of its own feature set alone: the crate of a feature set
-    /// holds the listings of that feature set and the one bindings file `cargo xtask
-    /// gen` writes for it, the drop-in crate holds no listing and only the
-    /// dispatcher and the stub that names the types it sorts, and the core holds
-    /// neither.
+    /// Cargo names the folder of a package after the package, and a package holds
+    /// the listings and the bindings of a single feature set: the crate of a feature
+    /// set holds the listings of that feature set and the single bindings file that
+    /// `cargo xtask gen` writes for the feature set; the drop-in crate holds no
+    /// listing and only the dispatcher and the stub that name the types the drop-in
+    /// sort sorts; and the core holds neither.
     #[test]
     fn a_package_holds_the_files_of_its_own_crate() {
         for package in CRATES {
@@ -807,15 +829,16 @@ mod tests {
             .unwrap_or_else(|| panic!("{name}: no package of the family carries that name"))
     }
 
-    /// The drop-in picker's answer of the run that wrote `generated/`, which is what the
-    /// release rule reads for the sizes a dispatcher calls. `cargo xtask package` reads
-    /// the same rows, and the arms of the packaged dispatchers state the same answer.
+    /// The answer of the drop-in picker of the run that wrote `generated/`, which is
+    /// what the release rule reads for the sizes a dispatcher calls. `cargo xtask
+    /// package` reads that plan too, and the arms of the packaged dispatchers state
+    /// the answer of the plan.
     fn plan() -> &'static DropInPlan {
         crate::fixtures::drop_in_plan()
     }
 
-    /// The folder of `feature_set` below `generated/asm/`, with every listing the release
-    /// keeps there among its stems.
+    /// The folder of `feature_set` below `generated/asm/`, with every listing that
+    /// the release keeps at the folder among the stems of the folder.
     fn folder(listings: &Listings, feature_set: &'static FeatureSet) -> Folder {
         Folder {
             path: Path::new(GENERATED).join(ASM).join(feature_set.name),
@@ -827,10 +850,11 @@ mod tests {
         }
     }
 
-    /// Every listing the release keeps at the feature set of a package has a file in the
-    /// copies of that package: the bindings name one method per kept listing and the
-    /// build script of the crate assembles the files the folder holds, so a kept listing
-    /// without a file is a method that calls a symbol nothing defines.
+    /// Every listing that the release keeps at the feature set of a package has a
+    /// file in the copies of that package: the bindings name one method per kept
+    /// listing and the build script of the crate assembles the files that the folder
+    /// holds, so a kept listing without a file is a method that calls a symbol that
+    /// nothing defines.
     #[test]
     fn a_package_holds_a_file_for_every_listing_the_release_keeps() {
         let listings = Listings::built(crate::fixtures::sorts());
@@ -858,16 +882,18 @@ mod tests {
     }
 
     /// The stamp that goes beside the generated files of a package and names the
-    /// crate version of the run that wrote them, which every build script of the
-    /// family reads before it copies a listing (design decision D25).
+    /// crate version of the run that wrote the files. Every build script of the
+    /// family reads the stamp before the build script copies a listing (design
+    /// decision D25).
     const STAMP: &str = "generated/rust/version.txt";
 
-    /// `packaged_files` returns the files that have to lie inside the `.crate` file of
-    /// `package`, as paths from the crate folder: the README its `Cargo.toml` names,
-    /// the license files, the build script, and what [`stage`] writes under
-    /// `generated/`, the bindings of the crate, the stamp of the run that wrote them
-    /// and one listing of every folder it copies. The listings come from the same rule
-    /// [`stage`] reads, so the check answers for a file the package really holds.
+    /// `packaged_files` returns the files that have to lie inside the `.crate` file
+    /// of `package`, as paths from the crate folder: the README that the
+    /// `Cargo.toml` of the crate names, the license files, the build script, and
+    /// what [`stage`] writes under `generated/`: the bindings of the crate, the
+    /// stamp of the run that wrote the bindings, and one listing of every folder
+    /// that [`stage`] copies. The listings come from the rule that [`stage`] reads,
+    /// so the check answers for a file that the package really holds.
     fn packaged_files(package: &Crate, root: &Path) -> Vec<String> {
         let mut files = vec!["README.md".to_string()];
         files.extend(LICENSES.iter().map(|license| (*license).to_string()));
@@ -894,7 +920,8 @@ mod tests {
     }
 
     /// `copied_feature_sets` returns every CPU feature set whose folder of listings
-    /// [`stage`] copies into the crate, which are the ones the crate assembles itself.
+    /// [`stage`] copies into the crate, which are the feature sets that the crate
+    /// assembles.
     fn copied_feature_sets(package: &Crate) -> Vec<&'static FeatureSet> {
         package
             .feature_sets
@@ -920,10 +947,10 @@ mod tests {
             .collect()
     }
 
-    /// `reaches` tells whether one `include` pattern carries `path`. Both name their
-    /// parts with `/` between them. `**` stands for any number of folders, none
-    /// included, and `*` for any run of characters inside one name, which is all that
-    /// the patterns of these crates use.
+    /// `reaches` tells whether one `include` pattern carries `path`. Pattern and
+    /// path name parts with `/` between the parts. `**` stands for any number of
+    /// folders, none included, and `*` for any run of characters inside one name,
+    /// which is all that the patterns of the crates use.
     fn reaches(pattern: &str, path: &str) -> bool {
         reaches_parts(
             &pattern.split('/').collect::<Vec<_>>(),
@@ -932,7 +959,7 @@ mod tests {
     }
 
     /// `reaches_parts` matches the pattern parts against the path parts, one part
-    /// each, except a `**`, which takes any number of them.
+    /// each, except a `**`, which takes any number of path parts.
     fn reaches_parts(pattern: &[&str], path: &[&str]) -> bool {
         match pattern.split_first() {
             None => path.is_empty(),
@@ -959,10 +986,11 @@ mod tests {
         }
     }
 
-    /// Every package carries every file its build script reads. Cargo writes a file of
-    /// a crate into the `.crate` file only when the `include` list of that crate
-    /// reaches it, so a file [`stage`] writes that the list leaves out never reaches a
-    /// user, and the build script of the first crate cargo compiles stops on it.
+    /// Every package carries every file that the build script of the package reads.
+    /// Cargo writes a file of a crate into the `.crate` file only when the `include`
+    /// list of that crate reaches the file, so a file that [`stage`] writes and the
+    /// list leaves out never reaches a user, and the build script of the first crate
+    /// cargo compiles stops on the missing file.
     #[test]
     fn a_package_carries_every_file_its_build_script_reads() {
         let root = crate::repository_root();
@@ -994,9 +1022,9 @@ mod tests {
         );
     }
 
-    /// A pattern of an `include` list reaches the files it is written for and no
-    /// others: `**` takes the folders between, `*` stays inside one name, and the
-    /// feature set a pattern names is the only feature set it carries.
+    /// A pattern of an `include` list reaches the files that the pattern covers and
+    /// no others: `**` takes the folders between, `*` stays inside one name, and the
+    /// feature set that a pattern names is the only feature set the pattern reaches.
     #[test]
     fn an_include_pattern_reaches_the_files_it_names() {
         let avx2 = "generated/asm/avx2/**/*.s";
@@ -1061,11 +1089,11 @@ mod tests {
             .count()
     }
 
-    /// The lock that a package build writes back is the lock it read: every row of
-    /// every crate, the bytes of each line, and the line feed that ends the file. A
-    /// staged manifest names fewer crates than the checked-in one, and the lock cargo
-    /// writes for that resolve leaves them out, so the restore has to be exact for
-    /// `git status` to stay quiet about the file.
+    /// The lock that a package build writes back is the lock that the build read:
+    /// every row of every crate, the bytes of each line, and the line feed that ends
+    /// the file. A staged manifest names fewer crates than the checked-in manifest,
+    /// and the lock that cargo writes for that resolve leaves rows out, so the
+    /// restore has to be exact for `git status` to stay quiet about the file.
     #[test]
     fn a_saved_lock_comes_back_as_the_file_stood() {
         let root = crate::fixtures::temp_folder("sortnet-package-test", "lock");
@@ -1086,25 +1114,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The packaged copies of the listings assemble and run. `stage` writes them
-    /// into the folder of their own crate, every build script prefers that folder
-    /// over the one at the root, and the compiler then reads the stripped text.
-    /// The crates are cleaned first: a build that is up to date would not read
-    /// the copies at all. This builds the crates once per target, so `cargo test`
-    /// leaves it out. Run it after `cargo xtask gen`, which makes the listings it
-    /// copies: `cargo test -p xtask -- --ignored --nocapture`.
+    /// The packaged copies of the listings assemble and run. `stage` writes the
+    /// copies into the folder of the owning crate, every build script prefers the
+    /// crate folder over the root folder, and the compiler then reads the stripped
+    /// text. The test cleans the crates first: a build that is up to date would not
+    /// read the copies at all. The test builds the crates once per target, so
+    /// `cargo test` leaves the test out. Run the test after `cargo xtask gen`,
+    /// which makes the listings that the test copies:
+    /// `cargo test -p xtask -- --ignored --nocapture`.
     ///
-    /// Before anything builds, cargo is asked for the file list of every package, so
-    /// that a copy which lies in the crate folder and stays out of the package is the
-    /// failure this test reports rather than a build that never saw the file.
+    /// Before anything builds, the test asks cargo for the file list of every
+    /// package, so a copy that lies in the crate folder and stays out of the package
+    /// is a failure that the test reports, rather than a build that never saw the
+    /// file.
     ///
-    /// The host runs the library targets of the packages only. A package carries
-    /// no integration test, and the tests of the repository are written against
-    /// the whole catalogue, so they name the descending, multi and large sorts
-    /// that no package holds (design decision D25). `cargo test --workspace` covers
-    /// those, and nothing else does. What is checked here is what a package
-    /// really carries: its listings assemble, its bindings compile, and its
-    /// library links against the assembled code.
+    /// The host runs the library targets of the packages only. A package carries no
+    /// integration test, and the tests of the repository cover the whole catalogue,
+    /// so the repository tests name the descending, multi and large sorts that no
+    /// package holds (design decision D25). `cargo test --workspace` covers the
+    /// descending, multi and large sorts, and nothing else does. What the test
+    /// checks is what a package really carries: the listings of the package assemble,
+    /// the bindings of the package compile, and the library of the package links
+    /// against the assembled code.
     #[test]
     #[ignore = "builds the crates once per target, so cargo test leaves it out"]
     fn the_packaged_copies_of_the_listings_assemble_and_run() {
@@ -1116,8 +1147,9 @@ mod tests {
         let plan = DropInPlan::of(&catalog, &cycles)
             .expect("every masked listing of the catalog holds a modelled row");
         let (functions, listings) = package_catalog(catalog, &plan);
-        // The builds run in a target folder of their own: this test itself runs under
-        // `cargo test`, which holds the lock of the folder the environment names.
+        // The builds run in a target folder of the test's own, because the test runs
+        // under `cargo test`, and `cargo test` holds the lock of the folder that the
+        // environment names.
         let target = crate::target_dir(&root).join("package-test");
         let target = format!("--target-dir={}", crate::shown(&target));
         let arm = [
@@ -1127,7 +1159,7 @@ mod tests {
         let host = [target.clone()];
         let lib = [target.clone(), "--lib".to_string()];
         // The builds rewrite the workspace lock while every staged manifest is in
-        // place, so the copy that goes back is the one read here.
+        // place, so the copy that goes back is the copy read here.
         let lock = save_lock(&root).expect("the workspace holds its Cargo.lock");
         let staged: Result<Vec<(PathBuf, Option<String>)>, String> = CRATES
             .iter()
@@ -1175,11 +1207,11 @@ mod tests {
             .expect("the packaged listings assemble and run");
     }
 
-    /// `staged_reaches_the_package` fails when a file `stage` wrote into the crate
-    /// folder is no part of the package cargo would write from it, which is what the
-    /// `include` list of the crate decides (design decision D20). The build scripts read
-    /// these files, so a file that stays behind here is missing from every build of
-    /// every program that depends on the released crate.
+    /// `staged_reaches_the_package` fails when a file that `stage` wrote into the
+    /// crate folder is no part of the package that cargo would write from the folder,
+    /// which the `include` list of the crate decides (design decision D20). The build
+    /// scripts read the staged files, so a file that stays behind here is missing
+    /// from every build of every program that depends on the released crate.
     fn staged_reaches_the_package(root: &Path, package: &Crate) -> Result<(), String> {
         let crate_dir = root.join(package.dir);
         let staged = staged_files(&crate_dir)?;
@@ -1205,8 +1237,8 @@ mod tests {
     }
 
     /// `staged_files` returns the files `stage` writes into a crate folder, as paths
-    /// from that folder with `/` between their parts: the copies under `generated/`
-    /// and the license files beside `Cargo.toml`.
+    /// from the folder with `/` between the parts of a path: the copies under
+    /// `generated/` and the license files beside `Cargo.toml`.
     fn staged_files(crate_dir: &Path) -> Result<Vec<String>, String> {
         let generated = crate_dir.join(GENERATED);
         let mut files: Vec<String> = if generated.is_dir() {
@@ -1232,11 +1264,11 @@ mod tests {
         Ok(files)
     }
 
-    /// `package_list` asks cargo for the file list it writes into the `.crate` file of
-    /// `package`. The copies `stage` just left in the crate folder are what git does
-    /// not track, so the run gets `--allow-dirty`, the same flag `run` passes. Cargo
-    /// names the parts of a path with `\` on Windows and with `/` elsewhere, and the
-    /// list comes back with `/` either way.
+    /// `package_list` asks cargo for the file list that cargo writes into the
+    /// `.crate` file of `package`. The copies that `stage` left in the crate folder
+    /// are files that git does not track, so the call gets `--allow-dirty`, the flag
+    /// that `run` also passes. Cargo names the parts of a path with `\` on Windows
+    /// and with `/` elsewhere, and the list comes back with `/` either way.
     fn package_list(root: &Path, package: &Crate) -> Result<Vec<String>, String> {
         let cargo = std::env::var_os("CARGO")
             .map(PathBuf::from)

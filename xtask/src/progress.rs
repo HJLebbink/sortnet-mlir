@@ -1,17 +1,17 @@
-//! The progress line of a long run: what the run is busy with, how many units it
-//! has finished, and how many it has.
+//! The progress line of a long run: the work the run is busy with, the units the
+//! run has finished, and the units the run holds.
 //!
-//! A counter writes to standard error, because the commands write their own
-//! results and file names to standard output. On a terminal it rewrites one line
-//! in place: every line starts with a carriage return, so the next count takes
-//! the place of the last. In a log, where a carriage return would pile the lines
-//! up, it writes one line per quarter of the run, so a reader of a build log
+//! A counter writes to standard error, because the commands write results and
+//! file names to standard output. On a terminal a counter rewrites one line in
+//! place: every line starts with a carriage return, so the next count takes the
+//! place of the last count. In a log, where a carriage return would pile the lines
+//! up, a counter writes one line per quarter of the run, so a reader of a build log
 //! still sees the run move.
 
 use std::io::{IsTerminal as _, Write as _, stderr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Where the counter writes, which decides how it writes.
+/// Where the counter writes, which decides how the counter writes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Sink {
     /// Rewrite one line in place, on a terminal.
@@ -22,11 +22,11 @@ enum Sink {
     Off,
 }
 
-/// One phase of a run: `total` units of work, counted as the threads that do them
-/// finish them. The count is atomic because the lowering of the sort functions
+/// One phase of a run: `total` units of work, counted as the worker threads
+/// finish the units. The count is atomic because the lowering of the sort functions
 /// runs on several threads, which share one counter (docs/design-rules.md rule 8).
 pub(crate) struct Progress {
-    /// What the phase does, as the line names it: `lowering 10/2102`.
+    /// The work of the phase, in the words of the line: `lowering 10/2102`.
     label: &'static str,
     total: usize,
     done: AtomicUsize,
@@ -35,8 +35,8 @@ pub(crate) struct Progress {
 
 impl Progress {
     /// `new` returns a counter for the `total` units of a phase named `label`.
-    /// A quiet run counts nothing it shows, and a phase with no units has nothing
-    /// to show, so both write nothing at all.
+    /// A quiet run counts nothing to show, and a phase with no units has nothing
+    /// to show, so a quiet run and an empty phase both write nothing at all.
     pub(crate) fn new(label: &'static str, total: usize, quiet: bool) -> Self {
         let sink = match (quiet, total, stderr().is_terminal()) {
             (true, ..) => Sink::Off,
@@ -52,7 +52,7 @@ impl Progress {
         }
     }
 
-    /// `tick` records one finished unit and writes the line that shows it. The
+    /// `tick` records one finished unit and writes the line that shows the unit. The
     /// line goes out in one write, so two threads of a parallel run cannot leave
     /// half a count between the parts of another count.
     pub(crate) fn tick(&self) {
@@ -61,9 +61,9 @@ impl Progress {
     }
 
     /// `finish` closes the line a counter left open on a terminal, so the message
-    /// that follows starts below it rather than behind the last count. Call it
-    /// whether or not the phase came to an end: a run that fails midway has an
-    /// open line too.
+    /// that follows starts below the closed line rather than behind the last count.
+    /// Call `finish` whether or not the phase came to an end: a run that fails
+    /// midway has an open line too.
     pub(crate) fn finish(&self) {
         if self.sink != Sink::Terminal || self.done.load(Ordering::Relaxed) == 0 {
             return;
@@ -72,8 +72,8 @@ impl Progress {
     }
 
     /// `write` puts `line` on standard error. A counter that cannot write is not
-    /// worth an error of its own, because the run it counts is what matters, and
-    /// that run reports its own failures.
+    /// worth an error of the counter, because the counted run is what matters, and
+    /// the counted run reports the failures of the counted run.
     fn write(&self, line: String) {
         if line.is_empty() {
             return;
@@ -132,7 +132,7 @@ mod tests {
     }
 
     /// The last unit always writes, whatever the total, so a log of a finished
-    /// run says so even when the quarters fall between its units.
+    /// run says so even when the quarters fall between the units of the run.
     #[test]
     fn the_last_unit_always_writes_a_line() {
         for total in [1, 2, 3, 5, 7, 2102] {

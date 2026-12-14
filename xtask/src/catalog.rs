@@ -1,21 +1,21 @@
-//! The exported functions that `cargo xtask gen` writes (design decision
-//! D15), and the stage-1 MLIR of each one: a function that
-//! loads the array, applies `sortnet.apply`, and stores the result.
+//! The catalog holds the exported functions that `cargo xtask gen` writes
+//! (design decision D15), and the stage-1 MLIR of each function: a function
+//! that loads the array, applies `sortnet.apply`, and stores the result.
 //!
-//! The network depends on the CPU feature set (design decision D1). When the values
-//! fit in one register, the network of `data/` for the length is the first
-//! candidate and the bitonic sorter of the register the second. Otherwise the
-//! matrix network of `registers × lanes` values is the first candidate, and
-//! when `data/` also holds a network for the length, that network is the
-//! second. Both pad the array up to the width of their network. The generator
-//! keeps the candidate that the model of the feature set calls fastest
-//! (design decision D22).
+//! The CPU feature set picks the network (design decision D1). When the values
+//! fit in one register, the `data/` network of the length is the first
+//! candidate and the bitonic sorter of the register is the second. Otherwise
+//! the matrix network of `registers × lanes` values is the first candidate.
+//! When `data/` also holds a network for the length, the `data/` network is
+//! the second. Each candidate pads the array up to the width of the candidate
+//! network. The generator keeps the candidate that the model of the feature
+//! set calls fastest (design decision D22).
 //!
 //! The catalog holds a function for every length that `data/` has a sorting
-//! network for, and for the two sizes of design decision D21 that have none of
-//! their own: 256 and 512. No register of any CPU feature set holds that many
-//! values of any element type, so every variant of those two is a matrix
-//! network.
+//! network for, and for the two sizes of design decision D21 that hold no
+//! sorting network in `data/`: 256 and 512. No register of any CPU feature set holds
+//! the 256 or 512 values of any element type, so every variant of the two
+//! sizes is a matrix network.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -30,31 +30,34 @@ use crate::generation::{
     FAMILY_ROWS, FEATURE_SETS, FeatureSet, StandsIn, delegate_row, family_row,
 };
 
-/// What the hardware offers an element type that compares with an instruction
-/// of its own, instead of the integer keys of design decision D3.
+/// The hardware minimum and maximum that an element type has, for a type that
+/// compares with an instruction of the type instead of the integer keys of
+/// design decision D3.
 pub(crate) struct HardwareCompare {
     /// The feature that offers the minimum and the maximum of the type, as
-    /// `llc` and the processor's own feature bits name it. The `llc` flags of a
-    /// feature set must turn it on, and the feature set's capability token must test for it.
+    /// `llc` and the processor feature bits name the feature. The `llc` flags
+    /// of a feature set must turn the feature on, and the capability token of
+    /// the feature set must test for the feature.
     pub(crate) feature: &'static str,
     /// The bits of positive infinity of the type, as an unsigned integer of the
-    /// width of the type. The padding of a padded or a masked array is the value
-    /// that sorts last: `+inf` for an ascending sort, and `-inf`, this with its
-    /// sign bit set, for a descending one. The two 16-bit formats share a width
-    /// and differ in their exponent field, so this is a fact per type and not a
-    /// formula.
+    /// width of the type. The padding of a padded or a masked array is the
+    /// value that sorts last: `+inf` for an ascending sort, and `-inf` for a
+    /// descending sort, where `-inf` is `+inf` with the sign bit set. The two
+    /// 16-bit formats share a width and differ in the exponent field, so the
+    /// bits are a fact per type and not a formula.
     pub(crate) infinity: u16,
 }
 
-/// `vminph` and `vmaxph`: the hardware minimum and maximum of `f16`, which
-/// Sapphire Rapids has and runs.
+/// `vminph` and `vmaxph`: the hardware minimum and maximum of `f16`. The
+/// feature set `avx512fp16` offers the two instructions, and `llvm-mca` models
+/// the pair on Sapphire Rapids.
 static F16_COMPARE: HardwareCompare = HardwareCompare {
     feature: "avx512fp16",
     infinity: 0x7C00,
 };
 
-/// `vminbf16` and `vmaxbf16`: the hardware minimum and maximum of `bf16`. These
-/// are AVX10.2 instructions, which no processor this project runs has.
+/// `vminbf16` and `vmaxbf16`: the hardware minimum and maximum of `bf16`. The
+/// two instructions need AVX10.2, which no processor that the project runs has.
 static BF16_COMPARE: HardwareCompare = HardwareCompare {
     feature: "avx10.2",
     infinity: 0x7F80,
@@ -62,9 +65,9 @@ static BF16_COMPARE: HardwareCompare = HardwareCompare {
 
 /// The element types of the sort functions.
 ///
-/// A type either compares with the hardware minimum and maximum of its own
-/// type, or with the integer keys of design decision D3. [`Element::hardware`]
-/// is the one table that says which, and gives the facts a feature set and an
+/// A type either compares with the hardware minimum and maximum of the type, or
+/// with the integer keys of design decision D3. [`Element::hardware`] is the single
+/// table that says which types do, and gives the facts that a feature set and an
 /// emitter need for the types that do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Element {
@@ -83,7 +86,7 @@ pub(crate) enum Element {
 }
 
 impl Element {
-    /// Every element type the project knows.
+    /// `ALL` holds every element type that the project knows.
     pub(crate) const ALL: [Element; 12] = [
         Element::I8,
         Element::I16,
@@ -99,25 +102,25 @@ impl Element {
         Element::F64,
     ];
 
-    /// `hardware` returns what the hardware offers this type when it has a
-    /// minimum and a maximum instruction of its own, or `None` when it has none
-    /// and the values map to the integer keys of design decision D3.
+    /// `hardware` returns what the hardware offers an element type that has a
+    /// minimum and a maximum instruction of the type, or `None` when the type
+    /// has neither and the values map to the integer keys of design decision D3.
     ///
-    /// The answer is the pairing of a CPU feature set and an element type, and the only
-    /// place it is written: a feature set builds a type when its `llc` flags turn on
-    /// the feature the answer names, and a feature set that turns on such a feature
-    /// builds nothing else, because it exists for that instruction. See
-    /// [`FeatureSet::builds`].
+    /// The answer pairs one CPU feature set with one element type, and no other
+    /// place writes the pairing. A feature set builds a type when the `llc`
+    /// flags of the feature set turn on the feature the answer names. A feature
+    /// set that turns on such a feature builds nothing else, because the feature
+    /// set exists for that instruction. See [`FeatureSet::builds`].
     pub(crate) fn hardware(self) -> Option<&'static HardwareCompare> {
         match self {
             Element::F16 => Some(&F16_COMPARE),
             Element::BF16 => Some(&BF16_COMPARE),
-            // The ten types without a hardware compare keep their own rule: the
-            // integers as their signedness says, and the two floats through the
-            // integer keys of design decision D3. Naming them here, rather than
-            // answering `None` for anything not already handled, is what makes a new
-            // element type a decision instead of a default
-            // (`docs/design-rules.md` rule 5).
+            // The ten types without a hardware compare follow a rule per type
+            // group: an integer compares as the signedness of the integer says,
+            // and a plain float compares through the integer keys of design
+            // decision D3. Naming each type here, rather than answering `None`
+            // for a type that no arm handles, is what makes a new element type a
+            // decision instead of a default (`docs/design-rules.md` rule 5).
             Element::I8
             | Element::I16
             | Element::I32
@@ -131,17 +134,18 @@ impl Element {
         }
     }
 
-    /// `compares_with_keys` says whether the values of this type map to the
-    /// integer keys of design decision D3 before a compare. Only a float does, and
-    /// only one the hardware cannot compare: a type with a hardware compare keeps
-    /// its own type through the whole network.
+    /// `compares_with_keys` says whether the values of a type map to the integer
+    /// keys of design decision D3 before a compare. Only a float maps, and only a
+    /// float that the hardware cannot compare: a type with a hardware compare
+    /// keeps the type of the value through the whole network.
     fn compares_with_keys(self) -> bool {
         self.is_float() && self.hardware().is_none()
     }
 
     /// `name` returns the name of the type in a function name and in the MLIR,
     /// such as `u16` or `bf16`. Rust calls the two 16-bit floats by another
-    /// name, so a signature takes [`Element::rust_type`] and a symbol this.
+    /// name, so a signature takes [`Element::rust_type`] and a symbol name takes
+    /// [`Element::name`].
     pub(crate) fn name(self) -> &'static str {
         match self {
             Element::I8 => "i8",
@@ -160,10 +164,11 @@ impl Element {
     }
 
     /// `rust_type` returns the name of the Rust type whose values a method
-    /// sorts, which is what a binding writes into a signature. It is the name
-    /// of [`Element::name`] for every type Rust has, and the newtype of
-    /// `sortnet-mlir-core` for the two 16-bit floats, which Rust has not: they
-    /// are `F16` and `BF16`, each one wrapper over the bits of a value.
+    /// sorts, which is what a binding writes into a signature. The name equals
+    /// [`Element::name`] for every type that Rust has. For the two 16-bit
+    /// floats, which Rust lacks, the name is the newtype of
+    /// `sortnet-mlir-core`: `F16` and `BF16`, each a wrapper over the bits of a
+    /// value.
     pub(crate) fn rust_type(self) -> &'static str {
         match self {
             Element::I8 => "i8",
@@ -257,8 +262,9 @@ impl Element {
 
     /// `pad` returns the literal of the padding of a masked read, of the type the
     /// read moves. A float that maps is read in the bits domain, before the
-    /// mapping of design decision D3 turns a value into its key, so its padding is
-    /// the bits of the last-sorting value and not the key.
+    /// mapping of design decision D3 turns the value into the key of the value, so
+    /// the padding of such a read is the bits of the last-sorting value and not
+    /// the key.
     fn pad(self, order: Order) -> String {
         match self.hardware() {
             Some(hardware) => self.inf_literal(hardware.infinity, order),
@@ -267,10 +273,10 @@ impl Element {
     }
 
     /// `inf_literal` writes the MLIR literal of the float whose bits are
-    /// `infinity`, with the sign bit set for a descending sort, which is the value
-    /// that sorts last. A float literal takes its bits in hex, of as many digits as
-    /// the type has bits divided by four, because infinity has no decimal form a
-    /// literal holds exactly.
+    /// `infinity`, with the sign bit set for a descending sort, which is the
+    /// value that sorts last. A float literal takes the bits of the float in
+    /// hex, of as many digits as the type has bits divided by four, because
+    /// infinity has no decimal form that a literal holds exactly.
     fn inf_literal(self, infinity: u16, order: Order) -> String {
         let sign = 1_u16 << (self.bits() - 1);
         let bits = match order {
@@ -283,7 +289,7 @@ impl Element {
     /// `memory_type` returns the MLIR type of one value in memory. The two
     /// 16-bit floats are two types of one width: a hardware minimum of `f16`
     /// reads the bits of a `bf16` value as a half-precision number, so a
-    /// `bf16` keeps its own type and reaches `vminbf16`.
+    /// `bf16` keeps the `bf16` type and reaches `vminbf16`.
     fn memory_type(self) -> String {
         match self {
             Element::BF16 => "bf16",
@@ -298,13 +304,14 @@ impl Element {
         .to_string()
     }
 
-    /// `needs_power_of_two_lanes` tells whether every network that sorts this
-    /// element has a power of two of its inputs. The two floats the hardware
-    /// compares have this: a move of an odd count of them reaches no machine
-    /// instruction, so `llc` breaks the vector into single values and then finds
-    /// no instruction for the compare of such values, and aborts. Every other
-    /// element reaches a form the back end accepts at any width, because its
-    /// move and its compare exist for an odd count too.
+    /// `needs_power_of_two_lanes` tells whether every network that sorts an
+    /// element type has a power-of-two input count. The two floats that the
+    /// hardware compares need a power of two: a move of an odd number of
+    /// half-precision values reaches no machine instruction, so `llc` breaks the
+    /// vector into single values, finds no instruction for the compare of such
+    /// values, and aborts. Every other element type reaches a form that the back
+    /// end accepts at any width, because the move and the compare of the type
+    /// exist for an odd count too.
     fn needs_power_of_two_lanes(self) -> bool {
         match self {
             Element::BF16 | Element::F16 => true,
@@ -322,9 +329,9 @@ impl Element {
     }
 
     /// `sorted_type` returns the MLIR type of one value of the vector the network
-    /// sorts: its own type for an integer and for a float the hardware compares,
-    /// and the integer key of the same width for a float that maps (design decision
-    /// D3).
+    /// sorts: the type of the value for an integer and for a float that the
+    /// hardware compares, and the integer key of the width of the value for a
+    /// float that maps (design decision D3).
     fn sorted_type(self) -> String {
         if self.compares_with_keys() {
             format!("i{}", self.bits())
@@ -334,8 +341,8 @@ impl Element {
     }
 
     /// `key_of` returns the key that the mapping of design decision D3 gives the
-    /// bits of a value: the bits themselves for an integer, and for a float the
-    /// bits with those below the sign flipped when the sign is set.
+    /// bits of a value: the bits of the value for an integer, and for a float the
+    /// bits with the bits below the sign flipped when the sign is set.
     fn key_of(self, bits: i128) -> i128 {
         if !self.is_float() {
             return bits;
@@ -349,38 +356,40 @@ impl Element {
     }
 
     /// `last_bits` returns the bits of the value whose key is `last_key`, which
-    /// for an integer are that key itself. A masked read pads in the bits
-    /// domain, before the mapping of design decision D3 turns a value into its
-    /// key, so its padding has to be the bits and not the key.
+    /// for an integer are the key of the value. A masked read pads in the bits
+    /// domain, before the mapping of design decision D3 turns the value into the
+    /// key of the value, so the padding has to be the bits and not the key.
     pub(crate) fn last_bits(self, order: Order) -> i128 {
-        // The mapping of design decision D3 is its own inverse: it flips the bits
-        // below the sign when the sign is set, and so does this.
+        // The mapping of design decision D3 undoes a pass of the mapping: the
+        // mapping flips the bits below the sign when the sign is set, so applying
+        // the mapping twice returns the bits that the mapping started from.
         self.key_of(self.last_key(order))
     }
 }
 
-/// The byte boundary design decision D6 puts the array of a generated function at,
-/// which is what lets a listing read and write it in whole aligned moves. Every move
-/// of a listing is a whole number of blocks of this size, and an `Aligned` object is
-/// padded to a whole number of them too.
+/// The byte boundary that design decision D6 puts the array of a generated
+/// function at, which is what lets a listing read and write the array in whole
+/// aligned moves. Every move of a listing is a whole number of blocks of 64
+/// bytes, and an `Aligned` object is padded to a whole number of blocks too.
 pub(crate) const ARRAY_BYTES: usize = 64;
 
 /// `aligned_attribute` returns what a whole aligned move of design decision D6 says
-/// on a `vector.load` or a `vector.store`, with the space that keeps it behind the
-/// bracketed index.
+/// on a `vector.load` or a `vector.store`, with the space that keeps the attribute
+/// behind the bracketed index.
 fn aligned_attribute() -> String {
     format!(" {{alignment = {ARRAY_BYTES}}}")
 }
 
-/// `Form` is how a generated function reaches the array or arrays it sorts, the
-/// form that design decision D25 names as one of the six dimensions of a listing.
-/// The family decides what a form is called: the pointer form of a value sort is
-/// the masked listing the `drop-in` module holds, and that of the two selection
-/// families and the key-value family is a method of the token.
+/// `Form` is how a generated function reaches the arrays that the function sorts,
+/// the dimension that design decision D25 names as one of the six dimensions of a
+/// listing. The family decides the name of a form: the pointer form of a value
+/// sort is the masked listing that the `drop-in` module holds, and the pointer
+/// form of the two selection families and of the key-value family is a method of
+/// the token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Form {
     /// The array holds exactly the values of the function's length and starts
-    /// at a 64-byte boundary, so whole aligned moves carry it
+    /// at a 64-byte boundary, so whole aligned moves carry the array
     /// (design decision D6).
     Aligned,
     /// The array holds the first values of a caller's slice of any length and
@@ -388,16 +397,16 @@ pub(crate) enum Form {
     /// caller owns (design decisions D4 and D21).
     Pointer,
     /// The function sorts `count` arrays of the function's length, one after
-    /// another, each one `stride` values past the last. The caller chooses the
-    /// stride, so no array but the first can be assumed to start at a 64-byte
-    /// boundary: the moves are unaligned, and exactly the `n` values of each
-    /// array are read and written (design decision D17).
+    /// another, each array `stride` values past the last. The caller chooses the
+    /// stride, so only the first array can start at a 64-byte boundary: the moves
+    /// are unaligned, and the listing reads and writes exactly the `n` values of
+    /// each array (design decision D17).
     Multi,
 }
 
 impl Form {
     /// `word` returns the word a symbol carries for the form, and `None` for the
-    /// plain form, whose listing carries the symbol of the function itself.
+    /// plain form, whose listing carries the name of the function alone.
     fn word(self) -> Option<&'static str> {
         match self {
             Form::Aligned => None,
@@ -407,8 +416,9 @@ impl Form {
     }
 
     /// `to_llvm` returns the passes from the upstream dialects to the LLVM
-    /// dialect. The multi form alone holds the `scf.for` that walks its arrays, so
-    /// it alone needs the two passes that turn that loop into branches.
+    /// dialect. The multi form alone holds the `scf.for` that walks the arrays of
+    /// the listing, so the multi form alone needs the two passes that turn the
+    /// loop into branches.
     pub(crate) fn to_llvm(self) -> &'static [&'static str] {
         match self {
             Form::Aligned | Form::Pointer => &crate::generation::MLIR_TO_LLVM,
@@ -462,8 +472,8 @@ impl Order {
     }
 
     /// `topk_word` returns the word naming the end of an array that a top-k
-    /// function answers with: its largest values when the order is ascending, its
-    /// smallest when the order is descending.
+    /// function answers with: the largest values of the array when the order is
+    /// ascending, the smallest values of the array when the order is descending.
     pub(crate) fn topk_word(self) -> &'static str {
         match self {
             Order::Ascending => "largest",
@@ -472,46 +482,48 @@ impl Order {
     }
 }
 
-/// What a function does with the values it is given, the first dimension of design
-/// decision D25.
+/// What a function does with the values that the function receives, the first
+/// dimension of design decision D25.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     /// A value sort of design decision D6: one array comes in and goes out again
-    /// ordered, and every position of it is an answer.
+    /// ordered, and every position of the array is an answer.
     Sort,
 
     /// A top-k selection of design decision D24: one array comes in read-only and
-    /// the `k` largest values go out through an array of their own, in any order.
-    /// [`ListingKind::TopK`] says how many values a function of the family answers
-    /// with.
+    /// the `k` largest values go out through a separate output array, in any
+    /// order. [`ListingKind::TopK`] says how many values a function of the family
+    /// answers with.
     TopK,
 
     /// A key-value sort of design decision D18: an array of keys and a carried
     /// array, where every compare that exchanges two keys exchanges the two
-    /// carried values beside them too. The argsort is its main case: the carried
-    /// array starts as the positions, and comes out naming the source of every
-    /// sorted key. [`ListingKind::KeyValue`] names the type of a carried value.
+    /// carried values beside the keys too. The argsort is the main case of the
+    /// family: the carried array starts as the positions, and comes out naming the
+    /// source of every sorted key. [`ListingKind::KeyValue`] names the type of a
+    /// carried value.
     KeyValue,
 
     /// A top-k selection that carries a value beside every key, the meeting of
     /// design decisions D24 and D18: two read-only arrays go in, and the `k` keys
-    /// one end of the order names go out through an array of their own beside their
-    /// values. [`ListingKind::TopKKeyValue`] says how many answers there are and
-    /// the type of a value.
+    /// that one end of the order names go out through a separate output array
+    /// beside the values of the keys. [`ListingKind::TopKKeyValue`] says how many
+    /// answers there are and the type of a value.
     TopKKeyValue,
 
     /// The stable key-value sort of design decision D18: an array of keys and an
-    /// array of values, where two equal keys leave with their values in the order
-    /// they entered in. The packed route holds that promise: one wider word carries
-    /// the key and the position of every pair, the plain network of that size sorts
-    /// the words, and one move takes the values to the sorted positions.
-    /// [`ListingKind::StableKeyValue`] names the type of a carried value.
+    /// array of values, where two equal keys leave with the values of the keys in
+    /// the order that the keys entered in. The packed route holds the promise: one
+    /// wider word carries the key and the position of every pair, the plain network
+    /// of the wider size sorts the words, and one move takes the values to the
+    /// sorted positions. [`ListingKind::StableKeyValue`] names the type of a
+    /// carried value.
     StableKeyValue,
 
     /// The merge family: two sorted arrays go in read-only and the merged values
-    /// answer through an array of the caller's own. The network is a merge network
+    /// answer through an array that the caller owns. The network is a merge network
     /// of two sorted parts rather than a sorting network of all `2n` values, which
-    /// is what makes this a family of its own and not a narrower row of the sorts.
+    /// is what makes the merge family separate and not a narrower row of the sorts.
     /// [`ListingKind::Merge`] says how many values each of the two arrays holds.
     Merge,
 
@@ -523,20 +535,22 @@ pub(crate) enum Kind {
     GpuSort,
 }
 
-/// Which end of the order a selection answers with. The largest is the plain form of
-/// the family and carries no order word in its name, and the smallest carries the word
-/// a value sort carries (design decision D24).
+/// Which end of the order a selection answers with. The largest values are the
+/// plain form of the family and carry no order word in the name of the variant,
+/// and the smallest values carry the word that a value sort carries (design
+/// decision D24).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Answers {
     /// The `k` largest values of the array, the answer of an ascending function.
     Largest,
-    /// The `k` smallest values of the array, the answer of a descending one.
+    /// The `k` smallest values of the array, the answer of a descending function.
     Smallest,
 }
 
 impl Answers {
-    /// `of_order` returns the end of `order` a selection of the family answers with:
-    /// the largest values of an ascending array and the smallest of a descending one.
+    /// `of_order` returns the end of `order` that a selection of the family
+    /// answers with: the largest values of an ascending array and the smallest
+    /// values of a descending array.
     pub(crate) fn of_order(order: Order) -> Answers {
         match order {
             Order::Ascending => Answers::Largest,
@@ -544,10 +558,10 @@ impl Answers {
         }
     }
 
-    /// `suffix` returns the end of a name this answer carries: nothing for the
-    /// largest values, which are the plain form a family names without a marker, and
-    /// `_desc` for the smallest, so that the two ends of one family differ by that
-    /// one word alone.
+    /// `suffix` returns the end of a name that the answer carries: nothing for the
+    /// largest values, which are the plain form that a family names without a
+    /// marker, and `_desc` for the smallest values. The two ends of one family then
+    /// differ by one word alone.
     fn suffix(self) -> &'static str {
         match self {
             Answers::Largest => "",
@@ -556,18 +570,19 @@ impl Answers {
     }
 }
 
-/// What a listing is, with the family's own data attached, so that a listing of a
-/// family that holds no data for one of its dimensions cannot be built. A sort that
-/// keeps eight positions of its array is no value of this type: the count belongs to a
-/// selection alone, and a selection names the end of the order it answers with.
+/// What a listing is, with the data of the family attached, so that a listing of a
+/// family that holds no data for one dimension of the listing cannot be built. A
+/// sort that keeps eight positions of the array is no value of [`ListingKind`]: the
+/// kept count belongs to a selection alone, and a selection names the end of the
+/// order that the selection answers with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ListingKind {
-    /// Design decision D6: one array of values, ordered, of `length` of them.
+    /// Design decision D6: one array of values, ordered, of `length` values.
     Sort { element: Element, length: u16 },
 
-    /// The one network a `cargo xtask lower` run writes to a listing: a sort of
-    /// `length` values of `element` whose name carries `name`, the name the command
-    /// line gave the network it applies.
+    /// The single network that a `cargo xtask lower` run writes to a listing: a sort of
+    /// `length` values of `element` whose name carries `name`, the name that the
+    /// command line gave the network that the sort applies.
     Experiment {
         element: Element,
         length: u16,
@@ -584,15 +599,15 @@ pub(crate) enum ListingKind {
     },
 
     /// Design decision D18: `length` keys of `key`, with a value of `carried` that
-    /// moves beside each of them.
+    /// moves beside each key.
     KeyValue {
         key: Element,
         carried: Element,
         length: u16,
     },
 
-    /// Design decisions D24 and D18: the `k` keys `answers` names of `length` of them,
-    /// each beside its value of `carried`.
+    /// Design decisions D24 and D18: the `k` keys that `answers` names out of
+    /// `length` keys, each key beside the `carried` value of the key.
     TopKKeyValue {
         key: Element,
         carried: Element,
@@ -601,18 +616,19 @@ pub(crate) enum ListingKind {
         answers: Answers,
     },
 
-    /// Design decision D18, the stable form: `length` keys of `key`, each with a value
-    /// of `carried` that moves to the position its key takes. Two equal keys leave
-    /// with their values in the order they entered in, which the carried form of
-    /// [`ListingKind::KeyValue`] does not promise.
+    /// Design decision D18, the stable form: `length` keys of `key`, each key with
+    /// the `carried` value that moves to the position of the key. Two equal keys
+    /// leave with the values of the keys in the order that the keys entered in, a
+    /// promise that the carried form of [`ListingKind::KeyValue`] does not make.
     StableKeyValue {
         key: Element,
         carried: Element,
         length: u16,
     },
 
-    /// The merge family: two sorted arrays of `part` values each go in read-only, and
-    /// their `2 * part` merged values answer through an array of the caller's own.
+    /// The merge family: two sorted arrays of `part` values each go in read-only,
+    /// and the `2 * part` merged values answer through an array that the caller
+    /// owns.
     Merge { element: Element, part: u16 },
 
     /// Design decision D11: one case the pass `--sortnet-to-gpu` answers, `length` keys
@@ -684,8 +700,8 @@ impl ListingKind {
     }
 
     /// `carried` returns the type of the array that moves beside the keys, and `None`
-    /// for every family that carries nothing. The pass never reads a carried value, so
-    /// its type needs no signedness (design decision D18).
+    /// for every family that carries nothing. The pass never reads a carried value,
+    /// so the type of the carried value needs no signedness (design decision D18).
     pub(crate) fn carried(&self) -> Option<Element> {
         match *self {
             ListingKind::KeyValue { carried, .. }
@@ -714,10 +730,11 @@ impl ListingKind {
         }
     }
 
-    /// `words` returns the whole name of one listing of the kind but for its CPU
-    /// feature set: the family word, the types, the size, the order `order` and the
-    /// word of `form`. [`ListingId::stem`] adds the feature set, and
-    /// [`Function::named`] takes the same words for the symbol of a function.
+    /// `words` returns the whole name of one listing of the kind but for the CPU
+    /// feature set of the listing: the family word, the types, the size, the order
+    /// `order` and the word of `form`. [`ListingId::stem`] adds the feature set, and
+    /// [`Function::named`] builds the symbol of a function from the words of one
+    /// listing too.
     fn words(&self, order: Order, form: Form) -> String {
         let element = self.element().name();
         let body = match self {
@@ -780,11 +797,11 @@ impl ListingKind {
     }
 }
 
-/// One listing of one CPU feature set: what it is, in which order, in which form and
-/// at which feature set, the six dimensions of design decision D25. The two name
-/// builders of the catalog, [`catalog::listing_name`] and [`catalog::link_name`], stand
-/// behind [`ListingId::stem`] and [`ListingId::link_name`], so no file of `generated/`
-/// is ever named by a second route.
+/// One listing of one CPU feature set: the kind, the order, the form and the
+/// feature set, the fields that hold the six dimensions of design decision D25. The
+/// two name builders of the catalog, [`catalog::listing_name`] and
+/// [`catalog::link_name`], stand behind [`ListingId::stem`] and
+/// [`ListingId::link_name`], so no second route names a file of `generated/`.
 ///
 /// [`catalog::listing_name`]: crate::generation::listing_name
 /// [`catalog::link_name`]: crate::generation::link_name
@@ -797,17 +814,17 @@ pub(crate) struct ListingId {
 }
 
 impl std::fmt::Debug for ListingId {
-    /// A listing is its name: the symbol it carries and the CPU feature set it stands
-    /// under are everything the type holds.
+    /// A listing prints as the name of the listing: the symbol of the listing and the
+    /// CPU feature set of the listing are all that the type holds.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{} at {}", self.symbol(), self.feature_set.name)
     }
 }
 
 impl ListingId {
-    /// `of_function` returns the listing of `form` of `function` at `feature_set`, and
-    /// nothing when the function holds no such form there, which
-    /// [`Function::forms`] answers for it.
+    /// `of_function` returns the listing of `form` of `function` at `feature_set`,
+    /// and nothing when the function holds no such form there. [`Function::forms`]
+    /// gives the answer about the forms of the function.
     pub(crate) fn of_function(
         function: &Function,
         form: Form,
@@ -819,11 +836,11 @@ impl ListingId {
         Some(ListingId::of_form(function, form, feature_set))
     }
 
-    /// `of_form` returns the listing of `form` of `function` at `feature_set`, whether
-    /// or not that feature set holds the form. The generator lowers every build it is
-    /// given, and a build of a form answers for a listing of it, while
-    /// [`Function::forms`] answers which forms a feature set holds and
-    /// [`ListingId::of_function`] reads that answer.
+    /// `of_form` returns the listing of `form` of `function` at `feature_set`,
+    /// whether or not the feature set holds the form. The generator lowers every
+    /// build that the generator is given, and a build of a form stands for the
+    /// listing of the form. [`Function::forms`] answers which forms a feature set
+    /// holds, and [`ListingId::of_function`] reads the answer.
     pub(crate) fn of_form(
         function: &Function,
         form: Form,
@@ -838,9 +855,10 @@ impl ListingId {
     }
 
     /// `values` returns how many values the listing moves, the answer of
-    /// [`ListingKind::length`]. The release rule of design decision D25 reads the form
-    /// and the family of a listing alone, so only its checks ask a listing how much it
-    /// moves: a check names the size it expected the rule to keep.
+    /// [`ListingKind::length`]. The release rule of design decision D25 reads the
+    /// form and the family of a listing alone, so only the checks of the release
+    /// rule ask a listing how many values the listing moves. A check names the size
+    /// that the check expected the release rule to keep.
     #[cfg(test)]
     pub(crate) fn values(&self) -> u16 {
         self.kind.length()
@@ -853,32 +871,36 @@ impl ListingId {
 
     /// `symbol` returns the name the listing answers to, such as
     /// `sortnet_sort_u32_16_asc`: the family word, the types, the size, the order and
-    /// the word of the form. The two selection families stand at one CPU feature set at
-    /// a time (design decision D24), so that feature set stands among their words.
+    /// the word of the form. The two selection families stand at one CPU feature set
+    /// at a time (design decision D24), so the name of the feature set stands among
+    /// the words of the symbol.
     pub(crate) fn symbol(&self) -> String {
         Function::symbol_of(&self.kind, self.order, self.form, &[self.feature_set])
     }
 
-    /// `stem` returns the name of the listing file without its suffix: the symbol of
-    /// the listing with its CPU feature set after it, once. The listing of the family
-    /// of design decision D24 already ends with the feature set its function names, and
-    /// a name has no reason to say that twice.
+    /// `stem` returns the name of the listing file without the suffix of the file:
+    /// the symbol of the listing with the CPU feature set of the listing after the
+    /// symbol, once. The name of the listing of the family of design decision D24
+    /// already ends with the feature set that the function names, and a name has no
+    /// reason to say one fact twice.
     pub(crate) fn stem(&self) -> String {
         crate::generation::listing_name(&self.symbol(), self.feature_set)
     }
 
-    /// `link_name` returns the symbol the listing defines and the bindings call: its
-    /// stem with the compatible version of the crate after it.
+    /// `link_name` returns the symbol that the listing defines and the bindings call:
+    /// the stem of the listing with the compatible version of the crate after the
+    /// stem.
     pub(crate) fn link_name(&self) -> String {
         crate::generation::link_name(&self.symbol(), self.feature_set)
     }
 }
 
-/// `listing_map` returns every CPU listing of `functions`, by the stem of the file that
-/// holds it. The listing of a GPU kernel is left out: `cargo xtask gen` walks that
-/// function to one PTX file named by its symbol, and no crate assembles a listing of
-/// it (design decisions D11 and D25). A name that no function of the catalog has is no
-/// listing, which is the answer the package step gives a file whose name it cannot
+/// `listing_map` returns every CPU listing of `functions`, keyed by the stem of the
+/// file that holds the listing. The map leaves out the listing of a GPU kernel:
+/// `cargo xtask gen` walks such a function to one PTX file named by the symbol of
+/// the function, and no crate assembles a listing of a GPU kernel (design decisions
+/// D11 and D25). A name that no function of the catalog has is no listing, which is
+/// the answer that the package step gives a file whose name the package step cannot
 /// read.
 pub(crate) fn listing_map(functions: &[Function]) -> BTreeMap<String, ListingId> {
     let mut listings = BTreeMap::new();
@@ -901,8 +923,9 @@ pub(crate) fn listing_map(functions: &[Function]) -> BTreeMap<String, ListingId>
 #[derive(Clone)]
 pub(crate) struct Function {
     /// The symbol, such as `sortnet_sort_i32_16_asc`. The symbol of a top-k
-    /// function names the CPU feature set it sits at, because the family exists
-    /// at the one feature set whose instructions compare its values.
+    /// function names the CPU feature set of the function, because the family
+    /// exists at the single feature set whose instructions compare the values of the
+    /// element type.
     pub(crate) symbol: String,
     /// The Rust method, such as `sort_i32_16_asc`.
     pub(crate) method: String,
@@ -912,57 +935,59 @@ pub(crate) struct Function {
     /// count of values, the `k` of a selection, the type of a carried array and the
     /// part of a merge all stand here alone.
     pub(crate) kind: ListingKind,
-    /// Whether this function holds the pointer form of design decision D21 and the
-    /// multi form of design decision D17 beside its aligned one. A family says yes;
-    /// the experiment functions of `cargo xtask lower` and the two shapes of the
-    /// parameter check say no. [`Function::forms`] adds the rules of design decisions
-    /// D17, D18, D21 and D24 to this answer.
+    /// Whether the function holds the pointer form of design decision D21 and the
+    /// multi form of design decision D17 beside the aligned form of the function. A
+    /// family says yes; the experiment functions of `cargo xtask lower` and the two
+    /// shapes of the parameter check say no. [`Function::forms`] adds the rules of
+    /// design decisions D17, D18, D21 and D24 to the answer.
     pub(crate) extra_forms: bool,
-    /// The CPU feature sets that build this function, in the order of [`FEATURE_SETS`], and
-    /// the indexes of [`Function::candidates`]. A feature set builds a type only when
-    /// the two pair, so the two 16-bit floats carry the feature sets whose flags offer
-    /// their hardware compare, and every other type the feature sets that need no extra
-    /// instruction (see [`FeatureSet::builds`]).
+    /// The CPU feature sets that build the function, in the order of
+    /// [`FEATURE_SETS`], and the indexes of [`Function::candidates`]. A feature set
+    /// builds a type only when the type and the feature set pair. The two 16-bit
+    /// floats therefore carry the feature sets whose flags offer the hardware
+    /// compare of the type, and every other type carries the feature sets that need
+    /// no extra instruction (see [`FeatureSet::builds`]).
     feature_sets: Vec<&'static FeatureSet>,
     /// The candidate networks of each of [`Function::feature_sets`], in that order.
     /// The first candidate of a feature set is the network of the rule of design
     /// decision D1. The ascending and the descending function of one length and
-    /// element share one copy of each list, because the two differ only in their
-    /// `order` field. The generator reads the functions from several threads, so
-    /// the list counts its references atomically.
+    /// element share one copy of each list, because the two functions differ only in
+    /// the `order` field of the function. The generator reads the functions from
+    /// several threads, so the list counts the references of the list atomically.
     candidates: Vec<Arc<[Variant]>>,
-    /// The forms of this function whose listing the run wrote at the CPU feature set
-    /// that runs another feature set's listing in place of its own (design decision
-    /// D23). `None` until a run answers it, which `cargo xtask gen` does from the
-    /// files it wrote and `cargo xtask package` from the folder it staged.
+    /// The forms of the function whose listing the run wrote at the CPU feature set
+    /// that runs the listing of a different feature set instead of the listing of
+    /// the first (design decision D23). `None` until a run answers the question:
+    /// `cargo xtask gen` answers from the files that the run wrote, and
+    /// `cargo xtask package` answers from the folder that the package step staged.
     own_forms: Option<Vec<Form>>,
 }
 
 /// The network of one function at one CPU feature set.
 #[derive(Clone)]
 pub(crate) struct Variant {
-    /// The network. It has at least as many inputs as the function has
-    /// values; the inputs beyond them are padding.
+    /// The network. The network has at least as many inputs as the function has
+    /// values; the inputs beyond the values of the function are padding.
     network: Network,
-    /// Where the network comes from: which of the four shapes built it, and the
-    /// network or construction that shape was built from.
+    /// Where the network comes from: which of the four shapes built the network, and
+    /// the network or construction behind the shape.
     source: Source,
-    /// What the network keeps, when it selects rather than sorts, and which of
-    /// its layers may write one position of their pairs only. Nothing for a
-    /// sort, whose every position the caller reads. A selection that writes the
-    /// whole array of its caller carries nothing either, because the three
-    /// lists tell the pass which positions it may leave behind. See
+    /// What the network keeps when the network selects rather than sorts, and which
+    /// layers of the network may write one position of a pair only. Nothing for a
+    /// sort, because the caller reads every position of the result. A selection that
+    /// writes the whole array of the caller also carries nothing, because the three
+    /// lists tell the pass which positions the pass may leave behind. See
     /// [`Variant::tail`].
     selection: Option<Selection>,
 }
 
-/// What a candidate network keeps, and what its layers still have to deliver to
-/// one another (design decision D26).
+/// What a candidate network keeps, and what the layers of the network still have to
+/// deliver to one another (design decision D26).
 ///
 /// The network library owns both facts: the kept positions are the promise of a
-/// `SelectionNetwork`, and the one-sided layers are the census of
-/// [`SelectionNetwork::needs`]. The generated function writes them into its
-/// network attribute, where the pass reads them.
+/// `SelectionNetwork`, and the layers that need one end of each pair are the census
+/// of [`SelectionNetwork::needs`]. The generated function writes the two facts into
+/// the network attribute, where the pass reads the two facts.
 #[derive(Clone)]
 pub(crate) struct Selection {
     /// The positions of the array the caller reads, in increasing order.
@@ -974,8 +999,8 @@ pub(crate) struct Selection {
 }
 
 impl Selection {
-    /// `of` returns the promise of `selection` and the layers its census calls
-    /// one-sided.
+    /// `of` returns the promise of `selection` and the layers that the census of
+    /// `selection` calls one-sided.
     fn of(selection: &SelectionNetwork) -> Selection {
         let layers = |need: Needs| {
             selection
@@ -996,7 +1021,7 @@ impl Selection {
     }
 
     /// `attribute` returns the three lists in the syntax of the network
-    /// attribute, each with the comma that sets it off.
+    /// attribute, each list with the comma that sets the list off.
     fn attribute(&self) -> String {
         format!(
             "{}{}{}",
@@ -1006,11 +1031,12 @@ impl Selection {
         )
     }
 
-    /// `tail` returns how many values the function can store as the end of its
+    /// `tail` returns how many values the function can store as the end of the
     /// array, or nothing when the kept positions are not the last of the array.
-    /// Every selection the network library builds keeps the highest channels of
-    /// its last register, which is the shape that lets the function store the
-    /// answer alone and leave the rest of the array to the caller.
+    /// Every selection that the network library builds keeps the highest channels
+    /// of the last register of the selection, which is the shape that lets the
+    /// function store the answer alone and leave the rest of the array to the
+    /// caller.
     fn tail(&self, inputs: u16) -> Option<u16> {
         let count = u16::try_from(self.keeps.len()).ok()?;
         let first = inputs.checked_sub(count)?;
@@ -1034,10 +1060,10 @@ fn list<T: std::fmt::Display>(name: &str, entries: &[T]) -> String {
     format!(", {name}=[{}]", entries.join(","))
 }
 
-/// `count_word` returns how English writes the count of answers a top-k function
-/// hands its caller, which is how the banner of the family names them. It holds a
-/// word for the counts the family and its checks use and nothing for another
-/// count, whose banner prints the digits.
+/// `count_word` returns how English writes the count of answers that a top-k
+/// function hands the caller, which is how the banner of the family names the
+/// count. The table holds a word for the counts that the family and the checks of
+/// the family use, and nothing for another count, whose banner prints the digits.
 fn count_word(kept: usize) -> Option<&'static str> {
     match kept {
         2 => Some("two"),
@@ -1050,18 +1076,19 @@ fn count_word(kept: usize) -> Option<&'static str> {
 }
 
 /// Where the network of a built function comes from: one of the four shapes the
-/// catalog builds, each holding the network it was built from and carrying a path
-/// only where a file of `data/` stands behind that (`docs/design-rules.md` rule 6).
+/// catalog builds. Each shape holds the network behind the shape and carries a path
+/// only where a file of `data/` stands behind the network
+/// (`docs/design-rules.md` rule 6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Source {
-    /// The network of the file `path` of `data/`, as the file has it.
+    /// The network of the file `path` of `data/`, as the file has the network.
     File { path: String },
 
     /// The matrix construction of design decision D1: `registers` registers of
-    /// `lanes` values, whose columns [`Columns`] sorts. Of one register this is
-    /// the bitonic sorter: the column sorter of one value is a network of one
-    /// input and no compare, so nothing is left of the construction but the
-    /// bitonic merges.
+    /// `lanes` values, whose columns [`Columns`] sorts. At one register the shape
+    /// is the bitonic sorter: the column sorter of one value is a network of one
+    /// input and no compare, so the bitonic merges are all that is left of the
+    /// construction.
     Matrix {
         columns: Columns,
         registers: u16,
@@ -1069,9 +1096,9 @@ enum Source {
     },
 
     /// The selection construction of design decision D24 over `registers`
-    /// registers of `lanes` values, whose groups the network of `path` sorts. It
-    /// keeps the `k` largest values on the last `k` positions and leaves their
-    /// order free.
+    /// registers of `lanes` values, whose groups the network of `path` sorts. The
+    /// construction keeps the `k` largest values on the last `k` positions and
+    /// leaves the order of the `k` values free.
     Selection {
         path: String,
         registers: u16,
@@ -1080,9 +1107,9 @@ enum Source {
 
     /// Batcher's odd-even merge of two sorted parts of `parts` values each, which
     /// the network library builds and proves over `(parts + 1)²` zero-one inputs
-    /// (`MergeNetwork::batcher`, `crates/tools/sortnet-network/src/batcher.rs`). No file stands
-    /// behind it, so the shape carries no path: [`Variant::phrase`] is what names
-    /// the merge.
+    /// (`MergeNetwork::batcher`, `crates/tools/sortnet-network/src/batcher.rs`). No
+    /// file stands behind the merge, so the shape carries no path:
+    /// [`Variant::phrase`] is what names the merge.
     Batcher { parts: u16 },
 }
 
@@ -1097,10 +1124,10 @@ impl Source {
         }
     }
 
-    /// `phrase` returns the network in words: how it was made and what it was
-    /// built from. The stage-1 comment, the banner of a listing that names its
-    /// construction, and [`Variant::describe`] share it, so the three cannot
-    /// drift apart.
+    /// `phrase` returns the network in words: the construction of the network and
+    /// the network behind the construction. The stage-1 comment, the banner of a
+    /// listing that names the construction, and [`Variant::describe`] share the
+    /// words, so the three cannot drift apart.
     fn phrase(&self) -> String {
         match self {
             Source::File { path } => format!("the network of {path}"),
@@ -1124,11 +1151,12 @@ impl Source {
         }
     }
 
-    /// `provenance` returns the shortest words that name what the network was
-    /// built from, for the banner that opens a generated file: the file behind the
-    /// network where a file stands behind it, and the construction where none
-    /// does. A matrix network names its column sorter, whose own words say whether
-    /// that sorter has a file of its own.
+    /// `provenance` returns the shortest words that name the network behind the
+    /// construction, for the banner that opens a generated file: the file of
+    /// `data/` where a file stands behind the network, and the name of the
+    /// construction where no file stands behind the network. A matrix network names
+    /// the column sorter of the matrix network, and the words of the column sorter
+    /// say whether a file stands behind the column sorter.
     fn provenance(&self) -> String {
         match self {
             Source::File { path } | Source::Selection { path, .. } => path.clone(),
@@ -1137,19 +1165,21 @@ impl Source {
         }
     }
 
-    /// `spec` returns the network in the one-line form the execution checks read:
-    /// `file(data/sort-016.txt)` for the network of a file,
+    /// `spec` returns the network in the single-line form that the execution checks
+    /// read: `file(data/sort-016.txt)` for the network of a file,
     /// `matrix(data/sort-008.txt,2,8)` for the matrix construction of design
     /// decision D1 over `registers` registers of `lanes` values, whose columns
     /// the named file sorts, and `select(data/sort-008.txt,2,8)` for the
-    /// selection construction of design decision D24 over the same shape.
+    /// selection construction of design decision D24 over the shape of `registers`
+    /// registers of `lanes` values.
     /// `bitonic` stands for the column sorter that has no compare. The checks
-    /// rebuild the network from that form and carry a value beside every key
-    /// with it, which is why the construction travels and its compares do not:
-    /// the matrix network of 256 values names thousands of them. A merge network
-    /// names itself `batcher(16)`, the construction behind `cargo xtask network
-    /// batcher --left 16 --right 16`; no check of the family rebuilds a merge
-    /// network from it, because the merge has no carried vector to rebuild.
+    /// rebuild the network from the form and carry a value beside every key with
+    /// the rebuilt network. The construction travels and the compares of the
+    /// network do not, because the matrix network of 256 values names thousands of
+    /// compares. A merge network answers with the name `batcher(16)`, the
+    /// construction behind `cargo xtask network batcher --left 16 --right 16`; no
+    /// check of the family rebuilds a merge network from the name, because the
+    /// merge has no carried vector to rebuild.
     fn spec(&self) -> String {
         match self {
             Source::File { path } => format!("file({path})"),
@@ -1174,17 +1204,18 @@ impl Source {
     }
 }
 
-/// The network that sorts the columns of one register of a matrix network, which
-/// has a file of `data/` behind it except when it is the bitonic sorter of one
-/// register: that sorter holds no compare, so no file holds it either.
+/// The network that sorts the columns of one register of a matrix network. A matrix
+/// network has a file of `data/` behind the column sorter, except when the column
+/// sorter is the bitonic sorter of one register: the bitonic sorter holds no
+/// compare, so no file holds the bitonic sorter either.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Columns {
-    /// The network of the file `path` of `data/`, used as the file has it.
+    /// The network of the file `path` of `data/`, used as the file has the network.
     File { path: String },
 
     /// The matrix network of `lanes` lanes whose columns the network of `path`
     /// sorts, which is the column sorter above the reach of `data/`: the widest
-    /// network of the folder is the base it copies (`column_sorter`).
+    /// network of the folder is the base that the copy uses (`column_sorter`).
     Copied { path: String, lanes: u16 },
 
     /// The bitonic construction over the lanes alone, which is the column sorter
@@ -1203,9 +1234,9 @@ impl Columns {
     }
 
     /// `phrase` returns the words that say where the column sorter comes from, as
-    /// the phrase of a matrix network names it: the file of `data/`, the file of
-    /// the network a wider sorter copies with the lanes after it, or the bitonic
-    /// construction.
+    /// the phrase of a matrix network names the column sorter: the file of `data/`,
+    /// the file of the network that a wider sorter copies with the lanes after the
+    /// name of the file, or the bitonic construction.
     fn phrase(&self) -> String {
         match self {
             Columns::File { path } => path.clone(),
@@ -1223,17 +1254,18 @@ impl Variant {
     }
 
     /// `inputs` returns the count of values the network takes: the values of the
-    /// function and the padding its rules need beside them.
+    /// function and the padding that the rules of the network need beside the
+    /// values.
     pub(crate) fn inputs(&self) -> u16 {
         self.network.inputs()
     }
 
     /// `tail` returns how many of the last positions of the array the function
-    /// stores on its own, together with what its network keeps, or nothing when
-    /// the function stores the whole array. Only the aligned form of a
-    /// selection whose kept positions are the last of the array does. A store
-    /// that leaves the other positions to the caller is also the only case in
-    /// which the pass may leave a position behind (design decision D26).
+    /// stores alone, together with what the network keeps, or nothing when the
+    /// function stores the whole array. Only the aligned form of a selection whose
+    /// kept positions are the last positions of the array does. A store that leaves
+    /// the other positions to the caller is also the only case in which the pass
+    /// may leave a position behind (design decision D26).
     pub(crate) fn tail(&self, form: Form, length: u16) -> Option<(&Selection, u16)> {
         if form != Form::Aligned {
             return None;
@@ -1243,24 +1275,26 @@ impl Variant {
         Some((selection, kept))
     }
 
-    /// `phrase` returns the network in words: how it was made and what it was
-    /// built from. The stage-1 comment, the banner of the family that names its
-    /// construction, and [`Variant::describe`] share [`Source::phrase`], so the
-    /// three cannot drift apart.
+    /// `phrase` returns the network in words: the construction of the network and
+    /// the network behind the construction. The stage-1 comment, the banner of the
+    /// family that names the construction, and [`Variant::describe`] share
+    /// [`Source::phrase`], so the three cannot drift apart.
     pub(crate) fn phrase(&self) -> String {
         self.source.phrase()
     }
 
-    /// `provenance` returns the shortest words that name what the network was
-    /// built from, for the banner that opens a generated file: the file behind the
-    /// network where a file stands behind it, and the construction where none does.
+    /// `provenance` returns the shortest words that name the network behind the
+    /// construction, for the banner that opens a generated file: the file of
+    /// `data/` where a file stands behind the network, and the name of the
+    /// construction where no file stands behind the network.
     pub(crate) fn provenance(&self) -> String {
         self.source.provenance()
     }
 
     /// `describe` returns the network in words, for the table of choices and
-    /// the selection files (design decision D22). The network of a file is named by
-    /// the file, and a network built by a construction by the construction.
+    /// the selection files (design decision D22). The name of the file names the
+    /// network of a file, and the name of the construction names a network that a
+    /// construction builds.
     pub(crate) fn describe(&self) -> String {
         match &self.source {
             Source::File { path } => path.clone(),
@@ -1271,40 +1305,42 @@ impl Variant {
         }
     }
 
-    /// `spec` returns the network in the one-line form the execution checks read,
-    /// which is [`Source::spec`].
+    /// `spec` returns the network in the single-line form that the execution checks
+    /// read, which is [`Source::spec`].
     pub(crate) fn spec(&self) -> String {
         self.source.spec()
     }
 }
 
 /// The phrase that names the merge network of two sorted parts of `parts` values
-/// each, which the banner of a merge listing, its row of the choice table and the
-/// comment of its stage 1 all share: Batcher's odd-even merge, the construction
-/// `MergeNetwork::batcher` builds and proves (`crates/tools/sortnet-network/src/batcher.rs`).
+/// each, which the banner of a merge listing, the row of the choice table and the
+/// comment of stage 1 all share: Batcher's odd-even merge, the construction
+/// `MergeNetwork::batcher` builds and proves
+/// (`crates/tools/sortnet-network/src/batcher.rs`).
 fn batcher_phrase(parts: u16) -> String {
     format!("Batcher's odd-even merge of two sorted parts of {parts} values")
 }
 
 /// `registers_for` returns how many registers of `lanes` values a sort of
 /// `length` values uses. The count is a power of two, because the matrix
-/// construction needs one, and it is one when the values fit in a single
-/// register, where the network of one register is the bitonic sorter.
+/// construction needs a power of two, and the count is one when the values fit in
+/// a single register, where the network of one register is the bitonic sorter.
 fn registers_for(length: u16, lanes: u16) -> u16 {
     length.div_ceil(lanes).next_power_of_two()
 }
 
 /// A network that sorts the columns of a matrix, with the [`Columns`] that says
-/// where it comes from. For a network of `data/` that shape names its file; for
-/// a column sorter above `data/`'s reach it names the file of the network it
-/// copies and the lanes after it, and the bitonic sorter of one register names
-/// the construction that builds it.
+/// where the network comes from. For a network of `data/` the [`Columns`] value
+/// names the file of the network; for a column sorter above the reach of `data/`
+/// the [`Columns`] value names the file of the network that the copy uses and the
+/// lanes after the name of the file, and the bitonic sorter of one register names
+/// the construction that builds the bitonic sorter.
 type Sorter = (SortingNetwork, Columns);
 
-/// The lengths that need a sort function without a sorting network of their
-/// own (design decision D21). The widest register holds 64 `u8` values, so both
-/// sizes need more than one register at every CPU feature set and for every element
-/// type, and every variant of them is a matrix network.
+/// The lengths that need a sort function without a sorting network in `data/`
+/// (design decision D21). The widest register holds 64 `u8` values, so both sizes
+/// need more than one register at every CPU feature set and for every element
+/// type, and every variant of the two sizes is a matrix network.
 const LENGTHS_WITHOUT_A_NETWORK: [u16; 2] = [256, 512];
 
 /// `largest_length` returns the largest length a sort function covers: the last of
@@ -1315,9 +1351,9 @@ pub(crate) fn largest_length() -> u16 {
     largest
 }
 
-/// `lengths` returns every length a sort function covers: each count `data/`
-/// holds a sorting network for, and the sizes that need one without having a
-/// network of their own.
+/// `lengths` returns every length a sort function covers: each count that `data/`
+/// holds a sorting network for, and the sizes that need a sort function without a
+/// network in `data/`.
 fn lengths(sorters: &BTreeMap<u16, Sorter>) -> BTreeSet<u16> {
     sorters
         .keys()
@@ -1326,15 +1362,15 @@ fn lengths(sorters: &BTreeMap<u16, Sorter>) -> BTreeSet<u16> {
         .collect()
 }
 
-/// The phrase that names where a matrix network's column sorter comes from when
-/// it has no compare at all: the column sorter of one value is the bitonic
-/// construction over the lanes alone.
+/// The phrase that names where the column sorter of a matrix network comes from
+/// when the column sorter has no compare at all: the column sorter of one value is
+/// the bitonic construction over the lanes alone.
 const BITONIC: &str = "the bitonic construction";
 
-/// `cached` returns what `cache` holds for `key`, or what `build` makes for it, which
-/// the cache keeps so that the second lookup of a key never builds it again. Every
-/// cache of this module stands in front of a network a construction has to prove
-/// (`docs/design-rules.md` rule 1).
+/// `cached` returns what `cache` holds for `key`, or what `build` makes for the
+/// key, which the cache keeps so that the second lookup of one key never builds
+/// the value again. Every cache of the module stands in front of a network that a
+/// construction has to prove (`docs/design-rules.md` rule 1).
 fn cached<K, V>(
     cache: &mut BTreeMap<K, V>,
     key: K,
@@ -1353,18 +1389,19 @@ where
 }
 
 /// `column_sorter` returns the network that sorts the columns of a matrix of
-/// `registers` registers, with the phrase that names where it comes from. The
-/// network of `data/` for that many inputs sorts them while `data/` holds
-/// one. Above that reach the column sorter is itself a matrix network, built
-/// by `SortingNetwork::matrix`, which proves every merge round it appends
-/// (`docs/design-rules.md` rule 1).
+/// `registers` registers, with the phrase that names the origin of the network.
+/// The network of `data/` for that many inputs sorts the columns while `data/`
+/// holds such a network. Above that reach the column sorter is a matrix network
+/// that `SortingNetwork::matrix` builds, and `SortingNetwork::matrix` proves every
+/// merge round that the builder appends (`docs/design-rules.md` rule 1).
 ///
-/// The widest network `data/` holds is the base of that matrix, because the
-/// column sort copies its network once per lane, so a wide base means fewer
-/// compares overall. For 256 columns it needs 3,894 compares, where the
-/// 16-input network over 16 lanes needs 4,304, and the sort of 512 values
-/// above it spends 7% fewer instructions (`cargo xtask lower`). `built` keeps
-/// each column sorter built so far, so that each is built once.
+/// The widest network `data/` holds is the base of that matrix, because the column
+/// sort copies the network of the base once per lane, so a wide base means fewer
+/// compares overall. For 256 columns the matrix needs 3,894 compares, where the
+/// 16-input network over 16 lanes needs 4,304, and the sort of 512 values above
+/// the 256-column matrix spends 7% fewer instructions (`cargo xtask lower`).
+/// `built` keeps each column sorter built so far, so that the builder builds each
+/// column sorter once.
 fn column_sorter(
     length: u16,
     element: Element,
@@ -1375,8 +1412,8 @@ fn column_sorter(
 ) -> Result<Sorter, String> {
     // The column sorter of one value is a network of one input and no compare,
     // so nothing is left of the matrix construction but the bitonic merges.
-    // `data/` holds no network of one input, and the bitonic sorter needs none,
-    // so this comes before the lookups below.
+    // `data/` holds no network of one input, and the bitonic sorter needs none, so
+    // the check of one register comes before the lookups below.
     if registers == 1 {
         return cached(built, registers, || {
             Ok((one_value_sorter(), Columns::Bitonic))
@@ -1386,8 +1423,8 @@ fn column_sorter(
         return Ok(sorter.clone());
     }
     // The widest network of `data/` whose input count divides the columns. The
-    // matrix construction needs a power of two of both, and `registers` is
-    // one, so the lanes come out a power of two too.
+    // matrix construction needs a power of two of registers and of lanes, and
+    // `registers` is a power of two, so the lanes come out a power of two too.
     cached(built, registers, || {
         let widest = sorters
             .iter()
@@ -1422,21 +1459,22 @@ fn column_sorter(
     })
 }
 
-/// `one_value_sorter` returns the sorting network of one input and no layers.
-/// It is the column sorter of a matrix of one register: one column of one
-/// value is sorted already, so nothing is left of the construction but the
-/// bitonic merges. `SortingNetwork::prove` is what makes it a sorter
-/// (`docs/design-rules.md` rule 1).
+/// `one_value_sorter` returns the sorting network of one input and no layers. The
+/// network of one input is the column sorter of a matrix of one register: one
+/// column of one value is sorted already, so the bitonic merges are all that is
+/// left of the construction. `SortingNetwork::prove` is what makes the network of
+/// one input a sorter (`docs/design-rules.md` rule 1).
 fn one_value_sorter() -> SortingNetwork {
     let network = Network::new(1, Vec::new()).expect("a network of one input names no position");
     SortingNetwork::prove(network).expect("a network without a compare sorts every input")
 }
 
 /// `matrix_network` returns the matrix network of `registers` registers of
-/// `lanes` values whose columns `columns` sorts, and keeps it in `matrices` so
-/// that each is built once. The `lanes` of a sort that does not fill a
-/// register are its length rounded up to a power of two, which is the width
-/// the sort pads to, and one register of that many lanes is the bitonic sorter.
+/// `lanes` values whose columns `columns` sorts, and keeps the network in
+/// `matrices` so that the builder builds each matrix once. The `lanes` of a sort
+/// that does not fill a register are the length of the sort rounded up to a power
+/// of two, which is the width that the sort pads to, and one register of that many
+/// lanes is the bitonic sorter.
 fn matrix_network(
     registers: u16,
     lanes: u16,
@@ -1455,32 +1493,34 @@ fn matrix_network(
     })
 }
 
-/// The files of `data/` that hold a network a function may use beside the
-/// network of its own length, so that the model has two networks of that length
-/// to choose between (design decision D22).
+/// The files of `data/` that hold a network that a function may use beside the
+/// network of the length of the function, so that the model has two networks of
+/// that length to choose between (design decision D22).
 ///
-/// A file of the list carries the word that says what it optimizes after the
-/// digits of its length, as `sort-006-masks.txt` does. The file of three digits
-/// alone is the network of the rule of design decision D1, which [`sorters`] reads
-/// as the one network of the length: it skips every file with a word, so a second
-/// network never takes the place of the first. Every file of the list joins the
-/// candidates of a function under its own rule, which [`candidates_at`] holds,
-/// and a file with no rule there is an error rather than a network offered
-/// everywhere.
+/// A file of the list carries a word after the digits of the length of the file,
+/// and the word says what the network of the file optimizes, as
+/// `sort-006-masks.txt` does. The file of
+/// three digits alone is the network of the rule of design decision D1, which
+/// [`sorters`] reads as the single network of the length: [`sorters`] skips every file
+/// with a word, so a second network never takes the place of the first. Every file
+/// of the list joins the candidates of a function under the rule of the file, which
+/// [`candidates_at`] holds, and a file with no rule there is an error rather than a
+/// network offered everywhere.
 const SECOND_CANDIDATES: [Second; 2] = [Second::Masks, Second::Layers];
 
-/// The second network a function may be handed beside the network of its own
-/// length: one file of `data/` each, with the rule that decides where it joins the
-/// candidates of a function ([`candidates_at`], `docs/design-rules.md` rule 5).
+/// The second network that a function may be handed beside the network of the
+/// length of the function: one file of `data/` each, with the rule that decides
+/// where the file joins the candidates of a function ([`candidates_at`],
+/// `docs/design-rules.md` rule 5).
 ///
-/// A file of `data/` carries the word that says what it optimizes after the digits
-/// of its length, as `sort-006-masks.txt` does. The file of three digits alone is
-/// the network of the rule of design decision D1, which [`sorters`] reads as the one
-/// network of the length: it skips every file with a word, so a second network
-/// never takes the place of the first. Every arm of this enum joins the candidates
-/// of a function under a rule of its own, which [`candidates_at`] holds, so an arm
-/// that no rule answers is a compile error rather than a network offered at every
-/// function of its length.
+/// A file of `data/` carries a word after the digits of the length of the file, and
+/// the word says what the network of the file optimizes, as `sort-006-masks.txt` does.
+/// The file of three digits alone is the network of the rule of design decision D1,
+/// which [`sorters`] reads as the single network of the length: [`sorters`] skips
+/// every file with a word, so a second network never takes the place of the first.
+/// Every arm of the enum joins the candidates of a function under a separate rule,
+/// which [`candidates_at`] holds, so an arm that no rule answers is a compile error
+/// rather than a network offered at every function of the length of the arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Second {
     /// The second network of 6 inputs, which has more compares and fewer select
@@ -1511,13 +1551,13 @@ const MASK_CANDIDATE: &str = "data/sort-006-masks.txt";
 const LAYERS_CANDIDATE: &str = "data/sort-056-layers.txt";
 
 /// A second candidate network of one length, with the [`Second`] that says which
-/// file it came from, as [`Sorter`] holds the one network of a length.
+/// file the network came from, as [`Sorter`] holds the single network of a length.
 type SecondNetwork = BTreeMap<u16, (Second, Variant)>;
 
 /// `second_candidates` returns every network of [`SECOND_CANDIDATES`] by input
-/// count. [`sorters`] never reads these files, so their promise is checked here,
-/// where the catalog decides to sort with them
-/// (`docs/design-rules.md` rule 1).
+/// count. [`sorters`] never reads the files of [`SECOND_CANDIDATES`], so the
+/// promise of each second network is checked here, where the catalog decides to
+/// sort with the second network (`docs/design-rules.md` rule 1).
 fn second_candidates(root: &Path) -> Result<SecondNetwork, String> {
     let mut candidates = BTreeMap::new();
     for second in SECOND_CANDIDATES {
@@ -1530,9 +1570,10 @@ fn second_candidates(root: &Path) -> Result<SecondNetwork, String> {
         let inputs = network.inputs();
         // A proof tests every input of 0s and 1s, which reaches 32 inputs
         // (`sortnet_network::check::MAX_PROOF_INPUTS`). A wider second network
-        // keeps the promise its file states, the way [`sorters`] takes every
-        // file of `data/`, and rests on the random checks of
-        // `crates/tools/sortnet-network/tests/data_files.rs`, which read the whole folder.
+        // keeps the promise that the file of the network states, the way
+        // [`sorters`] takes every file of `data/`, and rests on the random checks
+        // of `crates/tools/sortnet-network/tests/data_files.rs`, which read the
+        // whole folder.
         if inputs <= sortnet_network::check::MAX_PROOF_INPUTS {
             SortingNetwork::prove(network.clone())
                 .map_err(|e| format!("{file} does not sort every input: {e}"))?;
@@ -1557,14 +1598,15 @@ fn second_candidates(root: &Path) -> Result<SecondNetwork, String> {
     Ok(candidates)
 }
 
-/// The networks every family builder of one run shares, read from `data/` once, with the
-/// caches of the networks a builder builds and proves beside them.
+/// The networks that every family builder of one run shares, read from `data/`
+/// once, with the caches of the networks that a builder builds and proves beside
+/// the networks of `data/`.
 ///
-/// A run builds this once and hands it to every builder, so that the folder is read
-/// once and each network is built and proved once: the caches hold what an earlier
-/// builder of the same run already made, and a builder never writes an entry no lookup
-/// reads (`docs/design-rules.md` rule 8). The builders run one after another, so no two
-/// of them hold a cache at once.
+/// A run builds the value once and hands the value to every builder, so that the
+/// builders read the folder once and build and prove each network once. The caches
+/// hold what an earlier builder of one run already made, and a builder never
+/// writes an entry that no lookup reads (`docs/design-rules.md` rule 8). The
+/// builders run one after another, so no two builders hold a cache at once.
 pub(crate) struct Inputs {
     /// The repository, which holds the `data/` folder a cache miss reads.
     root: PathBuf,
@@ -1572,7 +1614,7 @@ pub(crate) struct Inputs {
     sorters: BTreeMap<u16, Sorter>,
     /// The second network of each length that has one.
     second: SecondNetwork,
-    /// The column sorters built so far, by the count of columns they sort.
+    /// The column sorters built so far, by the count of columns of each sorter.
     columns: BTreeMap<u16, Sorter>,
     /// The matrix networks built so far, by registers and lanes.
     matrices: BTreeMap<(u16, u16), Network>,
@@ -1584,7 +1626,8 @@ pub(crate) struct Inputs {
 
 impl Inputs {
     /// `new` reads the networks of `data/` that the builders share and starts every
-    /// cache empty, because nothing is built until a builder asks for it.
+    /// cache empty, because the builders build nothing until a builder asks for a
+    /// network.
     pub(crate) fn new(root: &Path) -> Result<Inputs, String> {
         Ok(Inputs {
             root: root.to_path_buf(),
@@ -1597,20 +1640,22 @@ impl Inputs {
         })
     }
 
-    /// `group_sorter` returns the network that sorts one group of `k` lanes, the answer
-    /// of [`topk_sorter`], which the run reads the first time a builder asks for it.
+    /// `group_sorter` returns the network that sorts one group of `k` lanes, the
+    /// answer of [`topk_sorter`], which the run reads the first time a builder asks
+    /// for the group sorter.
     fn group_sorter(&mut self, k: u16) -> Result<SortingNetwork, String> {
         let root = &self.root;
         cached(&mut self.groups, k, || topk_sorter(root, k))
     }
 
     /// `candidate_lists` returns the candidate networks of `length` values of
-    /// `element`, one list per feature set of `feature_sets` in their order, as
-    /// [`Function::candidates`] holds them: the network of the rule of design decision
-    /// D1 first, and beside it every second network of design decision D22 that joins
-    /// under its own rule. The caches of `self` stand behind every answer, so the
+    /// `element`, one list per feature set of `feature_sets` in the order of
+    /// `feature_sets`, as [`Function::candidates`] holds the lists: the network of
+    /// the rule of design decision D1 first, and beside the first network every
+    /// second network of design decision D22 that joins under the rule of the
+    /// second network. The caches of `self` stand behind every answer, so the
     /// family builder that asks for a shape again reads what an earlier builder of
-    /// the same run already made.
+    /// one run already made.
     fn candidate_lists(
         &mut self,
         length: u16,
@@ -1641,20 +1686,20 @@ impl Inputs {
     }
 }
 
-/// `candidates_at` returns the networks a sort of `length` values of
-/// `element` at `feature_set` may use, the network of the rule first. Every one of
-/// them is the matrix construction of design decision D1 over the smallest power
-/// of two of registers that holds the values, padded to the width of its
-/// network: of one register the construction leaves the bitonic sorter, whose
-/// layers stay inside 128-bit blocks, where `llvm-mca` models one-cycle
-/// shuffles and whose select masks repeat. When `data/` holds a network for
-/// `length` too, that network is a candidate as well, because just above one
-/// register the padding of the matrix can cost more than the matrix saves. A
-/// network of [`SECOND_CANDIDATES`] of the length joins them last, so that the
-/// network of the rule gives way only to a modelled gain.
-/// The model of the feature set keeps one of the candidates (design decision D22).
-/// `matrices` keeps each matrix network built so far, by registers and lanes,
-/// so that each is built once.
+/// `candidates_at` returns the networks that a sort of `length` values of
+/// `element` at `feature_set` may use, the network of the rule first. Each
+/// candidate is the matrix construction of design decision D1 over the smallest
+/// power of two of registers that holds the values, padded to the width of the
+/// network of the candidate. At one register the construction leaves the bitonic
+/// sorter, whose layers stay inside 128-bit blocks, where `llvm-mca` models
+/// one-cycle shuffles and whose select masks repeat. When `data/` holds a network
+/// for `length` too, the network of `data/` is a candidate as well, because just
+/// above one register the padding of the matrix can cost more than the matrix
+/// saves. A network of [`SECOND_CANDIDATES`] of the length joins the candidates
+/// last, so that the network of the rule gives way only to a modelled gain. The
+/// model of the feature set keeps one of the candidates (design decision D22).
+/// `matrices` keeps each matrix network built so far, by registers and lanes, so
+/// that the builder builds each matrix once.
 fn candidates_at(
     length: u16,
     element: Element,
@@ -1670,13 +1715,14 @@ fn candidates_at(
         .get(&length)
         // The network of `length` inputs sorts at `length` lanes. The two floats
         // the hardware compares reach no instruction at a width that is not a
-        // power of two (see [`Element::needs_power_of_two_lanes`]), so for them
-        // only the padded network below, of the next power of two, is a
+        // power of two (see [`Element::needs_power_of_two_lanes`]), so for the two
+        // floats only the padded network below, of the next power of two, is a
         // candidate, and the network of `data/` is not.
         .filter(|_| length.is_power_of_two() || !element.needs_power_of_two_lanes())
         .map(|(sorter, columns)| -> Result<Variant, String> {
-            // The one network of a length is the file of `data/` that holds it,
-            // which is what the table of choices names it by (design decision D22).
+            // The single network of a length is the file of `data/` that holds the
+            // network, which is what the table of choices names the network by
+            // (design decision D22).
             let path = columns.path().ok_or(format!(
                 "the network of {length} inputs names no file of data/ to offer it by"
             ))?;
@@ -1690,9 +1736,9 @@ fn candidates_at(
         })
         .transpose()?;
     let registers = registers_for(length, lanes);
-    // The lanes of the network: a sort that does not fill one register pads to
-    // the next power of two of its own length, which is the width it sorts, and
-    // a sort of whole registers uses the register of the feature set.
+    // The lanes of the network: a sort that does not fill one register pads to the
+    // next power of two of the length of the sort, which is the width that the sort
+    // sorts, and a sort of whole registers uses the register of the feature set.
     let width = if registers == 1 {
         length.next_power_of_two()
     } else {
@@ -1716,26 +1762,29 @@ fn candidates_at(
         Some(own) if registers == 1 => vec![own, matrix],
         own => std::iter::once(matrix).chain(own).collect(),
     };
-    // Each second network joins under a rule of its own, so that a new arm of
-    // [`SECOND_CANDIDATES`] is a decision here rather than a network offered at
-    // every function of its length (`docs/design-rules.md` rule 5).
+    // Each second network joins under the rule of the arm of the second network,
+    // so that a new arm of [`SECOND_CANDIDATES`] is a decision here rather than a
+    // network offered at every function of the length of the arm
+    // (`docs/design-rules.md` rule 5).
     if let Some((second, network)) = second.get(&length) {
         let joins = match second {
             // The masks network joins a sort of 64-bit values at a 512-bit register
-            // alone, where the port that runs the vector work is handed 19 operations a
-            // call of six values and two of them are writes to a mask register. Five
-            // layers that share two masks give both of those away: `llvm-mca` models
-            // 17.38 cycles against 19.34 for six `u64`, and 17.45 against 19.41 for six
-            // `f64`. Six `u32` write five mask registers whichever of the two networks
-            // they hold, and a 64-bit compare at one of the 128-bit feature sets is a
-            // blend and two `xor`s rather than a minimum and a maximum, so the network is
-            // offered where the two writes are.
+            // alone. At that shape the port that runs the vector work receives 19
+            // operations for a call of six values, and two operations of the 19 are
+            // writes to a mask register. Five layers that share two masks give both mask
+            // writes away: `llvm-mca` models 17.38 cycles against 19.34 for
+            // six `u64`, and 17.45 against 19.41 for six `f64`. Six `u32` write five
+            // mask registers whichever of the two networks the call holds, and a
+            // 64-bit compare at one of the 128-bit feature sets is a blend and two
+            // `xor`s rather than a minimum and a maximum, so the rule offers the
+            // masks network only where the two mask writes are.
             Second::Masks => element.bits() == 64 && feature_set.mask_registers,
-            // The network of fewer layers competes at every sort of 56 values that holds
-            // the network of the file, so that the two meet at the same functions and the
-            // model keeps the cheaper of them (design decision D22). The two 16-bit floats
-            // are the only types of 56 values without that candidate: a network of 56 of
-            // them reaches no machine instruction.
+            // The network of fewer layers competes at every sort of 56 values that
+            // holds the network of the file, so that the two networks meet at one
+            // function and the model keeps the cheaper of the two (design decision
+            // D22). The two 16-bit floats are the only types of 56 values without the
+            // candidate: a network of 56 half-precision values reaches no machine
+            // instruction.
             Second::Layers => {
                 let plain = format!("data/sort-{length:03}.txt");
                 candidates
@@ -1751,8 +1800,9 @@ fn candidates_at(
 }
 
 /// `sorters` returns the sorting network of each length in `data/`, by input
-/// count: the files named `sort-NNN.txt`. A file with a word after its digits is
-/// a second network of its length ([`SECOND_CANDIDATES`]) and is not read here.
+/// count: the files named `sort-NNN.txt`. A file with a word after the digits of
+/// the length of the file is a second network of the length
+/// ([`SECOND_CANDIDATES`]) and is not read here.
 fn sorters(root: &Path) -> Result<BTreeMap<u16, Sorter>, String> {
     let dir = root.join("data");
     let mut paths: Vec<_> = std::fs::read_dir(&dir)
@@ -1788,10 +1838,10 @@ fn sorters(root: &Path) -> Result<BTreeMap<u16, Sorter>, String> {
     Ok(sorters)
 }
 
-/// `sorted_by_symbol` returns `functions` in the order of their symbols. Every
-/// family builder ends with this, so every list of functions that a run, a test
-/// or a binding reads carries one order, which no read of a folder decides
-/// (`docs/design-rules.md` rule 8).
+/// `sorted_by_symbol` returns `functions` in the order of the symbols of the
+/// functions. Every family builder ends with the sort, so every list of functions
+/// that a run, a test or a binding reads carries one order, which no read of a
+/// folder decides (`docs/design-rules.md` rule 8).
 pub(crate) fn sorted_by_symbol(mut functions: Vec<Function>) -> Vec<Function> {
     functions.sort_by(|a, b| a.symbol.cmp(&b.symbol));
     functions
@@ -1804,9 +1854,11 @@ pub(crate) fn functions(inputs: &mut Inputs) -> Result<Vec<Function>, String> {
     let mut functions = Vec::new();
     for length in every_length {
         for element in Element::ALL {
-            // A CPU feature set builds a type only when the two pair, so a function
-            // carries the feature sets that build it and indexes its candidate lists by
-            // those (see [`FeatureSet::builds`]).
+            // A CPU feature set builds a type only when the type and the feature
+            // set pair, so a function carries the feature sets that build the
+            // function, and the function indexes the candidate lists of the
+            // function by the feature sets of the function (see
+            // [`FeatureSet::builds`]).
             let feature_sets = feature_sets_of(element);
             if feature_sets.is_empty() {
                 return Err(format!(
@@ -1832,26 +1884,28 @@ pub(crate) fn functions(inputs: &mut Inputs) -> Result<Vec<Function>, String> {
 }
 
 /// One row of the top-k family table (design decision D24): the count `k` of the
-/// values a function answers with, and the register counts of the sizes the
-/// family holds for that `k`. The size in values is the register count times
-/// the lanes one register of the feature set holds of the type, so at the AVX-512
-/// feature set one row gives the size lists of the family, 32 to 512 values of a
-/// 32-bit type and 16 to 256 of a 64-bit one, and a narrower register gives the same
-/// row its smaller sizes. A shape the builder of D24 cannot prove is no function of
-/// it, which is what fixes a row: a selection network needs a power of two of both
-/// its registers and its lanes, and one group of it holds one lane per kept value
+/// values that a function answers with, and the register counts of the sizes that
+/// the family holds for `k`. The size in values is the register count times the
+/// lanes that one register of the feature set holds of the type. At the AVX-512
+/// feature set one row therefore gives the size lists of the family: 32 to 512
+/// values of a 32-bit type and 16 to 256 values of a 64-bit type. A narrower
+/// register gives the row the smaller sizes of the row. A shape that the builder of
+/// design decision D24 cannot prove is no function of the family, which is what
+/// fixes a row: a selection network needs a power of two of the registers and of
+/// the lanes, and one group of the selection network holds one lane per kept value
 /// (`SortingNetwork::selection`). Another `k` of the family is one new row.
 ///
-/// The row of `k = 8` holds every register count of the family. The row of
-/// another `k` holds those of them that are at least `2 k`, so an array always
-/// holds at least twice as many values as its function answers with: a selection
-/// of half an array answers no better than a sort of it.
+/// The row of `k = 8` holds every register count of the family. The row of another
+/// `k` holds the register counts of the row that are at least `2 k`, so an array
+/// always holds at least twice as many values as the function of the array answers
+/// with: a selection of half an array answers no better than a sort of the array.
 const TOPK_ROWS: [(u16, &[u16]); 3] = [(4, &[8, 16, 32]), (8, &[2, 4, 8, 16, 32]), (16, &[32])];
 /// The element types of the family: every type of design decision D3 whose width
 /// the AVX-512 feature set compares, from 8 to 64 bits. The two 16-bit floats are
-/// not in it, because only the two feature sets that offer their hardware compare
-/// build them (design decision D6). The merge family reads the same ten as its own
-/// [`MERGE_ELEMENTS`], whose comment gives the reason that holds there.
+/// absent, because only the two feature sets that offer the hardware compare of the
+/// two floats build the two floats (design decision D6). The merge family keeps a
+/// copy of the ten types in [`MERGE_ELEMENTS`], whose comment gives the reason that
+/// holds for the merge family.
 const TOP_ELEMENTS: [Element; 10] = [
     Element::U8,
     Element::I8,
@@ -1864,37 +1918,40 @@ const TOP_ELEMENTS: [Element; 10] = [
     Element::I64,
     Element::F64,
 ];
-/// `top_avx512` returns the CPU feature set the family was built at: the row of
-/// [`FEATURE_SETS`] named `avx512`, whose token `Avx512` proves and whose
-/// instructions compare every type of [`TOP_ELEMENTS`] (design decision D6). The family
-/// that carries a value beside every key stays here: D24 measured its carried route at
-/// this feature set alone.
+/// `top_avx512` returns the CPU feature set that the family was built at: the row
+/// of [`FEATURE_SETS`] named `avx512`, whose token `Avx512` proves and whose
+/// instructions compare every type of [`TOP_ELEMENTS`] (design decision D6). The
+/// family that carries a value beside every key stays at the AVX-512 feature set:
+/// design decision D24 measured the carried route of the family at the AVX-512
+/// feature set alone.
 fn top_avx512() -> &'static FeatureSet {
     FeatureSet::row("avx512")
 }
 /// The register counts of [`TOPK_ROWS`] that a CPU feature set builds, keyed by the
-/// [`FeatureSet::name`] of that feature set. The keys are the five feature sets
-/// whose [`crate::generation::FamilyRow::topk`] says true, in the order of that row
-/// table. A listing holds one register of its feature set per part of the array and
-/// reads the whole array every round, so the register count is what a feature set
-/// runs out of: where the allocator has no register left it leaves a value on the
-/// stack, and a listing that spilled costs more per call than its instruction count
-/// says. Each entry below the AVX-512 feature set holds the counts whose listing
-/// keeps every register it asks for, plus the one count beside them where the model
-/// of design decision D22 still makes the selection cheaper than the plain sort of the
-/// same values. The entry of the AVX-512 feature set is the family as design decision
-/// D24 built it, and a row of it that spilled stays in it.
+/// [`FeatureSet::name`] of the feature set. The keys are the five feature sets
+/// whose [`crate::generation::FamilyRow::topk`] says true, in the order of the row
+/// table. A listing holds one register of the feature set of the listing per part
+/// of the array and reads the whole array every round, so the register count is
+/// what a feature set runs out of. Where the register allocator has no register
+/// left, the register allocator leaves a value on the stack, and a listing that
+/// spilled costs more per call than the instruction count of the listing says.
+/// Each entry below the AVX-512 feature set holds the register counts whose listing
+/// keeps every register that the listing asks for, plus the single count beside the
+/// register counts where the model of design decision D22 still makes the selection
+/// cheaper than the plain sort of the values. The entry of the AVX-512 feature set
+/// is the family as design decision D24 built the family, and a row of the family
+/// that spilled stays in the entry.
 ///
-/// The counts are read off the stack column of `generated/instruction-counts.md`. At
-/// the AVX2 and SSE4.2 feature sets a listing of two registers already leaves two
-/// values of an 8-bit type on the stack and nothing beside them, and a listing of
-/// four registers spills between six and fourteen values, every one of which the
-/// model still answers cheaper than the plain sort of the same keys; a listing of
-/// eight spills between forty and fifty. At the two Arm feature sets the first stack
-/// access stands in a listing of eight registers, and only of an 8-bit type: four
-/// values, again cheaper than the plain sort. The two Arm entries are equal, because
-/// the SVE2 listing of a shape is the NEON one wherever design decision D23 keeps only
-/// that listing.
+/// The counts are read off the stack column of `generated/instruction-counts.md`.
+/// At the AVX2 and SSE4.2 feature sets a listing of two registers already leaves
+/// two values of an 8-bit type on the stack and nothing beside the two values, and
+/// a listing of four registers spills between six and fourteen values; the model
+/// still answers each listing cheaper than the plain sort of the keys,
+/// and a listing of eight spills between forty and fifty values. At the two Arm
+/// feature sets the first stack access stands in a listing of eight registers, and
+/// only of an 8-bit type: four values, again cheaper than the plain sort. The two
+/// Arm entries are equal, because the SVE2 listing of a shape equals the NEON
+/// listing of the shape wherever design decision D23 keeps only the NEON listing.
 const TOPK_REGISTERS: [(&str, &[u16]); 5] = [
     ("avx512", &[2, 4, 8, 16, 32]),
     ("avx2", &[2, 4]),
@@ -1902,22 +1959,24 @@ const TOPK_REGISTERS: [(&str, &[u16]); 5] = [
     ("neon", &[2, 4, 8]),
     ("sve2", &[2, 4, 8]),
 ];
-/// The shapes the parameter check builds: `k`, the element type, and the count of
-/// values of the array. `crates/sort-functions/sortnet-mlir/tests/topk.rs` calls the two methods and
-/// compares each answer with the `k` largest of a plain sort of the same input,
+/// The shapes that the parameter check builds: `k`, the element type, and the count
+/// of values of the array.
+/// `crates/sort-functions/sortnet-mlir/tests/topk.rs` calls the two methods and
+/// compares each answer with the `k` largest values of a plain sort of one input,
 /// which is what shows that `k` reaches the network builder, the listing and the
-/// binding by the same path a row of the family table takes. They are not rows of
-/// that table: the checks of the family name them alone, and no dispatcher does
-/// (design decision D24).
+/// binding by the path that a row of the family table takes. The two shapes are no
+/// rows of the family table: the checks of the family name the two shapes alone,
+/// and no dispatcher names the two shapes (design decision D24).
 const TOPK_CHECKS: [(u16, Element, u16); 2] = [(4, Element::U32, 64), (16, Element::U32, 64)];
 
-/// `topk_groups` returns the groups of CPU feature sets one function of the family
-/// holds, in the order of [`crate::generation::FAMILY_ROWS`]. The two Arm feature
-/// sets of one shape share a function, because the choice of design decision D23
-/// compares the NEON listing of a form with its SVE2 listing and writes only the
-/// cheaper, which needs both of them in hand; the two sets hold the same register
-/// width, so a shape of one is a shape of the other. Every other feature set is a
-/// group of one, whose symbol names that feature set, the way design decision D24
+/// `topk_groups` returns the groups of CPU feature sets that one function of the
+/// family holds, in the order of [`crate::generation::FAMILY_ROWS`]. The two Arm
+/// feature sets of one shape share a function, because the choice of design
+/// decision D23 compares the NEON listing of a form with the SVE2 listing of the
+/// form and writes only the cheaper listing, which needs both listings in hand. The
+/// two Arm feature sets hold one register width, so the shape of one Arm feature
+/// set is the shape of the other Arm feature set. Every other feature set is a
+/// group of one, whose symbol names the feature set, the way design decision D24
 /// named the family.
 fn topk_groups() -> Vec<Vec<&'static FeatureSet>> {
     let sets: Vec<&'static FeatureSet> = FAMILY_ROWS
@@ -1941,18 +2000,19 @@ fn topk_groups() -> Vec<Vec<&'static FeatureSet>> {
     groups
 }
 
-/// `shares_one_listing` tells whether the family holds the shape of `other` beside the
-/// one of `candidate`, because the listing of `other` stands in for the one of
-/// `candidate`: `other` runs that listing in place of its own, so the choice between
-/// the two listings of a form reads both of them (design decision D23).
+/// `shares_one_listing` tells whether the family holds the shape of `other` beside
+/// the shape of `candidate`, because the listing of `other` stands in for the
+/// listing of `candidate`. `other` runs the listing of `candidate` in place of the
+/// listing of `other`, so the choice between the two listings of a form reads the
+/// two listings (design decision D23).
 fn shares_one_listing(candidate: &FeatureSet, other: &FeatureSet) -> bool {
     delegate_row(other, StandsIn::Call).is_some_and(|listing| std::ptr::eq(listing, candidate))
 }
 
-/// `topk_holds` tells whether the family builds a listing of `registers` registers at
-/// `feature_set`, which the register allocator of that feature set still pays for
+/// `topk_holds` tells whether the family builds a listing of `registers` registers
+/// at `feature_set`, which the register allocator of the feature set still pays for
 /// without leaving a value on the stack. A feature set outside the family holds no
-/// entry, so it holds no count.
+/// entry and no count.
 fn topk_holds(feature_set: &FeatureSet, registers: u16) -> bool {
     TOPK_REGISTERS
         .iter()
@@ -1961,40 +2021,42 @@ fn topk_holds(feature_set: &FeatureSet, registers: u16) -> bool {
 }
 
 /// `topk_lanes` returns how many values of `element` one register of the family's
-/// feature set holds. Every lane of every register of a function takes part in its
-/// network, and one lane of the last register holds one kept value.
+/// feature set holds. Every lane of every register of a function takes part in the
+/// network of the function, and one lane of the last register holds one kept value.
 fn topk_lanes(feature_set: &FeatureSet, element: Element) -> u16 {
     let bits = u16::try_from(element.bits()).expect("an element has at most 64 bits");
     feature_set.register_bits / bits
 }
 
-/// One shape of the top-k families, as [`topk_shapes`] hands it to a family: the
-/// count of values the function keeps, the count of registers of its array, the
-/// lanes one register of its feature set holds, the width it sorts, the feature sets
-/// it stands at, and the order of its answers.
+/// One shape of the top-k families, as [`topk_shapes`] hands the shape to a family:
+/// the count of values that the function keeps, the count of registers of the array
+/// of the function, the lanes that one register of the feature set of the function
+/// holds, the width that the function sorts, the feature sets at which the function
+/// stands, and the order of the answers of the function.
 struct TopkShape<'a, W> {
     /// The count of values the function keeps.
     k: u16,
-    /// The count of registers of the function's array.
+    /// The count of registers of the array of the function.
     registers: u16,
-    /// The lanes one register of the feature set holds.
+    /// The lanes that one register of the feature set holds.
     lanes: u16,
-    /// The width the function sorts: one element type, or the key and the carried
-    /// type of a function that moves a value beside every key.
+    /// The width that the function sorts: one element type, or the key and the
+    /// carried type of a function that moves a value beside every key.
     width: &'a W,
-    /// The feature sets the function stands at, which hold its listing.
+    /// The feature sets that the function stands at, which hold the listing of the
+    /// function.
     feature_sets: &'a [&'static FeatureSet],
 }
 
-/// `topk_shapes` walks the shapes the two top-k families share and hands each one to
-/// `keep`. For every `k` and register row of [`TOPK_ROWS`], every width of `widths`
-/// whose key type the register of `feature_sets` holds in at least `k` lanes, and
-/// every register count of that row that every feature set pays for, it builds the
-/// network that moves the `k` largest values onto the last `k` channels of the array
-/// and calls `keep` once for each order. `key` names the type of one key of a width,
-/// and `answers` tells whether a width answers anything for an array of `length`
-/// values. The [`Inputs`] of the run hold every network the walk made, so each is
-/// built once.
+/// `topk_shapes` walks the shapes that the two top-k families share and hands each
+/// shape to `keep`. For every `k` and register row of [`TOPK_ROWS`], every width of
+/// `widths` whose key type the register of `feature_sets` holds in at least `k`
+/// lanes, and every register count of the row that every feature set pays for, the
+/// walk builds the network that moves the `k` largest values onto the last `k`
+/// channels of the array and calls `keep` once for each order. `key` names the type
+/// of one key of a width, and `answers` tells whether a width answers anything for
+/// an array of `length` values. The [`Inputs`] of the run hold every network that
+/// the walk made, so the walk builds each network once.
 fn topk_shapes<W>(
     inputs: &mut Inputs,
     feature_sets: &[&'static FeatureSet],
@@ -2038,26 +2100,29 @@ fn topk_shapes<W>(
 /// `topk_functions` returns the functions of the top-k family (design decision
 /// D24): one for each `k` and register count of [`TOPK_ROWS`] that a group of
 /// [`topk_groups`] holds, each element type of [`TOP_ELEMENTS`] and each order. The
-/// ascending form of a shape moves the `k` largest values of its array onto the last
-/// `k` positions of it. The descending form applies the same network with every
-/// compare taken the other way round, which keeps the `k` smallest values on those
-/// same positions: a compare that sends the larger of its pair to the higher position
-/// becomes one that sends the smaller there. Both hand the positions they keep to the
-/// caller through an array of their own.
+/// ascending form of a shape moves the `k` largest values of the array onto the
+/// last `k` positions of the array. The descending form applies the network of the
+/// ascending form with every compare taken the other way round, which keeps the
+/// `k` smallest values on the `k` positions: a compare that sends the larger value of
+/// a pair to the higher position becomes one that sends the smaller value there.
+/// Both forms hand the kept positions to the caller through an array that the
+/// caller owns.
 ///
-/// The answers come out in any order, so neither form is a sort: the order a
-/// function carries says which end of the array its answers come from, and how a
-/// float of its type maps to a key (design decision D3).
+/// The answers come out in any order, so neither form is a sort: the order that a
+/// function carries says which end of the array the answers of the function come
+/// from, and how a float of the type of the function maps to a key (design
+/// decision D3).
 ///
 /// The array holds a whole number of the registers of the feature set, so every
 /// lane of every register takes part in the network. How many values one register
 /// holds decides the sizes: at AVX-512 a register holds 64 of an 8-bit type, 32 of
-/// a 16-bit one, 16 of a 32-bit one and 8 of a 64-bit one, so one list of register
-/// counts gives the lists of sizes of the four widths, and a narrower register gives
-/// the same row its smaller sizes. A type whose register holds fewer lanes than `k`
-/// holds no function of that `k`, because one group of a selection network keeps one
-/// value per lane of the last register. [`topk_holds`] drops the register counts whose
-/// listing a feature set cannot pay for.
+/// a 16-bit type, 16 of a 32-bit type and 8 of a 64-bit type, so one list of
+/// register counts gives the lists of sizes of the four widths, and a narrower
+/// register gives one row the smaller sizes of the row. A type whose register
+/// holds fewer lanes than `k` holds no function of that `k`, because one group of a
+/// selection network keeps one value per lane of the last register.
+/// [`topk_holds`] drops the register counts whose listing a feature set cannot pay
+/// for.
 pub(crate) fn topk_functions(inputs: &mut Inputs) -> Result<Vec<Function>, String> {
     let mut functions = Vec::new();
     for group in topk_groups() {
@@ -2084,10 +2149,11 @@ pub(crate) fn topk_functions(inputs: &mut Inputs) -> Result<Vec<Function>, Strin
 }
 
 /// `topk_check_functions` returns the top-k functions of [`TOPK_CHECKS`], which
-/// `cargo xtask gen` lowers and binds like a row of the family table and which
-/// only the parameter check of `crates/sort-functions/sortnet-mlir/tests/topk.rs` calls. A shape of
-/// the check the builder cannot prove is an error rather than nothing at all: the
-/// check names its two methods, and a missing one has to say why.
+/// `cargo xtask gen` lowers and binds like a row of the family table and which only
+/// the parameter check of `crates/sort-functions/sortnet-mlir/tests/topk.rs` calls.
+/// A shape of the check that the builder cannot prove is an error rather than
+/// nothing at all: the check names the two methods of a shape, and a missing method
+/// has to say why.
 pub(crate) fn topk_check_functions(inputs: &mut Inputs) -> Result<Vec<Function>, String> {
     let mut functions = Vec::new();
     for (k, element, length) in TOPK_CHECKS {
@@ -2112,9 +2178,10 @@ pub(crate) fn topk_check_functions(inputs: &mut Inputs) -> Result<Vec<Function>,
             ));
         };
         let selection = selection_network(&sorter, k, registers, lanes, &mut inputs.selections)?;
-        // The parameter check builds a shape to prove its contract, at the aligned
-        // listing alone: nothing dispatches the two extra forms of a shape no caller
-        // names, and every gen run would pay to lower them.
+        // The parameter check builds a shape to prove the contract of the shape, at
+        // the aligned listing alone: nothing dispatches the two extra forms of a
+        // shape that no caller names, and every gen run would pay to lower the two
+        // extra forms.
         let mut function = Function::topk(
             &selection,
             k,
@@ -2131,28 +2198,30 @@ pub(crate) fn topk_check_functions(inputs: &mut Inputs) -> Result<Vec<Function>,
 }
 
 /// The sizes of the merge family: the count `n` of values of each of the two sorted
-/// arrays a function reads, so that its network takes `2n` and its answer array holds
-/// `2n`. The family stops where the sorts stop, which is what "the same limit as the
-/// sorts" means for a merge: the merge of `n` and `n` is the merge of the two halves
-/// of an array of the size a sort already reaches, and every type and feature set
-/// that builds a sort of `2n` builds the merge beside it. Each size is a power of
-/// two, as every size of the catalog is, because both the lanes of a register and the
-/// registers of a listing count in powers of two.
+/// arrays that a function reads, so that the network of the function takes `2n` and
+/// the answer array of the function holds `2n`. The family stops where the sorts
+/// stop, which is what "the limit of the sorts" means for a merge: the merge of `n`
+/// and `n` is the merge of the two halves of an array of the size that a sort
+/// already reaches, and every type and feature set that builds a sort of `2n` builds
+/// the merge beside the sort. Each size is a power of two, as every size of the
+/// catalog is, because both the lanes of a register and the registers of a listing
+/// count in powers of two.
 const MERGE_SIZES: [u16; 7] = [4, 8, 16, 32, 64, 128, 256];
 
 /// The element types of the merge family: the ten of [`TOP_ELEMENTS`], which are the
 /// types of design decision D3 that the five feature sets of the catalog compare. The
-/// two 16-bit floats stand out of both families for the same reason and a different
-/// one: D24 keeps them closed because the masked padding of their feature set would
-/// need two fillers, and the merge keeps them closed because no listing of either has
-/// ever run on hardware.
+/// two 16-bit floats stand out of both families for a shared reason and a separate
+/// one: design decision D24 keeps the two floats closed because the masked padding of
+/// the feature set of the two floats would need two fillers, and the merge family
+/// keeps the two floats closed because no listing of either float has ever run on
+/// hardware.
 const MERGE_ELEMENTS: [Element; 10] = TOP_ELEMENTS;
 
 /// `merge_functions` returns the functions of the merge family: one per size of
 /// [`MERGE_SIZES`], per type of [`MERGE_ELEMENTS`] and per end of the order. The
 /// network of a size is built once for the twenty functions of that size, because
-/// building a merge means proving it: `(n + 1)²` zero-one inputs, 66049 of them at
-/// the widest size of the family.
+/// building a merge means proving the merge: `(n + 1)²` zero-one inputs, 66049
+/// inputs at the widest size of the family.
 pub(crate) fn merge_functions() -> Result<Vec<Function>, String> {
     let mut functions = Vec::new();
     for half in MERGE_SIZES {
@@ -2170,10 +2239,11 @@ pub(crate) fn merge_functions() -> Result<Vec<Function>, String> {
 /// values each, the network behind
 /// `cargo xtask network batcher --left part --right part`.
 ///
-/// [`MergeNetwork::batcher`] is that routine, and it proves what it builds over
-/// every pair of sorted halves of 0s and 1s, `(part + 1)` squared inputs, so a
-/// value of the `MergeNetwork` type is the proof the catalog needs before it hands
-/// a network to a listing (`docs/design-rules.md` rule 1).
+/// [`MergeNetwork::batcher`] is that routine, and [`MergeNetwork::batcher`] proves
+/// what the routine builds over every pair of sorted halves of 0s and 1s,
+/// `(part + 1)` squared inputs. A value of the `MergeNetwork` type is therefore the
+/// proof that the catalog needs before the catalog hands a network to a listing
+/// (`docs/design-rules.md` rule 1).
 fn merge_network(part: u16) -> Result<MergeNetwork, String> {
     let half = NonZeroU16::new(part).ok_or("a part of a merge holds at least one value")?;
     MergeNetwork::batcher(half, half)
@@ -2181,13 +2251,15 @@ fn merge_network(part: u16) -> Result<MergeNetwork, String> {
 }
 
 /// `topk_check_shape` tells whether `function` is one of the shapes of
-/// [`TOPK_CHECKS`], which the parameter check of `crates/sort-functions/sortnet-mlir/tests/topk.rs`
-/// builds. They are not rows of the family table, so the family's bindings list
-/// leaves them out while its listings and methods are written like any other. The
-/// check names a shape by its `k`, its type and its size alone, so a row of the
-/// family at another feature set that reads the same count of the same type is a row
-/// and not a check: only the AVX-512 function of such a shape is the check, which the
-/// check of the parameter builds at that feature set alone.
+/// [`TOPK_CHECKS`], which the parameter check of
+/// `crates/sort-functions/sortnet-mlir/tests/topk.rs` builds. The two shapes are no
+/// rows of the family table, so the bindings list of the family leaves the two
+/// shapes out while the listings and methods of the two shapes are written like any
+/// other. The check names a shape by the `k` of the shape, the type of the shape and
+/// the size of the shape alone, so a row of the family at another feature set that
+/// reads one count of one type is a row and not a check: only the AVX-512 function
+/// of such a shape is the check, which the parameter check builds at the AVX-512
+/// feature set alone.
 pub(crate) fn topk_check_shape(function: &Function) -> bool {
     function.family() == Kind::TopK
         && function.order == Order::Ascending
@@ -2198,23 +2270,25 @@ pub(crate) fn topk_check_shape(function: &Function) -> bool {
         })
 }
 
-/// The key and value types of the top-k family that answers with the values
-/// beside its keys (design decisions D24 and D18). The `u32` value beside a `u32` key
-/// and the `u32` value beside a `u64` key are the two pairs whose carried vector D24
-/// measured cheapest, and a `u32` value stands beside every key of the family.
-/// Beside it the family takes the value of the same width as the key, wherever the
-/// key-value sort of design decision D18 has that pair: `u64` beside a 64-bit key,
-/// `u16` beside a 16-bit one and `u8` beside an 8-bit one. No other combination: a
-/// value of another width names no position the two families answer with.
+/// The key and value types of the top-k family that answers with the values beside
+/// the keys of the family (design decisions D24 and D18). The `u32` value beside a
+/// `u32` key and the `u32` value beside a `u64` key are the two pairs whose carried
+/// vector design decision D24 measured cheapest, and a `u32` value stands beside
+/// every key of the family. Beside the `u32` value the family takes the value of the
+/// width of the key, wherever the key-value sort of design decision D18 has that
+/// pair: `u64` beside a 64-bit key, `u16` beside a 16-bit key and `u8` beside
+/// an 8-bit key. No other combination: a value of another width names no position
+/// that the two families answer with.
 ///
-/// A key of either 16-bit float type stays out, because those two build at the two
-/// feature sets that offer their hardware compare alone (design decision D6), and the
-/// family stands at one feature set. A float of the other two widths reaches the op
-/// as the integer key of design decision D3, because the stage-1 text maps the keys
-/// before the apply and maps them back after it. The carried vector takes no part in
-/// that mapping: the pass decides a move with an integer compare of the keys, which
-/// the hardware minimum and maximum of a float cannot answer for a pair that holds a
-/// NaN (design decisions D3 and D18).
+/// A key of either 16-bit float type stays out, because the two 16-bit float types
+/// build at the two feature sets that offer the hardware compare of the two floats
+/// alone (design decision D6), and the family stands at one feature set. A float of
+/// the other two widths reaches the op as the integer key of design decision D3,
+/// because the stage-1 text maps the keys before the apply and maps the keys back
+/// after the apply. The carried vector takes no part in the mapping: the pass decides
+/// a move with an integer compare of the keys, which the hardware minimum and maximum
+/// of a float cannot answer for a pair that holds a NaN (design decisions D3 and
+/// D18).
 const TOPK_KV_PAIRS: [(Element, Element); 17] = [
     (Element::U8, Element::U32),
     (Element::U8, Element::U8),
@@ -2236,46 +2310,49 @@ const TOPK_KV_PAIRS: [(Element, Element); 17] = [
 ];
 
 /// `carried_counts_positions` tells whether a value of type `value` counts every
-/// position of an array of `length` keys. The family carries the source of a key:
-/// the argsort input hands the values array the positions `0 .. length - 1`, and a
-/// value that cannot reach the last of them names no pair of the array (design
-/// decision D18). The checks of the family hand those positions in for the same
-/// reason, so a pair that cannot count them is no function of the family.
+/// position of an array of `length` keys. The family carries the source of a key: the
+/// argsort input hands the values array the positions `0 .. length - 1`, and a value
+/// that cannot reach the last position names no pair of the array (design decision
+/// D18). The checks of the family hand the positions in for the reason that the
+/// argsort has the positions, so a pair that cannot count the positions is no
+/// function of the family.
 fn carried_counts_positions(value: Element, length: u16) -> bool {
     // The length of an array is a `u16`, so a value of 32 bits or more already
-    // counts every position one could hand it.
+    // counts every position that the caller could hand to the value.
     value.bits() >= 32 || u64::from(length) <= (1_u64 << value.bits())
 }
 
 /// `topk_kv_functions` returns the functions of the top-k family that carries a
 /// value beside every key: one for each `k` and register count of [`TOPK_ROWS`] that
 /// [`topk_holds`] keeps at the AVX-512 feature set, each pair of [`TOPK_KV_PAIRS`]
-/// and each order (design decisions D24 and D18). Each reads the array of keys and the
-/// array beside it and answers with the `k` keys one end of the order names, in an
-/// array of the caller's own, beside the values that entered at their positions. The
-/// ascending form keeps the `k` largest keys, the descending form runs the same network
-/// with every compare taken the other way round and keeps the `k` smallest, the way the
-/// plain top-k family answers at both ends of the order. The two answers come out in
-/// any order, and neither input array is written.
+/// and each order (design decisions D24 and D18). Each function reads the array of
+/// keys and the array beside the array of keys, and answers with the `k` keys that
+/// one end of the order names, in an array that the caller owns, beside the values
+/// that entered at the positions of the keys. The ascending form keeps the `k`
+/// largest keys, and the descending form runs the network of the ascending form with
+/// every compare taken the other way round and keeps the `k` smallest keys, the way
+/// the plain top-k family answers at both ends of the order. The two answers come out
+/// in any order, and neither input array is written.
 ///
-/// The sizes are those of the plain top-k family at the same `k` and feature set,
-/// because the network is the same: a register of the feature set holds 64 values of
-/// an 8-bit type, 32 of a 16-bit one, 16 of a 32-bit one and 8 of a 64-bit one, so
-/// one list of register counts gives the lists of sizes of the four widths. A type
-/// whose register holds fewer lanes than `k` holds no function of that `k`, because
-/// one group of a selection network keeps one value per lane of the last register,
-/// and [`carried_counts_positions`] drops the shapes whose value type counts no
-/// position of so long an array.
+/// The sizes are the sizes of the plain top-k family at one `k` and feature set,
+/// because the two families share one network: a register of the feature set holds
+/// 64 values of an 8-bit type, 32 of a 16-bit type, 16 of a 32-bit type and 8 of a
+/// 64-bit type, so one list of register counts gives the lists of sizes of the four
+/// widths.
+/// A type whose register holds fewer lanes than `k` holds no function of that `k`,
+/// because one group of a selection network keeps one value per lane of the last
+/// register, and [`carried_counts_positions`] drops the shapes whose value type
+/// counts no position of so long an array.
 ///
-/// The family stays at the AVX-512 feature set, where D24 measured it and where the
-/// key-value sort of design decision D18 stands for the same reason: a carried value
-/// moves under the one decision per pair of D18, and only this feature set's
-/// instructions write a permute with such a mask, so a lower feature set pays a whole
-/// extra select per layer for every carried vector (see
-/// [`crate::generation::FamilyRow::key_value`]). The list of the family names one
-/// network per function besides the two arrays, and the check of the family rebuilds
-/// exactly that network to follow the values, so a second feature set of one shape
-/// would need a network of its own on the same line.
+/// The family stays at the AVX-512 feature set, where design decision D24 measured
+/// the family and where the key-value sort of design decision D18 stands for a
+/// matching reason: a carried value moves under a single decision per pair of design
+/// decision D18, and only the instructions of the AVX-512 feature set write a permute
+/// with such a mask, so a lower feature set pays a whole extra select per layer for
+/// every carried vector (see [`crate::generation::FamilyRow::key_value`]). The list
+/// of the family names one network per function besides the two arrays, and the check
+/// of the family rebuilds exactly that network to follow the values, so a second
+/// feature set of one shape would need a second network of the shape on one line.
 pub(crate) fn topk_kv_functions(inputs: &mut Inputs) -> Result<Vec<Function>, String> {
     let mut functions = Vec::new();
     topk_shapes(
@@ -2300,8 +2377,8 @@ pub(crate) fn topk_kv_functions(inputs: &mut Inputs) -> Result<Vec<Function>, St
 }
 
 /// `topk_sorter_file` returns the file of the network that sorts one group of `k`
-/// lanes, which is the base every selection network of the family copies onto its
-/// groups.
+/// lanes, which is the base that every selection network of the family copies onto
+/// the groups of the selection network.
 pub(crate) fn topk_sorter_file(k: u16) -> String {
     format!("data/sort-{k:03}.txt")
 }
@@ -2319,10 +2396,11 @@ pub(crate) fn topk_sorter(root: &Path, k: u16) -> Result<SortingNetwork, String>
 }
 
 /// `selection_network` returns the network that moves the `k` largest of
-/// `registers` registers of `lanes` lanes onto the last `k` channels of its array,
+/// `registers` registers of `lanes` lanes onto the last `k` channels of the array,
 /// where `sorter` sorts one group of `k` lanes. `built` holds every shape built so
-/// far, so that each is built once. The construction proves every round as it
-/// appends it (`SortingNetwork::selection`, `docs/design-rules.md` rule 1).
+/// far, so that the builder builds each shape once. The construction proves every
+/// round as the construction appends the round (`SortingNetwork::selection`,
+/// `docs/design-rules.md` rule 1).
 pub(crate) fn selection_network(
     sorter: &SortingNetwork,
     k: u16,
@@ -2344,16 +2422,17 @@ pub(crate) fn selection_network(
 /// The key and carried types of the key-value family of design decision D18, with
 /// the carried type each key was measured with. The pass compares keys with
 /// `arith.cmpi`, and the hardware minimum and maximum of a float answer a pair
-/// that holds a NaN with either of the two, so a key is never a float the hardware
-/// compares: a float key reaches the op as the integer key of design decision D3,
-/// because the stage-1 text maps the keys before the apply and maps them back
-/// after it. The carried vector takes no part in that mapping, so its type is an
-/// integer in every pair. The four float pairs are the twins, at the same key
-/// width, of the pairs `u32`/`u32`, `u32`/`u8`, `u64`/`u32` and `u64`/`u64`; a
-/// 16-bit float key stays out, because it builds at two feature sets alone. The
-/// four 8-bit pairs carry a `u8` or a `u16`, the two widths that name a position of
-/// an array the family sorts: a `u8` names one of up to 256 keys, and a `u16`
-/// names one of an array too wide for a `u8` to count.
+/// that holds a NaN with either value of the pair, so a key is never a float that
+/// the hardware compares: a float key reaches the op as the integer key of design
+/// decision D3, because the stage-1 text maps the keys before the apply and maps
+/// the keys back after the apply. The carried vector takes no part in the mapping,
+/// so the type of the carried value is an integer in every pair. The four float
+/// pairs are the twins, at the key width of the matching integer pair, of the pairs
+/// `u32`/`u32`, `u32`/`u8`, `u64`/`u32` and `u64`/`u64`; a 16-bit float key stays
+/// out, because the 16-bit float key builds at two feature sets alone. The four
+/// 8-bit pairs carry a `u8` or a `u16`, the two widths that name a position of an
+/// array that the family sorts: a `u8` names one position of up to 256 keys, and a
+/// `u16` names one position of an array too wide for a `u8` to count.
 const KV_PAIRS: [(Element, Element); 18] = [
     (Element::U8, Element::U8),
     (Element::I8, Element::U8),
@@ -2389,21 +2468,21 @@ pub(crate) fn kv_largest_lengths() -> (u16, u16) {
     (second_largest, largest)
 }
 
-/// The key counts of the family at every feature set below AVX-512. D18 measured
-/// that every pair of the family spills from eight keys up on a machine of 16
-/// registers, and a 128- or 256-key array of these feature sets is 16 or 32
-/// registers of keys beside the same count of carried values: the counts above one
-/// register of the widest key type are slow code, so the family stops at 64 keys
-/// there.
+/// The key counts of the family at every feature set below AVX-512. Design decision
+/// D18 measured that every pair of the family spills from eight keys up on a machine
+/// of 16 registers. A 128- or 256-key array of the narrow feature sets is 16 or 32
+/// registers of keys beside the count of registers of carried values: the counts
+/// above one register of the widest key type are slow code, so the family stops at 64
+/// keys at the narrow feature sets.
 const KV_NARROW_LENGTHS: [u16; 3] = [16, 32, 64];
-/// The key counts a pair of the family holds below the shortest count of every
-/// pair, by the pair. The key-value drop-in sort of design decision D21 gives a call
-/// the smallest generated size that holds its pairs, and the shortest size of the
-/// family holds 16 of them, so a call of eight pairs runs the whole network of 16.
-/// A pair joins here when the short listing of it sorts its counts over five per
-/// cent faster than that network, which is the range the drop-in sort reaches: a
-/// caller of the family itself names a size and can name this one. A pair that gains
-/// nothing keeps no row.
+/// The key counts that a pair of the family holds below the shortest count of every
+/// pair, keyed by the pair. The key-value drop-in sort of design decision D21 gives a
+/// call the smallest generated size that holds the pairs of the call, and the
+/// shortest size of the family holds 16 pairs, so a call of eight pairs runs the
+/// whole network of 16. A pair joins the table here when the short listing of the
+/// pair sorts the counts of the pair over five per cent faster than the network of
+/// 16, which is the range that the drop-in sort reaches: a caller of the family names
+/// a size and can name the short size too. A pair that gains nothing keeps no row.
 const KV_SHORT_LENGTHS: [((Element, Element), &[u16]); 6] = [
     ((Element::U32, Element::U32), &KV_SHORT_4_8),
     ((Element::I32, Element::U32), &KV_SHORT_4_8),
@@ -2413,7 +2492,7 @@ const KV_SHORT_LENGTHS: [((Element, Element), &[u16]); 6] = [
     ((Element::F64, Element::U64), &KV_SHORT_4_8),
 ];
 /// The two short counts of the pairs above. Eight pairs of the widest key of the
-/// family fill one register, and four pairs fill half of it.
+/// family fill one register, and four pairs fill half of the register.
 const KV_SHORT_4_8: [u16; 2] = [4, 8];
 
 /// `kv_short_lengths` returns the key counts `pair` has below the shortest count of the
@@ -2424,11 +2503,12 @@ fn kv_short_lengths(pair: (Element, Element)) -> &'static [u16] {
         .find(|(short_pair, _)| *short_pair == pair)
         .map_or(&[], |(_, lengths)| *lengths)
 }
-/// The key counts of the family at each of its CPU feature sets, keyed by the
-/// [`FeatureSet::name`] of that feature set. The keys are the five feature sets whose
-/// [`crate::generation::FamilyRow::key_value`] says true, in the order of that row
+/// The key counts of the family at each CPU feature set of the family, keyed by the
+/// [`FeatureSet::name`] of the feature set. The keys are the five feature sets whose
+/// [`crate::generation::FamilyRow::key_value`] says true, in the order of the row
 /// table. The row of the AVX-512 feature set holds every count of [`KV_LENGTHS`]; the
-/// four below it hold [`KV_NARROW_LENGTHS`] (design decisions D17, D18 and D21).
+/// four rows below the AVX-512 row hold [`KV_NARROW_LENGTHS`] (design decisions D17,
+/// D18 and D21).
 const KV_COUNTS: [(&str, &[u16]); 5] = [
     ("avx512", &KV_LENGTHS),
     ("avx2", &KV_NARROW_LENGTHS),
@@ -2446,12 +2526,12 @@ fn kv_lengths(feature_set: &FeatureSet) -> &'static [u16] {
         .map_or(&[], |(_, counts)| *counts)
 }
 
-/// `kv_at` tells whether the family has a function of `length` keys at `feature_set` for
-/// `pair`, a key type and the type it carries: the feature set has to be one of the
-/// family, build the key type, and hold that count. The short counts of `pair` stand at
-/// the AVX-512 feature set alone. The key-value drop-in sort of design decision D21
-/// reaches a generated listing only there, and counts below 16 pairs are the ones it
-/// brings.
+/// `kv_at` tells whether the family has a function of `length` keys at `feature_set`
+/// for `pair`, a key type and the type that the key carries: the feature set has to
+/// be one of the family, build the key type, and hold the count. The short counts of
+/// `pair` stand at the AVX-512 feature set alone. The key-value drop-in sort of
+/// design decision D21 reaches a generated listing only at the AVX-512 feature set,
+/// and the counts below 16 pairs are the counts that the drop-in sort brings.
 fn kv_at(feature_set: &FeatureSet, pair: (Element, Element), length: u16) -> bool {
     family_row(feature_set).key_value
         && feature_set.builds(pair.0)
@@ -2462,18 +2542,20 @@ fn kv_at(feature_set: &FeatureSet, pair: (Element, Element), length: u16) -> boo
 
 /// `kv_functions` returns the key-value functions of the family: one for each pair
 /// of [`KV_PAIRS`], each count of [`KV_LENGTHS`] and each order, beside the short
-/// counts of [`KV_SHORT_LENGTHS`] of the pairs that hold them. Each sorts its keys
-/// and moves the carried values beside them.
+/// counts of [`KV_SHORT_LENGTHS`] of the pairs that hold the short counts. Each
+/// function sorts the keys of the function and moves the carried values beside the
+/// keys.
 ///
-/// One function stands at every feature set that builds its key and holds its
-/// count, the way a value sort does, so that the picker of design decision D6 has one
-/// listing of it to choose among. The two orders of one pair and count keep one copy
-/// of the candidate networks of the plain sort of the same keys at each of those
-/// feature sets, and the model of a feature set keeps the cheaper of its two carried
-/// listings, because the carried vector adds a compare and a permute to every layer
-/// and so changes what the two networks cost (design decisions D1 and D22). The two
-/// Arm feature sets share one function for the same reason the plain sorts do: the
-/// choice between their two listings reads both (design decision D23).
+/// One function stands at every feature set that builds the key type of the function
+/// and holds the count of the function, the way a value sort does, so that the picker
+/// of design decision D6 has one listing of the function to choose among. The two
+/// orders of one pair and count keep one copy of the candidate networks of the plain
+/// sort of the keys of the pair at each feature set, and the model of a feature set
+/// keeps the cheaper of the two carried listings of the feature set, because the
+/// carried vector adds a compare and a permute to every layer and so changes what the
+/// two networks cost (design decisions D1 and D22). The two Arm feature sets share one
+/// function for the reason that the plain sorts give: the choice between the two
+/// listings of the function reads the two listings (design decision D23).
 pub(crate) fn kv_functions(inputs: &mut Inputs) -> Result<Vec<Function>, String> {
     let mut functions = Vec::new();
     for (element, carried) in KV_PAIRS {
@@ -2504,7 +2586,7 @@ pub(crate) fn kv_functions(inputs: &mut Inputs) -> Result<Vec<Function>, String>
 }
 
 /// The key and carried types of the stable key-value family of design decision D18: the
-/// 12 pairs whose key fills at most half a machine word, so the key of a pair and its
+/// 12 pairs whose key fills at most half a machine word, so the key of a pair and
 /// position fit in one word of 64 bits. No pair has a 64-bit key: the position would
 /// leave the key no half to live in. A key is never a float the hardware compares, for
 /// the reason [`KV_PAIRS`] gives, and the carried type is an integer of the width that
@@ -2524,12 +2606,13 @@ const STABLE_KV_PAIRS: [(Element, Element); 12] = [
     (Element::F32, Element::U32),
 ];
 
-/// `packed_key` returns the type a stable key-value sort orders its keys in: the key
-/// type of twice the width, unsigned where the key compares as unsigned and signed
-/// where it compares as signed. A word of that type that holds the key of [`Element`]
-/// in its high half and a position in its low half then orders as the plain sort of
-/// that type orders the keys, which is what lets the stable function apply the plain
-/// network of the size (design decision D18).
+/// `packed_key` returns the type that a stable key-value sort orders the keys of the
+/// sort in: the key type of twice the width, unsigned where the key compares as
+/// unsigned and signed where the key compares as signed. A word of that type that
+/// holds the key of [`Element`] in the high half of the word and a position in the
+/// low half of the word then orders as the plain sort of that type orders the keys,
+/// which is what lets the stable function apply the plain network of the size
+/// (design decision D18).
 fn packed_key(key: Element) -> Element {
     match key {
         Element::U8 => Element::U16,
@@ -2539,11 +2622,11 @@ fn packed_key(key: Element) -> Element {
         Element::U32 => Element::U64,
         Element::I32 => Element::I64,
         // A float key reaches the network through the integer key of design decision D3,
-        // which compares as signed, so its half of the word carries that key.
+        // which compares as signed, so the half of the word carries that key.
         Element::F32 => Element::I64,
         // A 64-bit key has no stable form, and the two 16-bit floats build at the two
-        // feature sets that offer their hardware compare alone (design decisions D6 and
-        // D18). The table above holds no such key.
+        // feature sets that offer the hardware compare of the two floats alone
+        // (design decisions D6 and D18). The table above holds no such key.
         Element::U64 | Element::I64 | Element::F64 | Element::F16 | Element::BF16 => {
             unreachable!("the stable key-value family holds no {} key", key.name())
         }
@@ -2554,14 +2637,15 @@ fn packed_key(key: Element) -> Element {
 /// values of the second array reach the positions the sorted words carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Move {
-    /// One `vector.gather` reads every value at its position. It is the only move the
-    /// stage text holds without an operation of a backend dialect.
+    /// One `vector.gather` reads every value at the position of the value. The gather
+    /// is the only move that the stage text holds without an operation of a backend
+    /// dialect.
     Gather,
     /// A tree of permutes of two registers each, with one `arith.select` at every
-    /// branch of the tree. `vector.shuffle` takes no dynamic mask in this MLIR, so
-    /// the permutes are `llvm` dialect operations, and the tree stands at the feature
-    /// set of 512-bit registers alone, where `llvm-mca` models it cheaper than the
-    /// gather (`docs/stable-move-cost.md`).
+    /// branch of the tree. `vector.shuffle` takes no dynamic mask in the MLIR of the
+    /// pass, so the permutes are `llvm` dialect operations. The tree stands at the
+    /// feature set of 512-bit registers alone, where `llvm-mca` models the tree
+    /// cheaper than the gather (`docs/stable-move-cost.md`).
     Tree,
 }
 
@@ -2570,17 +2654,17 @@ pub(crate) enum Move {
 /// machine, sorted `order`, measured over both moves at the AVX-512 feature set
 /// (`docs/stable-move-cost.md`, "Both moves at AVX-512").
 ///
-/// The gather reads one value per instruction, so it falls behind as soon as a value
-/// is wide enough to spill the array over four registers: at four, eight or sixteen
-/// registers of 32-bit values, and at four, eight, sixteen or thirty-two registers of
-/// 64-bit values. A narrower value fills a register so thickly that the tree wins at
-/// every count.
+/// The gather reads one value per instruction, so the gather falls behind as soon as
+/// a value is wide enough to spill the array over four registers: at four, eight or
+/// sixteen registers of 32-bit values, and at four, eight, sixteen or thirty-two
+/// registers of 64-bit values. A narrower value fills a register so thickly that the
+/// tree wins at every count.
 ///
 /// Two measurements break that shape. The mapping of design decision D3 changes what
 /// the two moves cost each other for `f32` keys of `u32` values, and there the gather
 /// is cheaper at two registers and the tree at four. The descending sort of `u32`
 /// values at two registers ranks the two moves the other way round from the ascending
-/// sort of the same cell, which is why the order is an argument.
+/// sort of one cell, which is why the order is an argument.
 fn stable_move(key: Element, carried: Element, registers: u16, order: Order) -> Move {
     match carried.bits() {
         32 => {
@@ -2592,7 +2676,8 @@ fn stable_move(key: Element, carried: Element, registers: u16, order: Order) -> 
                 };
             }
             // At two registers the descending sort measured 141.64 cycles for the
-            // gather and 145.25 for the tree, and the ascending sort reverses those.
+            // gather and 145.25 for the tree, and the ascending sort reverses the two
+            // results.
             if registers >= 4 || (registers == 2 && order == Order::Descending) {
                 Move::Gather
             } else {
@@ -2611,10 +2696,11 @@ fn stable_move(key: Element, carried: Element, registers: u16, order: Order) -> 
 }
 
 /// `permute_intrinsic` returns the name of the x86 permute that picks the `lanes`
-/// values of one register out of that register, or, when `pair` asks for it, out of
-/// the pair of registers it shares with its neighbour. Those are the two steps the
-/// tree of [`Move::Tree`] is built of. The suffix of the name holds the element and
-/// the width of the register the instruction reads, so this is where both are pinned:
+/// values of one register out of that register, or, when `pair` asks for the pair,
+/// out of the pair of registers that the register shares with the neighbour of the
+/// register. The two permutes are the two steps that the tree of [`Move::Tree`] is
+/// built of. The suffix of the name holds the element and the width of the register
+/// that the instruction reads, so the function is where the two are pinned:
 /// `llvm.call_intrinsic` takes the name as an opaque string and verifies nothing
 /// about the operand types, and `llc` then assembles a permute of another element or
 /// a narrower register (`docs/mlir-manual.md`, the pitfall of the permute).
@@ -2651,7 +2737,8 @@ struct Tree<'a> {
     ind: &'a str,
     /// The permute of a pair of registers.
     permute: &'a str,
-    /// The vector of one register of values, and the vector of one mask over it.
+    /// The vector of one register of values, and the vector of one mask over the
+    /// vector.
     one: &'a str,
     flags: &'a str,
     /// The values of the array, one vector per register.
@@ -2660,12 +2747,13 @@ struct Tree<'a> {
 
 impl Tree<'_> {
     /// `level` appends the lines that move one register of the answer out of the
-    /// `width` registers that begin at `lo`, and returns the vector they name.
-    /// `chunk` numbers the register of the answer, and `index` names the masked
-    /// position of every one of its lanes. A pair of registers answers with one
-    /// permute, whose index picks between them by its high bit. A wider span takes
-    /// the answer of its two halves and picks between the two by the position, which
-    /// is where the tree reaches beyond the pair one instruction covers.
+    /// `width` registers that begin at `lo`, and returns the vector that the lines
+    /// name. `chunk` numbers the register of the answer, and `index` names the masked
+    /// position of every lane of the register. A pair of registers answers with one
+    /// permute, whose index picks between the two registers by the high bit of the
+    /// index. A wider span takes the answer of the two halves of the span and picks
+    /// between the two halves by the position, which is where the tree reaches beyond
+    /// the pair one instruction covers.
     fn level(&mut self, chunk: u16, lo: u16, width: u16, index: &str) -> String {
         let ind = self.ind;
         let one = self.one;
@@ -2700,12 +2788,13 @@ impl Tree<'_> {
     }
 }
 
-/// `stable_kv_at` tells whether the family has a function of `key` keys and `length` of
-/// them at `feature_set`: the feature set has to stand at the family, build both the
-/// key type and the wider type the pack needs, and hold that count. The counts and the
-/// feature sets are those of the plain key-value family ([`kv_lengths`] and
-/// [`crate::generation::FamilyRow::key_value`]), because the pack sorts with the plain
-/// network of the same size at the same feature sets (design decision D18).
+/// `stable_kv_at` tells whether the family has a function of `length` keys of `key`
+/// at `feature_set`: the feature set has to stand at the family, build both the key
+/// type and the wider type that the pack needs, and hold the count. The counts and
+/// the feature sets are the counts and the feature sets of the plain key-value
+/// family ([`kv_lengths`] and [`crate::generation::FamilyRow::key_value`]), because
+/// the pack sorts with the plain network of the size of the pack at the feature sets
+/// of the plain key-value family (design decision D18).
 fn stable_kv_at(feature_set: &FeatureSet, key: Element, length: u16) -> bool {
     family_row(feature_set).key_value
         && feature_set.builds(key)
@@ -2715,19 +2804,21 @@ fn stable_kv_at(feature_set: &FeatureSet, key: Element, length: u16) -> bool {
 
 /// `stable_kv_functions` returns the stable key-value functions of the family: one for
 /// each pair of [`STABLE_KV_PAIRS`], each count of [`KV_LENGTHS`] and each order (design
-/// decision D18). Each packs the key and the position of every pair into one wider
-/// word, sorts the words with the plain network of the size, and moves the carried
-/// values to the positions the words take. Two equal keys therefore leave with their
-/// values in the order they entered in, which the carried form of [`kv_functions`]
-/// leaves free.
+/// decision D18). Each function packs the key and the position of every pair into one
+/// wider word, sorts the words with the plain network of the size, and moves the
+/// carried values to the positions that the words take. Two equal keys therefore
+/// leave with the values of the keys in the order that the keys entered in, a promise
+/// that the carried form of [`kv_functions`] leaves free.
 ///
-/// The candidates are those of the plain sort of the packed type at that count and
-/// feature set: the network orders words of that type, so it is the network that
-/// feature set would run on an array of them, and the model of the feature set keeps
-/// the cheaper of its two, the way it does for every other family (design decision D22).
-/// One function stands at every feature set that builds both of its types and holds the
-/// count, and the two Arm feature sets share one function for the reason the plain
-/// sorts give: the choice between their two listings reads both (design decision D23).
+/// The candidates are the candidates of the plain sort of the packed type at the
+/// count and feature set of the function: the network orders words of the packed
+/// type, so the network is the network that the feature set would run on an array of
+/// the words, and the model of the feature set keeps the cheaper of the two
+/// candidates, the way the model does for every other family (design decision D22).
+/// One function stands at every feature set that builds both types of the function
+/// and holds the count, and the two Arm feature sets share one function for the
+/// reason that the plain sorts give: the choice between the two listings of the
+/// function reads the two listings (design decision D23).
 /// The family holds the aligned form alone: what a slice of keys, or many arrays at a
 /// stride, leaves the position field of is an open question the checks have to see
 /// answered for one array first.
@@ -2758,24 +2849,25 @@ pub(crate) fn stable_kv_functions(inputs: &mut Inputs) -> Result<Vec<Function>, 
     Ok(sorted_by_symbol(functions))
 }
 
-/// The widest thread of the GPU layout: the 16 keys one thread holds in its own
-/// registers, which is the register file that won the trials of
+/// The widest thread of the GPU layout: the 16 keys a single thread holds in the
+/// registers of the thread, which is the register file that won the trials of
 /// `docs/research-cuda.md` at 32 and at 64 keys.
 const GPU_WIDEST_THREAD: u16 = 16;
 
-/// The GPU architecture the kernel family is built for, in the name of a kernel
-/// and of its PTX file. The GTX 1630 is compute capability 7.5, and it is the only
-/// GPU this project measures on (design decision D12).
+/// The GPU architecture that the kernel family is built for, in the name of a kernel
+/// and in the name of the PTX file of the kernel. An NVIDIA GeForce GTX 1630 is
+/// compute capability 7.5, and design decision D12 names the card as the GPU for
+/// development and timing.
 pub(crate) const GPU_ARCH: &str = "sm75";
 
 /// The version tag a GPU kernel name carries, the way the symbol of a CPU listing
 /// carries the part of the crate version that semver compares.
 pub(crate) const GPU_VERSION: &str = "v0_1";
 
-/// The key type of a GPU kernel and the array sizes it answers. A 32-bit key runs
-/// at each of the three sizes whose winning mapping the trials timed; a 64-bit key
-/// at 64 keys alone, which is the one 64-bit size those trials ran. Both orders of
-/// every row are a case.
+/// The key type of a GPU kernel and the array sizes that the kernel answers. A
+/// 32-bit key runs at each of the three sizes whose winning mapping the trials
+/// timed; a 64-bit key runs at 64 keys alone, which is the single 64-bit size the
+/// trials ran. Both orders of every row are a case.
 const GPU_TYPES: [(Element, &[u16]); 4] = [
     (Element::U32, &[16, 32, 64]),
     (Element::I32, &[16, 32, 64]),
@@ -2784,10 +2876,10 @@ const GPU_TYPES: [(Element, &[u16]); 4] = [
 ];
 
 /// `gpu_keys_per_thread` returns how many keys one thread holds for an array of
-/// `keys` keys: the widest thread the trials won with, or half the array where the
-/// array is too small to fill one, which is the case of 16 keys. The pass derives
-/// the same two numbers from the size and keeps no table of them per case
-/// (`dialect/lib/GpuKernelLowering.h`).
+/// `keys` keys: the widest thread that the trials won with, or half the array where
+/// the array is too small to fill one widest thread, which is the case of 16 keys.
+/// The pass derives the two numbers from the size and keeps no table of the two
+/// numbers per case (`dialect/lib/GpuKernelLowering.h`).
 pub(crate) fn gpu_keys_per_thread(keys: u16) -> u16 {
     (keys / 2).min(GPU_WIDEST_THREAD)
 }
@@ -2799,16 +2891,16 @@ pub(crate) fn gpu_threads_per_array(keys: u16) -> u16 {
 }
 
 /// `gpu_functions` returns the GPU kernel family: one function per case the pass
-/// `--sortnet-to-gpu` answers. The pass rejects everything outside them, with the
-/// rule it breaks in its message (`dialect/lib/SortnetToGpuPass.cpp`), so this
-/// table and that pass hold the same scope, and a row here that the pass refuses
-/// would stop the run.
+/// `--sortnet-to-gpu` answers. The pass rejects everything outside the cases of the
+/// table, with the rule that the pass breaks in the message of the pass
+/// (`dialect/lib/SortnetToGpuPass.cpp`), so the table and the pass hold one scope,
+/// and a row here that the pass refuses would stop the run.
 ///
 /// The network of a case is the matrix construction of design decision D1 that the
 /// layout asks for: `gpu_keys_per_thread` registers of as many lanes, whose
 /// columns the network of `data/` for that many keys sorts. Position
-/// `register * lanes + lane` is one register of thread `lane`, which is how the
-/// kernel reads its own keys.
+/// `register * lanes + lane` is one register of the thread named by `lane`, which is
+/// how the kernel reads the keys of the kernel.
 pub(crate) fn gpu_functions(root: &Path) -> Result<Vec<Function>, String> {
     let sorters = sorters(root)?;
     let mut matrices = BTreeMap::new();
@@ -2844,8 +2936,8 @@ pub(crate) fn gpu_functions(root: &Path) -> Result<Vec<Function>, String> {
 }
 
 /// `feature_sets_of` returns the CPU feature sets that build `element`, in the order of
-/// [`FEATURE_SETS`]. A function indexes its candidate lists by these, so both
-/// constructors of [`Function`] get the feature sets the same way.
+/// [`FEATURE_SETS`]. A function indexes the candidate lists of the function by the
+/// feature sets, so both constructors of [`Function`] get the feature sets in one way.
 fn feature_sets_of(element: Element) -> Vec<&'static FeatureSet> {
     FEATURE_SETS
         .iter()
@@ -2856,10 +2948,10 @@ fn feature_sets_of(element: Element) -> Vec<&'static FeatureSet> {
 /// `network_attribute` returns the network in the syntax of
 /// `#sortnet.network`: the input count, then one list of pairs per layer. The
 /// three lists a selection carries (design decision D26) come only when
-/// `selection` says the function stores the kept values alone. They are
+/// `selection` says the function stores the kept values alone. The three lists are
 /// permission for the pass to leave a position behind, so a function that
-/// writes the whole array must not carry them: it needs every position of every
-/// layer.
+/// writes the whole array must carry no list: the function needs every position of
+/// every layer.
 fn network_attribute(variant: &Variant, selection: Option<&Selection>) -> String {
     let network = &variant.network;
     let mut text = format!("#sortnet.network<{}", network.inputs());
@@ -2875,11 +2967,11 @@ fn network_attribute(variant: &Variant, selection: Option<&Selection>) -> String
 }
 
 impl Function {
-    /// `base` returns the function that `kind` and `order` describe: it is built at
-    /// `feature_sets` and answers from `candidates`. The flag says whether it holds the
-    /// two extra forms of design decisions D21 and D17. [`Function::named`] words its
-    /// symbol and its Rust method from the kind, so every family names its listings the
-    /// one way.
+    /// `base` returns the function that `kind` and `order` describe: the function is
+    /// built at `feature_sets` and answers from `candidates`. The flag says whether
+    /// the function holds the two extra forms of design decisions D21 and D17.
+    /// [`Function::named`] words the symbol and the Rust method of the function from
+    /// the kind, so every family names the listings of the family in one way.
     fn base(
         kind: ListingKind,
         order: Order,
@@ -2903,12 +2995,14 @@ impl Function {
 
     /// `named` returns the symbol and the Rust method of a function of `kind` and
     /// `order` whose listings stand at `feature_sets`. Both are the words of
-    /// [`ListingKind::words`] for the aligned form, the symbol with the CPU feature set
-    /// after them for the two selection families whose function holds its listing at
-    /// one feature set alone, the way design decision D24 named the family, whose every
-    /// function held one. A function of the two Arm feature sets holds one shape at two
-    /// of them, so its symbol names neither and [`crate::generation::listing_name`]
-    /// adds the one each of its two listings sits at.
+    /// [`ListingKind::words`] for the aligned form, with the CPU feature set after the
+    /// words for the two selection families whose function holds the listing of the
+    /// function at one feature set alone. Design decision D24 named the family that
+    /// way, because every function of the family holds one feature set. A function of
+    /// the two Arm feature sets holds one shape at the two Arm feature sets, so the
+    /// symbol of the function names neither Arm feature set, and
+    /// [`crate::generation::listing_name`] adds the feature set that each of the two
+    /// listings of the function stands at.
     fn named(
         kind: &ListingKind,
         order: Order,
@@ -2927,13 +3021,14 @@ impl Function {
 
     /// `symbol_of` returns the name the listing of `form` of a function of `kind` and
     /// `order` answers to, which is the file name of that listing but for the CPU
-    /// feature set [`crate::generation::listing_name`] adds. The words are those of
-    /// [`ListingKind::words`]. The two selection families put the feature set their
-    /// function holds its listing at inside the symbol, the way design decision D24 named
-    /// the family, whose every function held one. A function of the two Arm feature sets
-    /// holds one shape at two of them, so its symbol names neither and
-    /// [`crate::generation::listing_name`] adds the one each of its two listings sits
-    /// at.
+    /// feature set [`crate::generation::listing_name`] adds. The words come from
+    /// [`ListingKind::words`]. The two selection families put the feature set at
+    /// which the function holds the listing inside the symbol, the way design
+    /// decision D24 names the selection family whose function holds a single feature
+    /// set. A function of the two Arm feature sets holds a single shape at both
+    /// feature sets, so the symbol names neither feature set and
+    /// [`crate::generation::listing_name`] adds the feature set at which the listing
+    /// sits.
     fn symbol_of(
         kind: &ListingKind,
         order: Order,
@@ -2973,16 +3068,17 @@ impl Function {
         self.kind.k()
     }
 
-    /// `carried` returns the type of the array a key-value function moves beside its
-    /// keys, and `None` for every other family.
+    /// `carried` returns the type of the array a key-value function moves beside the
+    /// keys of the function, and `None` for every other family.
     pub(crate) fn carried(&self) -> Option<Element> {
         self.kind.carried()
     }
 
     /// `carried_type` returns the type of the array that a stable key-value function
-    /// moves beside its keys, which every writer of a listing of that family needs. The
-    /// constructor of the family is the only thing that fills the type in, so the answer
-    /// of [`Function::carried`] is never empty for a function built there.
+    /// moves beside the keys of the function, which every writer of a listing of that
+    /// family needs. The constructor of the family is the only thing that fills the
+    /// type in, so the answer of [`Function::carried`] is never empty for a function
+    /// built there.
     fn carried_type(&self) -> Element {
         self.carried()
             .expect("a stable key-value function names the type of its values")
@@ -2994,11 +3090,12 @@ impl Function {
         self.kind.part()
     }
 
-    /// `single_candidate` returns the candidate lists of a function that holds one
-    /// network and chooses among none: `lists` copies of `variant`, one for each
-    /// feature set that builds the function, in the order the feature sets stand
-    /// in it. Every family that holds one network per function answers from these,
-    /// since design decision D22 leaves nothing for the timer to choose.
+    /// `single_candidate` returns the candidate lists of a function that holds a
+    /// single network and chooses among none: `lists` copies of `variant`, one for
+    /// each feature set that builds the function, in the order the feature sets
+    /// stand in the list. Every family that holds a single network per function
+    /// answers from the copies, since design decision D22 leaves nothing for the
+    /// timer to choose.
     fn single_candidate(variant: Variant, lists: usize) -> Vec<Arc<[Variant]>> {
         vec![Arc::from(vec![variant]); lists]
     }
@@ -3045,26 +3142,27 @@ impl Function {
     }
 
     /// `topk` returns the top-k function of `element` that answers with the `k`
-    /// values `order` names of its array, over `registers` registers of `lanes`
-    /// lanes, so its array holds `registers * lanes` values (design decision D24).
-    /// Its array holds the registers whole, so every lane of every one of them
-    /// takes part in the network, and the network's promise holds those `k` values
-    /// on the last `k` positions of it: the ascending form keeps the `k` largest
-    /// there, and the descending form runs the same network with every compare the
-    /// other way round, which keeps the `k` smallest.
+    /// values `order` names of the input array, over `registers` registers of
+    /// `lanes` lanes, so the input array holds `registers * lanes` values (design
+    /// decision D24). The whole input array takes part in the network, so every
+    /// lane of every register is a network position, and the network's promise
+    /// holds the `k` values on the last `k` positions: the ascending form keeps
+    /// the `k` largest there, and the descending form runs that network with every
+    /// compare the other way round, which keeps the `k` smallest.
     ///
     /// The symbol names the CPU feature set whose listing the function has, because
-    /// the family was built at the one feature set whose instructions compare the
-    /// type, and that feature set is the only one of most of its functions
+    /// the family was built at the single feature set whose instructions compare the
+    /// type, and that feature set is the only feature set most of the function has
     /// (design decision D6). The `k` answers come out in any order, and the function
-    /// writes those alone: the array it reads keeps every value its caller left
-    /// there, and the caller reads the answers from an array of their own.
+    /// writes only the answers: the input array keeps every value the caller left there,
+    /// and the caller reads the answers from a separate answer array.
     ///
-    /// Both forms of design decision D21 and D17 stand at the AVX-512 feature set
-    /// alone, which is the one whose masked move the pointer form needs, and
-    /// [`Function::forms`] is what keeps them there. The one caller that builds a
-    /// shape to prove a parameter contract clears the flag after building it,
-    /// because nothing dispatches the forms of a shape no caller names.
+    /// The two forms that design decision D21 and D17 name stand at the AVX-512
+    /// feature set alone, which is the single one whose masked move the pointer
+    /// form needs, and [`Function::forms`] is what keeps both there. The only
+    /// caller that builds a shape to prove a parameter contract clears the flag
+    /// after building the shape, because nothing dispatches the forms of a shape no
+    /// caller names.
     fn topk(
         selection: &SelectionNetwork,
         k: u16,
@@ -3094,18 +3192,19 @@ impl Function {
     }
 
     /// `topk_key_value` returns the top-k function of `k`, `pair` and `order`:
-    /// `pair` names the type of its keys and the type of the values that
-    /// stand beside them, and its network moves the `k` keys `order` names, the
+    /// `pair` names the type of the keys and the type of the values that stand
+    /// beside the keys, and the network moves the `k` keys `order` names, the
     /// largest or the smallest, over `registers` registers of `lanes` lanes, beside
-    /// the values that entered beside them (design decisions D24 and D18). The keys and
-    /// their values arrive in two arrays the function only reads, and the two answers
-    /// leave through arrays the caller owns.
+    /// the values that entered beside the keys (design decisions D24 and D18). The
+    /// keys and the values arrive in two arrays the function only reads, and the two
+    /// answers leave through arrays the caller owns.
     ///
-    /// A carried value moves with its key: every compare that moves a key moves
-    /// the value beside it too, under the one decision per pair of design decision
-    /// D18, which is what keeps a value from being copied over its own. The symbol
-    /// names the CPU feature set whose listing the function has, as
-    /// [`Function::symbol_of`] words it.
+    /// A carried value moves with the key beside which the value stands: every
+    /// compare that moves a key moves the paired value too, under the single
+    /// decision per pair that design decision D18 records, which is what keeps a
+    /// value from being copied over a value of the pair. The symbol names the CPU
+    /// feature set whose listing the function has, as [`Function::symbol_of`] words
+    /// the name.
     fn topk_key_value(
         selection: &SelectionNetwork,
         k: u16,
@@ -3136,10 +3235,10 @@ impl Function {
         )
     }
 
-    /// `selection_variant` returns the one candidate of a top-k function: the
+    /// `selection_variant` returns the single candidate of a top-k function: the
     /// selection network of [`topk_sorter_file`] over `registers` registers of
     /// `lanes` lanes, with the three lists of design decision D24 that say which
-    /// positions it keeps.
+    /// positions the network keeps.
     fn selection_variant(
         selection: &SelectionNetwork,
         k: u16,
@@ -3162,22 +3261,21 @@ impl Function {
     /// read-only, each at a 64-byte boundary, and the `2 * half` merged values
     /// answer through an array of the caller's own.
     ///
-    /// The function has no `k` and carries no array beside the values it sorts, so
-    /// nothing of it is a row of either family above: it is the third shape, the one
-    /// the plan lists first and the repository never built. Its one candidate is the
-    /// merge network the caller proved, because a merge network is what makes the
-    /// function cheaper than the sort of the same `2 * half` values, and the network
-    /// of a sorting network would answer right at the cost of that sort
-    /// (`docs/design-rules.md` rule 1).
+    /// The function has no `k` and carries no array beside the sorted values, so no
+    /// row of either family above matches: the merge family is the third shape. The
+    /// single candidate of the function is the merge network the caller proved,
+    /// because a merge network is what makes the function cheaper than the sort of
+    /// `2 * half` values, and the network of a sorting network would answer right at
+    /// the cost of that sort (`docs/design-rules.md` rule 1).
     ///
-    /// The two ends of the order stand the same way round: the ascending function
-    /// asks for two ascending arrays and answers with their ascending merge, the
-    /// descending one for two descending arrays and their descending merge, which is
-    /// the same network with every compare taken the other way round (design decision
-    /// D3). The function has neither the drop-in form of design decision D21 nor the
-    /// multi form of design decision D17: the first would need a count per array, which
-    /// is still an open question, and the second is a loop over a shape
-    /// the checks of the family have to see unlooped first.
+    /// The two ends of the order stand alike: the ascending function asks for two
+    /// ascending arrays and answers with the ascending merge of the pair, the
+    /// descending function asks for two descending arrays and answers with the
+    /// descending merge, which is that network with every compare taken the other
+    /// way round (design decision D3). The function has neither the drop-in form of
+    /// design decision D21 nor the multi form of design decision D17: the first
+    /// would need a count per array, which is still an open question, and the second
+    /// is a loop over a shape the checks of the family have to see unlooped first.
     fn merge(half: u16, element: Element, order: Order, network: &MergeNetwork) -> Function {
         assert!(
             half >= 4 && half.is_power_of_two(),
@@ -3216,26 +3314,26 @@ impl Function {
 
     /// `key_value` returns the key-value function of `element` keys and `carried`
     /// carried values, `length` of each, over `candidates` at `feature_sets`, in
-    /// `order` (design decision D18). It sorts one array of keys and moves the array
-    /// beside it, so it has neither the drop-in form nor the multi form: a caller
-    /// that hands a slice, or many arrays at a stride, has said nothing about where
-    /// the carried values of each one start.
+    /// `order` (design decision D18). The function sorts one array of keys and moves
+    /// the array beside the keys, so the family has neither the drop-in form nor the
+    /// multi form: a caller that hands a slice, or many arrays at a stride, has said
+    /// nothing about where the carried values of each array start.
     ///
     /// The two extra forms of the family answer the question the array form leaves
     /// open, where the carried values of each array start: the pointer form takes the
-    /// first place of two slices and their length, and the multi form takes the first
-    /// array of each pair, a count, and the distance from one array to the next in
-    /// values of that array. Both stand at the one feature set with a
-    /// [`FeatureSet::masked_move`], where the mask of the pointer form exists and the
-    /// family has its widest arrays (design decisions D17, D18 and D21).
+    /// first place of two slices and the length of the arrays, and the multi form
+    /// takes the first array of each pair, a count, and the distance from one array
+    /// to the next in values of that array. Both stand at the single feature set with
+    /// a [`FeatureSet::masked_move`], where the mask of the pointer form exists and
+    /// where the family holds the widest arrays (design decisions D17, D18 and D21).
     ///
     /// `feature_sets` and `candidates` follow the order of [`FEATURE_SETS`], one
-    /// candidate list of each of those feature sets, the way a value sort names the
-    /// feature sets that build it. The name of a listing adds the feature set after
-    /// the symbol (see [`crate::generation::listing_name`]), so the symbol of the
-    /// family stays the one design decision D18 writes for it. The method names the
+    /// candidate list per feature set, the way a value sort names the feature sets
+    /// that build the sort. The name of a listing adds the feature set after the
+    /// symbol (see [`crate::generation::listing_name`]), so the symbol of the family
+    /// stays the symbol design decision D18 writes. The method names the
     /// order only when the sort is descending: the plain name of a pair and a count
-    /// is its ascending sort.
+    /// is the ascending sort of the pair.
     fn key_value(
         candidates: Vec<Arc<[Variant]>>,
         feature_sets: Vec<&'static FeatureSet>,
@@ -3271,16 +3369,16 @@ impl Function {
 
     /// `stable_key_value` returns the stable key-value function of `key` keys and
     /// `carried` carried values, `length` of each, over `candidates` at
-    /// `feature_sets`, in `order` (design decision D18). It sorts the keys and moves
-    /// each carried value to the position its key takes, so two equal keys leave with
-    /// their values in the order they entered in.
+    /// `feature_sets`, in `order` (design decision D18). The function sorts the keys
+    /// and moves each carried value to the position the paired key takes, so two
+    /// equal keys leave with the carried values in the order the values entered in.
     ///
     /// The family holds the aligned form alone: the pointer form would have to say
     /// what the position field of a slice counts, and the multi form what the
     /// position field of the last array of a batch counts, and neither question is
-    /// answered for one array yet. `feature_sets` and `candidates` follow the order of
-    /// [`FEATURE_SETS`], one candidate list of each of those feature sets, as a value
-    /// sort names the feature sets that build it. The name of a listing adds the
+    /// answered for a single array yet. `feature_sets` and `candidates` follow the
+    /// order of [`FEATURE_SETS`], one candidate list per feature set, as a value sort
+    /// names the feature sets that build the sort. The name of a listing adds the
     /// feature set after the symbol (see [`crate::generation::listing_name`]). The
     /// method names the order only when the sort is descending.
     fn stable_key_value(
@@ -3292,8 +3390,8 @@ impl Function {
         order: Order,
     ) -> Function {
         // The low half of the packed word counts the positions, and the pack of a
-        // descending sort counts them back to front, which needs the count to be the
-        // width of that half.
+        // descending sort counts the positions back to front, which needs the count
+        // to be the width of that half.
         assert!(
             length.is_power_of_two(),
             "the stable key-value family holds no array of {length} keys",
@@ -3328,14 +3426,15 @@ impl Function {
         }
     }
 
-    /// `gpu_sort` returns the GPU kernel function of `element` keys, `length` of
-    /// them in `order`, which applies `variant` (design decision D11, option B).
+    /// `gpu_sort` returns the GPU kernel function of `element` keys, `length` of the
+    /// keys in `order`, which applies `variant` (design decision D11, option B).
     ///
-    /// The function holds no CPU feature set. `cargo xtask gen` walks it through
-    /// the GPU route of [`crate::gpu`] to one PTX file, and no crate holds a
-    /// listing of it (design decision D25). Its candidate list holds the network of
-    /// the kernel alone, which [`Function::gpu_variant`] returns: the layout of a
-    /// case follows from its size, so there is no candidate to choose among.
+    /// The function holds no CPU feature set. `cargo xtask gen` walks the function
+    /// through the GPU route of [`crate::gpu`] to one PTX file, and no crate holds a
+    /// listing of the function (design decision D25). The candidate list holds the
+    /// network of the kernel alone, which [`Function::gpu_variant`] returns: the
+    /// layout of a case follows from the size of the case, so the list holds no
+    /// candidate to choose among.
     fn gpu_sort(element: Element, length: u16, order: Order, variant: Variant) -> Function {
         Function::base(
             ListingKind::GpuSort {
@@ -3351,9 +3450,9 @@ impl Function {
         )
     }
 
-    /// `gpu_variant` returns the one network a GPU kernel function applies, and
-    /// nothing for a function of another family. The GPU route writes it into the
-    /// stage 1 that `--sortnet-to-gpu` reads.
+    /// `gpu_variant` returns the single network a GPU kernel function applies, and
+    /// nothing for a function of another family. The GPU route writes the network
+    /// into the stage 1 that `--sortnet-to-gpu` reads.
     pub(crate) fn gpu_variant(&self) -> Option<&Variant> {
         if self.family() != Kind::GpuSort {
             return None;
@@ -3368,9 +3467,9 @@ impl Function {
     }
 
     /// `listing` returns the listing of `form` of the function at `feature_set`, and
-    /// nothing when the function holds no such listing there. It is the one name the
-    /// run writes the file under, the symbol the file defines and the count of values
-    /// the listing moves; see [`ListingId`].
+    /// nothing when the function holds no such listing there. The answer holds the
+    /// name the run writes the file under, the symbol the file defines and the count
+    /// of values the listing moves; see [`ListingId`].
     pub(crate) fn listing(
         &self,
         form: Form,
@@ -3381,8 +3480,8 @@ impl Function {
 
     /// `drop_in_symbol` returns the symbol of the pointer form of the function: the
     /// masked form of design decision D21, which the dispatcher of the drop-in sort
-    /// calls with a slice and a top-k function calls with the first `n` values of one
-    /// and an array for its answers.
+    /// calls with a slice, and a top-k function calls with the first `n` values of a
+    /// slice plus an answer array of the caller's own.
     pub(crate) fn drop_in_symbol(&self) -> String {
         Function::symbol_of(&self.kind, self.order, Form::Pointer, &self.feature_sets)
     }
@@ -3392,7 +3491,7 @@ impl Function {
     }
 
     /// `multi_symbol` returns the symbol of the multi form of the function,
-    /// which sorts `count` arrays of this length in one call
+    /// which sorts `count` arrays of the length of the function in one call
     /// (design decision D17).
     pub(crate) fn multi_symbol(&self) -> String {
         Function::symbol_of(&self.kind, self.order, Form::Multi, &self.feature_sets)
@@ -3402,7 +3501,7 @@ impl Function {
     /// symbol of the array form, [`Function::drop_in_symbol`] of the masked form of
     /// design decision D21, and [`Function::multi_symbol`] of the multi form of design
     /// decision D17. The CPU feature set that [`crate::generation::listing_name`] adds
-    /// to it belongs to the listing, not to the function.
+    /// to the symbol belongs to the listing, not to the function.
     pub(crate) fn form_symbol(&self, form: Form) -> String {
         match form {
             Form::Aligned => self.symbol.clone(),
@@ -3412,8 +3511,8 @@ impl Function {
     }
 
     /// `multi_method` returns the Rust method of the multi form that takes the
-    /// arrays back to back. The other two multi methods add a suffix to its
-    /// name (design decision D17).
+    /// arrays back to back. The other two multi methods add a suffix to the plain
+    /// multi name (design decision D17).
     pub(crate) fn multi_method(&self) -> String {
         format!("{}_multi", self.method)
     }
@@ -3431,11 +3530,11 @@ impl Function {
     }
 
     /// `forms` returns every form the run writes for the function at `feature_set`,
-    /// in the order the listings and the tables name them: the aligned form, the
+    /// in the order the listings and the tables name the forms: the aligned form, the
     /// pointer form of design decision D21 and the multi form of design decision D17. A
     /// function that `feature_set` does not build has no form there. Every consumer
     /// that asks how many listings one candidate makes, which bindings to declare, or
-    /// which listings a package holds reads this one answer.
+    /// which listings a package holds reads the single answer given here.
     pub(crate) fn forms(&self, feature_set: &FeatureSet) -> Vec<Form> {
         if !self.builds_at(feature_set) {
             return Vec::new();
@@ -3451,12 +3550,13 @@ impl Function {
         if feature_set.masked_move {
             forms.push(Form::Pointer);
         }
-        // The multi form of the key-value family stands at the one feature set that
-        // holds its widest arrays, which is the one with the masked move, so the four
-        // narrower rows keep their array form alone. The multi form of the top-k
-        // family stands there too: a function of that family is built at one feature
-        // set at a time, and its two forms answer at the same one as its array does
-        // (design decisions D17, D18, D21 and D24).
+        // The multi form of the key-value family stands at the single feature set
+        // that holds the widest arrays of the family, which is the feature set with
+        // the masked move, so the four narrower rows keep the array form alone. The
+        // multi form of the top-k family stands there too: a function of that family
+        // is built at a single feature set at a time, and the two extra forms answer
+        // at that feature set, as the array form does (design decisions D17, D18, D21
+        // and D24).
         match self.kind.family() {
             Kind::Sort => forms.push(Form::Multi),
             Kind::TopK | Kind::KeyValue => {
@@ -3464,21 +3564,22 @@ impl Function {
                     forms.push(Form::Multi);
                 }
             }
-            // The merge family has no multi form: its two arrays and its answer name
-            // three strides a caller would have to keep straight, and the checks of the
-            // family have to see one merge unlooped first. The stable key-value family
-            // holds the aligned form alone, as its constructor says, and so does the
-            // top-k family that carries values: its constructor clears the extra forms,
-            // so `extra_forms` above already answers for it. A GPU kernel builds
-            // no CPU listing at all (`docs/gpu-lowering.md`).
+            // The merge family has no multi form: the two input arrays and the answer
+            // name three strides a caller would have to keep straight, and the checks
+            // of the family have to see one merge unlooped first. The stable key-value
+            // family holds the aligned form alone, as the constructor says, and so
+            // does the top-k family that carries values: the constructor of that
+            // family clears the extra forms, so `extra_forms` above already answers
+            // for the family. A GPU kernel builds no CPU listing at all
+            // (`docs/gpu-lowering.md`).
             Kind::Merge | Kind::StableKeyValue | Kind::TopKKeyValue | Kind::GpuSort => {}
         }
         forms
     }
 
     /// `holds_form` tells whether the function has `form` at any of the CPU feature
-    /// sets that build it. The lists of the bindings name one line per function that
-    /// holds a form, wherever the form of that family stands.
+    /// sets that build the function. The lists of the bindings name one line per
+    /// function that holds a form, wherever the form of that family stands.
     pub(crate) fn holds_form(&self, form: Form) -> bool {
         self.feature_sets
             .iter()
@@ -3486,17 +3587,19 @@ impl Function {
     }
 
     /// `own_listing_forms` returns the forms whose listing the run wrote at the CPU
-    /// feature set that runs another feature set's listing in place of its own, or
-    /// `None` when no run recorded the answer for this function yet. A run records it
-    /// before any binding names a listing, which is why the absence of an answer is a
-    /// mistake in the run and not a form that ships no listing.
+    /// feature set that runs another feature set's listing in place of the feature
+    /// set's own, or `None` when no run recorded the answer for the function yet. A
+    /// run records the answer before any binding names a listing, which is why the
+    /// absence of an answer is a mistake in the run and not a form that ships no
+    /// listing.
     pub(crate) fn own_listing_forms(&self) -> Option<&[Form]> {
         self.own_forms.as_deref()
     }
 
     /// `record_own_listing_forms` stores the forms whose listing a run wrote at the
-    /// CPU feature set that runs another feature set's listing in place of its own
-    /// (design decision D23), which is what [`crate::generation::listing_row`] reads.
+    /// CPU feature set that runs another feature set's listing in place of the
+    /// feature set's own (design decision D23), which is what
+    /// [`crate::generation::listing_row`] reads.
     pub(crate) fn record_own_listing_forms(&mut self, forms: Vec<Form>) {
         self.own_forms = Some(forms);
     }
@@ -3510,16 +3613,18 @@ impl Function {
     }
 
     /// `feature_set_names` returns the names of the CPU feature sets that build the
-    /// function, in the order of [`FEATURE_SETS`]. The list of functions names them so
-    /// that a test and the benchmark ask each function at its own feature sets, which
-    /// differ by element type: only two feature sets compare the two 16-bit floats, and
-    /// only the AVX-512 feature set offers the masked listing of the drop-in sort.
+    /// function, in the order of [`FEATURE_SETS`]. The list of functions names the
+    /// feature sets so that a test and the benchmark ask each function at the feature
+    /// sets of the function, which differ by element type: only two feature sets
+    /// compare the two 16-bit floats, and only the AVX-512 feature set offers the
+    /// masked listing of the drop-in sort.
     pub(crate) fn feature_set_names(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.feature_sets.iter().map(|feature_set| feature_set.name)
     }
 
-    /// `feature_sets` returns the CPU feature sets that build the function, in the order of
-    /// [`FEATURE_SETS`]. They are the indexes of [`Function::candidates`].
+    /// `feature_sets` returns the CPU feature sets that build the function, in the
+    /// order of [`FEATURE_SETS`]. A position of the answer is an index of
+    /// [`Function::candidates`].
     pub(crate) fn feature_sets(&self) -> &[&'static FeatureSet] {
         &self.feature_sets
     }
@@ -3533,10 +3638,10 @@ impl Function {
 
     /// `name_at` returns the name the generated files of the function carry at
     /// `feature_set`: the symbol of the function for every family, and the symbol
-    /// with the feature set after it for the two key-value families (design decision
-    /// D18), whose listings name their feature set inside the file the way their file
-    /// names do. The other families name their function once and let the file name
-    /// take the feature set.
+    /// with the feature set after the symbol for the two key-value families (design
+    /// decision D18), whose listings name the feature set inside the file the way
+    /// the file names do. The other families name the function once and let the
+    /// file name carry the feature set.
     pub(crate) fn name_at(&self, feature_set: &FeatureSet) -> String {
         if matches!(self.family(), Kind::KeyValue | Kind::StableKeyValue) {
             crate::generation::listing_name(&self.symbol, feature_set)
@@ -3546,29 +3651,29 @@ impl Function {
     }
 
     /// `stage1` returns the MLIR of the function with the network of
-    /// `variant`, before any lowering, naming its function `name`. The
+    /// `variant`, before any lowering, naming the function `name`. The
     /// generator passes [`Function::name_at`]; a test that wants the plain
-    /// symbol passes it.
+    /// symbol passes the plain symbol.
     pub(crate) fn stage1(&self, variant: &Variant, name: &str) -> String {
         self.stages(variant, Form::Aligned, name)
     }
 
     /// `stage1_masked` returns the MLIR of the drop-in form of the function
-    /// (design decision D21). It takes the first place of a slice and the number
-    /// of values to move, and reads and writes exactly that many of them with
-    /// masked moves, so the caller needs neither the 64-byte alignment of design
-    /// decision D6 nor a copy into an aligned array (design decision D4). Its
-    /// `length` never exceeds the function's own size, which the dispatcher of
-    /// the drop-in sort sees to.
+    /// (design decision D21). The form takes the first place of a slice and the
+    /// number of values to move, and reads and writes exactly that many values
+    /// with masked moves, so the caller needs neither the 64-byte alignment of
+    /// design decision D6 nor a copy into an aligned array (design decision D4).
+    /// The `length` parameter never exceeds the size of the function, which the
+    /// dispatcher of the drop-in sort sees to.
     pub(crate) fn stage1_masked(&self, variant: &Variant) -> String {
         let name = self.drop_in_symbol();
         self.stages(variant, Form::Pointer, &name)
     }
 
     /// `stage1_multi` returns the MLIR of the multi form of the function
-    /// (design decision D17). It takes the first array, a count and a stride, and
-    /// sorts `count` arrays one after another, each one `stride` values past
-    /// the last. It reads and writes exactly the values of each array, with
+    /// (design decision D17). The form takes the first array, a count and a stride,
+    /// and sorts `count` arrays one after another, each array `stride` values past
+    /// the last. The form reads and writes exactly the values of each array, with
     /// unaligned moves, because the caller's stride keeps no array but the
     /// first at a 64-byte boundary.
     pub(crate) fn stage1_multi(&self, variant: &Variant) -> String {
@@ -3576,13 +3681,13 @@ impl Function {
         self.stages(variant, Form::Multi, &name)
     }
 
-    /// `stage1_kernel` returns the multi form of the function under its own symbol
-    /// rather than under the `_multi` symbol of design decision D17. The pass
-    /// `--sortnet-to-gpu` names the kernel it builds after the function the apply
-    /// sat in, and a host loads a kernel by the name the catalog gives the case, so
+    /// `stage1_kernel` returns the multi form of the function under the function's own
+    /// symbol rather than under the `_multi` symbol of design decision D17. The pass
+    /// `--sortnet-to-gpu` names the kernel after the function that holds the apply
+    /// operation, and a host loads a kernel by the name the catalog gives the case, so
     /// the two names have to be one name (design decision D11). The multi form names
-    /// its function once, in its own line; a form that names none is an error of
-    /// the generator, not a kernel with the wrong name.
+    /// the function once, in a single line; a form that names no function is an error
+    /// of the generator, not a kernel with the wrong name.
     pub(crate) fn stage1_kernel(&self, variant: &Variant) -> Result<String, String> {
         let multi_name = self.multi_symbol();
         let multi = self.stages(variant, Form::Multi, &multi_name);
@@ -3599,7 +3704,7 @@ impl Function {
     /// has more inputs than the function has values, the vector the network
     /// sorts is of the network's size and holds the key that sorts last
     /// everywhere else. The padding therefore stays behind the values, and no
-    /// memory past them is written.
+    /// memory past the values is written.
     fn stages(&self, variant: &Variant, form: Form, name: &str) -> String {
         if self.family() == Kind::StableKeyValue {
             assert_eq!(
@@ -3620,8 +3725,8 @@ impl Function {
         let (ind, key, value) = (shape.ind, key.as_str(), value.as_str());
         let wide_move = shape.wide_move;
         // `map` returns the three lines of the mapping of design decision D3 that
-        // turn `from` into `to`, which the stable key-value family writes the same
-        // way, so both draw on [`key_map`].
+        // turn `from` into `to`, which the stable key-value family writes too, so both
+        // draw on [`key_map`].
         let map = |stem: &str, from: &str, to: &str| key_map(ind, key, stem, from, to);
         // The names of the vector the network sorts: before and after the
         // sort, each without and with the padding.
@@ -3649,9 +3754,9 @@ impl Function {
         );
         let simple = m == n || wide_move;
         // The carried vector of a key-value sort enters the op beside the keys and
-        // leaves it paired with them: the second result holds, at every position,
-        // the carried value that entered beside the key of the first result there
-        // (design decision D18).
+        // leaves the op paired with the keys: the second result holds, at every
+        // position, the carried value that entered beside the key of the first result
+        // there (design decision D18).
         let (apply_keys, apply_carried, key_result, carried_result) = if simple {
             (unsorted, "%carried_input", sorted, "%sorted_carried")
         } else {
@@ -3721,21 +3826,22 @@ impl Function {
 
     /// `packed_stages` returns the MLIR of one stable key-value function of design
     /// decision D18, which [`Function::stages`] does not write: the family sorts no
-    /// vector of keys. One word holds the key of a pair in its high half and the
-    /// position of that pair in its low half, the plain network of that size sorts
-    /// the words, and one move takes the carried values to the positions the words
-    /// carry. A compare that exchanges two words exchanges their positions too, and
-    /// two equal keys are ranked by their positions, which is what keeps the promise
-    /// the family makes.
+    /// vector of keys. One word holds the key of a pair in the high half of the word
+    /// and the position of that pair in the low half, the plain network of that size
+    /// sorts the words, and one move takes the carried values to the positions the
+    /// words carry. A compare that exchanges two words exchanges the paired positions
+    /// too, and two equal keys are ranked by the position of each key, which is what
+    /// keeps the promise the family makes.
     ///
     /// The word is of [`packed_key`], twice the width of the key, so the key and the
-    /// position each have a half of it and never overlap. The position a lane counts
-    /// with follows the direction the network ranks its compares in, so that a tie
-    /// between two equal keys always breaks the way the family promises, and the
-    /// padding of a network wider than the array counts at the far end of the same
-    /// field: a padding word then sorts behind every word of the array even where the
-    /// array holds the key that sorts last, which a plain sort may leave free because
-    /// its padding value equals the value it replaces.
+    /// position each have a half of the word and never overlap. The position a lane
+    /// counts with follows the direction in which the network ranks the compares of
+    /// the network, so that a tie between two equal keys always breaks the way the
+    /// family promises, and the padding of a network wider than the array counts at
+    /// the far end of that field: a padding word then sorts behind every word of the
+    /// array even where the array holds the key that sorts last, which a plain sort
+    /// may leave free because the padding value of a word equals the value the
+    /// padding replaces.
     fn packed_stages(&self, variant: &Variant, name: &str) -> String {
         let n = self.length();
         let m = variant.network.inputs();
@@ -3762,12 +3868,12 @@ impl Function {
         let values = format!("vector<{n}x{}>", carried.memory_type());
         let value_mem = format!("memref<{n}x{}>", carried.memory_type());
         let movement = self.packed_move(name);
-        // The position one lane counts with. An ascending sort ranks the larger word
-        // behind, so lane `i` counts up from zero; a descending one ranks the larger
+        // The position a lane counts with. An ascending sort ranks the larger word
+        // behind, so lane `i` counts up from zero; a descending sort ranks the larger
         // word first, so lane `i` counts down from `m - 1`. Either way the lanes
         // beside the array, which hold the key that sorts last, count at the other
-        // end of the field from the lanes of the array, so they cannot share a
-        // position with one of them.
+        // end of the field from the lanes of the array, so a lane beside the array
+        // cannot share a position with a lane of the array.
         let position = |lane: u16| -> u16 {
             match self.order {
                 Order::Ascending => lane,
@@ -3792,7 +3898,7 @@ impl Function {
             text,
             "func.func @{name}(%values: {key_mem}, %carried: {value_mem}) {{"
         );
-        // Every constant of the function, named once at its top.
+        // Every constant of the function, named once at the top of the function.
         let _ = writeln!(text, "{ind}%c0 = arith.constant 0 : index");
         if key.compares_with_keys() {
             let _ = writeln!(text, "{ind}%one = arith.constant dense<1> : {keys}");
@@ -3817,8 +3923,9 @@ impl Function {
             m - 1,
         );
         if movement == Move::Gather {
-            // The two hold the gather in place: the vector it overwrites, and the
-            // mask that reads every lane of the array. The tree needs neither.
+            // The two constants hold the gather in place: the vector the gather
+            // overwrites, and the mask that reads every lane of the array. The
+            // tree needs neither.
             let _ = writeln!(text, "{ind}%zeros = arith.constant dense<0> : {values}");
             let _ = writeln!(
                 text,
@@ -3854,10 +3961,10 @@ impl Function {
             source = "%keys";
             source_type = keys.clone();
         }
-        // The key of a pair reaches the high half of its word through the wider type
-        // of the word, widened the way the plain sort of that type reads the key: a
+        // The key of a pair reaches the high half of the packed word through the wider
+        // type of the word, widened the way the plain sort of that type reads the key: a
         // key that compares as signed stays signed, which is what leaves the pack in
-        // the order the plain sort of the word orders its values in.
+        // the order the plain sort of the word orders the values of the word in.
         let extend = if key.is_unsigned() { "extui" } else { "extsi" };
         let _ = writeln!(
             text,
@@ -3931,8 +4038,9 @@ impl Function {
             "{ind}vector.store {sorted_keys}, %values[%c0]{aligned} : \
              {key_mem}, {memory}"
         );
-        // The mask is the invariant of the whole move: without it the move would
-        // read at the address the key sits at, and the array has no such byte.
+        // The mask is the invariant of the whole move: without the mask the move
+        // would read at the address the key sits at, and the array holds no such
+        // byte.
         let _ = writeln!(
             text,
             "{ind}%low_masked = arith.andi {sorted}, %posmask : {words}"
@@ -3940,9 +4048,9 @@ impl Function {
         let mut masked = "%low_masked".to_string();
         let mut masked_type = words.clone();
         if self.order == Order::Descending {
-            // A descending sort ranks the larger word first, so the pack counted the
-            // positions back to front. `m - 1` is the field's whole width, so flipping
-            // it with the mask reads the position of the lane that entered there.
+            // A descending sort ranks the larger word first, so the pack counts the
+            // positions back to front. `m - 1` is the field's whole width, so the xor
+            // with the mask reads the position of the lane that entered the pack.
             let _ = writeln!(
                 text,
                 "{ind}%low_flip = arith.xori %low_masked, %posmask : {words}"
@@ -3951,7 +4059,7 @@ impl Function {
         }
         if packed.bits() > 32 {
             // The count of an index is the width a move of one register indexes at, so
-            // the low half of the word comes down to it before the cast.
+            // the cast keeps the low half of the packed word.
             let _ = writeln!(
                 text,
                 "{ind}%low_int = arith.trunci {masked} : {masked_type} to vector<{n}xi32>"
@@ -3986,11 +4094,11 @@ impl Function {
 
     /// `packed_move` returns the final move of the stable key-value listing that the
     /// file named `name` holds. Only the feature set of 512-bit registers reaches for
-    /// the tree, and the aligned name of the family carries it
+    /// the tree, and the aligned name of the family carries the choice of move
     /// ([`Function::name_at`]): the gather is one operation over the whole array, so
-    /// every other feature set keeps it, and the tree, whose permutes read a register
-    /// at a time, belongs to no listing of a narrower one. Where the feature set holds
-    /// the choice, [`stable_move`] answers it.
+    /// every other feature set keeps the gather, and the tree, whose permutes read a
+    /// register at a time, belongs to no listing of a narrower feature set. Where the
+    /// feature set holds the choice, [`stable_move`] answers the question.
     fn packed_move(&self, name: &str) -> Move {
         let carried = self.carried_type();
         if !name.ends_with(&format!("_{}", top_avx512().name)) {
@@ -4003,15 +4111,15 @@ impl Function {
 
     /// `packed_tree` appends the lines of the move of [`Move::Tree`] to `text`: the
     /// values of the second array, one register at a time, and for every register of
-    /// the answer the tree of [`Tree::level`] that picks its value out of them. The
-    /// masked position of a lane is the index of every permute and every branch, so
-    /// one index vector serves the whole move.
+    /// the answer the tree of [`Tree::level`] that picks the value of the register out
+    /// of the values. The masked position of a lane is the index of every permute and
+    /// every branch, so one index vector serves the whole move.
     fn packed_tree(&self, text: &mut String, ind: &str, carried: Element) {
         let n = self.length();
         let bits = u16::try_from(carried.bits()).expect("a value has at most 64 bits");
         // The values of one register of the machine, and the count of registers the
         // array needs. The counts of the family are powers of two, so the array fills
-        // its last register exactly.
+        // the last register of the array exactly.
         let whole = top_avx512().register_bits / bits;
         let lanes = n.min(whole);
         let registers = n / lanes;
@@ -4021,7 +4129,7 @@ impl Function {
         let single = permute_intrinsic(carried, lanes, false);
         let value_mem = format!("memref<{n}x{}>", carried.memory_type());
         let aligned = aligned_attribute();
-        // Every register of the array stands in a vector of its own, which the tree
+        // Every register of the array stands in a separate vector, which the tree
         // reads as many times as the answer has registers.
         let mut values = Vec::new();
         for register in 0..registers {
@@ -4045,8 +4153,9 @@ impl Function {
             values.push(vector);
         }
         // The count each branch of the tree compares a position with: the position of
-        // the first register of its upper half, from which a lane at or above it
-        // reads. The constants of the whole move are named once, before its first use.
+        // the first register of the upper half of the tree, from which a lane at or
+        // above the position reads. The constants of the whole move are named once,
+        // before the first use of a constant.
         let mut width = 4;
         while width <= registers {
             let mut lo = 0;
@@ -4155,13 +4264,13 @@ impl Function {
     }
 
     /// `banner` returns the comments that open the stage-1 file of one form. Each
-    /// family writes its own, because the families promise different things about the
-    /// memory they touch, so a family that answers nothing here fails the build rather
-    /// than speak with the words of the sort.
+    /// family writes a banner of the family, because the families promise different
+    /// things about the memory a listing touches, so a family that answers nothing here
+    /// fails the build rather than speak with the words of the sort.
     fn banner(&self, variant: &Variant, form: Form) -> String {
         match self.family() {
-            // The one network a `cargo xtask lower` run applies can be a selection
-            // network, which keeps positions of the array it reads.
+            // The single network a `cargo xtask lower` run applies can be a selection
+            // network, which keeps positions of the array the network reads.
             Kind::Sort if variant.selection.is_some() => self.in_array_banner(variant, form),
             Kind::Sort => self.sort_banner(variant, form),
             Kind::TopK => self.topk_banner(variant, form),
@@ -4170,7 +4279,7 @@ impl Function {
             Kind::Merge => self.merge_banner(variant),
             Kind::GpuSort => self.gpu_banner(variant),
             // The family sorts no vector of keys: [`Function::packed_stages`] writes
-            // its stage 1, and [`Function::packed_banner`] opens it.
+            // the stage 1 of the family, and [`Function::packed_banner`] opens the file.
             Kind::StableKeyValue => {
                 unreachable!("the stable key-value family writes its own stage 1")
             }
@@ -4180,9 +4289,9 @@ impl Function {
     /// `merge_banner` returns the comments that open the stage-1 file of a merge
     /// function.
     fn merge_banner(&self, variant: &Variant) -> String {
-        // The contract of the family is the merge contract: the two arrays are
-        // sorted when they arrive and stay untouched, and the answer holds the
-        // values of both and nothing else.
+        // The contract of the family is the merge contract: the two input arrays are
+        // sorted on arrival and stay untouched, and the answer holds the
+        // values of both arrays and nothing else.
         let n = self.length();
         let half = self
             .part()
@@ -4238,8 +4347,8 @@ impl Function {
 
     /// `topk_banner` returns the comments that open the stage-1 file of a top-k
     /// function of `form`. The two ways a selection can be written to memory differ
-    /// in what the caller may read afterwards, so the banner says which one this
-    /// function is. The same decision decides the network attribute
+    /// in what the caller may read afterwards, so the banner names the form of the
+    /// function. That decision also decides the network attribute
     /// (design decision D26).
     fn topk_banner(&self, variant: &Variant, form: Form) -> String {
         let selection = variant
@@ -4259,7 +4368,7 @@ impl Function {
         match form {
             // The pointer form of design decision D21: the mask is the whole
             // promise about where the listing reads, and the padding of the
-            // lanes behind it keeps them out of the answer.
+            // lanes behind the mask keeps the padding out of the answer.
             Form::Pointer => comment(&format!(
                 "Moves the {kept} {which} values of type {name} out of the first \
                  `length` values of the array the function reads and into the \
@@ -4306,8 +4415,8 @@ impl Function {
     }
 
     /// `in_array_banner` returns the comments that open the stage-1 file of a
-    /// function that keeps the positions of a selection network in the array it
-    /// reads, which the one network a `cargo xtask lower` run applies can be.
+    /// function that keeps the positions of a selection network in the array the
+    /// function reads, the shape a `cargo xtask lower` run applies.
     fn in_array_banner(&self, variant: &Variant, form: Form) -> String {
         let n = self.length();
         let selection = variant
@@ -4317,8 +4426,8 @@ impl Function {
         let kept = selection.keeps.len();
         let name = self.element.name();
         let order = self.order.word();
-        // The network that keeps its positions in the array it reads is the one a
-        // `cargo xtask lower` run applies, and that run names the file it read.
+        // The network that keeps the positions inside the read array is the network
+        // a `cargo xtask lower` run applies, and that run names the read file.
         let file = variant
             .path()
             .expect("the network a lower run applies names the file it came from");
@@ -4366,7 +4475,8 @@ impl Function {
     }
 
     /// `key_value_banner` returns the comments that open the stage-1 file of a
-    /// key-value function of `form`, which moves a value beside every key it sorts.
+    /// key-value function of `form`, which moves a value beside every key the
+    /// function sorts.
     fn key_value_banner(&self, variant: &Variant, form: Form) -> String {
         let n = self.length();
         let m = variant.network.inputs();
@@ -4375,8 +4485,8 @@ impl Function {
             .expect("a key-value function names the type of its values")
             .name();
         // One head per way of reaching the array, one phrase per origin, one
-        // tail per way of reaching the array: the three say what the function
-        // does, which network it uses, and how the array reaches memory.
+        // tail per way of reaching the array: the three say what the function does,
+        // which network the function holds, and how the array reaches memory.
         let name = self.element.name();
         let order = self.order.word();
         let phrase = variant.phrase();
@@ -4434,7 +4544,7 @@ impl Function {
     }
 
     /// `sort_banner` returns the comments that open the stage-1 file of a sort of
-    /// `form`, which promises the order of the array and nothing beside it.
+    /// `form`, which promises the order of the array and nothing else.
     fn sort_banner(&self, variant: &Variant, form: Form) -> String {
         let n = self.length();
         let m = variant.network.inputs();
@@ -4487,9 +4597,9 @@ impl Function {
 }
 
 /// The words a banner uses about where an array stands in memory. `subject` names
-/// the arrays and what they do there, and `decisions` names the design decisions that
-/// ask for it, which a reader can look up. A banner that denies the boundary puts
-/// the denial into `subject`.
+/// the arrays and what the arrays do in memory, and `decisions` names the design
+/// decisions that ask for the boundary, which a reader can look up. A banner that
+/// denies the boundary puts the denial into `subject`.
 fn boundary_words(subject: &str, decisions: &str) -> String {
     format!("{subject} at a 64-byte boundary ({decisions})")
 }
@@ -4519,10 +4629,10 @@ fn comment(text: &str) -> String {
 
 /// `key_map` returns the three lines of the mapping of design decision D3 that turn
 /// the vector `from` of type `key` into the vector `to`, under `stem`, at the
-/// indentation `ind`: the sign of every value, the bits to flip with it, and the
-/// result. The map is its own inverse, so the same three lines turn the keys back,
-/// which is what keeps the pair exact. The constant each line reads is named at the
-/// top of the function that calls this one.
+/// indentation `ind`: the sign of every value, the bits to flip with the sign, and
+/// the result. Applying the map twice gives the key back, so the three lines also
+/// turn the keys back, which is what keeps the pair exact. The constant each line reads is named at
+/// the top of the function that calls the helper.
 fn key_map(ind: &str, key: &str, stem: &str, from: &str, to: &str) -> String {
     format!(
         "{ind}%{stem}_sign = arith.shrsi {from}, %sign_shift : {key}\n\
@@ -4532,9 +4642,9 @@ fn key_map(ind: &str, key: &str, stem: &str, from: &str, to: &str) -> String {
 }
 
 /// The carried array of a key-value sort (design decision D18): one value beside
-/// each key, moved by every compare that moves its key and read by none of them.
-/// The pass never compares a carried value, so its type answers nothing about
-/// signedness.
+/// each key, moved by every compare that moves the paired key and read by no
+/// compare. The pass never compares a carried value, so the type of a value answers
+/// nothing about signedness.
 struct Carried {
     /// The type of one carried value.
     element: Element,
@@ -4558,25 +4668,27 @@ impl Carried {
     }
 
     /// `pad` returns the literal a carried lane behind the mask of the pointer form
-    /// holds. Nothing reads it back: the key beside it sorts last, so the lane ends
-    /// up behind every pair the caller owns, and no move writes it out. Any value of
-    /// the type would do; this is the one the key reads already name.
+    /// holds. Nothing reads the literal back: the key beside the lane sorts last, so
+    /// the lane ends up behind every pair the caller owns, and no move writes the lane
+    /// out. Any value of the type would do; the literal is the value the key reads
+    /// already name.
     fn pad(&self) -> String {
         self.element.pad(Order::Ascending)
     }
 }
 
-/// The shape of one stage-1 file: what the function sorts, how wide its vector
-/// is, and how the array reaches memory. The three parts of the file build on
-/// these facts, each with one decision per way of reaching the array.
+/// The shape of one stage-1 file: what the function sorts, the lane count of the
+/// vector the file moves, and how the array reaches memory. The three parts of
+/// the file build on the three facts, each with one decision per way of reaching
+/// the array.
 struct Stage1Shape<'a> {
     /// The function the file is for.
     function: &'a Function,
     /// The network the file applies.
     variant: &'a Variant,
-    /// How the function reaches its array.
+    /// How the function reaches the array.
     form: Form,
-    /// The inputs of its network, at least `n`.
+    /// The inputs of the network, at least `n`.
     m: u16,
     /// The lanes of the vector the function moves and sorts.
     width: u16,
@@ -4585,9 +4697,10 @@ struct Stage1Shape<'a> {
     /// The carried array of a key-value sort, which the function moves beside the
     /// keys, and `None` for every other family (design decision D18).
     carried: Option<Carried>,
-    /// The name the function in the text carries. It is the symbol of the function
-    /// at every family but the key-value one, which names the function after the
-    /// feature set its listing stands at (design decision D18).
+    /// The name the function in the text carries. The name is the symbol of the
+    /// function at every family but the key-value family, which names the function
+    /// after the feature set at which the listing of the function stands (design
+    /// decision D18).
     name: String,
     /// The indent of a line inside the loop of the multi form.
     ind: &'static str,
@@ -4597,7 +4710,8 @@ struct Stage1Shape<'a> {
 
 impl Stage1Shape<'_> {
     /// `of` returns the shape of the stage-1 file of `function`, with the network
-    /// of `variant`, the array access of `form`, and `name` on its function.
+    /// of `variant`, the array access of `form`, and `name` as the name of the
+    /// function in the text.
     fn of<'a>(
         function: &'a Function,
         variant: &'a Variant,
@@ -4611,27 +4725,28 @@ impl Stage1Shape<'_> {
         // register of the network under a mask, as the drop-in form does. The odd
         // width of the array is not a type `llc` can legalize for `f16` or `bf16`
         // once the move is unaligned, and the lanes behind the mask hold the
-        // padding, so one masked move covers the values of the array and what the
-        // network needs beside them. The other elements read the width they sort.
+        // padding, so one masked move covers the values of the array and the lanes
+        // the network needs beyond the values. Every other element reads a vector of
+        // `n` lanes.
         let wide_move = form == Form::Multi && m > n && element.hardware().is_some();
         let width = match form {
             // The masked read and the masked write of the pointer form move the
-            // lanes of the slice, and the filler holds the lanes the network
-            // needs beside them, so the moves stay inside what the caller owns
-            // and the network still sees whole registers.
+            // lanes of the slice, and the filler holds the padding lanes of the
+            // register, so the moves stay inside what the caller owns and the
+            // network still sees whole registers.
             Form::Pointer | Form::Aligned => n,
             Form::Multi if wide_move => m,
             Form::Multi => n,
         };
         let stored = match form {
-            // The masked form of a float that maps moves the bits of its values,
-            // because those bits are what the key maps (design decision D3). A float
-            // the hardware compares is moved as its own type in every form.
+            // The masked form of a float that maps moves the mapped bits of the
+            // values, because the key maps the bits (design decision D3). A float
+            // the hardware compares moves as the float type in every form.
             Form::Pointer if element.compares_with_keys() => format!("i{}", element.bits()),
             Form::Pointer | Form::Aligned | Form::Multi => element.memory_type(),
         };
-        // One array is sorted at the top level of the function, and the multi
-        // form sorts its arrays inside the body of its loop.
+        // One array sorts at the top level of the function, and the multi form
+        // sorts the arrays inside the body of the loop.
         let ind = if form == Form::Multi { "    " } else { "  " };
         Stage1Shape {
             function,
@@ -4678,32 +4793,32 @@ impl Stage1Shape<'_> {
         format!("memref<?x{}>", self.stored)
     }
 
-    /// `out` is the count of values the function writes to an array of its own,
-    /// which its caller owns: the `k` largest of a top-k function, and `None` for a
-    /// function that writes its answer back into the array it read (design decision
-    /// D24).
+    /// `out` is the count of values the function writes to a separate array,
+    /// which the caller owns: the `k` largest of a top-k function, and `None` for a
+    /// function that writes the answer back into the array the function read (design
+    /// decision D24).
     fn out(&self) -> Option<u16> {
         self.function.k()
     }
 
     /// `merge` is the count of values of each of the two sorted arrays a merge
-    /// function reads, and `None` for every other family. The two arrays are the
-    /// file's only way in: their halves are read one after the other into the vector
-    /// of `n` values the network takes, and the merged values leave through the array
-    /// the caller owns.
+    /// function reads, and `None` for every other family. The two arrays are the only
+    /// way into the file: the halves of the arrays are read one after the other into
+    /// the vector of `n` values the network takes, and the merged values leave
+    /// through the array the caller owns.
     fn merge(&self) -> Option<u16> {
         self.function.part()
     }
 
     /// `keys` returns the MLIR type of a vector of `count` values of the type the
-    /// network sorts, its keys for a float that maps.
+    /// network sorts, the bits as an integer for a float that maps.
     fn keys(&self, count: u16) -> String {
         format!("vector<{count}x{}>", self.element().sorted_type())
     }
 
     /// `prologue` returns the comment on the float order, the alias of the
-    /// network, the signature, and the constants the form needs before it reads
-    /// the array.
+    /// network, the signature, and the constants the form needs before the first
+    /// read of the array.
     fn prologue(&self) -> String {
         let n = self.n();
         let m = self.m;
@@ -4734,12 +4849,12 @@ impl Stage1Shape<'_> {
         );
         match form {
             Form::Aligned => {
-                // The second array of a top-k function holds the values the
-                // network keeps, which its caller owns: nothing of the array the
-                // function reads reaches memory (design decision D24). The second
-                // array of a key-value function holds the values it carries
-                // beside the keys (design decision D18). A function of both families
-                // takes both input arrays and hands back both answer arrays.
+                // The second array of a top-k function holds the values the network
+                // keeps, which the caller owns: nothing of the array the function reads
+                // reaches memory (design decision D24). The second array of a key-value
+                // function holds the values the function carries beside the keys
+                // (design decision D18). A function of both families takes both input
+                // arrays and hands back both answer arrays.
                 let arguments = match (self.out(), &self.carried) {
                     (Some(kept), Some(carried)) => format!(
                         "%values: {memref}, %carried: {}, %out: memref<{kept}x{stored}>, \
@@ -4753,7 +4868,7 @@ impl Stage1Shape<'_> {
                     (None, Some(carried)) => {
                         format!("%values: {memref}, %carried: {}", carried.memref(n))
                     }
-                    // The two sorted arrays of a merge function are its whole
+                    // The two sorted arrays of a merge function form the whole
                     // input, each half the length the network divides by two, and
                     // the merged values answer through the array of the caller's
                     // own.
@@ -4773,10 +4888,11 @@ impl Stage1Shape<'_> {
             }
             Form::Pointer => {
                 // The pointer form of a key-value sort takes the two slices of one
-                // pair, the keys and the values beside them, and reads the first
-                // `length` places of each (design decision D21). The answers of a top-k
-                // function leave through an array of the caller's own; a value sort
-                // writes its answer back into the array it read (design decision D24).
+                // pair, the key slice and the value slice, and reads the first
+                // `length` places of each (design decision D21). The answers of a
+                // top-k function leave through an array of the caller's own; a
+                // value sort writes the answer back into the read array (design
+                // decision D24).
                 let carried = self.carried.as_ref().map_or(String::new(), |carried| {
                     format!("%carried: {}, ", carried.memref(n))
                 });
@@ -4793,12 +4909,12 @@ impl Stage1Shape<'_> {
             }
             Form::Multi => {
                 // The multi form of a key-value sort walks the arrays of keys and
-                // the carried arrays beside them, each with its own stride: the two
-                // element types differ, so one distance in values cannot serve both
-                // (design decisions D17 and D18). The multi form of a top-k function
-                // answers through an array of the caller's own, at a stride of its
-                // own beside the stride of the arrays it reads (design decisions D17
-                // and D24).
+                // the carried arrays at two strides: the two element types differ,
+                // so one distance in values cannot answer for both types (design
+                // decisions D17 and D18). The multi form of a top-k function answers
+                // through an array of the caller's own, at a stride of the answers
+                // beside the strides of the read arrays (design decisions D17 and
+                // D24).
                 let (carried, carried_stride) =
                     self.carried
                         .as_ref()
@@ -4834,8 +4950,8 @@ impl Stage1Shape<'_> {
         match form {
             Form::Aligned | Form::Multi | Form::Pointer => {
                 if m > n {
-                    // The padding, of the type the network sorts, so that it stays
-                    // behind the values of the array.
+                    // The padding, of the type the network sorts, so that the padding
+                    // stays behind the values of the array.
                     let _ = writeln!(
                         text,
                         "  %filler = arith.constant dense<{}> : {}",
@@ -4844,8 +4960,9 @@ impl Stage1Shape<'_> {
                     );
                     if let Some(carried) = &self.carried {
                         // The carried values of the padding lanes hold no value the
-                        // function stores: their keys sort last, so they and their
-                        // values both stay behind the values of the array.
+                        // function stores: the keys of the padding lanes sort last, so
+                        // the padding lanes and the carried values of the padding lanes
+                        // both stay behind the values of the array.
                         let _ = writeln!(
                             text,
                             "  %carried_filler = arith.constant dense<0> : {}",
@@ -4855,7 +4972,7 @@ impl Stage1Shape<'_> {
                 }
                 if wide_move {
                     // The mask of the read and of the write: the lanes of the array,
-                    // and none of the padding beside them.
+                    // and none of the padding beside the lanes.
                     let _ = writeln!(text, "  %c{n} = arith.constant {n} : index");
                     let _ = writeln!(text, "  %mask = vector.create_mask %c{n} : vector<{m}xi1>");
                 }
@@ -4864,11 +4981,11 @@ impl Stage1Shape<'_> {
         if form == Form::Multi {
             // The pointer arrives as the static memref of the first array,
             // because the bare-pointer calling convention passes only a
-            // pointer. The cast widens it to the `count * stride` values the
+            // pointer. The cast widens the memref to the `count * stride` values the
             // multi spans, and an unaligned move reads each array there, so
             // the caller's stride needs no alignment (design decision D17). The
-            // carried array of a key-value sort spans the same count of its own
-            // values at its own stride.
+            // carried array of a key-value sort spans an equal count of carried
+            // values at a separate stride.
             let _ = writeln!(text, "  %span = arith.muli %count, %stride : index");
             let _ = writeln!(
                 text,
@@ -4890,9 +5007,10 @@ impl Stage1Shape<'_> {
             }
             if let Some(kept) = self.out() {
                 // The answers of a top-k function leave through an array the caller
-                // owns, at a stride the caller chooses. It gets the same widening as
-                // the arrays it reads, so its stride needs no alignment either
-                // (design decisions D17 and D24).
+                // owns, at a stride the caller chooses. The answer array gets a
+                // widening equal to the widening of the arrays the function reads, so
+                // the stride of the answer array needs no alignment either (design
+                // decisions D17 and D24).
                 let _ = writeln!(
                     text,
                     "  %answer_span = arith.muli %count, %out_stride : index"
@@ -4936,9 +5054,9 @@ impl Stage1Shape<'_> {
         match form {
             Form::Aligned | Form::Multi => {
                 // `%values` is the argument of the aligned form and the cast
-                // result of the multi form; the multi reads each array where its
-                // index meets the stride. Only the aligned form promises a
-                // 64-byte start, so only the read of it says so.
+                // result of the multi form; the multi reads each array where the index
+                // of the array meets the stride. Only the aligned form promises a
+                // 64-byte start, so only the aligned form says so.
                 let (at, read_from, at_64) = if form == Form::Multi {
                     ("%offset", rows, "")
                 } else {
@@ -4946,14 +5064,14 @@ impl Stage1Shape<'_> {
                 };
                 if let Some(half) = self.merge() {
                     // The two sorted arrays of a merge function are read one per
-                    // array, each exactly its own `half` of values, and the two
-                    // inserts put them one behind the other in the vector the
+                    // array, each exactly the `half` of values of the array, and the two
+                    // inserts put the halves one behind the other in the vector the
                     // network takes. The value the empty vector starts at never
-                    // survives: every lane of it is written by one of the two
+                    // survives: every lane of the vector is written by one of the two
                     // reads. The lowering of the two reads and the two inserts is
                     // one aligned move per array and one insert of the second
                     // into the register of the first, so the merge costs nothing
-                    // beside what the sort of the same values already costs.
+                    // beside what the sort of the values already costs.
                     let part = format!("vector<{half}x{stored}>");
                     let part_memref = format!("memref<{half}x{stored}>");
                     let zero = if self.element().is_float() {
@@ -4992,10 +5110,10 @@ impl Stage1Shape<'_> {
                     // The carried array of the aligned form starts at a 64-byte
                     // boundary like the keys do, which the type of the caller's
                     // array guarantees. The multi form reads each carried array
-                    // where its index meets the caller's own stride, the way it
-                    // reads the keys. Either way the two reads move the same
-                    // lanes, which is what keeps a value beside its own key
-                    // (design decision D18).
+                    // where the index of the array meets the stride the caller chooses,
+                    // the way the multi form reads the keys. Either way the two reads
+                    // move matching lanes, which is what keeps a value beside the paired
+                    // key (design decision D18).
                     let (at, read_from, at_64, carried_from) = if form == Form::Multi {
                         ("%carried_offset", carried.rows(), "", "%carried_values")
                     } else {
@@ -5021,12 +5139,13 @@ impl Stage1Shape<'_> {
             }
             Form::Pointer => {
                 // The padding sits in the bits domain, where the read of a
-                // float stays until the key map turns it (design decision D3). A
-                // sort hands the padded lanes to the far end of its sorted array,
-                // so they take the value that sorts last; a function of the top-k
-                // family picks its answer from one end of the order alone, so the
-                // lanes behind its mask have to sit at the other end, which is the
-                // opposite value of the same order (design decisions D24 and D21).
+                // float stays until the key map turns the padding (design decision D3).
+                // A sort hands the padded lanes to the far end of the sorted array, so
+                // the lanes take the value that sorts last; a function of the top-k
+                // family picks the answer of the function from one end of the order
+                // alone, so the lanes behind the mask of the function have to sit at
+                // the other end, at the opposite value of that order (design decisions
+                // D24 and D21).
                 let behind = match self.function.family() {
                     Kind::TopK => match self.function.order {
                         Order::Ascending => Order::Descending,
@@ -5036,9 +5155,10 @@ impl Stage1Shape<'_> {
                         self.function.order
                     }
                     // A merge function is read by two whole aligned arrays and
-                    // answers through a third, so it has no masked form whose lanes
-                    // would need a padding value at all. The stable key-value family
-                    // holds no masked form either, and reaches no masked read here.
+                    // answers through a third array, so the family has no masked form
+                    // whose lanes would need a padding value at all. The stable
+                    // key-value family holds no masked form either, so no masked read
+                    // stands in the listing of the family.
                     Kind::Merge | Kind::StableKeyValue => {
                         unreachable!("{}: its family builds no masked form", self.function.symbol)
                     }
@@ -5063,10 +5183,10 @@ impl Stage1Shape<'_> {
                      {{in_bounds = [true]}} : {memref}, {value}"
                 );
                 if let Some(carried) = &self.carried {
-                    // The same mask moves the carried values of the slice, so the
-                    // two arrays are read to the same place and no lane beside the
-                    // caller's pairs enters the network (design decisions D4, D18
-                    // and D21).
+                    // One mask moves the carried values of the slice beside the keys,
+                    // so both arrays are read to one place and no lane beside the
+                    // pairs of the caller enters the network (design decisions D4,
+                    // D18 and D21).
                     let _ = writeln!(
                         text,
                         "  %carried_pad = arith.constant {} : {}",
@@ -5110,11 +5230,11 @@ impl Stage1Shape<'_> {
         let mut text = String::new();
         match form {
             Form::Aligned => {
-                // A selection promises the kept positions alone. When they are
-                // the last of the array, the function moves those and leaves the
-                // rest of the array where its caller left it: the whole-array
-                // store would write back values the network never ordered, and
-                // costs a move per register (design decision D26).
+                // A selection promises the kept positions alone. When the kept
+                // positions are the last of the array, the function moves the kept
+                // values and leaves the rest of the array where the caller left the
+                // rest: the whole-array store would write back values the network
+                // never ordered, and costs a move per register (design decision D26).
                 let store = match (self.variant.tail(form, n), self.out()) {
                     // The kept values leave through the array the caller owns.
                     // Nothing of the array the function read reaches memory, so no
@@ -5128,7 +5248,7 @@ impl Stage1Shape<'_> {
                              vector.store %answer, %out[%c0] : memref<{out}x{stored}>, {answer}\n"
                         );
                         // The kept values leave beside the kept keys: the two
-                        // moves read the same lanes of the two reordered vectors,
+                        // moves read matching lanes of the two reordered vectors,
                         // so a pair reaches the caller as the pair that entered
                         // together (design decision D18).
                         match &self.carried {
@@ -5155,19 +5275,19 @@ impl Stage1Shape<'_> {
                              vector.store %answer, %values[%c{first}] : {memref}, {answer}\n  "
                         )
                     }
-                    // The merged values of a merge function leave through the array
-                    // the caller holds for them. That array stands at a 64-byte
-                    // boundary beside the two it reads, which the type of the
-                    // caller's array guarantees, so its move says so and the whole
-                    // answer leaves in aligned moves
-                    // (design decision D6).
+                    // The merged values of a merge function leave through the answer
+                    // array the caller holds. The answer array stands at a 64-byte
+                    // boundary beside the two input arrays, which the type of the
+                    // caller's array guarantees, so the move of the answer says so and
+                    // the whole answer leaves in aligned moves (design decision D6).
                     (None, _) if self.merge().is_some() => format!(
                         "  vector.store %sorted, %out[%c0]{aligned} : {memref}, {value}\n  "
                     ),
                     (None, _) => {
-                        // A key-value sort writes the carried values back beside the
-                        // keys it sorted, in the array they came from: the two moves
-                        // together are what keeps every value beside its own key
+                        // A key-value sort writes the sorted keys back to the key
+                        // array and the carried values back to the carried array, the
+                        // array each value came from. The two moves together keep
+                        // every value paired with the key the value entered with
                         // (design decision D18).
                         let mut moved = format!(
                             "  vector.store %sorted, %values[%c0]{aligned} : {memref}, {value}\n"
@@ -5214,8 +5334,8 @@ impl Stage1Shape<'_> {
                     );
                     if let Some(carried) = &self.carried {
                         // One mask writes both arrays, so the pairs the caller owns
-                        // leave as the pairs that entered and no place beside them
-                        // is touched (design decisions D4, D18 and D21).
+                        // leave as the pairs that entered, and the write touches no
+                        // byte beyond the pairs (design decisions D4, D18 and D21).
                         let _ = writeln!(
                             moved,
                             "  vector.transfer_write %sorted_carried, %carried[%c0], %mask \
@@ -5230,9 +5350,9 @@ impl Stage1Shape<'_> {
             Form::Multi => {
                 let moved = match self.out() {
                     // The answers of a top-k function leave through the array of the
-                    // caller's own, `out_stride` values apart, while the arrays they
-                    // came from stay as their caller left them (design decisions D17
-                    // and D24).
+                    // caller's own, `out_stride` values apart, while the read arrays
+                    // hold the values the caller put there (design decisions D17 and
+                    // D24).
                     Some(out) => {
                         let first = n - out;
                         let answer = format!("vector<{out}x{stored}>");
@@ -5247,7 +5367,7 @@ impl Stage1Shape<'_> {
                     }
                     None if wide_move => {
                         // One masked move writes the values of the array and leaves the
-                        // padding behind them, unread and unwritten.
+                        // padding behind the values unread and unwritten.
                         format!(
                             "vector.maskedstore %values[%offset], %mask, %sorted : \
                              {rows}, vector<{m}xi1>, {value}"
@@ -5296,8 +5416,8 @@ impl Stage1Shape<'_> {
 }
 
 /// `two` returns the function of the tests that need a function of the catalog and
-/// nothing more: two `u32` values in `order`, whose network is the one compare of a
-/// 2-input sorter.
+/// nothing more: two `u32` values in `order`, whose network is the single compare of
+/// a 2-input sorter.
 #[cfg(test)]
 pub(crate) fn two(order: Order) -> Function {
     let network = Network::new(2, vec![vec![sortnet_network::Pair::new(0, 1).unwrap()]]).unwrap();
@@ -5318,8 +5438,8 @@ mod tests {
     use sortnet_network::Pair;
 
     /// Every sort uses the matrix construction over the smallest power of two of
-    /// registers that holds its values, because the construction needs a power
-    /// of two. A sort of one register is the bitonic sorter.
+    /// registers that holds the values of the sort, because the construction needs a
+    /// power of two. A sort of one register is the bitonic sorter.
     #[test]
     fn registers_round_up_to_a_power_of_two() {
         assert_eq!(registers_for(16, 16), 1);
@@ -5332,10 +5452,10 @@ mod tests {
         assert_eq!(registers_for(512, 2), 256);
     }
 
-    /// The merge family holds one function per size of its table, per type that the
-    /// instructions compare and per end of the order, each with one candidate: the network
-    /// of Batcher's odd-even merge of two sorted parts, which is the routine of
-    /// `cargo xtask network batcher --left n --right n`.
+    /// The merge family holds one function per size of the table of the family, per
+    /// type that the instructions compare and per end of the order, each with a single
+    /// candidate: the network of Batcher's odd-even merge of two sorted parts, which is
+    /// the routine of `cargo xtask network batcher --left n --right n`.
     #[test]
     fn the_merge_family_holds_every_size_type_and_end_of_its_table() {
         let functions = fixtures::merges();
@@ -5424,10 +5544,10 @@ mod tests {
     }
 
     /// The network of the merge family merges two sorted parts and sorts nothing else: on
-    /// every pair of sorted halves of 0s and 1s it answers with the sorted whole, and it is
-    /// no sorting network, which is the whole of the family's cheapness. A network that
-    /// sorted the values it is handed would cost the sort beside it
-    /// (`docs/design-rules.md` rule 1).
+    /// every pair of sorted halves of 0s and 1s the network answers with the sorted
+    /// whole, and the network is no sorting network, which is the whole cheapness of the
+    /// family. A network that sorted the values handed in would cost the sort beside the
+    /// merge (`docs/design-rules.md` rule 1).
     #[test]
     fn a_merge_network_merges_two_sorted_parts_and_is_no_sorting_network() {
         for half in [4_u16, 8] {
@@ -5437,7 +5557,8 @@ mod tests {
             assert_eq!(network.inputs(), length, "a merge of two parts of {half}");
             for left in 0..=half {
                 for right in 0..=half {
-                    // A sorted part of 0s and 1s is its 0s followed by its 1s.
+                    // A sorted part of 0s and 1s holds the 0s of the part followed
+                    // by the 1s of the part.
                     let part = |ones: u16, size: u16| -> Vec<bool> {
                         (0..size).map(|place| place >= size - ones).collect()
                     };
@@ -5479,8 +5600,8 @@ mod tests {
         );
     }
 
-    /// A function of 3 values with a network of 4 pads its keys to 4, sorts
-    /// them, and stores only its own 3 values.
+    /// A function of 3 values with a network of 4 pads the keys of the function to 4,
+    /// sorts the padded keys, and stores only the 3 values of the function.
     fn padded_function(element: Element) -> (Function, Variant) {
         let pairs = |list: &[(u16, u16)]| -> Vec<Pair> {
             list.iter()
@@ -5520,9 +5641,9 @@ mod tests {
     }
 
     /// The drop-in form pads a masked read in the bits domain, where the read
-    /// of a float stays before the key map of design decision D3. The map is its
-    /// own inverse, so the padding of the read is the key flipped back into
-    /// bits, not the key itself.
+    /// of a float stays before the key map of design decision D3. Applying the map
+    /// twice gives the key back, so the padding of the read is the key flipped back
+    /// into bits, not the plain key.
     #[test]
     fn the_padding_bits_of_a_masked_read_map_to_the_key_that_sorts_last() {
         for element in Element::ALL {
@@ -5540,7 +5661,7 @@ mod tests {
     }
 
     /// The drop-in form of a padded function reads and writes at the width of the
-    /// slice, under a mask of the length, and pads what it read up to the width of
+    /// slice, under a mask of the length, and pads the read values up to the width of
     /// the network, so the network never sees a lane the caller does not own (design
     /// decisions D4 and D21).
     #[test]
@@ -5559,8 +5680,9 @@ mod tests {
         assert!(text.contains("  vector.transfer_write %sorted, %values[%c0], %mask {in_bounds = [true]} : vector<3xi32>, memref<3xi32>\n"));
     }
 
-    /// The drop-in form of a float reads the bits of its values, which is what
-    /// its key maps, so it needs no bitcast at either end.
+    /// The drop-in form of a float reads the bits of the values of the float, which
+    /// is what the key map of design decision D3 maps, so the form needs no bitcast at
+    /// either end.
     #[test]
     fn the_drop_in_form_of_a_float_sorts_the_bits_it_reads() {
         let (function, variant) = padded_function(Element::F32);
@@ -5582,9 +5704,9 @@ mod tests {
     /// The multi form of design decision D17 sorts every array inside the body of
     /// one loop. The pointer arrives as the static memref of the first array,
     /// because the bare-pointer calling convention passes a pointer and nothing
-    /// else, and the cast widens it to the `count * stride` values the multi
-    /// spans. Each array is read and written unaligned at its own offset, always
-    /// exactly the `n` values it owns (design decision D4).
+    /// else, and the cast widens the memref to the `count * stride` values the multi
+    /// spans. Each array is read and written unaligned at the offset of the array,
+    /// always exactly the `n` values the array owns (design decision D4).
     #[test]
     fn the_multi_form_sorts_every_array_of_its_loop() {
         let (function, variant) = padded_function(Element::U32);
@@ -5643,7 +5765,7 @@ mod tests {
         );
     }
 
-    /// What the loop moves stays outside it: the constants of the network are
+    /// What the loop moves stays outside the loop: the constants of the network are
     /// loop invariants, so the loop holds the load, the network, and the store
     /// of one array and nothing else that the aligned form does not hold too.
     #[test]
@@ -5668,9 +5790,10 @@ mod tests {
         }
     }
 
-    /// The multi form reads the values of an array and bitcasts them to their
-    /// keys, the way the aligned form does: unlike the drop-in form it moves
-    /// exactly the values of one array rather than a masked register of bits.
+    /// The multi form reads the values of an array and bitcasts the values to the
+    /// paired keys, the way the aligned form does: unlike the drop-in form, the multi
+    /// form moves exactly the values of one array rather than a masked register of
+    /// bits.
     #[test]
     fn the_multi_form_of_a_float_bitcasts_the_values_it_reads() {
         let (function, variant) = padded_function(Element::F32);
@@ -5761,9 +5884,9 @@ mod tests {
         ));
     }
 
-    /// A sort of more values than one register holds has the matrix network
-    /// first and the network of `data/` for its own length second, so that
-    /// the generator can keep the faster one (design decision D22).
+    /// A sort of more values than a register holds has the matrix network
+    /// first and the network of `data/` for the length of the sort second, so that
+    /// the generator can keep the faster network (design decision D22).
     #[test]
     fn beyond_one_register_the_network_of_data_is_the_second_candidate() {
         let functions = fixtures::sorts();
@@ -5793,11 +5916,11 @@ mod tests {
         assert_eq!(u32_17[1].describe(), "data/sort-017.txt");
     }
 
-    /// A sort whose values fit in one register keeps the network of `data/`
-    /// and offers the bitonic sorter of the register beside it, so that the
+    /// A sort whose values fit in one register keeps the network of `data/` and offers
+    /// the bitonic sorter of the register beside the network of `data/`, so that the
     /// model of the feature set can keep either (design decision D22). The matrix
-    /// construction proves every round it appends, which makes the bitonic
-    /// sorter of 16 values a sorting network of 16 inputs
+    /// construction proves every round the construction appends, which makes the
+    /// bitonic sorter of 16 values a sorting network of 16 inputs
     /// (`docs/design-rules.md` rule 1).
     #[test]
     fn a_one_register_sort_offers_the_bitonic_sorter_as_its_second_candidate() {
@@ -5836,10 +5959,11 @@ mod tests {
     /// `data/` holds two networks of 56 inputs: the network of the rule of design
     /// decision D1 and the network of fewer layers. The second joins every sort
     /// of 56 values that holds the first, and no function of another length, so
-    /// that the two compete at the same functions and the model keeps the cheaper
-    /// of them (design decision D22). It joins last, so that a tie keeps the rule.
-    /// The network has 56 inputs, past the reach of a proof, so the random checks
-    /// of `crates/tools/sortnet-network/tests/data_files.rs` are what show that it sorts.
+    /// that the two compete at one set of functions and the model keeps the cheaper
+    /// of the two (design decision D22). The second joins last, so that a tie keeps the
+    /// rule. The network has 56 inputs, past the reach of a proof, so the random checks
+    /// of `crates/tools/sortnet-network/tests/data_files.rs` are what show that the
+    /// network sorts.
     #[test]
     fn the_second_network_of_56_inputs_joins_where_the_network_of_the_file_joins() {
         let functions = fixtures::sorts();
@@ -5888,12 +6012,12 @@ mod tests {
         }
     }
 
-    /// The four lengths that `data/` gained each hold a network of their own, so
-    /// every sort of one of them has that network among its candidates at every
-    /// feature set that reaches an instruction at 56 lanes of the type. The two
-    /// 16-bit floats are the exception the rule of design decision D1 already makes:
-    /// a network of a count of them that is not a power of two reaches no machine
-    /// instruction, so only the padded matrix network is their candidate.
+    /// Each of the four lengths holds a network of the length in `data/`, so every sort
+    /// of one of the four lengths has that network among the candidates of the sort at
+    /// every feature set that reaches an instruction at 56 lanes of the type. The two
+    /// 16-bit floats are the exception the rule of design decision D1 already makes: a
+    /// network of a count of float lanes that is not a power of two reaches no machine
+    /// instruction, so only the padded matrix network is the candidate of the floats.
     #[test]
     fn a_new_length_offers_the_network_of_its_own_length_as_a_candidate() {
         let functions = fixtures::sorts();
@@ -5947,7 +6071,7 @@ mod tests {
         }
     }
 
-    /// The network of 52 inputs is the one of its length with the fewest layers
+    /// The network of 52 inputs is the network of that length with the fewest layers
     /// that the source list gives: 19 layers at 407 compares.
     #[test]
     fn the_network_of_52_inputs_holds_407_compares_in_19_layers() {
@@ -5973,10 +6097,10 @@ mod tests {
 
     /// `data/` holds two networks of six inputs: the network of the rule of design
     /// decision D1 and the second candidate of a sort of six 64-bit values. The
-    /// rule keeps its file, which [`sorters`] reads as the one network of the
-    /// length, and the second network joins the list last, so that a tie keeps
-    /// the rule. It joins the sorts of a 64-bit type at a 512-bit register alone,
-    /// where a layer of a network costs one write to a mask register.
+    /// rule keeps the file of the rule, which [`sorters`] reads as the single network
+    /// of the length, and the second network joins the list last, so that a tie keeps
+    /// the rule. The second network joins the sorts of a 64-bit type at a 512-bit
+    /// register alone, where a layer of a network costs one write to a mask register.
     #[test]
     fn the_second_six_value_network_joins_the_64_bit_sorts_of_one_register_only() {
         let functions = fixtures::sorts();
@@ -6014,9 +6138,10 @@ mod tests {
             .expect("the second network of six values sorts every input");
     }
 
-    /// A sort of one register whose length is no power of two pads its bitonic
-    /// sorter to the next power of two, the way the matrix network of several
-    /// registers pads, because the construction takes a power of two of lanes.
+    /// A sort of one register whose length is no power of two pads the bitonic
+    /// sorter of the sort to the next power of two, the way the matrix network of
+    /// several registers pads, because the construction takes a power of two of
+    /// lanes.
     #[test]
     fn a_one_register_sort_pads_the_bitonic_sorter_to_a_power_of_two() {
         let functions = fixtures::sorts();
@@ -6037,12 +6162,13 @@ mod tests {
         }
     }
 
-    /// The two sizes with no network of their own get a matrix network at
+    /// The two sizes with no network of the sizes of `data/` get a matrix network at
     /// every feature set and for every element type: the values fill `registers`
     /// registers of `lanes` values, and the network has exactly that many
-    /// inputs, so the sort pads nothing. The network of `data/` for that many
-    /// inputs sorts the columns while `data/` holds one. Above its reach, the
-    /// widest network of `data/` sorts them, over as many lanes as needed.
+    /// inputs, so the sort pads nothing. The network of `data/` of that input
+    /// count sorts the columns where `data/` holds a network of that count. Above the
+    /// reach of a network of `data/`, the widest network of `data/` sorts the columns,
+    /// over as many lanes as needed.
     #[test]
     fn the_two_sizes_without_a_network_of_their_own_are_matrix_networks() {
         let functions = fixtures::sorts();
@@ -6102,8 +6228,8 @@ mod tests {
 
     /// 512 values of 64 bits at SSE4.2 fill 256 registers of 2 values, which
     /// is the widest array the catalog holds and above the reach of `data/`.
-    /// Its columns are sorted by the 128-input network of `data/` built as a
-    /// matrix of 2 lanes.
+    /// The columns of the array are sorted by the 128-input network of `data/` built
+    /// as a matrix of 2 lanes.
     #[test]
     fn the_widest_sort_builds_its_column_sorter_from_the_widest_network() {
         let functions = fixtures::sorts();
@@ -6123,10 +6249,10 @@ mod tests {
     }
 
     /// The three lists of a selection are permission for the pass to leave a
-    /// position behind (design decision D26). They may reach a listing only with the
+    /// position behind (design decision D26). A list may reach a listing only with the
     /// store that writes the kept positions alone: a store of the whole array
     /// needs every position of every layer. `cargo xtask gen` makes both store
-    /// forms of one selection network, so both are checked here.
+    /// forms of one selection network, so the test checks both store forms.
     #[test]
     fn the_lists_of_a_selection_travel_with_the_store_of_its_kept_values() {
         let root = fixtures::root();
@@ -6178,10 +6304,10 @@ mod tests {
     /// one function per row of [`TOPK_ROWS`], element type, register count, group of
     /// [`topk_groups`] and order, at every feature set whose
     /// [`crate::generation::FamilyRow::topk`] row is true and that compares the type
-    /// and pays for the registers, and every one of them keeps its `k` answers for a
-    /// store of its own. The test reads the whole family: a shape whose network the
-    /// builder of D24 cannot prove is no function at all, and that is the rule that
-    /// decides which sizes the family has.
+    /// and pays for the registers, and every function keeps the `k` answers of the
+    /// function for a store of the function's own. The test reads the whole family: a
+    /// shape whose network the builder of D24 cannot prove is no function at all, and
+    /// that is the rule that decides which sizes the family has.
     #[test]
     fn the_top_k_family_holds_the_shapes_whose_network_is_proved() {
         let functions = fixtures::topks();
@@ -6219,9 +6345,9 @@ mod tests {
         for function in functions {
             assert_eq!(function.family(), Kind::TopK, "{}", function.symbol);
             // The two Arm feature sets of a shape share one function, because the
-            // choice of design decision D23 compares their two listings and writes the
-            // cheaper alone. Every other feature set holds a function of its own, and
-            // its symbol names that feature set.
+            // choice of design decision D23 compares the two listings of the pair and
+            // writes the cheaper alone. Every other feature set holds a function of the
+            // feature set, and the symbol of the function names that feature set.
             match function.feature_sets.as_slice() {
                 [only] => assert!(
                     only.name != NEON_SET && only.name != SVE2_SET,
@@ -6257,8 +6383,8 @@ mod tests {
                 },
                 "the symbol names the method and, for one listing, the feature set"
             );
-            // The largest form of a shape carries no order marker in its name and
-            // the smallest form carries the word `Order` writes in a name.
+            // The largest form of a shape carries no order marker in the name of the
+            // form and the smallest form carries the word `Order` writes in a name.
             let marker = match function.order {
                 Order::Ascending => "",
                 Order::Descending => "_desc",
@@ -6299,9 +6425,10 @@ mod tests {
             );
             // A row of the family table has the pointer form of design decision D21
             // and the multi form of design decision D17; the two shapes of the
-            // parameter check are no row of it and have neither. Which feature set
-            // the two forms stand at is the generator's decision, not the
-            // catalog's (`Function::forms`, design decisions D17 and D21).
+            // parameter check are no row of the table and have neither. Which feature
+            // set the two forms stand at is the decision of the generator, not the
+            // decision of the catalog (`Function::forms`, design decisions D17 and
+            // D21).
             assert_eq!(
                 function.extra_forms,
                 !topk_check_shape(function),
@@ -6368,11 +6495,12 @@ mod tests {
             sizes.sort_unstable();
             sizes
         };
-        // The sizes a type holds follow from its width, from the rows whose `k` fits
-        // one of its registers, and from the registers each feature set pays for, so
-        // a new row of the table adds its sizes at every feature set of the family:
-        // one entry per function, which is two of them where the family answers in
-        // both orders, and more where two rows hold one size or two feature sets do.
+        // The sizes a type holds follow from the width of the type, from the rows
+        // whose `k` fits one register of the type, and from the registers each feature
+        // set pays for, so a new row of the table adds the sizes of the row at every
+        // feature set of the family: one entry per function, which is two entries where
+        // the family answers in both orders, and more where two rows hold one size or
+        // two feature sets do.
         let expected = |element: Element| -> Vec<u16> {
             let mut sizes: Vec<u16> = Vec::new();
             for (k, registers) in TOPK_ROWS {
@@ -6399,13 +6527,13 @@ mod tests {
         }
     }
 
-    /// The top-k family that answers beside its values (design decisions D24 and
-    /// D18) holds one function per pair of [`TOPK_KV_PAIRS`], per register count of
-    /// [`TOPK_ROWS`] and per order, at the one feature set whose instructions compare
-    /// the keys and move a carried value. Each takes two arrays it only reads and
-    /// hands the `k` keys of its end of the order back beside their values, so its
-    /// stage-1 file names four arrays, carries the values through the op, and stores
-    /// each answer once.
+    /// The top-k family that answers beside the values of the keys (design decisions
+    /// D24 and D18) holds one function per pair of [`TOPK_KV_PAIRS`], per register
+    /// count of [`TOPK_ROWS`] and per order, at the single feature set whose
+    /// instructions compare the keys and move a carried value. Each function takes two
+    /// arrays the function only reads and hands the `k` keys of the end of the order
+    /// back beside the paired values, so the stage-1 file names four arrays, carries
+    /// the values through the op, and stores each answer once.
     #[test]
     fn the_top_k_family_that_carries_values_takes_two_arrays_and_answers_with_two() {
         let functions = fixtures::topk_key_values();
@@ -6426,7 +6554,8 @@ mod tests {
                     }
                     for order in Order::ALL {
                         // The largest form of a shape carries no order marker, and the
-                        // smallest form names its order as a value sort does.
+                        // smallest form names the order of the function as a value
+                        // sort does.
                         let marker = match order {
                             Order::Ascending => "",
                             Order::Descending => "_desc",
@@ -6452,10 +6581,10 @@ mod tests {
         );
         for function in functions {
             assert_eq!(function.family(), Kind::TopKKeyValue, "{}", function.symbol);
-            // The family that carries values stays at the one feature set: D24
-            // measured the cost of a carried value beside the keys there, and the
-            // check of D24 reads one network per line of its list, which the two Arm
-            // listings of one shape are not.
+            // The family that carries values stays at the single feature set: design
+            // decision D24 records the cost of a carried value beside the keys there,
+            // and the check of design decision D24 reads one network per line of the
+            // list of the decision, which the two Arm listings of one shape are not.
             assert_eq!(
                 function.feature_sets.len(),
                 1,
@@ -6603,9 +6732,9 @@ mod tests {
 
     /// The check of the parameter (design decision D24) builds the two shapes of
     /// [`TOPK_CHECKS`]: the 4 largest and the 16 largest of 64 `u32`, four registers
-    /// of 16 lanes apiece. Each keeps its own `k`, which no row of the family table
-    /// holds, so that the check runs the builder, the lowering and the binding on a
-    /// count the family does not ship.
+    /// of 16 lanes apiece. Each shape keeps a separate `k`, which no row of the family
+    /// table holds, so that the check runs the builder, the lowering and the binding
+    /// on a count the family does not ship.
     #[test]
     fn the_parameter_check_builds_a_count_the_family_table_does_not_hold() {
         let checks = fixtures::topk_checks();
@@ -6678,21 +6807,22 @@ mod tests {
 
     /// The family of design decision D18 holds one function for each pair of
     /// [`KV_PAIRS`] at each count of [`KV_LENGTHS`] and in each order, at every CPU
-    /// feature set that builds its key and holds its count. AVX-512 holds all five
-    /// counts; the four feature sets below it hold the three that fit their
-    /// registers, because D18 measured that every pair spills from eight keys up on
-    /// a machine of 16 registers. A pair the key-value drop-in sort takes holds the
-    /// short counts of [`KV_SHORT_LENGTHS`] at AVX-512 beside the rest. Every key is
-    /// an integer or a float the hardware cannot compare, which is the one the key
-    /// map of design decision D3 turns into an integer before the apply. The catalog
-    /// offers the multi form of design decision D17 and the pointer form of design
-    /// decision D21 with every function of the family; which feature set builds
-    /// either of them is the check of
-    /// `crates/sort-functions/sortnet-mlir/tests/listings.rs`, and what either of them owes its caller is
-    /// the check of `crates/sort-functions/sortnet-mlir/tests/kv_forms.rs`. Every candidate network sorts
-    /// exactly the array of its function, which is what lets a carried value move
-    /// with the keys of its layer and nothing else. The two orders of one pair and
-    /// count share one copy of the candidate networks, which differ by their select
+    /// feature set that builds the key of the function and holds the count of the
+    /// function. AVX-512 holds all five counts; the four feature sets below AVX-512
+    /// hold the three counts that fit the registers of the feature set, because design
+    /// decision D18 records that every pair spills from eight keys up on a machine of
+    /// 16 registers. A pair the key-value drop-in sort takes holds the short counts of
+    /// [`KV_SHORT_LENGTHS`] at AVX-512 beside the rest. Every key is an integer or a
+    /// float the hardware cannot compare, which is the key the key map of design
+    /// decision D3 turns into an integer before the apply. The catalog offers the
+    /// multi form of design decision D17 and the pointer form of design decision D21
+    /// with every function of the family; which feature set builds either form is the
+    /// check of `crates/sort-functions/sortnet-mlir/tests/listings.rs`, and what
+    /// either form owes the caller is the check of
+    /// `crates/sort-functions/sortnet-mlir/tests/kv_forms.rs`. Every candidate network
+    /// sorts exactly the array of the function, which is what lets a carried value
+    /// move with the keys of the layer and nothing else. The two orders of one pair
+    /// and count share one copy of the candidate networks, which differ by the select
     /// masks alone.
     #[test]
     fn the_key_value_family_holds_one_function_per_pair_and_size() {
@@ -6768,7 +6898,7 @@ mod tests {
                  a listing adds the feature set after it"
             );
             // The plain method of a pair and a count sorts ascending, and `_desc`
-            // marks the function that sorts its keys the other way.
+            // marks the keys of the function that sorts the other way.
             let marked = match function.order {
                 Order::Ascending => "",
                 Order::Descending => "_desc",
@@ -6869,13 +6999,14 @@ mod tests {
         }
     }
 
-    /// The rows of [`FAMILY_ROWS`] stand in the order of [`FEATURE_SETS`] and each names
-    /// the feature set it answers for, and the two measured tables of the families hold
-    /// an entry for a feature set exactly when its row says the family builds there. A
-    /// table keyed by another feature set than its own name says would move a count to
-    /// that feature set without a word, so every key is read by name here. The row
-    /// [`top_avx512`] names is checked too: the two families that stand at one feature
-    /// set would otherwise move to another one.
+    /// The rows of [`FAMILY_ROWS`] stand in the order of [`FEATURE_SETS`], each names
+    /// the feature set for which the row answers, and the two measured tables of the
+    /// families hold an entry for a feature set exactly when the row of that name says
+    /// the family builds there. A table keyed by another feature set than the name of
+    /// the row would move a count to that feature set without a word, so every key is
+    /// read by name here. The row [`top_avx512`] names is checked too: the two
+    /// families that stand at one feature set would otherwise move to another feature
+    /// set.
     #[test]
     fn the_family_rows_and_the_measured_tables_name_the_same_feature_sets() {
         assert_eq!(FAMILY_ROWS.len(), FEATURE_SETS.len());
@@ -6921,11 +7052,13 @@ mod tests {
     }
 
     /// The four feature sets below AVX-512 hold the three shortest counts of the
-    /// family, and AVX-512 holds all five. D18 measured that every pair of the family
-    /// spills from eight keys up on a machine of 16 registers, so a 128- or a
-    /// 256-key array of those feature sets would be slow code. The two feature sets of
-    /// the 16-bit floats hold none of the family, whose keys they do not build. A pair
-    /// the key-value drop-in sort takes holds its short counts at AVX-512 alone.
+    /// family, and AVX-512 holds all five. Design decision D18 records that every pair
+    /// of the family spills from eight keys up on a machine of 16 registers, so a
+    /// 128-key or 256-key array at one of the four feature sets below AVX-512 would be
+    /// slow code. The two feature sets of the 16-bit floats hold none of the family,
+    /// because the two feature sets build no compare for the keys of the family. A pair
+    /// the key-value drop-in sort takes holds the short counts of the pair at AVX-512
+    /// alone.
     #[test]
     fn the_key_value_family_stops_at_64_keys_below_the_avx512_feature_set() {
         let functions = fixtures::key_values();
@@ -7088,11 +7221,11 @@ mod tests {
     /// The stage text of one stable key-value function packs, sorts, masks and moves,
     /// in that order (design decision D18). The mask stands between the sort and the move
     /// of every listing of the family: an index that kept the key of the word would read
-    /// at the address the key sits at, which lies beside the array the caller owns. The
-    /// run of `cargo xtask gen` writes this text for every listing, so the check reads
-    /// the same lines the generated file holds. The listings whose move is the tree of
-    /// [`Move::Tree`] hold no gather line to read, and are read by the check below this
-    /// one, which asks the same of their move.
+    /// at the address the key sits at, which lies beside the array the caller owns. A run
+    /// of `cargo xtask gen` writes the lines for every listing of the family, so the
+    /// check reads the generated file. The listings whose move is the tree of
+    /// [`Move::Tree`] hold no gather line to read, and the check of the tree reads
+    /// the tree listings instead.
     #[test]
     fn every_stable_key_value_listing_masks_the_index_of_its_move() {
         for function in fixtures::stable_key_values() {
@@ -7106,7 +7239,7 @@ mod tests {
                     .expect("a function stands at a feature set that holds a network");
                 let name = function.name_at(feature_set);
                 // The tree holds no gather line, and the check of the tree listings
-                // below reads those listings instead.
+                // below reads the tree listings instead.
                 if function.packed_move(&name) == Move::Tree {
                     continue;
                 }
@@ -7193,15 +7326,15 @@ mod tests {
 
     /// The check of the listings whose move is the tree of [`Move::Tree`] in place of a
     /// gather. The mask still stands between the sort and the move, and the index of
-    /// every permute descends from it: the masked words, the positions of the chunk, the
-    /// index of the chunk, the permute. A permute that read the unmasked word would read
-    /// at the address the key sits at, which lies beside the array the caller owns. The
-    /// tree of one answer register has as its leaves the permutes of a pair of the
-    /// registers of the array, so it holds half the count of the registers in permutes
-    /// and one fewer of them in branches. An array that fills one register of the
-    /// machine needs one permute of that register and no branch at all. The run of
-    /// `cargo xtask gen` writes this text for every listing, so the check reads the same
-    /// lines the generated file holds.
+    /// every permute descends from the mask: the masked words, the positions of the
+    /// chunk, the index of the chunk, the permute. A permute that read the unmasked word
+    /// would read at the address the key sits at, which lies beside the array the caller
+    /// owns. The tree of one answer register has as leaves the permutes of a pair of the
+    /// registers of the array, so the tree holds half the count of the registers in
+    /// permutes and one fewer register in branches. An array that fills one register of
+    /// the machine needs one permute of that register and no branch at all. A run of
+    /// `cargo xtask gen` writes the lines for every listing of the family, so the check
+    /// reads the generated file.
     #[test]
     fn every_stable_tree_listing_masks_the_index_of_its_move() {
         let mut listings = 0;
@@ -7278,8 +7411,8 @@ mod tests {
                 );
                 // The words the tree counts from descend from the mask alone. Between the
                 // mask and the index stand the flip of a descending position field and the
-                // truncation of a pack wider than the key, and each of them reads what the
-                // line before it produced. An index that read the sorted word instead
+                // truncation of a pack wider than the key, and each line reads what the
+                // line before produced. An index that read the sorted word instead
                 // would read at the address the key sits at.
                 let mut defined = vec!["%low_masked"];
                 for line in &lines[mask + 1..=cast] {
@@ -7395,8 +7528,8 @@ mod tests {
 
     /// No feature set narrower than the machine of 512-bit registers takes the tree. The
     /// gather is one operation over the whole array, so the width of a register says
-    /// nothing about its cost, while the tree reads a register at a time and was priced
-    /// against the gather at the machine alone.
+    /// nothing about the cost of the gather, while the tree reads a register at a time
+    /// and the measured page prices the tree at the machine alone.
     #[test]
     fn no_narrower_feature_set_holds_the_tree() {
         for function in fixtures::stable_key_values() {
@@ -7443,9 +7576,9 @@ mod tests {
     /// verifies nothing about the operand types, and `llc` assembles whatever the name
     /// says, so a permute of another element or of a narrower register reaches the
     /// machine unnoticed (`docs/mlir-manual.md`, the pitfall of the permute). Every
-    /// permute of the tree names the intrinsic of the type of its own values and of the
-    /// width of the register it reads, and holds one vector type for its operands and
-    /// its answer.
+    /// permute of the tree names the intrinsic of the type of the values of the
+    /// permute and of the width of the register the permute reads, and holds one vector
+    /// type for the operands of the permute and for the answer of the permute.
     #[test]
     fn every_tree_permute_names_the_intrinsic_of_its_values() {
         for function in fixtures::stable_key_values() {
@@ -7546,8 +7679,8 @@ mod tests {
     /// The rule of [`stable_move`] is the priced page
     /// (`docs/stable-move-cost.md`, the section "Both moves at AVX-512"), which
     /// names the pair and the count of keys: the function takes the tree of every cell
-    /// the page prices in fewer cycles and the gather of every cell it prices in more.
-    /// The page holds 65 cells, the 60 of the pairs of the family at the machine of
+    /// the page prices in fewer cycles and the gather of every cell the page prices in
+    /// more. The page holds 65 cells, the 60 of the pairs of the family at the machine of
     /// 512-bit registers and the 5 of `u32` keys of `u64` values, which no listing of
     /// the family stands at, and the split is 52 cells of the tree to 13 of the gather.
     ///
@@ -7556,9 +7689,9 @@ mod tests {
     /// two registers and the tree at four, because the mapping of design decision D3
     /// changes what the two moves cost each other there. The descending sort of `u32`
     /// values at two registers ranks the moves the other way round from the ascending
-    /// sort of the same cell, which is what the order of the sort is an argument for:
+    /// sort of that cell, which is what the order of the sort is an argument for:
     /// `u32`+`u32` at 32 keys costs 145.25 cycles with the tree and 141.64 with the
-    /// gather, where the ascending sort of the same cell costs 144.74 and 145.59.
+    /// gather, where the ascending sort of that cell costs 144.74 and 145.59.
     #[test]
     fn the_stable_move_follows_the_priced_table() {
         let page =
@@ -7670,22 +7803,23 @@ mod tests {
         }
     }
 
-    /// `packed_counts_same_way` tells whether a word of `packed` ranks its values the
-    /// way an array of `key` ranks its own: of twice the width, unsigned where the key
-    /// compares as unsigned and signed where it compares as signed. The pack of a pair
-    /// then orders as the plain sort of the word orders its values, which is what lets
-    /// the family apply the plain network (design decision D18).
+    /// `packed_counts_same_way` tells whether a word of `packed` ranks the values of
+    /// the word the way an array of `key` ranks the values of the array: of twice the
+    /// width, unsigned where the key compares as unsigned and signed where the key
+    /// compares as signed. The pack of a pair then orders as the plain sort of the word
+    /// orders the values of the word, which is what lets the family apply the plain
+    /// network (design decision D18).
     fn packed_counts_same_way(packed: Element, key: Element) -> bool {
         packed.bits() == key.bits() * 2 && packed.is_unsigned() == key.is_unsigned()
     }
 
     /// Every listing file the run writes is named by one listing of the catalog, and
-    /// [`listing_map`] holds each of those names. A file carries the symbol of one
-    /// form of one function, with the CPU feature set after it, once: the aligned
-    /// form, the pointer form of design decision D21 and the multi form of design decision
+    /// [`listing_map`] holds each name. A file carries the symbol of one form of one
+    /// function, with the CPU feature set after the symbol, once: the aligned form,
+    /// the pointer form of design decision D21 and the multi form of design decision
     /// D17, at every feature set that builds the function. The GPU kernels answer with
-    /// a PTX file instead, and no listing of them stands in the map (design decisions D11
-    /// and D25).
+    /// a PTX file instead, and no listing of the kernels stands in the map (design
+    /// decisions D11 and D25).
     #[test]
     fn the_map_holds_the_name_of_every_listing_file_the_run_writes() {
         let families: [&[Function]; 7] = [
@@ -7703,8 +7837,9 @@ mod tests {
             for function in family {
                 for feature_set in function.feature_sets() {
                     for form in function.forms(feature_set) {
-                        // The name the generator words for the file of this form: the
-                        // symbol of the form with the feature set after it.
+                        // The name the generator words for the file of the form: the
+                        // symbol of the form with the feature-set suffix after the
+                        // symbol.
                         let symbol = function.form_symbol(form);
                         let file = crate::generation::listing_name(&symbol, feature_set);
                         let listing = function

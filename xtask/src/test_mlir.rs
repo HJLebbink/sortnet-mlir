@@ -1,25 +1,26 @@
 //! `cargo xtask test-mlir` builds the dialect, runs the `// RUN:` lines of the
-//! MLIR tests, and checks their output with FileCheck (design decision D8). The
-//! project holds no Python, which is why this runner is Rust.
+//! MLIR tests, and checks the output of the lines with FileCheck (design decision
+//! D8). The project holds no Python, which is why the runner is Rust.
 //!
-//! A RUN line is a pipeline of commands joined by ` | `. Its words are split
-//! at blanks, and a word in double quotes keeps the blanks inside it. A pass
-//! takes its options in one word, as the generator hands them to `sortnet-opt`,
-//! so a test that sets two of them writes `"--pass=one=1 two=2"`. A first word
-//! that names `sortnet-opt` runs the freshly built driver, and one that names a
-//! toolchain tool, such as `mlir-opt` or `FileCheck`, runs that tool. These
-//! substitutions apply:
+//! A RUN line is a pipeline of commands joined by ` | `. The words of a line are
+//! split at blanks, and a word in double quotes keeps the blanks inside the word.
+//! A pass takes the options of the pass in one word, as the generator hands the
+//! options to `sortnet-opt`, so a test that sets two options writes
+//! `"--pass=one=1 two=2"`. A first word that names `sortnet-opt` runs the freshly
+//! built driver, and a first word that names a toolchain tool, such as `mlir-opt`
+//! or `FileCheck`, runs the named tool. The substitutions below apply:
 //!
-//! - `%s` stands for the test file, and `%S` for its folder.
+//! - `%s` stands for the test file, and `%S` for the folder of the test file.
 //! - `%mlir-to-llvm` stands for the passes that `cargo xtask gen` runs to
 //!   reach the LLVM dialect.
 //! - `%llc-<feature_set>` stands for `llc` with the flags of one CPU feature set, such as
-//!   `%llc-avx512`, `%llc-sse42` or `%llc-sve2`. Each feature set names the target of
-//!   its own instruction set, so an Arm line lowers the same IR for AArch64.
+//!   `%llc-avx512`, `%llc-sse42` or `%llc-sve2`. Each feature set names the target
+//!   of the instruction set of the feature set, so an Arm line lowers the IR for
+//!   AArch64.
 //!
 //! The pass list and the `llc` flags therefore live once, in
-//! `generation.rs`, and a test checks the same lowering that the listings
-//! come from (`docs/design-rules.md` rule 8).
+//! `generation.rs`, and a test checks the lowering that the listings come from
+//! (`docs/design-rules.md` rule 8).
 
 use std::path::{Path, PathBuf};
 
@@ -40,10 +41,10 @@ pub(crate) fn run(root: &Path, args: &LlvmRoot) -> Result<(), String> {
         collect(&root.join(dir), &mut tests)?;
     }
     tests.sort();
-    // The files share nothing and each one spends its time inside the tools of a
-    // RUN line, so one thread runs each file. The line of a file is printed in the
-    // order of the files, after every thread has finished, and not in the order
-    // the threads finish.
+    // The test files share nothing, and each test file spends time inside the
+    // tools of a RUN line, so one thread runs one test file. The line of a test
+    // file is printed in the order of the files, after every thread has finished,
+    // and not in the order the threads finish.
     let outcomes: Vec<(String, Result<usize, String>)> = std::thread::scope(|scope| {
         let (tools, driver, names) = (&toolchain, &dialect_bin, &substitutions);
         let running: Vec<_> = tests
@@ -82,7 +83,8 @@ pub(crate) fn run(root: &Path, args: &LlvmRoot) -> Result<(), String> {
     }
 }
 
-/// `substitutions` returns each name with its text, apart from `%s` and `%S`.
+/// `substitutions` returns each substitution name with the text that stands for
+/// the name, apart from `%s` and `%S`.
 fn substitutions() -> Vec<(String, String)> {
     let mut list = vec![("%mlir-to-llvm".to_string(), MLIR_TO_LLVM.join(" "))];
     for feature_set in &FEATURE_SETS {
@@ -111,8 +113,8 @@ const CPP_DIRS: [&str; 3] = [
 
 /// `check_format` fails when a C++ file of the dialect differs from the output of
 /// `clang-format`, which reads the style from `dialect/.clang-format`
-/// (`docs/code-style.md`). It fixes nothing: run `clang-format -i` on the files
-/// it names.
+/// (`docs/code-style.md`). `check_format` fixes nothing: run `clang-format -i` on
+/// the files that the error names.
 fn check_format(toolchain: &Toolchain, root: &Path) -> Result<(), String> {
     let mut files = Vec::new();
     for dir in CPP_DIRS {
@@ -128,7 +130,8 @@ fn check_format(toolchain: &Toolchain, root: &Path) -> Result<(), String> {
         .map_err(|message| format!("a C++ file differs from clang-format:\n{message}"))
 }
 
-/// `run_test` runs every RUN line of `test` and returns how many it ran.
+/// `run_test` runs every RUN line of `test` and returns the number of lines that
+/// the run executed.
 fn run_test(
     toolchain: &Toolchain,
     dialect_bin: &Path,
@@ -171,10 +174,11 @@ fn run_test(
 }
 
 /// `words` returns the words of `command`, one of a RUN line. A blank splits two
-/// words. A word that starts with a double quote runs to the next one, blanks
-/// included, and the quotes themselves are dropped: a pass names its options in
-/// one such word, which is the shape `sortnet-opt` is handed by the generator
-/// (`generation::pass_flags`). An unterminated quote ends the command.
+/// words. A word that starts with a double quote runs to the next double quote,
+/// blanks included, and the two quote characters are dropped: a pass names the
+/// options of the pass in one such word, which is the shape that the generator
+/// hands to `sortnet-opt` (`generation::pass_flags`). An unterminated quote ends
+/// the command.
 fn words(command: &str) -> Vec<&str> {
     let mut list = Vec::new();
     let mut rest = command.trim_start();
@@ -201,8 +205,8 @@ mod tests {
     use super::words;
 
     /// A blank splits two words of one command of a RUN line, and the blanks inside a
-    /// quoted word do not, so a RUN line can hand a pass its several options in one
-    /// word, the way the generator does (`docs/design-rules.md` rule 9).
+    /// quoted word do not, so a RUN line can hand a pass the several options of the
+    /// pass in one word, the way the generator does (`docs/design-rules.md` rule 9).
     #[test]
     fn a_quoted_word_of_a_run_line_keeps_its_blanks() {
         assert_eq!(

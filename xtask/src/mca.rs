@@ -1,15 +1,16 @@
-//! Runs `llvm-mca` on one listing and reads the cycles per call out of its
-//! report (design decision D9). The cycles show what the instruction counts
-//! cannot: how well the code fills the machine. They are a model of repeated
-//! calls on the CPU the caller's `-mcpu=` names, which `llc` only tunes for,
+//! Runs `llvm-mca` on one listing and reads the cycles per call out of the report
+//! of the tool (design decision D9). The cycles show what the instruction counts
+//! cannot: how well the code fills the machine. The cycles are a model of repeated
+//! calls on the CPU that the caller's `-mcpu=` names, which `llc` only tunes for,
 //! not a measured time.
 
 use crate::toolchain::Toolchain;
 
-/// `cycles_per_call` runs `llvm-mca` on `listing` with `args` and returns the
-/// cycles it models for one call. Pass the raw `llc` output, not a cleaned
+/// `cycles_per_call` runs `llvm-mca` on `listing` with `args` and returns the cycles
+/// that the model gives for one call. Pass the raw `llc` output, not a cleaned
 /// listing: `llvm-mca` needs the `.intel_syntax noprefix` line that
-/// [`crate::listing::clean`] removes, and it rejects the listing without it.
+/// [`crate::listing::clean`] removes, and `llvm-mca` rejects a listing without the
+/// line.
 pub(crate) fn cycles_per_call(
     toolchain: &Toolchain,
     args: &[&str],
@@ -19,11 +20,11 @@ pub(crate) fn cycles_per_call(
     cycles_in_report(&report)
 }
 
-/// `cycles_in_report` returns the "Total Cycles" of an `llvm-mca` report
-/// divided by its "Iterations". The report, not the request, gives the
-/// iterations, because `llvm-mca` runs fewer of them when a listing is long
-/// enough to fill its buffer. A missing or malformed line is an error, so a
-/// row is never a silent zero.
+/// `cycles_in_report` returns the "Total Cycles" of an `llvm-mca` report divided by
+/// the "Iterations" of the report. The report, not the request, gives the iterations,
+/// because `llvm-mca` runs fewer iterations when a listing is long enough to fill the
+/// buffer of the tool. A missing or malformed line is an error, so a row is never a
+/// silent zero.
 fn cycles_in_report(report: &str) -> Result<f64, String> {
     let cycles = value(report, "Total Cycles:")?;
     let iterations = value(report, "Iterations:")?;
@@ -34,7 +35,7 @@ fn cycles_in_report(report: &str) -> Result<f64, String> {
 }
 
 /// `value` returns the number that follows `label` on the first report line
-/// that starts with it, such as `Total Cycles:      138745`.
+/// that starts with the label, such as `Total Cycles:      138745`.
 fn value(report: &str, label: &str) -> Result<f64, String> {
     let line = report
         .lines()
@@ -51,7 +52,7 @@ mod tests {
     use super::*;
 
     /// The summary of the report `llvm-mca` gives for the AVX-512 listing of
-    /// `sortnet_sort_u64_128_asc`, as the tool printed it.
+    /// `sortnet_sort_u64_128_asc`, as the tool printed the report.
     const U64_128: &str = "Iterations:        100
 Instructions:      250800
 Total Cycles:      138745
@@ -70,14 +71,14 @@ Block RThroughput: 1380.0
     }
 
     /// `llvm-mca` may run fewer iterations than asked for, and the division
-    /// uses what the report says it ran.
+    /// uses the iterations that the report says the tool ran.
     #[test]
     fn the_iterations_the_report_ran_are_the_ones_divided_by() {
         let report = "Iterations:        3\nTotal Cycles:      21\n";
         assert_eq!(cycles_in_report(report), Ok(7.0));
     }
 
-    /// A report without the cycles says nothing, so it is an error and not a
+    /// A report without the cycles says nothing, so the parse is an error and not a
     /// zero.
     #[test]
     fn a_report_without_total_cycles_fails() {

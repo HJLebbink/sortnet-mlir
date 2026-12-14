@@ -1,10 +1,10 @@
 //! `cargo xtask lower [FILE] -e TYPE [-d asc|desc] [-o DIR] [--llvm-root FOLDER]`
-//! lowers the network in `FILE`, of any kind, through the same stages as
-//! `gen`, and prints the instruction counts at every CPU feature set. Without a file,
-//! or with the name `-`, it reads the network from standard input. It is for
-//! experiments, such as comparing two layouts of a network from
-//! `cargo xtask network parallel`. The stages and the listings go to `DIR`, by
-//! default `target/lower/`, never to `generated/`.
+//! lowers the network in `FILE`, of any kind, through the stages that `gen` runs.
+//! The command prints the instruction counts at every CPU feature set. Without a
+//! file, or with the name `-`, the command reads the network from standard input.
+//! The command is for experiments, such as comparing two layouts of a network
+//! that `cargo xtask network parallel` writes. The stages and the listings go to
+//! `DIR`, by default `target/lower/`, never to `generated/`.
 
 use std::path::{Path, PathBuf};
 
@@ -12,12 +12,13 @@ use sortnet_network::data;
 
 use crate::catalog::{Element, Function, Order};
 
-/// The arguments of `cargo xtask lower`: the network file, its element type and
-/// direction, the folder for the stages, and the toolchain to run them with.
+/// The arguments of `cargo xtask lower`: the network file, the element type and
+/// direction of the network, the folder for the stages, and the toolchain that
+/// runs the tools.
 #[derive(clap::Args)]
 pub(crate) struct Args {
-    /// The network file to lower. Without it, or with -, the network comes from
-    /// standard input.
+    /// The network file to lower. Without the file, or with -, the network comes
+    /// from standard input.
     file: Option<PathBuf>,
     /// The element type, such as u32 or f64.
     #[arg(short = 'e', long, value_name = "TYPE", value_parser = parse_element)]
@@ -36,12 +37,12 @@ pub(crate) struct Args {
     #[arg(short = 'o', long, value_name = "DIR")]
     out: Option<PathBuf>,
     /// The folder of the LLVM and MLIR toolchain, shared with every command that
-    /// runs a tool of it.
+    /// runs a tool of the toolchain.
     #[command(flatten)]
     llvm: crate::cli::LlvmRoot,
 }
 
-/// `parse_element` reads an element type by the name it carries, such as u32.
+/// `parse_element` reads an element type by the name of the type, such as u32.
 pub(crate) fn parse_element(text: &str) -> Result<Element, String> {
     Element::ALL
         .into_iter()
@@ -86,9 +87,9 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let function = Function::experiment(file.network, element, order, &stem, source);
 
     let (toolchain, sortnet_opt) = crate::generation::tools(root, args.llvm.llvm_root.as_deref())?;
-    // The command prints what it lowers and keeps no cache entry that a later run
-    // would look for, and it lowers every feature set of the function: no
-    // `--feature-set`.
+    // The command prints the network that the command lowers and keeps no cache
+    // entry that a later run would look for. The command lowers every feature set
+    // of the function: no `--feature-set`.
     let lowered = crate::generation::lower(&toolchain, &sortnet_opt, &function, None, &[])?;
     for output in &lowered.outputs {
         let name = output
