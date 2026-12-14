@@ -9,8 +9,9 @@ license = "MIT"
 [dependencies]
 thiserror = "2"
 
-# The shared random input, the timing loop and the readers of `data/`. The crate
-# depends on this one, and cargo accepts the dev-dependency back.
+# The shared random input, the timing loop and the readers of `data/`.
+# sortnet-testkit depends on sortnet-network, and cargo accepts the dev-dependency
+# back from sortnet-network to sortnet-testkit.
 [dev-dependencies]
 sortnet-testkit = { path = "../sortnet-testkit" }
 

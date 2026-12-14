@@ -1,22 +1,22 @@
-//! The benchmark program of design decision D9. `cargo xtask bench` builds it in
-//! release mode, pins it to one CPU core, runs it and stores what it prints.
+//! The benchmark program of design decision D9. `cargo xtask bench` builds the program in
+//! release mode, pins the run to one CPU core, and stores the rows that the run prints.
 //!
-//! It times every generated sort function at every CPU feature set the processor
+//! The program times every generated sort function at every CPU feature set the processor
 //! has, Rust's own sort as the baseline, and Intel's x86-simd-sort
-//! (`third_party/x86-simd-sort`) as the fastest known AVX-512 code. It prints
-//! one CSV row per function, implementation and mode, with the columns of
-//! [`header`], and its progress to stderr. xtask adds the columns that describe
-//! the run, such as the commit.
+//! (`third_party/x86-simd-sort`) as the fastest known AVX-512 code. One CSV row names one
+//! function, one implementation and one mode, with the columns of [`header`], and the
+//! progress of the run goes to stderr. xtask adds the columns that describe the run, such
+//! as the commit.
 //!
-//! On x86-64 the feature sets are AVX-512, AVX2 and SSE4.2. On AArch64 Linux they are
-//! the two Arm feature sets of design decision D23, NEON and SVE2. The tokens name the
-//! feature set in the `implementation` column, so the rows of the two architectures
+//! On x86-64 the feature sets are AVX-512, AVX2 and SSE4.2. On AArch64 Linux the feature
+//! sets are the two Arm feature sets of design decision D23, NEON and SVE2. The tokens name
+//! the feature set in the `implementation` column, so the rows of the two architectures
 //! differ and the columns do not.
 //!
-//! The key-value family of design decision D18 is timed by the same program, beside
-//! the baselines that module `kv` names. The filter selects their names as it
-//! selects the names of the plain sorts, so `cargo xtask bench --filter kv` times
-//! the family, its baselines, and one plain sort as a control.
+//! The program times the key-value family of design decision D18 beside the baselines that
+//! module `kv` names. `--filter` selects the names of the key-value rows as `--filter`
+//! selects the names of the plain sorts, so `cargo xtask bench --filter kv` times the
+//! family, the baselines of the family, and one plain sort as a control.
 //!
 //! Arguments:
 //!
@@ -25,14 +25,15 @@
 //! - `--repetitions N` times each row N independent times. One repetition is one
 //!   timed block, and the loop calibrates how many calls make a block long
 //!   enough to measure. The repetitions are the samples of the row: the fastest
-//!   is the floor of the code, and their spread is the spread of the row.
+//!   is the floor of the code, and the spread of the repetitions is the spread of
+//!   the row.
 //! - `--lengths A-B` replaces the rows of the generated sizes with the rows of every
 //!   length in that closed range: the drop-in sort, Rust's sort and Intel's library of the
-//!   first `length` values of an array of the size that holds them. `--filter` reads the
-//!   name of such a row as it reads the name of a plain sort.
-//! - `--seed N` draws the random input of its checks from the seed `N`, a decimal
-//!   number or a hexadecimal one that starts with `0x`. A run without the option draws
-//!   from `SEED`, so two runs of one command check the same input.
+//!   first `length` values of an array of the size that holds the values. `--filter` reads
+//!   the name of such a row as `--filter` reads the name of a plain sort.
+//! - `--seed N` draws the random input of the checks of the run from the seed `N`, a
+//!   decimal number or a hexadecimal number that starts with `0x`. A run without the option
+//!   draws from `SEED`, so two runs of one command check an identical input.
 
 use std::process::ExitCode;
 
@@ -46,23 +47,24 @@ use crate::vqsort::{Vqsort, VqsortElement};
 #[cfg(sortnet_asm_x86)]
 use crate::xss::{Xss, XssElement};
 
-/// Intel's x86-simd-sort, the fastest known AVX-512 code. Its build lives in
-/// `build.rs`, which builds it on x86-64 only.
+/// Intel's x86-simd-sort, the fastest known AVX-512 code. The build of the library lives in
+/// `build.rs`, which builds the library on x86-64 only.
 #[cfg(sortnet_asm_x86)]
 #[allow(unsafe_code)]
 mod xss;
 
 /// Google Highway's `VQSort`, a vectorized quicksort that the benchmark uses as
-/// the Arm baseline. Its build lives in `build.rs`, which builds it on AArch64
-/// Linux and only against the checkout of the library in `third_party/highway`.
+/// the Arm baseline. The build of the library lives in `build.rs`, which builds the
+/// library on AArch64 Linux and only against the checkout of the library in
+/// `third_party/highway`.
 #[cfg(all(sortnet_asm_arm, highway_vqsort))]
 #[allow(unsafe_code)]
 mod vqsort;
 
-/// The key-value rows of design decision D18 and their baselines. The family has a
-/// listing at every CPU feature set that builds its key, so its rows exist where a
-/// token of that feature set can call one: the AVX-512 listing on x86-64 and the two
-/// Arm listings of design decision D23 on AArch64 Linux.
+/// The key-value rows of design decision D18 and the baselines of the family. The family
+/// has a listing at every CPU feature set that builds the key of the family, so the rows
+/// exist where a token of that feature set can call a listing: the AVX-512 listing on
+/// x86-64 and the two Arm listings of design decision D23 on AArch64 Linux.
 #[cfg(any(sortnet_asm_x86, sortnet_asm_arm))]
 mod kv;
 
@@ -71,8 +73,8 @@ mod kv;
 mod pair;
 
 /// The `--filter` and `--repetitions` loop, the pattern that reads a row name, and
-/// the words of a run whose line does not parse, which every program of this crate
-/// includes beside its own.
+/// the words of a run whose line does not parse, which every program of the crate
+/// includes beside the options of the program.
 mod args;
 
 /// The rows of `--lengths`: the drop-in sort of design decision D21, Rust's sort and
@@ -80,26 +82,27 @@ mod args;
 /// that length.
 mod lengths;
 
-/// The columns this program prints, in the order it prints them. `cargo xtask bench`
-/// finds them by name: the list is [`sortnet_testkit::columns::MEASURED`], which the
-/// runner that stores the rows reads them back by, so the header and the reader cannot
-/// fall apart. All four times come from the same repetitions of the row: `min_ns` is
-/// the fastest repetition and `median_ns` the middle one, and `mean_ns` and `sd_ns` are
-/// their mean and their sample standard deviation. Dividing `sd_ns` by the square
-/// root of the number of repetitions gives the standard error of the mean, which
-/// is what a comparison of two rows needs.
+/// The columns of the program, in the order that the program prints the columns. `cargo
+/// xtask bench` finds the columns by name: the list is
+/// [`sortnet_testkit::columns::MEASURED`], which the runner that stores the rows reads the
+/// columns back by, so the header and the reader cannot fall apart. All four times come
+/// from one set of repetitions of the row: `min_ns` is the fastest repetition and
+/// `median_ns` the middle one, and `mean_ns` and `sd_ns` are the mean and the sample
+/// standard deviation of the repetitions. Dividing `sd_ns` by the square root of the
+/// number of repetitions gives the standard error of the mean, which is what a comparison
+/// of two rows needs.
 fn header() -> String {
     sortnet_testkit::columns::header(&sortnet_testkit::columns::MEASURED)
 }
 
 /// The fields and the initializers that hold the capability tokens of a run, which every
-/// program of this crate shares beside its own.
+/// program of the crate shares beside the fields of the program.
 #[macro_use]
 #[path = "feature_sets.rs"]
 mod feature_sets;
 
 /// `xss_fill!` fills the field of Intel's library, which asks the AVX-512 token because
-/// the build of that library uses those instructions too.
+/// the build of the library uses AVX-512 instructions too.
 #[cfg(sortnet_asm_x86)]
 macro_rules! xss_fill {
     ($feature_sets:ident) => {
@@ -108,7 +111,8 @@ macro_rules! xss_fill {
 }
 
 /// `vqsort_fill!` fills the field of Google Highway's `VQSort`, which asks the NEON token
-/// for the same reason, and stands only where `build.rs` compiled the library.
+/// because the build of the library uses NEON instructions too, and stands only where
+/// `build.rs` compiled the library.
 #[cfg(sortnet_asm_arm)]
 macro_rules! vqsort_fill {
     ($feature_sets:ident) => {
@@ -122,11 +126,11 @@ macro_rules! vqsort_fill {
 feature_sets! {
     struct FeatureSets;
 
-    /// The CPU feature sets this processor has. A processor has the x86 listings, the Arm
-    /// listings, or neither, so a build names the feature sets whose listings its
-    /// architecture runs, and Rust's sort is the baseline everywhere. AVX-512 FP16
-    /// adds the instructions that compare `f16` and AVX10.2 those that compare
-    /// `bf16`, so only these two feature sets have listings of the two 16-bit floats
+    /// The CPU feature sets that the processor has. A processor has the x86 listings, the
+    /// Arm listings, or neither, so a build names the feature sets whose listings the
+    /// architecture of the build runs, and Rust's sort is the baseline everywhere. AVX-512
+    /// FP16 adds the instructions that compare `f16` and AVX10.2 the instructions that
+    /// compare `bf16`, so only the two feature sets have listings of the two 16-bit floats
     /// (design decision D3).
     x86 [avx512, avx512fp16, avx102, avx2, sse42]
         fields {
@@ -136,9 +140,9 @@ feature_sets! {
         fill xss_fill
 
     /// The two Arm feature sets of design decision D23. NEON is the baseline of the
-    /// architecture, and SVE2 is the one feature its listings need. `vqsort` is the
-    /// baseline of design decision D23 that the library of Google Highway gives, which
-    /// `build.rs` compiles only against a checkout of the library.
+    /// architecture, and SVE2 is the further feature that the listings of SVE2 need.
+    /// `vqsort` is the baseline of design decision D23 that the library of Google Highway
+    /// gives, which `build.rs` compiles only against a checkout of the library.
     arm [neon, sve2]
         fields {
             #[cfg(highway_vqsort)]
@@ -147,29 +151,29 @@ feature_sets! {
         fill vqsort_fill
 }
 
-/// The settings of a run and its random generator.
+/// The settings of a run and the random generator of the run.
 struct Bench {
     /// The `--filter` pattern and the `--repetitions` count, read from the command
-    /// line by the module every program of this crate shares.
+    /// line by the module that every program of the crate shares.
     args: args::Args,
     /// The closed range of lengths of a `--lengths` run, which replaces the rows of
-    /// the generated sizes with the rows of every length in it. `None` is the run of
-    /// the sizes, which is what `cargo xtask bench` times.
+    /// the generated sizes with the rows of every length in the range. `None` is the run
+    /// of the sizes, which is what `cargo xtask bench` times.
     lengths: Option<(usize, usize)>,
     rng: Rng,
 }
 
 impl Bench {
-    /// `measure` times `sort` in `mode` and prints one row. It is never
-    /// inlined, so that each sort's timing loop compiles as a small function
-    /// of its own.
+    /// `measure` times `sort` in `mode` and prints one row. The function is never inlined,
+    /// so the timing loop of each sort compiles as a small function of the sort.
     ///
-    /// The array holds `N` values and `sort` sorts its first `length` of them, which
-    /// lets a row of a length between two generated sizes stand on the array of the
-    /// size just above it instead of on the largest array of the run. The values behind
-    /// the length are never read, so no implementation is timed on work the row does not
-    /// ask for. [`timing::check`] draws the values, sorts them once, and answers for every
-    /// row of every program of this crate, because the time of a wrong sort means nothing.
+    /// The array holds `N` values and `sort` sorts the first `length` of the values, which
+    /// lets a row of a length between two generated sizes stand on the array of the size
+    /// just above the length instead of on the largest array of the run. The values behind
+    /// the length are never read, so no implementation is timed on work that the row does
+    /// not ask for. [`timing::check`] draws the values, sorts the values once, and answers
+    /// for every row of every program of the crate, because the time of a wrong sort means
+    /// nothing.
     #[inline(never)]
     fn measure<T: Element, const N: usize>(
         &mut self,
@@ -189,8 +193,8 @@ impl Bench {
             Order::Descending => "descending",
         };
         let name = format!("{element} {length} {word} {implementation}");
-        // The run of `--lengths` has no function name to select a row by: its rows
-        // are picked by their own name, the way the printed rows of a run read back.
+        // The run of `--lengths` has no function name to select a row by, so the filter
+        // reads the name of each row, the way the printed rows of a run read back.
         if self.lengths.is_some() && !self.args.selects(&format!("{name} {}", mode.word())) {
             return;
         }
@@ -227,27 +231,27 @@ impl Bench {
 }
 
 /// `sort_functions!` writes one function per generated sort function, which
-/// times it at every feature set of that function in both modes, and the list
-/// [`FUNCTIONS`] of them. The line names those feature sets, because they differ by
-/// element type: only AVX-512 FP16 and AVX10.2 compare the two 16-bit floats.
-/// Each is a function of its own, because LLVM needs over ten minutes to
-/// optimize one function that holds all of them.
+/// times the function at every feature set of the function in both modes, and the list
+/// [`FUNCTIONS`] of the functions. The line names the feature sets of a function, because
+/// the feature sets differ by element type: only AVX-512 FP16 and AVX10.2 compare the two
+/// 16-bit floats. Each timed function stands alone, because LLVM needs over ten minutes
+/// to optimize one function that holds all of the listings.
 ///
 /// The drop-in sort `sortnet-sort` is timed for both orders in both modes, at
 /// every size that has the masked listing of the AVX-512 feature set, which the last
-/// word of the line says: it takes the order as an argument and the length from
-/// the slice, and picks the smallest generated size that holds it.
+/// word of the line says. The drop-in sort takes the order as an argument and the length
+/// from the slice, and picks the smallest generated size that holds the length.
 ///
 /// Rust's sort is timed once per element type and size, for the ascending
-/// order and in the throughput mode only: its time depends on the input, and
-/// the latency mode sorts input that is already sorted after the first call.
-/// x86-simd-sort is timed for the ascending order in both modes: for these
-/// sizes it sorts with sorting networks only, whose time does not depend on
-/// the input.
+/// order and in the throughput mode only: the time of Rust's sort depends on the input,
+/// and the latency mode sorts input that is already sorted after the first call.
+/// x86-simd-sort is timed for the ascending order in both modes: for the sizes of the run
+/// the library sorts with sorting networks only, whose time does not depend on the input.
 ///
-/// The rows of the Arm feature sets of design decision D23 differ from those of the x86
-/// feature sets only in the feature set they name. The drop-in sort has no row on Arm,
-/// because it takes the AVX-512 listings only and would repeat the Rust row.
+/// The rows of the Arm feature sets of design decision D23 differ from the rows of the
+/// x86 feature sets only in the feature set that the rows name. The drop-in sort has no
+/// row on Arm, because the drop-in sort takes the AVX-512 listings only and would repeat
+/// the Rust row.
 /// Google Highway's `VQSort` has a row there too, timed like x86-simd-sort: the
 /// ascending order in both modes, for the eight types the library sorts
 /// (`crates/tools/sortnet-bench/src/vqsort.rs`).
@@ -298,9 +302,9 @@ macro_rules! sort_functions {
 /// `bench_row!` writes the two timed calls of one function at one CPU feature set, and
 /// names the feature set in the `implementation` column. The table of
 /// `sortnet_testkit::offer_at` gives the token type of the word the generated list
-/// carries, so a function is timed at its own feature sets alone: a method that its
-/// feature set crate does not declare does not exist, and a word the table lacks is a
-/// compile error.
+/// carries, so a function is timed at the feature sets of the function alone: a method
+/// that the crate of the feature set does not declare does not exist, and a word the
+/// table lacks is a compile error.
 macro_rules! bench_row {
     ($bench:expr, $feature_sets:expr, $ty:ty, $n:literal, $element:expr, $order:expr, $mode:expr,
      $method:ident, $feature_set:ident) => {
@@ -314,8 +318,8 @@ macro_rules! bench_row {
 }
 
 /// `bench_at!` is the handler of that table for one row. Only the target that assembles
-/// the listing times it, and this program keeps that gate itself because `Xss` and
-/// `Vqsort` are gated the same way.
+/// the listing times the listing. The program applies that gate here, because `Xss` and
+/// `Vqsort` stand behind the cfg of the architecture that builds each library.
 macro_rules! bench_at {
     (x86, $token:path, $label:literal, $bits:literal, $word:ident, $row:tt) => {
         #[cfg(sortnet_asm_x86)]
@@ -328,11 +332,11 @@ macro_rules! bench_at {
 }
 
 /// `bench_row_body!` times the listing of one feature set whose field of `FeatureSets`
-/// holds the token that proves this processor runs it. The name of the row is the word
-/// that the generated list carries, after the name of this program, so the same words
-/// name a listing, a row, and the `--filter` pattern that selects it.
+/// holds the token that proves the processor runs the feature set of the token. The name
+/// of the row is the word that the generated list carries, after the name of the program,
+/// so one word names a listing, a row, and the `--filter` pattern that selects the row.
 /// `sortnet_testkit::columns::listing_implementation` gives that name, which is how
-/// `cargo xtask bench` looks the rows of a feature set up in the table it prints.
+/// `cargo xtask bench` looks the rows of a feature set up in the table of the run.
 macro_rules! bench_row_body {
     ($word:ident,
      ($bench:expr, $feature_sets:expr, $ty:ty, $n:literal, $element:expr, $order:expr,
@@ -354,8 +358,8 @@ macro_rules! bench_row_body {
 /// the functions that have the masked listing of the AVX-512 feature set. The name
 /// covers the copy into the aligned array and back, which the fixed-size
 /// functions do not make. The word `no_drop_in` writes nothing: the two 16-bit
-/// floats reach the drop-in dispatcher no further than Rust's sort, because no
-/// listing of them carries a mask.
+/// floats reach the drop-in dispatcher no further than Rust's sort, because no listing of
+/// the two 16-bit floats carries a mask.
 macro_rules! bench_drop_in {
     ($bench:ident, $feature_sets:ident, $ty:ty, $n:literal, $element:expr, $order:expr, $mode:expr,
      $sort_order:ident, drop_in) => {
@@ -436,7 +440,7 @@ mod tests {
     use crate::args::{self, Args};
     use crate::lengths;
 
-    /// The command line of a run, as `main` hands it to the parser: the words after
+    /// The command line of a run, as `main` hands the words to the parser: the words after
     /// the program name.
     fn words(words: &[&str]) -> std::vec::IntoIter<String> {
         words
@@ -475,8 +479,8 @@ mod tests {
         assert_eq!(settings.repetitions, 5);
     }
 
-    /// The two options of the shared line reach the run together, and each keeps its
-    /// own meaning: the filter picks the rows, the count picks the samples.
+    /// The two options of the shared line reach the run together, and each keeps a
+    /// separate meaning: the filter picks the rows, the count picks the samples.
     #[test]
     fn the_parser_keeps_the_filter_and_the_repetitions() {
         let settings =
@@ -498,7 +502,7 @@ mod tests {
             Args::parse(words(&["--feature-set", "avx2"]), 5).unwrap_err(),
             "unknown argument --feature-set"
         );
-        // An option with nothing after it names no value to read.
+        // An option with nothing after the option names no value to read.
         assert_eq!(
             Args::parse(words(&["--filter"]), 5).unwrap_err(),
             "unknown argument --filter"
@@ -508,7 +512,7 @@ mod tests {
 
     /// `--seed` reads a decimal number and a hexadecimal one that starts with `0x`, a
     /// line without the option leaves the seed every run starts from, and a word that
-    /// is no number is refused with the name of the option in its words.
+    /// is no number is refused with the name of the option in the refusal.
     #[test]
     fn the_seed_option_reads_a_number_and_refuses_a_word_that_is_no_number() {
         assert_eq!(Args::parse(words(&["--seed", "7"]), 5).unwrap().seed, 7);
@@ -520,9 +524,9 @@ mod tests {
         );
     }
 
-    /// Every function of the run can be timed on its own by typing its own name into
-    /// `--filter`, which the run reads as a regular expression. A name that holds a
-    /// regular expression character need not match itself.
+    /// Every function of the run can be timed alone by typing the name of the function
+    /// into `--filter`, which the run reads as a regular expression. A name that holds a
+    /// regular expression character need not match the literal name.
     #[test]
     fn every_function_name_selects_itself() {
         let names: Vec<&str> = FUNCTIONS.iter().map(|(name, _)| *name).collect();

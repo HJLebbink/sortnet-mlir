@@ -1,4 +1,4 @@
-//! The network library. It reads and writes the `data/` format, holds the
+//! The network library. The library reads and writes the `data/` format, holds the
 //! network types of `docs/design-rules.md` rule 1, checks networks with the
 //! zero-one principle, and converts between layers and a flat list of compares.
 

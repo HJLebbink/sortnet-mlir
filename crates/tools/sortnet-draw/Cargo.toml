@@ -10,7 +10,7 @@ license = "MIT"
 sortnet-network = { path = "../sortnet-network" }
 thiserror = "2"
 
-# The readers of `data/` that every test of this crate uses.
+# The readers of `data/` that every test of sortnet-draw uses.
 [dev-dependencies]
 sortnet-testkit = { path = "../sortnet-testkit" }
 

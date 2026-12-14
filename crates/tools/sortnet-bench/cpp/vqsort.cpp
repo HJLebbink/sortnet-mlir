@@ -1,17 +1,17 @@
 // Exports Google Highway's VQSort as plain C functions, one per element type,
-// for the benchmark. Each sorts `size` values in place, in ascending order.
-// VQSort keeps a copy of its code for every instruction set and picks one at
-// run time, so one binary runs on a NEON-only CPU and on an SVE2 CPU.
+// for the benchmark. One sort covers `size` values in place, in ascending order.
+// VQSort keeps a copy of the code of VQSort for every instruction set and picks
+// one copy at run time, so one binary runs on a NEON-only CPU and on an SVE2 CPU.
 //
-// build.rs compiles this file together with the sources of the library, for
+// build.rs compiles vqsort.cpp together with the sources of the library, for
 // AArch64 Linux only, and only when third_party/highway holds a checkout of
 // the library (`bench/README.md`). The library has no sort for an 8-bit key,
-// so `u8` and `i8` have no wrapper here, and its half-float sort takes the
-// `float16_t` of the library itself, so the `f16` and `bf16` rows have none
-// either.
+// so `u8` and `i8` have no wrapper here, and the half-float sort of the library
+// takes the `float16_t` of the library, so the `f16` and `bf16` rows have no
+// wrapper either.
 //
-// VQSort moves every NaN to the end of the array and writes the quiet NaN of
-// the type in its place. The check of a float row draws whole numbers, which
+// VQSort moves every NaN to the end of the array and writes the quiet NaN of the
+// type in place of the NaN. The check of a float row draws whole numbers, which
 // hold no NaN, and only the timed input holds every bit pattern.
 
 #include <cstddef>
@@ -44,8 +44,8 @@ extern "C" bool vqsort_have_float64(void)
     return hwy::HaveFloat64();
 }
 
-// The instruction sets that the library was built for and that this processor
-// runs, the ones a run-time dispatch chooses from.
+// The instruction sets that the library was built for and that the processor runs,
+// which are the choices that a run-time dispatch picks from.
 static int64_t Targets(void)
 {
     const int64_t candidates[] = {HWY_SVE2_128, HWY_SVE_256, HWY_SVE2,  HWY_SVE,
@@ -63,8 +63,8 @@ static int64_t Targets(void)
 }
 
 // Returns the names of `Targets()`, separated by a space, the best first. The
-// benchmark prints them on standard error, so that a row says which code of the
-// library it timed.
+// benchmark prints the names on standard error, so that a row says which code of
+// the library the row timed.
 extern "C" const char *vqsort_target_names(void)
 {
     static char names[96];
@@ -84,14 +84,15 @@ extern "C" const char *vqsort_target_names(void)
     return names;
 }
 
-// Returns the name of the instruction set that a call to VQSort reaches on this
-// processor: the one dispatch picks from `Targets()`, which `ChosenTarget`
-// numbers from the table index that its mask shift gives each instruction set.
+// Returns the name of the instruction set that a call to VQSort reaches on the
+// running processor: the instruction set that dispatch picks from `Targets()`.
+// `ChosenTarget` numbers the instruction sets by the table index that the mask
+// shift of `ChosenTarget` gives each instruction set.
 extern "C" const char *vqsort_target(void)
 {
     const int64_t targets = Targets();
-    // The same shift that ChosenTarget applies to its mask: the table index of
-    // a call is the lowest bit of the shifted mask.
+    // The shift that ChosenTarget applies to the mask of ChosenTarget: the table
+    // index of a call is the lowest bit of the shifted mask.
     const int64_t chosen =
         HWY_CHOSEN_TARGET_SHIFT(targets) & -HWY_CHOSEN_TARGET_SHIFT(targets);
     for (int64_t rest = targets; rest != 0; rest &= rest - 1)

@@ -1,63 +1,70 @@
-//! Does a small top-k listing of design decision D24 beat the other ways to get the
-//! same answer? The family has 82 listings that stand at the lower CPU feature
-//! sets: 38 at NEON, 28 at AVX2 and 16 at SSE4.2. A listing answers with the `k`
-//! largest values of an array of `N`, or, in its smallest form, with its `k`
-//! smallest, in any order. A listing that is no faster than sorting the whole array
-//! and reading the `k` values off one end of it has no reason to exist.
+//! Does a small top-k listing of design decision D24 beat the other ways to reach
+//! the answer? The family has 82 listings below AVX-512: 38 at NEON, 28 at AVX2
+//! and 16 at SSE4.2 (`generated/rust/topk_functions.rs` and
+//! `generated/rust/topk_smallest_functions.rs`). A listing answers with the `k`
+//! largest values of an array of `N`, or, in the smallest form, with the `k`
+//! smallest, in any order. A listing has no reason to exist when sorting the whole
+//! array and reading the `k` values off one end of the array is as fast.
 //!
 //! The three rows of every listing:
 //!
-//! | Row           | What it does                                                              |
-//! | ------------- | ------------------------------------------------------------------------- |
-//! | `topk`        | one call of the generated top-k listing, aligned form, at its feature set |
-//! | `sort-take`   | one call of the generated sort of the same `N` at the same feature set, ascending, then a copy of the `k` wanted values into the answer array |
-//! | `rust-select` | Rust's `select_nth_unstable` on a copy of the array, then the `k` values taken out |
+//! - `topk`: one call of the generated top-k listing, aligned form, at the feature
+//!   set of the listing.
+//! - `sort-take`: one call of the generated sort of the `N` of the listing, at the
+//!   feature set of the listing, ascending, then a copy of the `k` wanted values
+//!   into the answer array.
+//! - `rust-select`: Rust's `select_nth_unstable` on a copy of the array, then the
+//!   `k` values taken out.
 //!
-//! The `Sve2` token calls the NEON listing of every shape of this family, so SVE2
-//! holds no listing of its own and has no rows beside the NEON ones (design decision
-//! D23). The AVX-512 feature set holds the rest of the family and is the work of
-//! `cargo xtask bench`, so this program leaves it out.
+//! The `Sve2` token calls the NEON listing of every shape of the family, so SVE2
+//! holds no listing of the SVE2 name and has no rows beside the NEON ones (design
+//! decision D23). The AVX-512 feature set holds the rest of the family and is the
+//! work of `cargo xtask bench`, so the program leaves the AVX-512 rows out.
 //!
-//! The largest form of a shape takes its answers from the end an ascending sort puts
-//! its biggest values at, and the smallest form from the other end. The `sort-take`
-//! row therefore sorts ascending and reads its `k` values from that one end, which is
-//! how `crates/sort-functions/sortnet-mlir/tests/topk.rs` builds the answer it compares a listing with.
-//! Every row is checked against that reference before it is timed: the `k` values of
-//! the row, sorted, must be the `k` values the reference sort keeps at the row's end,
-//! and a listing may not write into the array it only reads. A row that fails stops
-//! the run, because the time of a wrong answer means nothing.
+//! The largest form of a shape takes the answers from the end where an ascending
+//! sort puts the biggest values, and the smallest form takes the answers from the
+//! other end. The `sort-take` row therefore sorts ascending and reads the `k`
+//! values from that end, which is how `crates/sort-functions/sortnet-mlir/tests/topk.rs`
+//! builds the answer that the reference compares a listing with. The run checks every
+//! row against the reference before the run times the row: the `k` values of the row,
+//! sorted, must be the `k` values that the reference sort keeps at the end of the row,
+//! and a listing may not write into the array that the listing only reads. A row that
+//! fails stops the run, because the time of a wrong answer means nothing.
 //!
 //! The method is that of design decision D9, through `sortnet_testkit::timing`: one
 //! timed block lasts at least 50 microseconds, a measurement keeps the fastest block,
-//! and a row keeps the fastest of its five repetitions. The throughput mode times many
-//! independent arrays, the latency mode one array again and again.
+//! and a row keeps the fastest of the five repetitions. The throughput mode times many
+//! independent arrays. The latency mode times one array again and again.
 //!
-//! The two modes read the three rows differently, and the reader needs to know how
-//! before comparing them. The `topk` row reads its array and writes only its answer,
-//! so one call of it does not wait for the call before it. The `sort-take` row sorts
-//! its array in place, so every call of it waits for the store of the one before. The
-//! `rust-select` row copies the array first, which is what a caller that does not own
-//! its input must pay, and so hands `select_nth_unstable` unsorted input on every
-//! call of both modes. The time of a select does depend on its input, which is why
-//! `crates/tools/sortnet-bench/src/main.rs` times Rust's sort in the throughput mode only.
+//! The two modes read the three rows differently, so a reader must know how before
+//! comparing the modes. The `topk` row reads the input array and writes only the
+//! answer, so one call does not wait for the call before. The `sort-take` row sorts
+//! the input array in place, so every call waits for the store of the previous call.
+//! The `rust-select` row copies the array first, which is what a caller that does not
+//! own the input must pay, so the row hands `select_nth_unstable` unsorted input on
+//! every call of both modes. The time of a select depends on the input, which is why
+//! `crates/tools/sortnet-bench/src/main.rs` times Rust's sort in the throughput mode
+//! only.
 //!
-//! On Windows the program pins itself to one logical processor at high priority, as
-//! `cargo xtask bench` pins the benchmark program. Elsewhere the runner pins it, for
-//! example with `taskset`.
+//! On Windows the program pins the process to one logical processor at high priority,
+//! as `cargo xtask bench` pins the benchmark program. Elsewhere the runner pins the
+//! process, for example with `taskset`.
 //!
 //! Arguments:
 //!
 //! - `--filter REGEX` times only the listings whose name matches `REGEX`, a
 //!   case-insensitive regular expression.
 //! - `--repetitions N` times each row `N` independent times. The repetitions are the
-//!   samples of the row: the fastest is its floor and their spread is its spread.
-//! - `--seed N` draws the random input of the checks from the seed `N`, a decimal number
-//!   or a hexadecimal one that starts with `0x`. A run without the option draws from
-//!   `SEED`, so two runs of one command check the same input. The arrays a row times
-//!   always start at `SEED`, so two builds of one row time the same input.
+//!   samples of the row: the fastest repetition is the floor of the row, and the
+//!   spread of the repetitions is the spread of the row.
+//! - `--seed N` draws the random input of the checks from the seed `N`, a decimal
+//!   number or a hexadecimal number that starts with `0x`. A run without the option
+//!   draws from `SEED`, so two runs of one command check an identical input. The
+//!   arrays a row times always start at `SEED`, so two builds of one row time an
+//!   identical input.
 //!
-//! The rows go to stdout as CSV, the header line of [`HEADER`] and one line per row
-//! and mode. The progress of the run and its seed go to stderr.
+//! The rows go to stdout as CSV: the header line of [`HEADER`] and one line per row
+//! and mode. The progress of the run and the seed of the run go to stderr.
 
 use std::hint::black_box;
 use std::process::ExitCode;
@@ -68,53 +75,55 @@ use sortnet_testkit::timing::{self, Mode, Report};
 use sortnet_testkit::{Element, End, Order, Rng, expected, keeps, kept};
 
 /// The `--filter` and `--repetitions` loop, the pattern that reads a listing name,
-/// and the words of a run whose line does not parse, which every program of this
-/// crate includes beside its own.
+/// and the words of a run whose line does not parse, which every program of the
+/// crate includes beside the words of the program.
 #[path = "../args.rs"]
 mod args;
 
-/// The fields and the initializers that hold the capability tokens of a run, which every
-/// program of this crate shares beside its own.
+/// The fields and the initializers that hold the capability tokens of a run, which
+/// every program of the crate shares beside the fields of the program.
 #[macro_use]
 #[path = "../feature_sets.rs"]
 mod feature_sets;
 
-/// The columns this program prints. `min_ns` is the fastest repetition of the row and
-/// `median_ns` the middle one, as the benchmark program prints them, and `mean_ns`
-/// and `sd_ns` are the mean and the sample standard deviation of the same repetitions.
-/// `spread_pct` is the slowest repetition above the fastest, in percent.
-/// `ratio_to_sort_take` and `ratio_to_rust_select` divide the row's `min_ns` by those
-/// of the rows of the same name, listing and mode.
+/// The columns the program prints. `min_ns` is the fastest repetition of the row and
+/// `median_ns` the middle repetition, as the benchmark program prints the two
+/// columns, and `mean_ns` and `sd_ns` are the mean and the sample standard deviation
+/// of the repetitions. `spread_pct` is the slowest repetition above the fastest, in
+/// percent. `ratio_to_sort_take` and `ratio_to_rust_select` divide the `min_ns` of
+/// the row by the `min_ns` of the row with the matching name, listing and mode.
 const HEADER: &str = "element,size,k,end,listing,implementation,row,mode,min_ns,median_ns,\
                       mean_ns,sd_ns,spread_pct,ratio_to_sort_take,ratio_to_rust_select";
 
 /// The row of one generated top-k listing.
 const TOPK: &str = "topk";
 
-/// The row of the generated sort of the same shape and the copy of its `k` values.
+/// The row of the generated sort of the shape of the listing and the copy of the `k`
+/// values of the sort.
 const SORT_TAKE: &str = "sort-take";
 
 /// The baseline row of Rust's own select.
 const RUST_SELECT: &str = "rust-select";
 
-/// Random inputs per listing that every row is checked on before it is timed.
+/// Random inputs per listing that the run checks every row on before the run times
+/// the row.
 const CHECK_INPUTS: usize = 3;
 
-/// How long the run works before it times anything. A core that just woke from idle
-/// runs at its lowest speed for milliseconds, and a timed block is only 50
+/// How long the run works before the run times anything. A core that woke from idle
+/// runs at the lowest speed of the core for milliseconds, and a timed block is only 50
 /// microseconds long, so the first rows of a cold run would time slow code.
 const WARM_UP: Duration = Duration::from_millis(200);
 
-/// The alignment every aligned form of the family asks its array for (design decision
-/// D6).
+/// The alignment that every aligned form of the family asks the array for (design
+/// decision D6).
 const ALIGNMENT: usize = 64;
 
-/// What one listing is, as the columns name it.
+/// What one listing is, as the columns name the listing.
 #[derive(Clone, Copy)]
 struct Naming {
-    /// The type of the values, as the benchmark program names it.
+    /// The type of the values, as the benchmark program names the type.
     element: &'static str,
-    /// The name of the listing, as the generated list names it.
+    /// The name of the listing, as the generated list names the listing.
     listing: &'static str,
     /// The CPU feature set whose listing the rows call.
     implementation: &'static str,
@@ -129,13 +138,13 @@ struct Naming {
 feature_sets! {
     struct FeatureSets;
 
-    /// The CPU feature sets whose listings this program times. The family stands at the
-    /// AVX-512 feature set too, and that one is the work of `cargo xtask bench`.
+    /// The CPU feature sets whose listings the program times. The family stands at
+    /// the AVX-512 feature set too, and `cargo xtask bench` times the AVX-512 rows.
     x86 [avx2, sse42]
         fields {}
 
-    /// NEON, the baseline of the Arm architecture of design decision D23. It is the only
-    /// feature set with a listing of this family below AVX-512: the `Sve2` token calls
+    /// NEON, the baseline of the Arm architecture of design decision D23. NEON is the
+    /// only feature set with a listing of the family below AVX-512: the `Sve2` token calls
     /// the NEON listing of every shape, because the model of the choice never made an
     /// SVE2 listing of one faster.
     arm [neon]
@@ -143,27 +152,29 @@ feature_sets! {
 }
 
 /// The generated ascending sort of `N` values of the implementing type, at one CPU
-/// feature set. The `sort-take` row calls it, so the compiler checks that every
-/// listing this program times has the sort of its own type, size and feature set
-/// beside it: a shape whose line `generated/rust/sort_functions.rs` does not hold
+/// feature set. The `sort-take` row calls the sort, so the compiler checks that every
+/// listing the program times has a sort of the matching type, size and feature set
+/// beside the listing: a shape whose line `generated/rust/sort_functions.rs` does not hold
 /// does not build.
 trait GeneratedSort<const N: usize, Token>: Element {
     /// `sort` sorts `values` with the generated ascending sort of `N` values of the
-    /// type, which the `token` proves this processor runs.
+    /// type, which the `token` proves the processor runs.
     fn sort(token: Token, values: &mut Aligned<[Self; N]>);
 }
 
 /// The select the `rust-select` row calls: Rust's own, in the order
 /// `Element::reference` sorts with, which for `f32` is `total_cmp` (design decision
-/// D3). The baseline row of `crates/tools/sortnet-bench/src/main.rs` reads the same way.
+/// D3). The baseline row of `crates/tools/sortnet-bench/src/main.rs` selects in the
+/// order too.
 trait Select: Element {
-    /// `select_nth` puts the value an ascending sort keeps at position `nth` there,
-    /// with every smaller value before it and every larger value after it.
+    /// `select_nth` puts the value that an ascending sort keeps at position `nth` at
+    /// position `nth`, with every smaller value before the position and every larger
+    /// value after the position.
     fn select_nth(values: &mut [Self], nth: usize);
 }
 
 /// `sort_functions!` writes the [`GeneratedSort`] implementation of one generated
-/// sort, for every CPU feature set its line names.
+/// sort, for every CPU feature set that the line of the sort names.
 macro_rules! sort_functions {
     ($($method:ident, $ty:ty, $n:literal, $order:ident, [$($feature_set:ident),* $(,)?], $drop_in:ident;)*) => {
         $(push_sort_feature_sets!($method, $ty, $n, $order, [$($feature_set),*]);)*
@@ -182,15 +193,16 @@ macro_rules! push_sort_feature_sets {
 }
 
 /// `timed_feature_set!` hands one CPU feature set word of a generated list and the work
-/// that names it to the table of `sortnet_testkit::offer_at`, which gives the token type
-/// of the word and the target that assembles its listing, and writes nothing of the four
-/// feature sets whose listings this program calls none. AVX-512 holds the rest of the
-/// family, and `cargo xtask bench` times those rows. The two 16-bit floats stand at
-/// AVX-512 FP16 and AVX10.2 alone, and this program times no sort of them (design decision
-/// D3). The `Sve2` token calls the NEON listing of every shape of the family, so a row of
-/// that feature set would time the same code twice (design decision D23). A word those four
-/// arms leave is timed, and a word the table of `offer_at` holds no entry for is a
-/// compile error, so no feature set of a list can go missing from the rows in silence.
+/// that names the word to the table of `sortnet_testkit::offer_at`. The table gives the
+/// token type of the word and the target that assembles the listing of the word, and
+/// the macro writes nothing of the four feature sets whose listings the program calls
+/// none. AVX-512 holds the rest of the family, and `cargo xtask bench` times the rows of
+/// AVX-512. The two 16-bit floats stand at AVX-512 FP16 and AVX10.2 alone, and the
+/// program times no sort of the two floats (design decision D3). The `Sve2` token calls
+/// the NEON listing of every shape of the family, so a row of the `Sve2` feature set
+/// would time one listing twice (design decision D23). A word that the four arms leave
+/// is timed, and a word that the table of `offer_at` holds no entry for is a compile
+/// error, so no feature set of a list can go missing from the rows in silence.
 macro_rules! timed_feature_set {
     (avx512, $($work:tt)*) => {};
     (avx512fp16, $($work:tt)*) => {};
@@ -202,7 +214,7 @@ macro_rules! timed_feature_set {
 }
 
 /// `sort_impl_at!` is the handler of that table for an implementation, which stands on
-/// the target that assembles the listing of its feature set.
+/// the target that assembles the listing of the feature set of the implementation.
 macro_rules! sort_impl_at {
     (x86, $token:path, $label:literal, $bits:literal, $word:ident, $shape:tt) => {
         #[cfg(sortnet_asm_x86)]
@@ -215,7 +227,7 @@ macro_rules! sort_impl_at {
 }
 
 /// `sort_impl!` writes the [`GeneratedSort`] implementation of the type and size of a
-/// sort, for the token that proves its feature set.
+/// sort, for the token that proves the feature set of the sort.
 macro_rules! sort_impl {
     ($token:path, ($method:ident, $ty:ty, $n:literal)) => {
         impl GeneratedSort<$n, $token> for $ty {
@@ -232,50 +244,53 @@ include!(concat!(
 ));
 
 /// `topk_functions!` writes [`walk_largest`], which checks and times every listing
-/// that answers with the largest values, at every CPU feature set its line names.
+/// that answers with the largest values, at every CPU feature set that the line of the
+/// listing names.
 macro_rules! topk_functions {
     ($($method:ident, $ty:ty, $n:literal, $k:literal, [$($feature_set:ident),* $(,)?];)*) => {
         /// `walk_largest` checks and times the three rows of every listing of the
-        /// family that answers with the `K` largest values of its array, in the order
-        /// of the generated list.
+        /// family that answers with the `K` largest values of the array of the
+        /// listing, in the order of the generated list.
         #[allow(unused_mut, reason = "an architecture that assembles no listing keeps no arm")]
         fn walk_largest(run: &mut Run, mut rng: &mut Rng) {
             // An architecture that assembles no listing of the family keeps no arm of
-            // `topk_row!`, and the body then holds no statement of its own.
+            // `topk_row!`, and the body then holds no statement at all.
             let _ = (&*run, &*rng);
             $($(topk_row!(run, rng, $ty, $n, $k, End::Largest, $method, $feature_set);)*)*
         }
 
         /// Every listing of the end that answers with the largest values, by name, as
-        /// the generated list names it. The test of the filter reads it.
+        /// the generated list names the listing. The test of the filter reads the
+        /// names.
         #[cfg(test)]
         const LARGEST_LISTINGS: &[&str] = &[$(stringify!($method),)*];
     };
 }
 
-/// `topk_smallest_functions!` writes [`walk_smallest`], from the same line shape as
+/// `topk_smallest_functions!` writes [`walk_smallest`], from the line shape of
 /// [`topk_functions!`].
 macro_rules! topk_smallest_functions {
     ($($method:ident, $ty:ty, $n:literal, $k:literal, [$($feature_set:ident),* $(,)?];)*) => {
         /// `walk_smallest` checks and times the three rows of every listing of the
-        /// family that answers with the `K` smallest values of its array, in the order
-        /// of the generated list.
+        /// family that answers with the `K` smallest values of the array of the
+        /// listing, in the order of the generated list.
         #[allow(unused_mut, reason = "an architecture that assembles no listing keeps no arm")]
         fn walk_smallest(run: &mut Run, mut rng: &mut Rng) {
-            // The same reason [`walk_largest`] has the line it has.
+            // [`walk_largest`] states the reason above the body of that macro.
             let _ = (&*run, &*rng);
             $($(topk_row!(run, rng, $ty, $n, $k, End::Smallest, $method, $feature_set);)*)*
         }
 
         /// Every listing of the end that answers with the smallest values, by name, as
-        /// the generated list names it. The test of the filter reads it.
+        /// the generated list names the listing. The test of the filter reads the
+        /// names.
         #[cfg(test)]
         const SMALLEST_LISTINGS: &[&str] = &[$(stringify!($method),)*];
     };
 }
 
 /// `topk_row!` checks and times the three rows of one listing at one CPU feature set,
-/// through the one list of [`timed_feature_set!`].
+/// through the list of arms of [`timed_feature_set!`].
 macro_rules! topk_row {
     ($run:ident, $rng:ident, $ty:ty, $n:literal, $k:literal, $end:expr, $method:ident,
      $feature_set:ident) => {
@@ -287,7 +302,7 @@ macro_rules! topk_row {
 }
 
 /// `topk_row_at!` is the handler of that table for one row, which stands on the target
-/// that assembles the listing of its feature set.
+/// that assembles the listing of the feature set of the row.
 macro_rules! topk_row_at {
     (x86, $token:path, $label:literal, $bits:literal, $word:ident, $row:tt) => {
         #[cfg(sortnet_asm_x86)]
@@ -300,9 +315,9 @@ macro_rules! topk_row_at {
 }
 
 /// `topk_row_body!` reads the three rows of the listing of one feature set whose field
-/// of `FeatureSets` holds the token that proves this processor runs it. The name of the
+/// of `FeatureSets` holds the token that proves the processor runs the listing. The name of the
 /// listing in the `implementation` column is the word of the generated list, prefixed by
-/// the name of this program.
+/// the name of the program.
 macro_rules! topk_row_body {
     ($token:path, $word:ident,
      ($run:ident, $rng:ident, $ty:ty, $n:literal, $k:literal, $end:expr, $method:ident)) => {
@@ -324,28 +339,30 @@ macro_rules! topk_row_body {
     };
 }
 
-/// The run: its settings, the feature sets it times, and the rows it measured.
+/// The run: the settings of the run, the feature sets that the run times, and the rows
+/// that the run measured.
 struct Run {
     /// The `--filter` pattern and the `--repetitions` count, read from the command
-    /// line by the module every program of this crate shares.
+    /// line by the module that every program of the crate shares.
     args: args::Args,
-    /// The feature sets this processor runs.
+    /// The feature sets that the processor of the run runs.
     feature_sets: FeatureSets,
-    /// The rows measured so far, in the order the run timed them.
+    /// The rows measured so far, in the order that the run timed the rows.
     rows: Vec<Row>,
-    /// How many rows the run checked before it timed them.
+    /// How many rows the run checked before the run timed the rows.
     checked: usize,
     /// How many listings the run timed.
     listings: usize,
 }
 
 impl Run {
-    /// `listing` checks the three rows of one listing and then times each of them in
-    /// both modes, so that no row of a wrong answer is timed at all. `topk` calls the
-    /// listing and `sort` the generated sort of the same type, size and feature set.
-    /// The check runs the very closure the two modes time, so a row that passes it is
-    /// a row whose timed code answered right. `listing` is never inlined, so that every
-    /// listing gets its timing loops compiled as the small functions of its own shape.
+    /// `listing` checks the three rows of one listing and then times each row in both
+    /// modes, so that no row of a wrong answer is timed at all. `topk` calls the
+    /// listing and `sort` the generated sort of the type, size and feature set of the
+    /// listing. The check runs the very closure that the two modes time, so a row that
+    /// passes the check is a row whose timed code answered right. `listing` is never
+    /// inlined, so that the compiler compiles the timing loops of every listing as the
+    /// small functions of the shape of the listing.
     #[inline(never)]
     fn listing<T, const N: usize, const K: usize>(
         &mut self,
@@ -419,11 +436,12 @@ impl Run {
     }
 
     /// `checked_row` runs the three rows of one listing on one random input and stops
-    /// the run when a row does not answer with the values the reference of
+    /// the run when a row does not answer with the values that the reference of
     /// `crates/sort-functions/sortnet-mlir/tests/topk.rs` keeps at the end of the listing. The
-    /// `sort-take` row is a sort, so it is checked as one too: its whole array, not
-    /// only the `k` values it reads out of it. The `topk` row and the `rust-select` row
-    /// read their array, so they are checked to have left it alone.
+    /// `sort-take` row is a sort, so the check checks the whole array of the row, not
+    /// only the `k` values that the row reads out of the array. The `topk` row and the
+    /// `rust-select` row only read the array, so the check checks that both rows left
+    /// the array alone.
     fn checked_row<T, const N: usize, const K: usize>(
         &self,
         rng: &mut Rng,
@@ -509,7 +527,8 @@ impl Run {
         );
     }
 
-    /// `measured` times one row of one listing, keeps it, and says what it measured.
+    /// `measured` times one row of one listing, keeps the time of the row, and says
+    /// what the time measured.
     /// `fill` writes the values of one generator into one array before every block,
     /// outside the timed part, and `call` is the code the row times.
     fn measured<A: Copy>(
@@ -556,7 +575,8 @@ impl Run {
     }
 
     /// `ratio` returns the fastest time of `row` over that of the row named `other` of
-    /// the same listing, end and mode, or `None` when the run measured no such row.
+    /// listing of `row`, the end of `row` and the mode of `row`, or `None` when the
+    /// run measured no such row.
     fn ratio(&self, row: &Row, other: &str) -> Option<f64> {
         self.rows
             .iter()
@@ -571,7 +591,7 @@ impl Run {
     }
 }
 
-/// One measured row, with what its repetitions said.
+/// One measured row, with what the repetitions of the row said.
 struct Row {
     /// What the listing of the row is.
     naming: Naming,
@@ -585,7 +605,8 @@ struct Row {
 
 impl Row {
     /// `line` returns the CSV line of the row. `to_sort_take` and `to_rust_select` are
-    /// its time over those rows of itself, which [`Run::ratio`] finds.
+    /// the time of the row over the time of the `sort-take` row and the `rust-select`
+    /// row of the listing of the row, which [`Run::ratio`] finds.
     fn line(&self, to_sort_take: Option<f64>, to_rust_select: Option<f64>) -> String {
         let naming = self.naming;
         let report = self.report;
@@ -611,8 +632,8 @@ impl Row {
 }
 
 /// The arrays one timed call of the `topk` row or the `sort-take` row works on: the
-/// aligned array the listing reads, and the answer it writes. The answer stands inside
-/// the timed array, because a block has to keep the store of every call.
+/// aligned array the listing reads, and the answer that the listing writes. The answer
+/// stands inside the timed array, because a block has to keep the store of every call.
 #[derive(Clone, Copy)]
 struct Take<T, const N: usize, const K: usize> {
     /// The values a call reads, at a 64-byte boundary (design decision D6).
@@ -621,8 +642,8 @@ struct Take<T, const N: usize, const K: usize> {
     answer: [T; K],
 }
 
-/// The arrays one timed call of the `rust-select` row works on. The row owns its
-/// values, because it copies them before it selects.
+/// The arrays one timed call of the `rust-select` row works on. The row owns the values
+/// of the row, because the row copies the values before the row selects.
 #[derive(Clone, Copy)]
 struct Chooser<T, const N: usize, const K: usize> {
     /// The values a call reads, unsorted and left alone.
@@ -634,7 +655,8 @@ struct Chooser<T, const N: usize, const K: usize> {
 }
 
 /// `empty_take` returns the arrays of the two listing rows, filled with a value no row
-/// keeps: every row fills the array and writes every answer before it is timed.
+/// keeps: every row fills the array and writes every answer before the timing of the
+/// row starts.
 fn empty_take<T: Element, const N: usize, const K: usize>() -> Take<T, N, K> {
     Take {
         values: Aligned([T::zero_one(false); N]),
@@ -642,8 +664,8 @@ fn empty_take<T: Element, const N: usize, const K: usize>() -> Take<T, N, K> {
     }
 }
 
-/// `empty_chooser` returns the arrays of the select row as [`empty_take`] returns those
-/// of the two listing rows.
+/// `empty_chooser` returns the arrays of the select row as [`empty_take`] returns the
+/// arrays of the two listing rows.
 fn empty_chooser<T: Element, const N: usize, const K: usize>() -> Chooser<T, N, K> {
     Chooser {
         values: [T::zero_one(false); N],
@@ -653,8 +675,8 @@ fn empty_chooser<T: Element, const N: usize, const K: usize>() -> Chooser<T, N, 
 }
 
 /// `problem` returns the words of the case in which `answer` is not the `K` values the
-/// reference sort keeps at the end of the listing, sorted as a listing may hand them
-/// back.
+/// reference sort keeps at the end of the listing, sorted as a listing may hand the
+/// values back.
 fn problem<T: Element, const N: usize, const K: usize>(
     row: &str,
     naming: &Naming,
@@ -681,7 +703,7 @@ fn problem<T: Element, const N: usize, const K: usize>(
 }
 
 /// `expect_answer` stops the run when `answer` is not what the listing of `naming`
-/// promises, with the input that showed it.
+/// promises, with the input that showed the missing answer.
 #[allow(clippy::panic, reason = "a row that fails its check cannot be timed")]
 fn expect_answer<T: Element, const N: usize, const K: usize>(
     row: &str,
@@ -713,8 +735,8 @@ fn walk(run: &mut Run, rng: &mut Rng) {
 }
 
 /// `warm_up` sorts arrays of 128 `u32` with the generated sort of one feature set until
-/// [`WARM_UP`] has passed, so that the pinned core reaches the speed it will hold while
-/// the rows are timed. The work is the real work of a row: a listing of that feature
+/// [`WARM_UP`] has passed, so that the pinned core reaches the speed that the core will
+/// hold while the rows are timed. The work is the real work of a row: a listing of that feature
 /// set on random values.
 fn warm_up<Token>(cpu: Token, rng: &mut Rng)
 where
@@ -813,10 +835,10 @@ fn usage(problem: &str) -> ExitCode {
     )
 }
 
-/// The program runs its rows on one logical processor at high priority, which is what
-/// `cargo xtask bench` arranges for the benchmark program from outside. A process
-/// inherits the affinity of the process that starts it, so pinning the process here
-/// covers every thread of the run.
+/// The program runs the rows of the program on one logical processor at high priority,
+/// which is what `cargo xtask bench` arranges for the benchmark program from outside. A process
+/// inherits the affinity of the process that starts the process, so pinning the process
+/// here covers every thread of the run.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod pinned {
@@ -824,7 +846,7 @@ mod pinned {
 
     use sortnet_testkit::timing::PINNED_CORE;
 
-    /// The affinity mask of the run: the one bit of [`PINNED_CORE`].
+    /// The affinity mask of the run: the bit of [`PINNED_CORE`] alone.
     const AFFINITY_MASK: usize = 1 << PINNED_CORE;
 
     /// The priority class `HIGH_PRIORITY_CLASS`, which `cargo xtask bench` also asks
@@ -841,11 +863,11 @@ mod pinned {
     /// `pin` puts the process on one logical processor at high priority, and returns
     /// whether both calls took.
     pub(super) fn pin() -> bool {
-        // SAFETY: `GetCurrentProcess` returns the pseudo handle of this process, which
-        // every kernel32 function that takes a process handle accepts for it. The two
-        // calls change nothing but this process: they set its affinity to one of the
-        // processors this machine has, and its priority class to one of the classes a
-        // normal process may hold.
+        // SAFETY: `GetCurrentProcess` returns the pseudo handle of the running process,
+        // which every kernel32 function that takes a process handle accepts. The two
+        // calls change nothing but the running process: the calls set the affinity of
+        // the process to one of the processors of the machine, and the priority class
+        // of the process to one of the classes that a normal process may hold.
         unsafe {
             let process = GetCurrentProcess();
             let affinity = SetProcessAffinityMask(process, AFFINITY_MASK);
@@ -855,8 +877,8 @@ mod pinned {
     }
 }
 
-/// Outside Windows the run is pinned by the program that starts it, as `cargo xtask
-/// bench` pins it with `taskset`.
+/// Outside Windows the program that starts the run pins the run, as `cargo xtask
+/// bench` pins the benchmark program with `taskset`.
 #[cfg(not(windows))]
 mod pinned {
     /// `pin` has nothing to do, because the runner of the run pins the process.
@@ -877,7 +899,7 @@ mod tests {
     use sortnet_testkit::timing::SEED;
     use sortnet_testkit::{Element, kept};
 
-    /// The listing of the rows these tests build.
+    /// The listing that the rows of the tests name.
     const NAMING: Naming = Naming {
         element: "u32",
         listing: "topk_u32_32_k8",
@@ -917,8 +939,8 @@ mod tests {
         );
     }
 
-    /// The two ratios of a row divide by the rows of its own listing, end and mode,
-    /// never by those of another listing, end or mode.
+    /// The two ratios of a row divide by the rows of the listing of the row, with the
+    /// end and the mode of the row, never by the rows of another listing, end or mode.
     #[test]
     fn a_ratio_divides_by_the_rows_of_the_same_listing_end_and_mode() {
         let mut run = Run {
@@ -931,7 +953,7 @@ mod tests {
             rows: vec![
                 row(SORT_TAKE, Largest, Mode::Throughput, 30.0), // The same listing at the other end, which must not answer.
                 row(SORT_TAKE, Smallest, Mode::Throughput, 10.0),
-                // The same listing in the other mode, which must not answer either.
+                // A row of the other mode, which `ratio` must not pick either.
                 row(SORT_TAKE, Largest, Mode::Latency, 5.0),
             ],
             checked: 0,
@@ -943,14 +965,14 @@ mod tests {
         assert_eq!(run.ratio(&run.rows[0], "rust-select"), None);
     }
 
-    /// The largest form wants the values an ascending sort keeps at its end, and the
-    /// smallest form those it keeps at its front.
+    /// The largest form wants the values that an ascending sort keeps at the end of the
+    /// array, and the smallest form wants the values that the sort keeps at the front.
     #[test]
     fn each_end_wants_the_values_the_reference_sort_keeps_at_its_own_end() {
         let input: Vec<u32> = (0..16).map(|index| index as u32 * 3).rev().collect();
         // `kept` answers in the order of the reference sort, which is the order a
-        // row is checked in. The listing writes its own answers in any order, so the
-        // check sorts before it compares.
+        // row is checked in. The listing writes the answers of the listing in any
+        // order, so the check sorts the answers before the check compares the answers.
         assert_eq!(kept::<u32, 4>(&input, Largest), [36, 39, 42, 45]);
         assert_eq!(kept::<u32, 4>(&input, Smallest), [0, 3, 6, 9]);
     }
@@ -978,7 +1000,7 @@ mod tests {
     }
 
     /// A row that leaves one answer out is caught, so a listing cannot be timed with an
-    /// answer that holds only some of its `k` values.
+    /// answer that holds only some of the `k` values of the row.
     #[test]
     fn the_check_of_a_row_rejects_an_answer_with_a_value_missing() {
         let input: [u32; 8] = [7, 3, 1, 8, 5, 2, 6, 4];
@@ -993,9 +1015,9 @@ mod tests {
         );
     }
 
-    /// Every timed array of the throughput buffer starts its aligned array at the
-    /// boundary the aligned form of the family asks for, and the select row owns the
-    /// copy it partitions.
+    /// Every timed array of the throughput buffer starts the aligned array of the row
+    /// at the boundary that the aligned form of the family asks for, and the select row
+    /// owns the copy that the row partitions.
     #[test]
     fn every_timed_array_lies_at_the_boundary_the_listing_asks_for() {
         let buffer = vec![empty_take::<u32, 32, 8>(); 3];
@@ -1012,7 +1034,7 @@ mod tests {
     }
 
     /// The two ends ask `select_nth_unstable` for the position that leaves the `k`
-    /// wanted values on one side of it.
+    /// wanted values on one side of the position.
     #[test]
     fn the_select_position_leaves_the_wanted_values_on_one_side() {
         assert_eq!(Smallest.nth(32, 8), 7);
@@ -1038,12 +1060,12 @@ mod tests {
         let mut sorted = values;
         f32::reference(&mut sorted);
         // The largest end of a row of eight values that keeps three asks for the
-        // position that leaves those three behind it.
+        // position that leaves the three values behind the position.
         let kept = 3;
         let place = Largest.nth(values.len(), kept);
         f32::select_nth(&mut values, place);
-        // `select_nth_unstable` partitions, it does not sort, so the answer is
-        // compared as the check compares it: the values behind the position, in the
+        // `select_nth_unstable` partitions and does not sort, so the check compares the
+        // answer as the check compares the reference: the values behind the position, in the
         // order of `total_cmp`, which puts NaN above every number and keeps the two
         // zeros apart.
         let mut taken = values[Largest.front(values.len(), kept)..].to_vec();
@@ -1060,8 +1082,8 @@ mod tests {
         );
     }
 
-    /// The filter keeps the listings it names and leaves the rest out, so that one
-    /// listing can be timed again without the run of the family.
+    /// The filter keeps the listings that the pattern names and leaves the rest out, so
+    /// that one listing can be timed again without the run of the family.
     #[test]
     fn the_filter_keeps_the_listings_it_names() {
         let mut run = Run {
@@ -1081,9 +1103,9 @@ mod tests {
         assert!(run.args.selects("topk_i16_16_k8"));
     }
 
-    /// Every listing of the family can be timed on its own by typing its own name
+    /// Every listing of the family can be timed alone by typing the name of the listing
     /// into `--filter`, which the run reads as a regular expression. A name that holds
-    /// a regular expression character need not match itself.
+    /// a regular expression character need not match the literal name.
     #[test]
     fn every_listing_name_selects_itself() {
         let names: Vec<&str> = LARGEST_LISTINGS

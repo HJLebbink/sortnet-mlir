@@ -1,76 +1,77 @@
 //! Which code finds the 8 largest of 10,000 values fastest, in any order.
 //!
-//! Two schemes of `docs/research-ktop.md` are timed here, against three
-//! baselines that are the fastest known code for the job:
+//! The run times two schemes of `docs/research-ktop.md` against three
+//! baselines. Each baseline is the fastest code known for the job:
 //!
 //! - `network-stream` applies the selection network of
 //!   `cargo xtask network select --registers R --lanes L --top 8` round after round.
-//!   That network moves the 8 largest of its 512 inputs onto channels 504 to
-//!   511. A round keeps those 8 channels and fills the other 504 with the next
-//!   504 values, so the 8 largest of every value read so far stay on the kept
-//!   channels. The 8 largest of all values are always among the kept 8 and the
-//!   values not yet read, which is why the last round answers. The last round
-//!   fills the channels it has no values for with the smallest value of the
-//!   type, so a round is 20 in all: `1 + ceil((10000 - 512) / 504)`.
-//! - `network-stream-tail` is that stream with a listing that stores the 8 kept
-//!   channels alone. The other 504 positions hold what the caller wrote there, so
-//!   a round no longer writes them back, and the pass leaves the smaller half of
-//!   a join round where it is (design decision D26).
+//!   The selection network moves the 8 largest of 512 inputs onto channels 504
+//!   to 511. A round keeps the channels 504 to 511 and fills the other 504
+//!   channels with the next 504 values, so the 8 largest of every value read so
+//!   far stay on the kept channels. The answer is always among the kept 8 and
+//!   the values not yet read, which is why the last round answers. The last
+//!   round fills the channels with no input value left with the smallest value
+//!   of the type, so the stream runs 20 rounds in all:
+//!   `1 + ceil((10000 - 512) / 504)`.
+//! - `network-stream-tail` runs the stream with a listing that stores the 8
+//!   kept channels alone. The other 504 positions hold what the caller wrote
+//!   there, so the round writes back only the 8 kept channels, and the pass
+//!   leaves the smaller half of a join round in place (design decision D26).
 //! - `survivors-per-lane` keeps, in 8 registers, the 8 largest values of each
-//!   lane of the input, in ascending order. Every new register of values is
-//!   inserted into those 8 with minimums and maximums, 15 of them: 15 per 16
-//!   values of `u32` and 15 per 8 values of `u64`. At the end the answer is
-//!   selected from the 8 x L survivors with the generated sort of that many
-//!   values.
+//!   lane of the input, in ascending order. Each new register of values enters
+//!   the 8 survivor registers through minimums and maximums, 15 per insert: 15
+//!   per 16 values of `u32` and 15 per 8 values of `u64`. The generated sort of
+//!   the 8 x L survivors then selects the answer.
 //!
 //! The `<n>-set` rows share the input between that many independent groups of
 //! survivor registers, merged at the end. One group makes every insert wait for
-//! the one before it, because all eight registers carry a value from one insert
-//! into the next; more groups give the processor independent work to overlap.
+//! the previous insert, because all eight registers carry a value from one
+//! insert into the next. More groups give the processor independent work to
+//! overlap.
 //!
 //! The `survivors-blocked` rows take the input 8 registers at a time instead of
-//! one. The block is ordered lane by lane by the 19 compare-exchanges of
-//! `data/sort-008.txt`, and one merge of two sorted lists then joins it with
-//! the survivors: 70 instructions per 8 registers, where the plain scheme needs
-//! 120 for the same 8. It is the same merge the selection network is built
-//! from, so the block sort is the only part the scheme adds.
+//! one register at a time. The 19 compare-exchanges of `data/sort-008.txt`
+//! order the block lane by lane, then one merge of two sorted lists joins the
+//! block with the survivors: 70 instructions per 8 registers, where the plain
+//! scheme needs 120 for the 8 registers. The selection network is built from
+//! the merge, so the block sort is the only part the blocked scheme adds.
 //!
 //! The rows whose implementation is not named above answer with positions
-//! instead of values, which is the argselect of the question: the answer is 8
-//! positions in the input, and the 8 values follow from them. Three schemes
-//! carry the positions.
+//! instead of values, which is the argselect of the question. Such a row
+//! answers with 8 positions in the input, and the 8 values follow from the
+//! positions. Three schemes carry the positions.
 //!
 //! - `carried-indices` runs the blocked survivor scheme with one position
 //!   register beside every value register. A compare of two value registers
 //!   becomes a compare into a mask register and masked blends of the two values
-//!   and the two positions, so a value and its position always move together.
-//!   At the end the generated sort orders the survivors, and the positions of
-//!   the 8 largest are gathered out of them.
+//!   and the two positions, so each value and the matching position always move
+//!   together. At the end the generated sort orders the survivors, then the
+//!   kernel gathers the positions of the 8 largest out of the survivors.
 //! - `packed-u64-key` turns every `u32` value into the `u64` that holds the
-//!   value in its high half and the position in its low half, and runs the
-//!   blocked scheme of `u64` on those. The position breaks every tie between
-//!   equal values, so the 8 survivors name 8 distinct positions.
-//! - `two-pass` runs the blocked scheme for values alone, and then makes one
-//!   more pass over the input. That pass compares every register of values with
-//!   the smallest of the 8 and compresses the positions that pass into the
-//!   answer, so one register costs two compares and two storing compresses.
-//!   `two-pass-scalar` is the same second pass written as a loop over values.
+//!   value in the high half and the position in the low half, then runs the
+//!   blocked scheme of `u64` on the packed keys. The position breaks every tie
+//!   between equal values, so the 8 survivors name 8 distinct positions.
+//! - `two-pass` runs the blocked scheme for values alone, then makes one more
+//!   pass over the input. That pass compares every register of values with the
+//!   smallest of the 8 and compresses the passing positions into the answer, so
+//!   one register costs two compares and two storing compresses.
+//!   `two-pass-scalar` writes the second pass as a loop over the values.
 //!
-//! The `xss-argselect` row is Intel's argselect, reached through the two
-//! wrappers appended to `cpp/xss.cpp`, and `rust-argselect` is Rust's
+//! The `xss-argselect` row runs Intel's argselect through the two wrappers
+//! appended to `cpp/xss.cpp`. The `rust-argselect` row runs Rust's
 //! `select_nth_unstable_by_key` over the positions `0..10000` keyed by value.
-//! Both permute an array of positions they first have to build, so that build
-//! is timed with them.
+//! Each row permutes an array of positions that the row first builds, so the
+//! timing includes the build.
 //!
-//! Every row is checked on two inputs before it is timed: values drawn from
-//! the whole range, and values drawn modulo 16. The second has many equal
-//! values, so ties decide which positions answer. The answer must be the 8
-//! largest of a sorted copy as a multiset, and a row that answers with
+//! The run checks every row on two inputs before timing the row: values drawn
+//! from the whole range, and values drawn modulo 16. The modulo input holds
+//! many equal values, so ties decide which positions answer. The answer must be
+//! the 8 largest of a sorted copy as a multiset. A row that answers with
 //! positions must also give 8 distinct positions below 10,000 whose values are
-//! those 8. Every row is then timed on the random input, with the method of
-//! design decision D9: a call takes all 10,000 values, one repetition times many
-//! independent calls one after the other, and the row keeps the fastest of its
-//! repetitions.
+//! the 8 largest. The run then times the row on the random input, with the
+//! method of design decision D9: a call takes all 10,000 values, one repetition
+//! times many independent calls one after the other, and the row keeps the
+//! fastest of the repetitions.
 //!
 //! Arguments:
 //!
@@ -78,17 +79,18 @@
 //!   `REGEX`, a case-insensitive regular expression.
 //! - `--repetitions N` times each row N independent times. The repetitions are
 //!   the samples of the row.
-//! - `--seed N` draws the random input of the checks from the seed `N`, a decimal number
-//!   or a hexadecimal one that starts with `0x`. A run without the option draws from
-//!   `SEED`, so two runs of one command check the same input. The arrays a row times
-//!   always start at `SEED`, so two builds of one row time the same input.
+//! - `--seed N` draws the random input of the checks from the seed `N`, a
+//!   decimal number or a hexadecimal number that starts with `0x`. A run
+//!   without the option draws from `SEED`, so two runs of one command check one
+//!   input. The arrays a row times always start at `SEED`, so two builds of one
+//!   row time one input.
 //!
-//! Every kernel here is code for x86-64 with AVX-512: the two listings of the
+//! Every kernel is code for x86-64 with AVX-512: the listings of the
 //! selection network, the intrinsics kernels, and the AVX-512 build of
-//! x86-simd-sort. On another architecture none of it compiles, so the gate in
-//! `bin/ktop.rs` compiles this module only where the x86-64 listings of Windows
-//! assemble, and the fallback `main` there is what `cargo build --package
-//! sortnet-bench` builds elsewhere.
+//! x86-simd-sort. The kernels compile for no other architecture, so the gate in
+//! `bin/ktop.rs` compiles the module only where the x86-64 listings of Windows
+//! assemble. The fallback `main` in `bin/ktop.rs` is what
+//! `cargo build --package sortnet-bench` builds elsewhere.
 
 use std::process::ExitCode;
 
@@ -98,9 +100,9 @@ use sortnet_testkit::{Element, End, Rng, keeps, kept};
 use std::hint::black_box;
 
 /// The `--filter` and `--repetitions` loop, the pattern that reads a row name, and
-/// the words of a run whose line does not parse, which every program of this crate
-/// includes beside its own. The rows of this program are AVX-512 code, so elsewhere
-/// there is no run to parse a line for.
+/// the words of a run whose line does not parse, which every program of the crate
+/// includes beside the words of the program. The rows are AVX-512 code, so off
+/// x86-64 there is no run whose line needs parsing.
 #[path = "args.rs"]
 mod args;
 
@@ -112,10 +114,10 @@ const TOP: usize = 8;
 /// lanes for `u32`, 64 registers of 8 lanes for `u64`.
 const ROUND: usize = 512;
 /// The positions one round takes fresh from the input. The kept channels stay
-/// where the round before left them.
+/// where the previous round left the kept channels.
 const FRESH: usize = ROUND - TOP;
 
-/// The columns this program prints.
+/// The columns the program prints.
 const HEADER: &str = "element,implementation,min_ns,median_ns";
 
 /// The input a row is checked on.
@@ -128,7 +130,7 @@ enum Input {
 }
 
 impl Input {
-    /// `name` is the words the check line prints for this input.
+    /// `name` is the words the check line prints for the input.
     fn name(self) -> &'static str {
         match self {
             Self::Random => "random values",
@@ -138,8 +140,8 @@ impl Input {
 }
 
 /// An element type that can draw the check input of many equal values, where
-/// the ties decide which positions answer. Only the two types this program
-/// times need it.
+/// the ties decide which positions answer. Only the two element types of the
+/// program need the trait.
 trait Ties: Element {
     /// `tied` draws one of the values `0..16`.
     fn tied(rng: &mut Rng) -> Self;
@@ -157,7 +159,7 @@ impl Ties for u64 {
     }
 }
 
-/// The rows of the `u32` table, in the order they are timed.
+/// The rows of the `u32` table, in the order the run times the rows.
 const U32_ROWS: &[(&str, kernels::Kernel<u32>)] = &[
     ("network-stream", kernels::stream_u32),
     ("network-stream-tail", kernels::stream_tail_u32),
@@ -171,7 +173,7 @@ const U32_ROWS: &[(&str, kernels::Kernel<u32>)] = &[
     ("xss-partial_qsort", kernels::partial_qsort_u32),
 ];
 
-/// The rows of the `u64` table, in the order they are timed.
+/// The rows of the `u64` table, in the order the run times the rows.
 const U64_ROWS: &[(&str, kernels::Kernel<u64>)] = &[
     ("network-stream", kernels::stream_u64),
     ("network-stream-tail", kernels::stream_tail_u64),
@@ -185,8 +187,8 @@ const U64_ROWS: &[(&str, kernels::Kernel<u64>)] = &[
     ("xss-partial_qsort", kernels::partial_qsort_u64),
 ];
 
-/// The rows of the `u32` table that answer with positions, in the order they
-/// are timed.
+/// The rows of the `u32` table that answer with positions, in the order the
+/// run times the rows.
 const U32_POSITION_ROWS: &[(&str, kernels::PositionKernel<u32>)] = &[
     ("carried-indices-1-set", kernels::carried_u32_1),
     ("carried-indices-4-sets", kernels::carried_u32_4),
@@ -211,19 +213,20 @@ const U64_POSITION_ROWS: &[(&str, kernels::PositionKernel<u64>)] = &[
     ("xss-argselect", kernels::argselect_u64),
 ];
 
-/// One element type's rows, in the order they are timed: the element name each
-/// row prints, the rows whose kernel answers with the 8 largest values, and the
-/// rows whose kernel answers with the positions of them.
+/// The rows of one element type, in the order the run times the rows: the
+/// element name each row prints, the rows whose kernel answers with the 8
+/// largest values, and the rows whose kernel answers with the positions of the
+/// 8 largest.
 struct Table<'a, T: Ties> {
     element: &'static str,
     values: &'a [(&'static str, kernels::Kernel<T>)],
     positions: &'a [(&'static str, kernels::PositionKernel<T>)],
 }
 
-/// The settings of a run and its random generator.
+/// The settings of a run and the random generator of the run.
 struct Ktop {
     /// The `--filter` pattern and the `--repetitions` count, read from the command
-    /// line by the module every program of this crate shares.
+    /// line by the module that every program of the crate shares.
     args: args::Args,
     rng: Rng,
 }
@@ -239,7 +242,7 @@ impl Ktop {
     }
 
     /// `row` checks that `kernel` answers with the 8 largest of a sorted copy,
-    /// as a multiset, and then times it. The time of a wrong answer means
+    /// as a multiset, then times the kernel. The time of a wrong answer means
     /// nothing, so a kernel that fails the check stops the run.
     fn row<T: Ties>(
         &mut self,
@@ -272,9 +275,10 @@ impl Ktop {
     }
 
     /// `position_row` checks that `kernel` answers with the positions of the 8
-    /// largest values, and then times it. The positions must be distinct and
-    /// below the length of the input, and their values must be the 8 largest as
-    /// a multiset. A kernel that fails the check stops the run.
+    /// largest values, then times the kernel. The positions must be distinct
+    /// and below the length of the input, and the values at the positions must
+    /// be the 8 largest as a multiset. A kernel that fails the check stops the
+    /// run.
     fn position_row<T: Ties>(
         &mut self,
         token: Avx512,
@@ -314,9 +318,9 @@ impl Ktop {
     }
 
     /// `walk` times every row of `table` that the filter keeps, in the order of
-    /// the table, so that the rows keep their order in the output. A table holds
-    /// both kinds of answer, because the two tables of an element type are walked
-    /// one after the other.
+    /// the table, so the output keeps the order of the table. A table holds
+    /// both kinds of answer, because `walk` walks the two tables of an element
+    /// type one after the other.
     fn walk<T: Ties>(&mut self, token: Avx512, table: &Table<T>) {
         for (name, kernel) in table.values {
             if self.args.selects(name) {
@@ -331,10 +335,11 @@ impl Ktop {
     }
 
     /// `timed` times the code of one row over the 10,000 values of one call
-    /// and prints the row: its fastest repetition and its middle one, with the
-    /// method of design decision D9. `call` runs one call and keeps its answer. It
-    /// may hold the scratch array of the row, which is built once and handed to
-    /// every call, so the zeroing of that array is not part of what is timed.
+    /// and prints the row: the fastest repetition of the row and the middle
+    /// repetition, with the method of design decision D9. `call` runs one call
+    /// and keeps the answer of the call. `call` may hold the scratch array of
+    /// the row, which one row builds once and hands to every call, so the
+    /// zeroing of the scratch array is not part of what the timing covers.
     fn timed<T: Ties>(
         &mut self,
         element: &str,
@@ -373,7 +378,8 @@ pub(super) fn start() -> ExitCode {
     };
     println!("{HEADER}");
     // The two element types give the rows two different kernel types, so the two
-    // tables cannot stand in one array; `walk` holds the one step they share.
+    // tables cannot stand in one array. `walk` holds the step that both tables
+    // share.
     ktop.walk(
         token,
         &Table {
@@ -406,9 +412,10 @@ fn usage(problem: &str) -> ExitCode {
 /// layers, the minimum to the lower slot. `$exchange(block, lower, higher)` puts
 /// the smaller of the two slots below the larger, and the optional
 /// `$positions` is there for the kernel whose exchange moves the positions with
-/// their values. The two block kernels of `mod kernels` call it, and the test at
-/// the end of the file hands it a collector and pins the list against the file,
-/// so a kernel cannot drift from the network its comment claims.
+/// the values. The two block kernels of `mod kernels` call the macro, and the
+/// test at the end of the file hands the macro a collector and pins the list
+/// against the file, so a kernel cannot drift from the network that the comment
+/// of the kernel claims.
 macro_rules! sort_008 {
     ($exchange:expr, $block:expr $(, $positions:expr)? ) => {
         $exchange($block, $($positions,)? 0, 2);
@@ -433,14 +440,15 @@ macro_rules! sort_008 {
     };
 }
 
-/// The code this program times: the lowered selection network, the AVX-512
+/// The code the program times: the lowered selection network, the AVX-512
 /// kernels of the two schemes, the wrappers of x86-simd-sort and Rust's select.
-/// It is the one module of this program that uses unsafe code, and the only
-/// place its `extern` declarations sit (`docs/design-rules.md` rule 10).
+/// The module is the only module of the program that uses unsafe code, and the
+/// only place where the `extern` declarations sit (`docs/design-rules.md` rule 10).
 ///
-/// The four listings of the selection network come from `cargo xtask gen`,
-/// which writes them into `generated/ktop/`. Their symbols carry the version
-/// of the workspace, as every generated listing does.
+/// The listings of the selection network come from `cargo xtask gen`,
+/// which writes the listings into `generated/ktop/`. The symbols of the
+/// listings carry the version of the workspace, as every generated listing
+/// does.
 #[allow(unsafe_code)]
 mod kernels {
     use std::arch::x86_64::{
@@ -458,23 +466,25 @@ mod kernels {
 
     use super::{FRESH, ROUND, TOP, VALUES};
 
-    /// One timed kernel: it takes the 10,000 values of one call and answers
-    /// with its 8 largest. `token` proves that the processor runs the code.
+    /// One timed kernel: the kernel takes the 10,000 values of one call and
+    /// answers with the 8 largest of the values. `token` proves that the
+    /// processor runs the code.
     pub(super) type Kernel<T> = unsafe fn(Avx512, &mut [T; VALUES]) -> [T; TOP];
 
-    /// One timed kernel that answers with positions: it takes the 10,000 values
-    /// of one call and answers with the positions of its 8 largest, in any
-    /// order. `token` proves that the processor runs the code. `scratch` holds
-    /// the array a kernel builds before it selects, which the row of the table
-    /// built once so that its zeroing is not part of the timed call.
+    /// One timed kernel that answers with positions: the kernel takes the
+    /// 10,000 values of one call and answers with the positions of the 8
+    /// largest, in any order. `token` proves that the processor runs the code.
+    /// `scratch` holds the array a kernel builds before the kernel selects,
+    /// which one row of the table builds once, so the zeroing of the array is
+    /// not part of the timed call.
     pub(super) type PositionKernel<T> =
         unsafe fn(Avx512, &mut [T; VALUES], &mut Scratch) -> [usize; TOP];
 
-    /// The array a kernel of the table writes before it selects, which one row
-    /// of the table builds once and hands to every timed call. A kernel that
-    /// needs no array leaves it alone.
+    /// The array a kernel of the table writes before the kernel selects, which
+    /// one row of the table builds once and hands to every timed call. A kernel
+    /// that needs no array writes nothing to the array.
     pub(super) struct Scratch {
-        /// The `u32` values with their positions packed into `u64`.
+        /// The `u32` values with the positions of the values packed into `u64`.
         pub(super) packed: Box<Aligned<[u64; VALUES]>>,
         /// The positions `0..VALUES` that Intel's argselect permutes.
         pub(super) positions: Box<[usize; VALUES]>,
@@ -489,18 +499,18 @@ mod kernels {
         }
     }
 
-    // The listings of the study and the symbols inside them, written by
-    // `cargo xtask gen` beside the listings themselves, in `generated/ktop/`. The
-    // run names each listing and the version tag of its symbol, so this program
-    // names neither: the next release renames the symbols and this file stands.
+    // The listings of the study and the symbols inside the listings, written by
+    // `cargo xtask gen` beside the listings, in `generated/ktop/`. The run names
+    // each listing and the version tag of the symbol, so the program names
+    // neither: a later release renames the symbols and the file stands.
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../generated/ktop/bindings.rs"
     ));
 
     unsafe extern "C" {
-        /// Intel's quickselect, which leaves the value that belongs at index
-        /// `k` there, with the smaller values before it.
+        /// Intel's quickselect, which puts the value that belongs at index `k`
+        /// at index `k`, with the smaller values before index `k`.
         fn xss_qselect_u32(values: *mut u32, size: usize, k: usize);
         /// Intel's quickselect of `u64`.
         fn xss_qselect_u64(values: *mut u64, size: usize, k: usize);
@@ -516,8 +526,8 @@ mod kernels {
         fn xss_argselect_u64(values: *const u64, arg: *mut usize, size: usize, k: usize);
     }
 
-    /// `call` runs one kernel over the values of one call. It is the only place
-    /// of this program that calls a kernel.
+    /// `call` runs one kernel over the values of one call. `call` is the only
+    /// place of the program that calls a kernel.
     pub(super) fn call<T: Element>(
         token: Avx512,
         kernel: Kernel<T>,
@@ -525,14 +535,15 @@ mod kernels {
     ) -> [T; TOP] {
         // SAFETY: every kernel of the table is AVX-512 code, and the token
         // proves that the processor has the feature set the listings and the
-        // intrinsics were built for. The length of the array is part of its
-        // type, so a kernel reads and writes exactly the values of one call.
+        // intrinsics were built for. The length of the array is part of the
+        // type of the array, so a kernel reads and writes exactly the values of
+        // one call.
         unsafe { kernel(token, values) }
     }
 
     /// `call_positions` runs one kernel that answers with positions over the
-    /// values of one call. It is the only place of this program that calls such
-    /// a kernel.
+    /// values of one call. `call_positions` is the only place of the program
+    /// that calls a kernel of the kind.
     pub(super) fn call_positions<T: Element>(
         token: Avx512,
         kernel: PositionKernel<T>,
@@ -540,16 +551,17 @@ mod kernels {
         scratch: &mut Scratch,
     ) -> [usize; TOP] {
         // SAFETY: as for `call`, the kernel is AVX-512 code that the token
-        // proves, and it reads exactly the values of one call.
+        // proves, and the kernel reads exactly the values of one call.
         unsafe { kernel(token, values, scratch) }
     }
 
-    /// `stream` answers with the 8 largest values of `values`. It applies
+    /// `stream` answers with the 8 largest values of `values`. `stream` applies
     /// `network`, which runs the selection network over the 512 positions of
-    /// `buffer`, round after round. Only the first [`FRESH`] positions of the
-    /// buffer are written between rounds, so the kept channels keep their
+    /// `buffer`, round after round. Between rounds `stream` writes only the
+    /// first [`FRESH`] positions of the buffer, so the kept channels keep the
     /// values from one round to the next. `least` is the smallest value of the
-    /// type, which fills the channels the last round has no input for.
+    /// type, which fills the channels that the last round has no input value
+    /// for.
     fn stream<T: Copy>(
         values: &[T],
         network: unsafe extern "win64" fn(*mut T),
@@ -598,7 +610,7 @@ mod kernels {
     }
 
     /// `rust_select_u32` answers with the 8 largest `u32` of `values`, which
-    /// Rust's quickselect leaves behind the 9992nd value it placed.
+    /// Rust's quickselect leaves in the last 8 slots of the array.
     pub(super) unsafe fn rust_select_u32(_: Avx512, values: &mut [u32; VALUES]) -> [u32; TOP] {
         values.select_nth_unstable(VALUES - TOP);
         let mut answer = [0; TOP];
@@ -615,9 +627,10 @@ mod kernels {
     }
 
     /// `qselect_u32` answers with the 8 largest `u32` of `values` with Intel's
-    /// AVX-512 quickselect, whose last 8 values they are. The token is unused:
-    /// `build.rs` compiles `cpp/xss.cpp` for the AVX-512 feature set the token proves,
-    /// and only the 16-bit types of that build need VBMI2, which these do not.
+    /// AVX-512 quickselect, which puts the 8 largest in the last 8 slots. The
+    /// token is unused: `build.rs` compiles `cpp/xss.cpp` for the AVX-512
+    /// feature set that the token proves, and only the 16-bit types of that
+    /// build need VBMI2, which `u32` and `u64` do not.
     pub(super) unsafe fn qselect_u32(_: Avx512, values: &mut [u32; VALUES]) -> [u32; TOP] {
         // SAFETY: the pointer and the length describe one live array, and the
         // token above proves the feature set the wrapper was compiled for.
@@ -638,10 +651,11 @@ mod kernels {
     }
 
     /// `partial_qsort_u32` answers with the 8 largest `u32` of `values` with
-    /// Intel's AVX-512 partial sort, which puts them in front of the array.
+    /// Intel's AVX-512 partial sort, which puts the 8 largest in front of the
+    /// array.
     pub(super) unsafe fn partial_qsort_u32(_: Avx512, values: &mut [u32; VALUES]) -> [u32; TOP] {
         // SAFETY: the pointer and the length describe one live array, and the
-        // count it sorts into place is below the length.
+        // count of values sorted into place is below the length.
         unsafe { xss_partial_qsort_u32(values.as_mut_ptr(), VALUES, TOP) };
         let mut answer = [0; TOP];
         answer.copy_from_slice(&values[..TOP]);
@@ -651,7 +665,7 @@ mod kernels {
     /// `partial_qsort_u64` answers with the 8 largest `u64` of `values`.
     pub(super) unsafe fn partial_qsort_u64(_: Avx512, values: &mut [u64; VALUES]) -> [u64; TOP] {
         // SAFETY: the pointer and the length describe one live array, and the
-        // count it sorts into place is below the length.
+        // count of values sorted into place is below the length.
         unsafe { xss_partial_qsort_u64(values.as_mut_ptr(), VALUES, TOP) };
         let mut answer = [0; TOP];
         answer.copy_from_slice(&values[..TOP]);
@@ -661,18 +675,18 @@ mod kernels {
     /// `survivor_kernel` writes the per-lane scheme for one element type at one
     /// group count.
     ///
-    /// - `$name` is the kernel, `$ty` its element type and `$lanes` the lanes of
-    ///   a register of that type.
-    /// - `$sets` is how many independent groups of 8 survivor registers the
-    ///   input is shared between.
+    /// - `$name` is the kernel, `$ty` the element type of the kernel, and
+    ///   `$lanes` the lanes of a register of that type.
+    /// - `$sets` is the count of independent groups of 8 survivor registers
+    ///   that share the input.
     /// - `$min` and `$max` are the unsigned minimum and maximum of the type,
     ///   `$sort` the generated sort of `$survivors` values, which picks the
     ///   answer out of the survivors.
-    /// - `$insert` and `$merge` name the two steps the kernel is made of.
-    /// - `$blocked` is `true` to take the input in blocks of 8 registers, which
-    ///   `$sort_block` names and orders before `$merge` joins it: 19 compares
-    ///   and one merge, 70 instructions per 8 registers, against the 120 that
-    ///   8 single inserts cost.
+    /// - `$insert` and `$merge` name the two steps that the kernel is made of.
+    /// - `$blocked` is `true` to take the input in blocks of 8 registers.
+    ///   `$sort_block` orders the block before `$merge` joins the block: 19
+    ///   compares and one merge, 70 instructions per 8 registers, against the
+    ///   120 that 8 single inserts cost.
     /// - `$exchange` names the compare-exchange of one pair of the block sort.
     macro_rules! survivor_kernel {
         (
@@ -690,12 +704,13 @@ mod kernels {
                 const BLOCKED: bool = $blocked;
                 const REGISTERS: usize = VALUES / LANES;
                 // SAFETY: the token proves that the processor has AVX-512F,
-                // which the intrinsics of this kernel and the generated sort it
-                // ends with need, and `values` holds one whole call of values.
+                // which the intrinsics of the kernel and the generated sort at
+                // the end of the kernel need, and `values` holds one whole call
+                // of values.
                 unsafe {
                     let input = &*values;
                     // `lists[group * TOP + slot]`, the slot counting upwards
-                    // from the smallest survivor of its group.
+                    // from the smallest survivor of the group.
                     let mut lists = [_mm512_setzero_si512(); SETS * TOP];
                     let mut done = 0;
                     if BLOCKED {
@@ -742,7 +757,7 @@ mod kernels {
                     }
 
                     // The groups hold disjoint parts of the input, so joining
-                    // two of them is one merge of the selection network.
+                    // two groups is one merge of the selection network.
                     let mut groups = SETS;
                     while groups > 1 {
                         for left in 0..groups / 2 {
@@ -759,8 +774,8 @@ mod kernels {
                     }
 
                     // The survivors are 8 registers of one group: 8 x LANES
-                    // values, whose 8 largest the generated sort of that many
-                    // values picks out by ordering them all.
+                    // values. The generated sort of 8 x LANES values picks out
+                    // the 8 largest by ordering every value of the group.
                     let mut survivors = Aligned([$ty::MIN; $survivors]);
                     for (lane, register) in survivors.0.chunks_mut(LANES).zip(lists) {
                         _mm512_storeu_si512(lane.as_mut_ptr().cast::<__m512i>(), register);
@@ -774,10 +789,11 @@ mod kernels {
 
             /// `insert` puts one register of values into the ascending list of
             /// a group. The cascade runs from the largest register down: each
-            /// step takes the maximum into its register and passes the minimum
-            /// down, and the minimum the last step would pass down is the 9th
-            /// largest value, which is dropped. That is 8 maximums and 7
-            /// minimums, 15 instructions per register of values.
+            /// step takes the maximum into the register of the step and passes
+            /// the minimum down, and the minimum that the last step would pass
+            /// down is the 9th largest value, which the code drops. The
+            /// cascade costs 8 maximums and 7 minimums, 15 instructions per
+            /// register of values.
             #[target_feature(enable = "avx512f")]
             unsafe fn $insert(list: &mut [__m512i; TOP], value: __m512i) {
                 let mut carry = value;
@@ -793,12 +809,13 @@ mod kernels {
 
             /// `merge` returns the `TOP` largest values of two ascending lists
             /// of `TOP`, ascending again, lane by lane: channel `i` of a list
-            /// holds the `i`-th largest value of its lane.
+            /// holds the `i`-th largest value of the lane.
             ///
-            /// Channel `i` of the lower list and channel `TOP - 1 - i` of the
-            /// higher one are compared, so the maxima are the larger half of
-            /// the two lists. They form a bitonic sequence, which the three
-            /// layers of stride 4, 2 and 1 sort, the minimum to the lower slot.
+            /// The code compares channel `i` of the lower list with channel
+            /// `TOP - 1 - i` of the higher list, so the maxima are the larger
+            /// half of the two lists. The maxima form a bitonic sequence, which
+            /// the three layers of stride 4, 2 and 1 sort, the minimum to the
+            /// lower slot.
             #[target_feature(enable = "avx512f")]
             unsafe fn $merge(a: &[__m512i; TOP], b: &[__m512i; TOP]) -> [__m512i; TOP] {
                 let mut joined = [_mm512_setzero_si512(); TOP];
@@ -820,15 +837,14 @@ mod kernels {
             }
 
             /// Orders one block of 8 registers of the input, lane by lane, so
-            /// that the merge of the survivors can treat it as a second sorted
-            /// list. The layers are those of `data/sort-008.txt`, the optimal
-            /// network of 8 inputs: 19 compare-exchanges in 6 layers, the
-            /// minimum to the lower slot.
+            /// that the merge of the survivors can treat the block as a second
+            /// sorted list. The layers are the layers of `data/sort-008.txt`,
+            /// the optimal network of 8 inputs: 19 compare-exchanges in 6
+            /// layers, the minimum to the lower slot.
             #[target_feature(enable = "avx512f")]
             unsafe fn $sort_block(block: &mut [__m512i; TOP]) {
-                // SAFETY: the kernel that reaches this point runs with the
-                // token that proves the processor, and `block` holds TOP
-                // registers.
+                // SAFETY: the calling kernel runs with the token that proves
+                // the processor, and `block` holds TOP registers.
                 unsafe {
                     sort_008!($exchange, block);
                 }
@@ -1015,12 +1031,12 @@ mod kernels {
     }
 
     /// `collector` writes the position collector of one width, together with
-    /// the two passes that use it.
+    /// the two passes that use the collector.
     ///
-    /// - `$name` is the collector and `$tag` the type of one of its positions,
-    ///   which is as wide as the key. `$lanes` is the lanes of one register of
-    ///   that width, and `$pointer` the element type the compressing store of
-    ///   that width takes.
+    /// - `$name` is the collector and `$tag` the type of one position, which is
+    ///   as wide as the key. `$lanes` is the lanes of one register of that
+    ///   width, and `$pointer` the element type the compressing store of that
+    ///   width takes.
     /// - `$positions` and `$pairs` are the two passes: one over the values of a
     ///   call, and one over the survivors of the blocked scheme.
     /// - `$cmpgt`, `$cmpeq`, `$compress`, `$set1` and `$add` are the
@@ -1033,16 +1049,17 @@ mod kernels {
             $set1:path, $add:path, $lanesreg:path
         ) => {
             /// `Collector` keeps the positions that a threshold of the 8 largest
-            /// values selects: every position above it, and positions equal to
-            /// it that fill what the ones above leave free.
+            /// values selects: every position above the threshold, and positions
+            /// equal to the threshold that fill the room the higher positions
+            /// leave free.
             struct $name {
-                /// The positions above the threshold. No call puts more than
-                /// [`TOP`] of them here, because every value above the threshold
-                /// is one of the 8 largest.
+                /// The positions above the threshold. No call writes more than
+                /// [`TOP`] positions here, because every value above the
+                /// threshold is one of the 8 largest.
                 above: [$tag; TOP + $lanes],
                 /// The positions equal to the threshold. One register of lanes
                 /// can land wholly in the room that is still free, so the buffer
-                /// holds [`TOP`] of them plus the lanes of one register.
+                /// holds [`TOP`] positions plus the lanes of one register.
                 equal: [$tag; TOP + $lanes],
                 /// How many positions each of the two buffers holds.
                 count_above: usize,
@@ -1061,22 +1078,24 @@ mod kernels {
                 }
 
                 /// `take` adds the positions of `tag` whose value passes the
-                /// threshold: the ones `value` puts above it, and, while there is
-                /// room left, the ones it puts equal to it.
+                /// threshold: the positions that `value` puts above the
+                /// threshold, and, while room is left, the positions that
+                /// `value` puts equal to the threshold.
                 ///
-                /// Each store sits at the count of its own buffer and is skipped
-                /// once that buffer holds [`TOP`] positions, so a register of
-                /// lanes can never be written past the end of a buffer.
+                /// Each store sits at the count of the buffer that holds the
+                /// store, and the code skips the store once the buffer holds
+                /// [`TOP`] positions, so a register of lanes can never be
+                /// written past the end of a buffer.
                 #[inline]
                 #[target_feature(enable = "avx512f")]
                 unsafe fn take(&mut self, value: __m512i, tag: __m512i, threshold: __m512i) {
                     if self.count_above < TOP {
                         let mask = $cmpgt(value, threshold);
                         // SAFETY: the store writes one position of `tag` per lane
-                        // the mask selects. The count it sits at is below TOP and
-                        // a register has `LANES` lanes, so the store stays within
-                        // the buffer of TOP + LANES. The token of the kernel that
-                        // reaches this point proves the processor.
+                        // the mask selects. The count of the store sits below TOP
+                        // and a register has `LANES` lanes, so the store stays
+                        // within the buffer of TOP + LANES. The token of the
+                        // calling kernel proves the processor.
                         unsafe {
                             $compress(
                                 self.above
@@ -1106,8 +1125,9 @@ mod kernels {
                     }
                 }
 
-                /// `answer` returns the [`TOP`] positions collected: the ones
-                /// above the threshold, and enough of the ones equal to it.
+                /// `answer` returns the [`TOP`] positions collected: the
+                /// positions above the threshold, and enough positions equal to
+                /// the threshold.
                 fn answer(&self) -> [usize; TOP] {
                     let above = self.count_above.min(TOP);
                     let mut answer = [0; TOP];
@@ -1122,11 +1142,12 @@ mod kernels {
             }
 
             /// One pass over the values of a call collects the positions of the
-            /// 8 largest of `values`, where `least` is the smallest of those 8.
+            /// 8 largest of `values`, where `least` is the smallest of the 8
+            /// largest.
             #[target_feature(enable = "avx512f")]
             unsafe fn $positions(values: &[$ty; VALUES], least: $ty) -> [usize; TOP] {
-                // SAFETY: the kernel that reaches this point runs with the token
-                // that proves the processor, and `values` holds one whole call.
+                // SAFETY: the calling kernel runs with the token that proves
+                // the processor, and `values` holds one whole call.
                 unsafe {
                     let threshold = $set1(least as _);
                     let offsets = $lanesreg();
@@ -1143,7 +1164,7 @@ mod kernels {
             }
 
             /// One pass over the survivors of the blocked scheme collects the
-            /// positions of their 8 largest. `values` and `tags` hold the
+            /// positions of the 8 largest values. `values` and `tags` hold the
             /// survivors register by register, and `least` is the smallest of the
             /// 8 largest values.
             #[target_feature(enable = "avx512f")]
@@ -1152,8 +1173,8 @@ mod kernels {
                 tags: &[__m512i; TOP],
                 least: $ty,
             ) -> [usize; TOP] {
-                // SAFETY: the kernel that reaches this point runs with the token
-                // that proves the processor.
+                // SAFETY: the calling kernel runs with the token that proves
+                // the processor.
                 unsafe {
                     let threshold = $set1(least as _);
                     let mut collected = $name::new();
@@ -1200,10 +1221,10 @@ mod kernels {
     /// `carried_kernel` writes the blocked survivor scheme with one position
     /// register beside every value register.
     ///
-    /// - `$name` is the kernel, `$ty` its element type, and `$lanes` the lanes of
-    ///   a register of that type. `$sets` is how many independent groups of 8
-    ///   survivor registers the input is shared between, and `$survivors` how
-    ///   many values those registers hold.
+    /// - `$name` is the kernel, `$ty` the element type of the kernel, and
+    ///   `$lanes` the lanes of a register of that type. `$sets` is the count of
+    ///   independent groups of 8 survivor registers that share the input, and
+    ///   `$survivors` is how many values the 8 survivor registers hold.
     /// - `$min`, `$max`, `$cmpgt`, `$blend`, `$add` and `$set1` are the
     ///   instructions of that width, `$lanesreg` gives the lanes of one register
     ///   as positions, and `$sort` is the generated sort that orders the
@@ -1219,9 +1240,9 @@ mod kernels {
             $lanesreg:ident, $sort:ident
         ) => {
             /// Keeps the 8 largest values of every lane of the input, each with
-            /// its position, in `SETS` independent groups of 8 ascending
-            /// registers, and answers with the positions of the 8 largest of the
-            /// survivors those groups leave.
+            /// the position of the value, in `SETS` independent groups of 8
+            /// ascending registers, and answers with the positions of the 8
+            /// largest of the survivors that the merged groups leave.
             #[target_feature(enable = "avx512f")]
             pub(super) unsafe fn $name(
                 token: Avx512,
@@ -1231,13 +1252,15 @@ mod kernels {
                 const SETS: usize = $sets;
                 const LANES: usize = $lanes;
                 const REGISTERS: usize = VALUES / LANES;
-                // SAFETY: the token proves that the processor has AVX-512F, which
-                // the intrinsics of this kernel and the generated sort it ends
-                // with need, and `values` holds one whole call of values.
+                // SAFETY: the token proves that the processor has AVX-512F,
+                // which the intrinsics of the kernel and the generated sort at
+                // the end of the kernel need, and `values` holds one whole call
+                // of values.
                 unsafe {
                     let input = &*values;
                     // `lists[group * TOP + slot]` holds one slot of one group,
-                    // and `positions` the positions of exactly those values.
+                    // and `positions` holds the positions of exactly the values
+                    // in `lists`.
                     let mut lists = [_mm512_setzero_si512(); SETS * TOP];
                     let mut positions = [_mm512_setzero_si512(); SETS * TOP];
                     let offsets = $lanesreg();
@@ -1297,8 +1320,8 @@ mod kernels {
                         done += 1;
                     }
 
-                    // The groups hold disjoint parts of the input, so joining two
-                    // of them is one merge.
+                    // The groups hold disjoint parts of the input, so joining
+                    // two groups is one merge.
                     let mut groups = SETS;
                     while groups > 1 {
                         for left in 0..groups / 2 {
@@ -1321,11 +1344,12 @@ mod kernels {
                         groups /= 2;
                     }
 
-                    // The survivors of the one group that is left are 8 registers
-                    // of every lane. The generated sort orders them to find the 8
-                    // largest values, and the positions of those are gathered out
-                    // of the survivors as they were before the sort, so a value
-                    // and its position stay together.
+                    // The survivors of the remaining group are 8 registers
+                    // of every lane. The generated sort orders the survivors to
+                    // find the 8 largest values, then the collect pass gathers
+                    // the positions of the 8 largest out of the survivors as the
+                    // survivors were before the sort, so each value and the
+                    // matching position stay together.
                     let mut survivors = Aligned([$ty::MIN; $survivors]);
                     for slot in 0..TOP {
                         _mm512_storeu_si512(
@@ -1347,12 +1371,13 @@ mod kernels {
                 }
             }
 
-            /// `insert` puts one register of values, and the positions of those
+            /// `insert` puts one register of values, and the positions of the
             /// values, into the ascending list of a group. The cascade runs from
-            /// the largest register down: each step takes the maximum into its
-            /// register and passes the minimum and its position down, and the
-            /// minimum the last step would pass down is the 9th largest value,
-            /// which is dropped with its position.
+            /// the largest register down: each step takes the maximum into the
+            /// register of the step and passes the minimum and the position of
+            /// the minimum down, and the minimum that the last step would pass
+            /// down is the 9th largest value, which the code drops together with
+            /// the matching position.
             #[target_feature(enable = "avx512f")]
             unsafe fn $insert(
                 list: &mut [__m512i; TOP],
@@ -1376,7 +1401,7 @@ mod kernels {
             }
 
             /// `merge` returns the `TOP` largest values of two ascending lists of
-            /// `TOP`, ascending again, and the positions of those values.
+            /// `TOP`, ascending again, and the positions of the values.
             ///
             /// Channel `i` of the lower list and channel `TOP - 1 - i` of the
             /// higher one are compared, so the maxima of the two form a bitonic
@@ -1402,9 +1427,8 @@ mod kernels {
                         if slot & stride != 0 {
                             continue;
                         }
-                        // SAFETY: the kernel that reaches this point runs with
-                        // the token that proves the processor, and both arrays
-                        // hold TOP registers.
+                        // SAFETY: the calling kernel runs with the token that
+                        // proves the processor, and both arrays hold TOP registers.
                         unsafe {
                             $exchange(&mut joined, &mut joined_positions, slot, slot + stride);
                         }
@@ -1414,22 +1438,22 @@ mod kernels {
             }
 
             /// Orders one block of 8 registers of the input, lane by lane, and
-            /// moves the positions of the block with their values, so that the
+            /// moves the positions of the block with the values, so that the
             /// merge of the survivors can treat the block as a second sorted
-            /// list. The layers are those of `data/sort-008.txt`, the optimal
-            /// network of 8 inputs: 19 compare-exchanges in 6 layers, the
-            /// minimum to the lower slot.
+            /// list. The layers are the layers of `data/sort-008.txt`, the
+            /// optimal network of 8 inputs: 19 compare-exchanges in 6 layers,
+            /// the minimum to the lower slot.
             #[target_feature(enable = "avx512f")]
             unsafe fn $sort_block(block: &mut [__m512i; TOP], positions: &mut [__m512i; TOP]) {
-                // SAFETY: the kernel that reaches this point runs with the token
-                // that proves the processor, and both arrays hold TOP registers.
+                // SAFETY: the calling kernel runs with the token that proves
+                // the processor, and both arrays hold TOP registers.
                 unsafe {
                     sort_008!($exchange, block, positions);
                 }
             }
 
             /// Puts the smaller of the two slots of `block` below the larger,
-            /// lane by lane, and moves the two positions with their values.
+            /// lane by lane, and moves the two positions with the values.
             #[inline]
             #[target_feature(enable = "avx512f")]
             unsafe fn $exchange(
@@ -1442,10 +1466,11 @@ mod kernels {
                 let b = block[higher];
                 let lower_position = positions[lower];
                 let higher_position = positions[higher];
-                // Where `a` holds the larger value, that value and its position
-                // belong to the upper slot, and `b` and its position to the lower
-                // one. Equal values keep the positions they already have, which is
-                // why one mask moves keys and indices the same way.
+                // Where `a` holds the larger value, that value and the matching
+                // position belong to the upper slot, and the value of `b` and
+                // the matching position to the lower slot. Equal values keep the
+                // positions that the values already have, which is why one mask
+                // moves keys and indices alike.
                 let mask = $cmpgt(a, b);
                 block[lower] = $min(a, b);
                 block[higher] = $max(a, b);
@@ -1538,9 +1563,9 @@ mod kernels {
 
     /// `two_pass_u32_1` answers with the positions of the 8 largest `u32` of
     /// `values` in two passes. The blocked scheme finds the 8 largest values,
-    /// and one more pass over the input collects their positions: every position
-    /// whose value is larger than the smallest of the 8, then positions equal to
-    /// it until there are 8.
+    /// and one more pass over the input collects the positions of the 8 largest:
+    /// every position whose value is larger than the smallest of the 8, then
+    /// positions equal to the smallest until there are 8.
     #[target_feature(enable = "avx512f")]
     pub(super) unsafe fn two_pass_u32_1(
         token: Avx512,
@@ -1552,7 +1577,7 @@ mod kernels {
         unsafe {
             let kept = blocked_u32_1(token, values);
             // The 8 values the scheme returns are ascending, so the first is the
-            // smallest of them.
+            // smallest of the 8.
             collect_positions_u32(&*values, kept[0])
         }
     }
@@ -1602,7 +1627,7 @@ mod kernels {
         }
     }
 
-    /// `two_pass_scalar_u32` is `two_pass_u32_1` with its second pass written as
+    /// `two_pass_scalar_u32` is `two_pass_u32_1` with the second pass written as
     /// a loop over the values instead of a compressing store.
     #[target_feature(enable = "avx512f")]
     pub(super) unsafe fn two_pass_scalar_u32(
@@ -1617,7 +1642,7 @@ mod kernels {
         }
     }
 
-    /// `two_pass_scalar_u64` is `two_pass_u64_1` with its second pass written as
+    /// `two_pass_scalar_u64` is `two_pass_u64_1` with the second pass written as
     /// a loop over the values.
     #[target_feature(enable = "avx512f")]
     pub(super) unsafe fn two_pass_scalar_u64(
@@ -1633,9 +1658,9 @@ mod kernels {
     }
 
     /// `collect_positions_scalar` is the collect pass as a loop over the values:
-    /// it keeps the position of every value above `least`, and positions equal to
-    /// `least` until there are [`TOP`] of both. It is the form a vector register
-    /// of lanes compares against.
+    /// the loop keeps the position of every value above `least`, and positions
+    /// equal to `least` until there are [`TOP`] positions in total. The function
+    /// is the form that a vector register of lanes compares against.
     fn collect_positions_scalar<T: Copy + PartialOrd>(
         values: &[T; VALUES],
         least: T,
@@ -1661,10 +1686,11 @@ mod kernels {
     }
 
     /// `packed_u32_1` answers with the positions of the 8 largest `u32` of
-    /// `values`. Every value becomes the `u64` that holds the value in its high
-    /// half and the position of the value in its low half, and the blocked
-    /// survivor scheme of `u64` runs on those. The low half breaks every tie
-    /// between equal values, so the 8 values it keeps name 8 distinct positions.
+    /// `values`. Every value becomes the `u64` that holds the value in the high
+    /// half and the position of the value in the low half, and the blocked
+    /// survivor scheme of `u64` runs on the packed keys. The low half breaks
+    /// every tie between equal values, so the 8 values that the scheme keeps name
+    /// 8 distinct positions.
     #[target_feature(enable = "avx512f")]
     pub(super) unsafe fn packed_u32_1(
         token: Avx512,
@@ -1674,7 +1700,7 @@ mod kernels {
         // SAFETY: the token proves AVX-512F, which the pack and the blocked
         // scheme are built for, and `values` holds one whole call of values. The
         // row's scratch is safe to reuse because `pack_u32` writes every entry of
-        // it before the scheme reads one.
+        // the scratch before the scheme reads one entry.
         unsafe {
             pack_u32(&*values, &mut scratch.packed.0);
             let kept = blocked_u64_1(token, &mut scratch.packed.0);
@@ -1706,17 +1732,18 @@ mod kernels {
         }
     }
 
-    /// `pack_u32` writes the `u64` that holds each value of `values` in its high
-    /// half and its position in its low half. A register of `u32` becomes two
-    /// registers of `u64`: the two that `unpacklo` and `unpackhi` take out of it,
-    /// whose lanes are the values these two lists of positions name.
+    /// `pack_u32` writes the `u64` that holds each value of `values` in the high
+    /// half and the position of the value in the low half. A register of `u32`
+    /// becomes two registers of `u64`: the pair that `unpacklo` and `unpackhi`
+    /// take out of the register, whose lanes hold the values that the two lists
+    /// of positions name.
     #[target_feature(enable = "avx512f")]
     unsafe fn pack_u32(values: &[u32; VALUES], packed: &mut [u64; VALUES]) {
         let low = _mm512_setr_epi64(0, 1, 4, 5, 8, 9, 12, 13);
         let high = _mm512_setr_epi64(2, 3, 6, 7, 10, 11, 14, 15);
         let none = _mm512_setzero_si512();
-        // SAFETY: the kernel that reaches this point runs with the token that
-        // proves the processor, and every store stays inside `packed`, which
+        // SAFETY: the calling kernel runs with the token that proves the
+        // processor, and every store stays inside `packed`, which
         // holds one whole call of packed values.
         unsafe {
             for register in 0..VALUES / 16 {
@@ -1763,9 +1790,10 @@ mod kernels {
     }
 
     /// `argselect_u32` answers with the positions of the 8 largest `u32` of
-    /// `values` with Intel's AVX-512 argselect, whose array of positions holds
-    /// them behind the 9992nd it places. The token is unused: `build.rs` compiles
-    /// `cpp/xss.cpp` for the AVX-512 feature set the token proves.
+    /// `values` with Intel's AVX-512 argselect, which writes the 8 positions into
+    /// the last 8 slots of the array of positions. The token is unused:
+    /// `build.rs` compiles `cpp/xss.cpp` for the AVX-512 feature set that the
+    /// token proves.
     pub(super) unsafe fn argselect_u32(
         _: Avx512,
         values: &mut [u32; VALUES],
@@ -1773,9 +1801,9 @@ mod kernels {
     ) -> [usize; TOP] {
         // SAFETY: the two pointers and the length describe one live array of
         // values and one live array of positions, and the token above proves the
-        // feature set the wrapper was compiled for. The row's scratch needs no clearing
-        // because the wrapper writes `arg[i] = i` over all of it first, which
-        // `cpp/xss.cpp` says is part of what this row times.
+        // feature set the wrapper was compiled for. The scratch needs no clearing
+        // because the wrapper writes `arg[i] = i` over the whole array first,
+        // which `cpp/xss.cpp` names as part of what the row times.
         unsafe {
             xss_argselect_u32(
                 values.as_ptr(),
@@ -1811,17 +1839,17 @@ mod kernels {
     }
 }
 
-/// The tests of this binary.
+/// The tests of the binary.
 #[cfg(test)]
 mod tests {
     use sortnet_testkit::data;
 
     use super::{U32_POSITION_ROWS, U32_ROWS, U64_POSITION_ROWS, U64_ROWS};
 
-    /// The 19 compare-exchanges both block kernels run are those of
-    /// `data/sort-008.txt`, in the order the file lists them. Both kernels say in
-    /// their comment that they sort the optimal network of 8 inputs; the file is
-    /// what says so, and `crates/tools/sortnet-network` is the only code that reads it.
+    /// The 19 compare-exchanges that both block kernels run are the exchanges of
+    /// `data/sort-008.txt`, in the order the file lists the pairs. Both kernel
+    /// comments claim the optimal network of 8 inputs; the file is what says so,
+    /// and `crates/tools/sortnet-network` is the only code that reads the file.
     #[test]
     fn the_block_of_eight_is_the_network_of_sort_008() {
         let mut pairs = Vec::new();
@@ -1844,9 +1872,10 @@ mod tests {
         assert_eq!(pairs, wanted, "the block is not data/sort-008.txt");
     }
 
-    /// Every row of the four tables can be timed on its own by typing its own name
-    /// into `--filter`, which the run reads as a regular expression. A name that
-    /// holds a regular expression character need not match itself.
+    /// Every row of the four tables can be timed alone by typing the name of
+    /// the row into `--filter`, which the run reads as a regular expression. A
+    /// name that holds a regular expression character need not match the literal
+    /// name.
     #[test]
     fn every_row_name_selects_itself() {
         let mut names: Vec<&str> = Vec::new();
