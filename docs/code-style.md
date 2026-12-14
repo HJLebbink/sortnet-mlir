@@ -103,6 +103,13 @@ IR, both what goes into a lowering and what comes out.
   one statement. A line added later then cannot fall outside the body by
   mistake. The opening brace stays on the line of the keyword, and the body
   goes on separate lines. Rust requires the braces.
+- **`rustfmt` sets the Rust layout**, with the settings of `.rustfmt.toml`.
+  Run `cargo fmt` on every changed Rust file. `rust-toolchain.toml` pins the
+  Rust release, so every machine runs the same `rustfmt` and the same clippy.
+  Open: no `cargo xtask` command runs `cargo fmt --check` yet.
+- **Rust compiles without a clippy warning**, with the lints of the workspace
+  `[lints]` table in `Cargo.toml`. Open: no `cargo xtask` command runs clippy
+  yet.
 - **`clang-format` sets the C++ layout.** The file `dialect/.clang-format`
   holds the LLVM style, which MLIR uses, with `InsertBraces`. Run
   `clang-format -i` on every changed C++ file. `cargo xtask test-mlir` fails
@@ -191,3 +198,6 @@ listing is checked in (design decision D7).
 - **A toolchain update gets a separate commit**, which contains only the
   regenerated listing, so the effect of the toolchain on the code stands apart
   from every other change.
+- **Generated code and data keep LF line endings** on every checkout, as
+  `.gitattributes` sets, so a byte-for-byte comparison compares like with
+  like.

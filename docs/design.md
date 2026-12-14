@@ -407,8 +407,9 @@ form `crates/<role>/<package>`:
   functions without the network library.
 - **The workspace `[lints]` table** turns on the lints that the design rules
   rely on: `unsafe_code`, `unreachable_pub`, and clippy's
-  `wildcard_enum_match_arm`, `undocumented_unsafe_blocks` and
-  `disallowed_methods`.
+  `wildcard_enum_match_arm` and `undocumented_unsafe_blocks`. Clippy's
+  `disallowed_methods` is on by default, but no `clippy.toml` names a method
+  for the lint yet (design rule 12).
 
 ## D17. Multi functions
 
