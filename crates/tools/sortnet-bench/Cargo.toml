@@ -1,0 +1,31 @@
+[package]
+name = "sortnet-bench"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "MIT"
+
+[dependencies]
+clap = { version = "4.5", features = ["derive"] }
+sortnet-mlir = { path = "../../sort-functions/sortnet-mlir" }
+sortnet-cli = { path = "../sortnet-cli" }
+sortnet-testkit = { path = "../sortnet-testkit" }
+thiserror = "2"
+
+# The timed sort functions take most of the memory and the time of a build. A build of
+# another program of the package leaves the functions out with `--no-default-features`.
+[features]
+default = ["sorts"]
+sorts = []
+
+[[bin]]
+name = "sortnet-bench"
+path = "src/main.rs"
+required-features = ["sorts"]
+
+[lints]
+workspace = true
+
+[build-dependencies]
+cc = "1.11.2"
