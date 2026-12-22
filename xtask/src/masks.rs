@@ -149,18 +149,10 @@ fn shared_mask(group: &[usize], own: &[u64]) -> u64 {
 /// alone, the higher positions it may pair with in that layer without ever
 /// swapping.
 fn free_partners(inputs: u16, layers: &[Vec<Pair>]) -> Vec<Vec<u64>> {
-    let width = usize::from(inputs);
     let mut reaching = ZeroOne::every(inputs);
     let mut free = Vec::with_capacity(layers.len());
-    for (depth, layer) in layers.iter().enumerate() {
-        // Before the first layer every input of 0s and 1s is still there, so every
-        // pair of positions has an input that would make it swap.
-        let partners = if depth == 0 {
-            vec![0; width]
-        } else {
-            reaching.never_swapping(inputs, taken_ends(layer))
-        };
-        free.push(partners);
+    for layer in layers {
+        free.push(reaching.never_swapping(taken_ends(layer)));
         for &pair in layer {
             reaching.apply(pair);
         }
@@ -179,11 +171,11 @@ struct ZeroOne {
 impl ZeroOne {
     /// `every` returns the set of all `2` to the power of `inputs` inputs.
     fn every(inputs: u16) -> Self {
-        let entries = 1_usize << inputs;
-        ZeroOne {
-            inputs,
-            bits: vec![u64::MAX; entries.div_ceil(64)],
-        }
+        let bits = match inputs {
+            0..6 => vec![(1_u64 << (1_u32 << inputs)) - 1],
+            _ => vec![u64::MAX; 1_usize << (inputs - 6)],
+        };
+        ZeroOne { inputs, bits }
     }
 
     /// `apply` runs one compare-exchange on every input of the set. Only an input
@@ -211,51 +203,52 @@ impl ZeroOne {
         }
     }
 
-    /// `never_swapping` returns, for every position outside `taken`, the higher
-    /// positions that hold no more than it does in any input of the set. The pair
-    /// of such two positions never swaps at this layer, for any input.
-    fn never_swapping(&self, inputs: u16, taken: u64) -> Vec<u64> {
-        let width = usize::from(inputs);
-        let full = (1_u64 << inputs) - 1;
-        let entries = 1_usize << usize::from(self.inputs);
-        // Bit `j` of `witnessed[i]` saw an input with a 1 at position `i` and a 0 at
-        // position `j`, which is the input that makes that pair swap.
-        let mut witnessed = vec![0_u64; width];
-        let candidates: Vec<u64> = (0..width)
-            .map(|i| full & !taken & !((2_u64 << i) - 1))
+    /// `never_swapping` returns, for every position outside `taken`, the higher positions
+    /// outside `taken` that hold no less in any input of the set. The pair of two such
+    /// positions never swaps at the layer. A position of `taken` gets no partner.
+    fn never_swapping(&self, taken: u64) -> Vec<u64> {
+        let left = ((1_u64 << self.inputs) - 1) & !taken;
+        let mut free: Vec<u64> = (0..self.inputs)
+            .map(|lower| match left >> lower & 1 {
+                0 => 0,
+                _ => left & !((2_u64 << lower) - 1),
+            })
             .collect();
-        let needed = full & !taken;
-        'inputs: for (word, &word_bits) in self.bits.iter().enumerate() {
-            let mut rest = word_bits;
-            while rest != 0 {
-                let bit = rest.trailing_zeros() as usize;
-                rest &= rest - 1;
-                let input = word * 64 + bit;
-                if input >= entries {
-                    continue;
-                }
-                let ones = (input as u64) & full;
-                let zeros = full & !ones;
-                let mut lower = ones;
-                while lower != 0 {
-                    let i = lower.trailing_zeros() as usize;
-                    lower &= lower - 1;
-                    witnessed[i] |= zeros;
-                }
-                let mut still = needed;
-                while still != 0 {
-                    let i = still.trailing_zeros() as usize;
-                    still &= still - 1;
-                    if witnessed[i] & candidates[i] != candidates[i] {
-                        continue 'inputs;
+        for (word, &held) in self.bits.iter().enumerate() {
+            for (lower, partners) in free.iter_mut().enumerate() {
+                // An input with a 1 at the lower position and a 0 at the higher one swaps
+                // the pair.
+                let high_at_lower = held & ones(lower, word);
+                for higher in bits_of(*partners) {
+                    if high_at_lower & !ones(higher, word) != 0 {
+                        *partners &= !(1_u64 << higher);
                     }
                 }
-                // Every pair that could be free has shown an input that swaps it, so
-                // no further input can change the answer.
-                break 'inputs;
+            }
+            if free.iter().all(|&partners| partners == 0) {
+                break;
             }
         }
-        (0..width).map(|i| candidates[i] & !witnessed[i]).collect()
+        free
+    }
+}
+
+/// `ones` returns which of the 64 inputs of word `word` of [`ZeroOne::bits`] hold a 1 at
+/// `position`. The six lowest positions repeat inside every word, and every higher position
+/// has one value in a whole word.
+fn ones(position: usize, word: usize) -> u64 {
+    const INSIDE: [u64; 6] = [
+        0xAAAA_AAAA_AAAA_AAAA,
+        0xCCCC_CCCC_CCCC_CCCC,
+        0xF0F0_F0F0_F0F0_F0F0,
+        0xFF00_FF00_FF00_FF00,
+        0xFFFF_0000_FFFF_0000,
+        0xFFFF_FFFF_0000_0000,
+    ];
+    match INSIDE.get(position) {
+        Some(&pattern) => pattern,
+        None if word >> (position - INSIDE.len()) & 1 == 1 => u64::MAX,
+        None => 0,
     }
 }
 
@@ -269,7 +262,7 @@ fn shared_pairs(free: &[u64], taken: u64, own: u64, shared: u64) -> Option<Vec<P
     if shared & !own & taken != 0 {
         return None;
     }
-    let missing: Vec<usize> = bits_of(shared & !own);
+    let missing: Vec<usize> = bits_of(shared & !own).collect();
     // The partner of a new lower end is a position the layer leaves alone, and it
     // is not a lower end of the shared mask itself.
     let available = !(taken | shared);
@@ -312,16 +305,12 @@ impl Matching {
     /// `matches` gives `lower` one of its positions, taking it from whoever holds
     /// it, and reports whether it found one.
     fn matches(&mut self, lower: usize) -> bool {
-        let mut rest = self.allowed[lower];
-        while rest != 0 {
-            let higher = rest.trailing_zeros() as usize;
-            rest &= rest - 1;
+        for higher in bits_of(self.allowed[lower]) {
             if self.seen[higher] {
                 continue;
             }
             self.seen[higher] = true;
-            let held = self.holder[higher];
-            if held.is_none() || self.matches(held.expect("the test above holds it")) {
+            if self.holder[higher].is_none_or(|held| self.matches(held)) {
                 self.holder[higher] = Some(lower);
                 return true;
             }
@@ -391,7 +380,7 @@ fn fewest_groups(own: &[u64], taken: &[u64], free: &[Vec<u64>]) -> Vec<Vec<usize
     let mut left = sets - 1;
     while left != 0 {
         let group = first[left];
-        plan.push(bits_of(group as u64));
+        plan.push(bits_of(group as u64).collect());
         left ^= group;
     }
     plan
@@ -413,15 +402,14 @@ fn reaches(
         Share::Yes => true,
         Share::No => false,
         Share::Unknown => {
-            let layers = bits_of(set as u64);
-            let union = layers
-                .iter()
-                .fold(0_u64, |union, &layer| union | own[layer]);
-            for &layer in &layers {
-                if shared_pairs(&free[layer], taken[layer], own[layer], union).is_none() {
-                    shared[set] = Share::No;
-                    return false;
-                }
+            let layers: Vec<usize> = bits_of(set as u64).collect();
+            let union = shared_mask(&layers, own);
+            let reached = |&layer: &usize| {
+                shared_pairs(&free[layer], taken[layer], own[layer], union).is_some()
+            };
+            if !layers.iter().all(reached) {
+                shared[set] = Share::No;
+                return false;
             }
             shared[set] = Share::Yes;
             true
@@ -442,19 +430,20 @@ enum Share {
 }
 
 /// `bits_of` returns the positions whose bit is set in `set`, lowest first.
-fn bits_of(set: u64) -> Vec<usize> {
+fn bits_of(set: u64) -> impl Iterator<Item = usize> {
     let mut rest = set;
-    let mut positions = Vec::new();
-    while rest != 0 {
-        positions.push(rest.trailing_zeros() as usize);
+    std::iter::from_fn(move || {
+        let bit = (rest != 0).then(|| rest.trailing_zeros() as usize)?;
         rest &= rest - 1;
-    }
-    positions
+        Some(bit)
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_INPUTS, bits_of, lower_ends, mask_count, share_masks, taken_ends};
+    use super::{
+        MAX_INPUTS, bits_of, free_partners, lower_ends, mask_count, share_masks, taken_ends,
+    };
     use crate::repository_root;
     use sortnet_network::check::MAX_PROOF_INPUTS;
     use sortnet_network::data;
@@ -475,6 +464,48 @@ mod tests {
     fn the_masks_network_of_six_inputs_has_two_different_masks() {
         assert_eq!(mask_count(&network("sort-006-masks.txt")), 2);
         assert_eq!(mask_count(&network("sort-006.txt")), 4);
+    }
+
+    /// A pair of a layer is free exactly when no input of 0s and 1s that reaches the layer
+    /// swaps the pair, for every layer and every two positions the layer leaves alone.
+    #[test]
+    fn a_free_pair_swaps_no_input_that_reaches_the_layer() {
+        let mut found = 0;
+        for name in ["sort-006.txt", "sort-008.txt", "sort-010.txt"] {
+            let plain = network(name);
+            let inputs = plain.inputs();
+            let layers: Vec<Vec<Pair>> = plain
+                .layers()
+                .iter()
+                .map(|layer| layer.pairs().to_vec())
+                .collect();
+            let free = free_partners(inputs, &layers);
+            let mut reaching: Vec<u64> = (0..1_u64 << inputs).collect();
+            for (depth, layer) in layers.iter().enumerate() {
+                let taken = taken_ends(layer);
+                for lower in 0..inputs {
+                    for higher in lower + 1..inputs {
+                        let left = (taken >> lower | taken >> higher) & 1 == 0;
+                        let swaps = |input: &u64| input >> lower & 1 > input >> higher & 1;
+                        let expected = left && !reaching.iter().any(swaps);
+                        assert_eq!(
+                            free[depth][usize::from(lower)] >> higher & 1 == 1,
+                            expected,
+                            "{name}: layer {depth}, positions {lower} and {higher}"
+                        );
+                        found += usize::from(expected);
+                    }
+                }
+                for pair in layer {
+                    for input in &mut reaching {
+                        if *input >> pair.lo() & 1 > *input >> pair.hi() & 1 {
+                            *input ^= 1 << pair.lo() | 1 << pair.hi();
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found > 0, "the networks leave no free pair");
     }
 
     /// The search keeps what the network computes. A free compare never swaps, so
@@ -567,8 +598,8 @@ mod tests {
         let pairs = [Pair::new(0, 3).unwrap(), Pair::new(1, 2).unwrap()];
         assert_eq!(lower_ends(&pairs), 0b0011);
         assert_eq!(taken_ends(&pairs), 0b1111);
-        assert_eq!(bits_of(0b1010), [1, 3]);
-        assert_eq!(bits_of(0), Vec::<usize>::new());
+        assert!(bits_of(0b1010).eq([1, 3]));
+        assert_eq!(bits_of(0).count(), 0);
     }
 
     /// The search proves the network it writes with every input of 0s and 1s, so it
