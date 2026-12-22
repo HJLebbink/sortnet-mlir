@@ -1,0 +1,4 @@
+# The C++ format of the dialect. It follows the LLVM style, which MLIR uses, and
+# adds braces around every body of if, else, for and while (docs/code-style.md).
+BasedOnStyle: LLVM
+InsertBraces: true

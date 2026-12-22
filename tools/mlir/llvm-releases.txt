@@ -1,0 +1,10 @@
+# The LLVM releases this project has run on, newest first. A release joins the
+# list only after the project has built the dialect and run its tests on it. One
+# release stands on one line. A blank line and a line whose first non-blank
+# character is # hold no release. A run takes the newest release of this list
+# that the machine holds, and a folder of a release the list does not name is
+# never taken. Both routes to the tools read this one file:
+# xtask/src/toolchain.rs for cargo and tools/mlir/env.ps1 for PowerShell.
+# See docs/development.md.
+23.1.7
+23.1.6
