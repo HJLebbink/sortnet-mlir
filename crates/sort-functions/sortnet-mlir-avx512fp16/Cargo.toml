@@ -1,0 +1,14 @@
+[package]
+name = "sortnet-mlir-avx512fp16"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The AVX-512 FP16 sorting networks of sortnet-mlir, with the capability token that proves the CPU runs them."
+license = "MIT"
+publish.workspace = true
+
+[dependencies]
+sortnet-mlir-core = { workspace = true }
+
+[lints]
+workspace = true
