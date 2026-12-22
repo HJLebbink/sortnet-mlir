@@ -1,0 +1,53 @@
+[package]
+name = "sortnet-mlir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The drop-in sorts of sortnet-mlir: a slice of any length sorted by a network written once in an MLIR dialect and lowered to the code of five CPU feature sets, plain or with a value beside each key."
+license = "MIT"
+readme = "README.md"
+repository.workspace = true
+documentation = "https://docs.rs/sortnet-mlir"
+keywords = ["sort", "sorting-network", "simd", "mlir", "avx512"]
+categories = ["algorithms"]
+# The folder `generated/` is not checked in. `cargo xtask package` fills the folder with
+# the listings that the drop-in sorts call, the sources of the crates below, and the
+# generated Rust files (design decisions D20 and D25).
+include = [
+    "Cargo.toml",
+    "README.md",
+    "LICENSE-MIT",
+    "build.rs",
+    "src/**/*.rs",
+    "generated/asm/*/*.s",
+    "generated/crates/*/*.rs",
+    "generated/rust/*.rs",
+    "generated/rust/version.txt",
+]
+
+[dependencies]
+sortnet-mlir-core = { workspace = true }
+
+# The level crates hold the listings, the tokens and the methods of the tokens. A
+# build depends on the levels of the instruction set of the build only, because a
+# level crate assembles no listing elsewhere (design decision D20).
+#
+# The package holds copies of the sources of the crates, so `cargo xtask package` removes
+# every line that names a crate of the repository (design decision D20).
+[target.'cfg(target_arch = "x86_64")'.dependencies]
+sortnet-mlir-avx512 = { workspace = true }
+sortnet-mlir-avx512fp16 = { workspace = true }
+sortnet-mlir-avx102 = { workspace = true }
+sortnet-mlir-avx2 = { workspace = true }
+sortnet-mlir-sse42 = { workspace = true }
+
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+sortnet-mlir-neon = { workspace = true }
+sortnet-mlir-sve2 = { workspace = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+sortnet-network = { path = "../../tools/sortnet-network" }
+sortnet-testkit = { path = "../../tools/sortnet-testkit" }

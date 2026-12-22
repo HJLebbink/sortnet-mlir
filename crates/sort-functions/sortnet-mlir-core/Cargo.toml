@@ -1,0 +1,13 @@
+[package]
+name = "sortnet-mlir-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The 64-byte alignment that the sort functions of sortnet-mlir take for every array they sort."
+license = "MIT"
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
