@@ -1,10 +1,10 @@
 //===- SortnetSetCallingConventionPass.cpp - Set the convention -*- C++ -*-===//
 //
 // The pass of Passes.td: `SortnetSetCallingConvention` puts the `CConv`
-// attribute of the LLVM dialect on every `llvm.func` of the module, which is
-// the attribute `mlir-translate --mlir-to-llvmir` prints before the result type
-// of the `define` line, and the line `llc` reads the convention of a function
-// from.
+// attribute of the LLVM dialect on every `llvm.func` with a body and on every
+// call of such a function. `mlir-translate --mlir-to-llvmir` prints the
+// attribute in the `define` line and in the `call` line, where `llc` reads the
+// convention.
 //
 //===----------------------------------------------------------------------===//
 
@@ -27,8 +27,25 @@ struct SortnetSetCallingConvention
   using SortnetSetCallingConventionBase::SortnetSetCallingConventionBase;
 
   void runOnOperation() override {
-    getOperation()->walk(
-        [&](LLVM::LLVMFuncOp function) { function.setCConv(convention); });
+    getOperation()->walk([&](LLVM::LLVMFuncOp function) {
+      if (!function.isExternal()) {
+        function.setCConv(convention);
+      }
+    });
+    // LLVM leaves a call undefined whose convention differs from the convention
+    // of the function, so each call follows the function that the call names.
+    SymbolTableCollection symbols;
+    getOperation()->walk([&](LLVM::CallOp call) {
+      // A call through a pointer names no function.
+      if (!call.getCalleeAttr()) {
+        return;
+      }
+      auto function = symbols.lookupNearestSymbolFrom<LLVM::LLVMFuncOp>(
+          call, call.getCalleeAttr());
+      if (function && !function.isExternal()) {
+        call.setCConv(convention);
+      }
+    });
   }
 };
 

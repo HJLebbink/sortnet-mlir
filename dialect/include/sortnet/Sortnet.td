@@ -65,8 +65,11 @@ def Sortnet_ExpectAttr : EnumAttr<Sortnet_Dialect, Sortnet_Expect, "expect">;
 // The element types `sortnet.apply` accepts. An integer compares as the
 // `signedness` attribute says. A float compares with the hardware minimum and
 // maximum of the float type, which cannot keep a NaN or the sign of a zero, so
-// the two cases carry different promises and the op description states both.
-def Sortnet_Element : AnyTypeOf<[AnySignlessInteger, AnyFloat]>;
+// the two cases carry different promises and the op description states both. A
+// lowering divides the bits of a register by the bits of a key, so the list holds
+// the widths that divide every register.
+def Sortnet_Element
+    : AnyTypeOf<[I8, I16, I32, I64, F16, BF16, F32, F64]>;
 
 // The carried vector of `sortnet.apply`: the values that travel beside the keys
 // and come out reordered (design decision D18). The operand is named `payload`,

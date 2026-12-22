@@ -353,7 +353,9 @@ fn route_differs(
 /// `substitutions` returns each substitution name with the text that stands for
 /// the name, apart from `%s` and `%S`. The aligned form and the machine ordering
 /// stand for the listing that `cargo xtask gen` writes first for a function, which is
-/// the one a RUN line of a test compares its `llc` output against.
+/// the one a RUN line of a test compares its `llc` output against. The longest name comes
+/// first, because `run_test` replaces the names in order and `%llc-avx512` also opens
+/// `%llc-avx512fp16`.
 fn substitutions() -> Vec<(String, String)> {
     let mut list = Vec::new();
     for feature_set in &FEATURE_SETS {
@@ -366,6 +368,7 @@ fn substitutions() -> Vec<(String, String)> {
             pipeline_run(feature_set, Ordering::Machine, false, None),
         ));
     }
+    list.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
     list
 }
 
@@ -475,7 +478,20 @@ fn words(command: &str) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::words;
+    use super::{substitutions, words};
+
+    /// A RUN line names one feature set, so the runner never replaces a name inside a
+    /// longer name that comes later in the list.
+    #[test]
+    fn a_longer_substitution_name_comes_before_the_name_that_opens_it() {
+        let names: Vec<String> = substitutions().into_iter().map(|(name, _)| name).collect();
+        for (at, name) in names.iter().enumerate() {
+            let later = names[at + 1..]
+                .iter()
+                .find(|later| later.starts_with(name.as_str()));
+            assert_eq!(later, None, "{name} comes first");
+        }
+    }
 
     /// A blank splits two words of one command of a RUN line, and the blanks inside a
     /// quoted word do not, so a RUN line can hand a pass the several options of the

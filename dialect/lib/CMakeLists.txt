@@ -40,6 +40,7 @@ add_mlir_dialect_library(MLIRSortnet
   MLIRLLVMDialect
   MLIRMemRefDialect
   MLIRMemRefToLLVM
+  MLIRMemRefUtils
   MLIRPass
   MLIRReconcileUnrealizedCasts
   MLIRSCFDialect

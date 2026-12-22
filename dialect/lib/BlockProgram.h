@@ -20,6 +20,7 @@
 #include "RegisterOrder.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
+#include "mlir/Dialect/MemRef/Utils/MemRefUtils.h"
 #include "mlir/Dialect/Utils/StaticValueUtils.h"
 #include "mlir/Dialect/Vector/IR/VectorOps.h"
 #include "mlir/IR/Block.h"
@@ -333,6 +334,28 @@ private:
     return {*first, *first + moved.getNumElements()};
   }
 
+  /// `Move` is one load or store of an array: the step, the memref value that
+  /// the op names, and the places.
+  struct Move {
+    unsigned step = 0;
+    Value memref;
+    Span span;
+
+    /// `overlaps` tells whether the two moves of one array can touch one place.
+    /// Two memref values can count the places of one array from different
+    /// starts, so moves through two values always count as overlapping.
+    [[nodiscard]] bool overlaps(const Move &other) const {
+      return memref != other.memref || span.overlaps(other.span);
+    }
+  };
+
+  /// `arrayOf` returns the memref value that `memref` is a view of, through any
+  /// number of casts and subviews, or `memref` for a value that is no view.
+  [[nodiscard]] static Value arrayOf(Value memref) {
+    auto view = dyn_cast<MemrefValue>(memref);
+    return view ? Value(memref::skipViewLikeOps(view)) : memref;
+  }
+
   /// `orderMemory` adds the waits that keep the meaning of the loads and
   /// stores: a store waits for every earlier load and store of its array whose
   /// places overlap its own, a load waits for every earlier store of its array
@@ -341,18 +364,17 @@ private:
   /// memref value waits as a store of the whole array through the memref value
   /// does.
   void orderMemory(BlockProgram &result) {
-    // The steps so far that read or write each array, with their places, and
-    // the steps of effects the pass cannot read.
-    DenseMap<Value, SmallVector<std::pair<unsigned, Span>>> readers;
-    DenseMap<Value, SmallVector<std::pair<unsigned, Span>>> writers;
+    // The moves so far that read or write each array, and the steps of effects
+    // the pass cannot read.
+    DenseMap<Value, SmallVector<Move>> readers;
+    DenseMap<Value, SmallVector<Move>> writers;
     SmallVector<unsigned> unknown;
     SmallVector<unsigned> touching;
-    auto waitFor = [](registerorder::Step &step,
-                      ArrayRef<std::pair<unsigned, Span>> earlier,
-                      const Span &span) {
-      for (const auto &[index, places] : earlier) {
-        if (places.overlaps(span)) {
-          step.after.push_back(index);
+    auto waitFor = [](registerorder::Step &step, ArrayRef<Move> earlier,
+                      const Move &move) {
+      for (const Move &other : earlier) {
+        if (other.overlaps(move)) {
+          step.after.push_back(other.step);
         }
       }
     };
@@ -383,21 +405,17 @@ private:
       // An effect that is no read counts as a store: a write, and also the
       // release of an array, which must stay behind every move of the array.
       for (const MemoryEffects::EffectInstance &effect : effects) {
-        Value array = effect.getValue();
-        if (isa<MemoryEffects::Read>(effect.getEffect())) {
-          waitFor(step, writers[array], span);
-        } else {
-          waitFor(step, readers[array], span);
-          waitFor(step, writers[array], span);
+        const Move move{static_cast<unsigned>(index), effect.getValue(), span};
+        const Value array = arrayOf(move.memref);
+        if (!isa<MemoryEffects::Read>(effect.getEffect())) {
+          waitFor(step, readers[array], move);
         }
+        waitFor(step, writers[array], move);
       }
       for (const MemoryEffects::EffectInstance &effect : effects) {
-        Value array = effect.getValue();
-        if (isa<MemoryEffects::Read>(effect.getEffect())) {
-          readers[array].push_back({index, span});
-        } else {
-          writers[array].push_back({index, span});
-        }
+        const Move move{static_cast<unsigned>(index), effect.getValue(), span};
+        const bool reads = isa<MemoryEffects::Read>(effect.getEffect());
+        (reads ? readers : writers)[arrayOf(move.memref)].push_back(move);
       }
       touching.push_back(index);
     }

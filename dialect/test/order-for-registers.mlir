@@ -169,3 +169,37 @@ func.func @a_release_stays_after_the_moves_of_the_array(%values: memref<16xi32>)
   memref.dealloc %values : memref<16xi32>
   return
 }
+
+// A move through a view of an array is a move of the array: the load at the end
+// reads what the stores through the cast wrote, and the last store waits for the
+// stores through the cast. The block holds the two pairs of the first test, which
+// the pass reorders with three registers.
+//
+// CHECK-LABEL: func.func @a_view_is_the_array_of_the_view
+// CHECK-SAME:    %[[ARRAY:.*]]: memref<16xi32>
+// CHECK:       %[[VIEW:.*]] = memref.cast %[[ARRAY]]
+// CHECK-COUNT-4: vector.store %{{.*}}, %[[VIEW]]
+// CHECK:       %[[AGAIN:.*]] = vector.load %[[ARRAY]]
+// CHECK-NEXT:  vector.store %[[AGAIN]], %[[ARRAY]]
+func.func @a_view_is_the_array_of_the_view(%values: memref<16xi32>) {
+  %c0 = arith.constant 0 : index
+  %c4 = arith.constant 4 : index
+  %c8 = arith.constant 8 : index
+  %c12 = arith.constant 12 : index
+  %view = memref.cast %values : memref<16xi32> to memref<?xi32>
+  %first = vector.load %values[%c0] : memref<16xi32>, vector<4xi32>
+  %second = vector.load %values[%c4] : memref<16xi32>, vector<4xi32>
+  %third = vector.load %values[%c8] : memref<16xi32>, vector<4xi32>
+  %fourth = vector.load %values[%c12] : memref<16xi32>, vector<4xi32>
+  %low_a = arith.minsi %first, %second : vector<4xi32>
+  %high_a = arith.maxsi %first, %second : vector<4xi32>
+  %low_b = arith.minsi %third, %fourth : vector<4xi32>
+  %high_b = arith.maxsi %third, %fourth : vector<4xi32>
+  vector.store %low_a, %view[%c0] : memref<?xi32>, vector<4xi32>
+  vector.store %high_a, %view[%c4] : memref<?xi32>, vector<4xi32>
+  vector.store %low_b, %view[%c8] : memref<?xi32>, vector<4xi32>
+  vector.store %high_b, %view[%c12] : memref<?xi32>, vector<4xi32>
+  %again = vector.load %values[%c0] : memref<16xi32>, vector<4xi32>
+  vector.store %again, %values[%c12] : memref<16xi32>, vector<4xi32>
+  return
+}

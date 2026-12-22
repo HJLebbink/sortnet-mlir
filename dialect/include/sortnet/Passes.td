@@ -279,13 +279,16 @@ def SortnetOrderForRegisters : Pass<"sortnet-order-for-registers"> {
 }
 
 def SortnetSetCallingConvention : Pass<"sortnet-set-calling-convention"> {
-  let summary = "Names the calling convention of every llvm.func of the module";
+  let summary = "Names the calling convention of every function with a body";
   let description = [{
-    The pass puts the `cc` attribute of the LLVM dialect on every `llvm.func` of
-    the module, which is where `mlir-translate --mlir-to-llvmir` and then `llc`
+    The pass puts the `cc` attribute of the LLVM dialect on every `llvm.func`
+    with a body, which is where `mlir-translate --mlir-to-llvmir` and then `llc`
     read the convention of a function from (design decision D6). A module carries
     no convention of its own, so the attribute on the function is the only place
-    a run can name one.
+    a run can name one. A call of such a function gets the attribute too, because
+    a call has to name the convention of the function. A declaration keeps the
+    convention of the module that holds the body, and a call through a pointer
+    names no function, so both stay unchanged.
 
     An x86 listing follows the System V convention of x86-64 on every target,
     which is the convention the Linux C compiler of that processor uses. The C
@@ -298,16 +301,15 @@ def SortnetSetCallingConvention : Pass<"sortnet-set-calling-convention"> {
     `unsafe extern "sysv64"`, which Rust accepts on both x86-64 targets, so one
     listing still serves both systems.
 
-    The pass changes an attribute alone, so it neither adds nor removes an
-    instruction of the listing, and it names every `llvm.func` it meets: a module
-    of one function, which is what a listing holds, needs no case of its own.
+    The pass changes attributes alone, so the pass neither adds nor removes an
+    instruction of the listing.
   }];
   let options = [
     Option<"convention", "convention", "::mlir::LLVM::cconv::CConv",
            /*default=*/"::mlir::LLVM::cconv::CConv::X86_64_SysV",
-           "The calling convention the pass names on every function of the "
-           "module, which the pipeline of an x86 feature set takes from the row "
-           "of that feature set",
+           "The calling convention the pass names on every function with a body, "
+           "which the pipeline of an x86 feature set takes from the row of that "
+           "feature set",
            [{::llvm::cl::values(
              clEnumValN(::mlir::LLVM::cconv::CConv::X86_64_SysV,
                         "x86_64_sysvcc",

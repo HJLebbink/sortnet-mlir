@@ -293,3 +293,41 @@ func.func @integer_keys_expected_sorted(%keys: vector<4xi32>) -> vector<4xi32> {
   %sorted = sortnet.apply %keys {network = #sortnet.network<4, [(0,2),(1,3)], [(0,1),(2,3)], [(1,2)]>, order = ascending, signedness = signed, expect = sorted} : vector<4xi32>
   return %sorted : vector<4xi32>
 }
+
+// A lowering divides a register into lanes of one key, so a key has 8, 16, 32 or
+// 64 bits.
+
+// -----
+
+func.func @keys_without_bits(%keys: vector<4xi0>) -> vector<4xi0> {
+  // expected-error @+1 {{operand #0 must be}}
+  %sorted = sortnet.apply %keys {network = #sortnet.network<4, [(0,1)]>, order = ascending, signedness = signed} : vector<4xi0>
+  return %sorted : vector<4xi0>
+}
+
+// -----
+
+func.func @keys_wider_than_a_register(%keys: vector<2xi1024>) -> vector<2xi1024> {
+  // expected-error @+1 {{operand #0 must be}}
+  %sorted = sortnet.apply %keys {network = #sortnet.network<2, [(0,1)]>, order = ascending, signedness = signed} : vector<2xi1024>
+  return %sorted : vector<2xi1024>
+}
+
+// A second dictionary holds attributes of other dialects, never a second value for
+// an attribute of the op.
+
+// -----
+
+func.func @two_networks(%values: vector<4xi32>) -> vector<4xi32> {
+  // expected-error @+1 {{names 'network' a second time}}
+  %sorted = sortnet.apply %values {network = #sortnet.network<4, [(0,1)]>, order = ascending, signedness = signed} {network = #sortnet.network<4, [(2,3)]>} : vector<4xi32>
+  return %sorted : vector<4xi32>
+}
+
+// -----
+
+func.func @a_hint_behind_the_braces(%values: vector<4xi32>) -> vector<4xi32> {
+  // expected-error @+1 {{names 'expect' a second time}}
+  %sorted = sortnet.apply %values {network = #sortnet.network<4, [(0,1)]>, order = ascending, signedness = signed} {expect = 0 : i32} : vector<4xi32>
+  return %sorted : vector<4xi32>
+}
