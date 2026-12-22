@@ -1,0 +1,22 @@
+[package]
+name = "sortnet-network"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "MIT"
+
+[dependencies]
+# The enum `Order` of a sort: `sortnet-network` re-exports the enum of the core crate and
+# holds no definition of an order.
+sortnet-mlir-core = { workspace = true }
+thiserror = "2"
+
+# The shared random input, the timing loop and the readers of `data/`.
+# sortnet-testkit depends on sortnet-network, and cargo accepts the dev-dependency
+# back from sortnet-network to sortnet-testkit.
+[dev-dependencies]
+sortnet-testkit = { path = "../sortnet-testkit" }
+
+[lints]
+workspace = true

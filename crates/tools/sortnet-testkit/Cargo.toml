@@ -1,0 +1,15 @@
+[package]
+name = "sortnet-testkit"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "MIT"
+
+[dependencies]
+sortnet-network = { path = "../sortnet-network" }
+sortnet-mlir-core = { workspace = true }
+thiserror = "2"
+
+[lints]
+workspace = true

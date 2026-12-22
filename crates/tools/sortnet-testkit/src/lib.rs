@@ -1,0 +1,460 @@
+//! Test input shared by the execution checks and the benchmarks: random values
+//! from the seeded generator of `docs/design-rules.md` rule 12, the edge
+//! values of each element type, and the reference sort that the generated
+//! code must match. The module [`timing`] holds the timing loop of the
+//! benchmarks, and the module [`data`] reads the network files of `data/` and
+//! the one-line form a generated list carries. The module [`guard`] lays the
+//! page guard that the memory checks of a listing stand on and the buffer that
+//! holds an answer between its guards, and [`offer`] holds
+//! the code that asks a CPU feature set whether this processor runs it. The
+//! module [`key`] states the key a listing compares, [`carried`] the positions
+//! a carried array holds beside its keys, and [`end`] the end of the order a
+//! top-k function answers at. The [`draws`] builder returns the kinds of input a
+//! check runs, [`kept`] the values a top-k function owes at one end of a sort,
+//! and [`keeps`] the compare that reads an answer back. The module [`columns`]
+//! holds the columns of the benchmark CSV, which the program that prints a row and
+//! the runner that stores one share.
+
+use std::fmt::Debug;
+
+pub mod carried;
+pub mod columns;
+pub mod data;
+pub mod end;
+pub mod guard;
+pub mod key;
+mod offer;
+pub mod timing;
+
+pub use sortnet_network::{Order, Rng, order_word};
+
+pub use crate::end::End;
+
+/// Random inputs per check and kind of draw.
+pub const RANDOM_INPUTS: usize = 3_000;
+
+/// Up to this length, a check sees every input of 0s and 1s.
+pub const MAX_EXHAUSTIVE: usize = 16;
+
+/// What a check or a benchmark needs to know about an element type.
+pub trait Element: Copy + Debug {
+    /// `zero_one` returns the value that stands for 0 or for 1.
+    fn zero_one(one: bool) -> Self;
+    /// `random` draws a value from the whole range.
+    fn random(rng: &mut Rng) -> Self;
+    /// `small` draws one of a few values, so that equal values are common.
+    fn small(rng: &mut Rng) -> Self;
+    /// `ordinary` draws a value that every sort orders the same way: for the
+    /// floats, a whole number, never NaN and never negative zero.
+    fn ordinary(rng: &mut Rng) -> Self;
+    /// `edges` returns the values at the edges of the range.
+    fn edges() -> Vec<Self>;
+    /// `reference` sorts `values` ascending, as the generated code must:
+    /// `sort_unstable` for the integers, and by `total_cmp` for the floats
+    /// (design decision D3).
+    fn reference(values: &mut [Self]);
+    /// `same` compares two values bit for bit.
+    fn same(a: Self, b: Self) -> bool;
+}
+
+/// `expected` returns `input` as the reference sort leaves it in `order`:
+/// ascending, or descending as its reverse. Every check of a sort compares its
+/// result with what this returns, so the descending contract has one definition
+/// for every caller (design decision D3 maps the floats to a descending key).
+pub fn expected<T: Element>(input: &[T], order: Order) -> Vec<T> {
+    let mut sorted = input.to_vec();
+    T::reference(&mut sorted);
+    if let Order::Descending = order {
+        sorted.reverse();
+    }
+    sorted
+}
+
+/// `kept` returns the `K` values the reference sort of `values` keeps at `end`, in
+/// the order of that sort: the last `K` of it for [`End::Largest`] and its first `K`
+/// for [`End::Smallest`]. Every check of a top-k function compares its answer with
+/// what this returns, so the two ends have one definition of what they answer.
+pub fn kept<T: Element, const K: usize>(values: &[T], end: End) -> Vec<T> {
+    let sorted = expected(values, Order::Ascending);
+    let front = end.front(sorted.len(), K);
+    sorted[front..front + K].to_vec()
+}
+
+/// `keeps` tells whether `answer` holds the values of `wanted`, the list [`kept`]
+/// returned, whatever order the listing handed them back in. The answer is sorted
+/// first, because a top-k function writes its values in any order.
+pub fn keeps<T: Element>(answer: &[T], wanted: &[T]) -> bool {
+    let mut sorted = answer.to_vec();
+    T::reference(&mut sorted);
+    agree(&sorted, wanted)
+}
+
+/// `agree` tells whether `answer` holds the values of `wanted` bit for bit, in the order of
+/// `wanted`.
+pub fn agree<T: Element>(answer: &[T], wanted: &[T]) -> bool {
+    answer.len() == wanted.len()
+        && answer
+            .iter()
+            .zip(wanted)
+            .all(|(&there, &here)| T::same(there, here))
+}
+
+/// `edge_input` returns `length` values taken from [`Element::edges`] in order,
+/// starting at `start` and stepping by `stride`, both counted around the list. A
+/// stride coprime with the length of the list puts every edge value in every
+/// position, so one builder serves every check of edge values.
+pub fn edge_input<T: Element>(length: usize, start: usize, stride: usize) -> Vec<T> {
+    let edges = T::edges();
+    (0..length)
+        .map(|place| edges[(start + place * stride) % edges.len()])
+        .collect()
+}
+
+/// `drawn` returns `count` values drawn by `draw` from `rng`, the one seeded generator of
+/// rule 12. `draw` returns one value, which is any type a check wants, so a check whose
+/// input is an array passes a `draw` that returns a whole array.
+pub fn drawn<T>(rng: &mut Rng, count: usize, draw: fn(&mut Rng) -> T) -> Vec<T> {
+    (0..count).map(|_| draw(rng)).collect()
+}
+
+/// The offset basis of the 64-bit FNV-1a hash, the hash before any byte.
+pub const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// `fnv1a` folds `bytes` into the 64-bit FNV-1a hash `hash` and returns the new hash. The
+/// hash is written out here rather than taken from the standard library, whose hash may
+/// change between Rust releases, because files of the repository keep the hash.
+#[must_use]
+pub fn fnv1a(hash: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(hash, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    })
+}
+
+/// `sorted` returns `COUNT` values drawn by `draw` from `rng` and put in the order
+/// `order`, which is the shape a sorted input of the merge family has. The reference sort
+/// of this kit orders them, so no check asks the code under test to prepare its own input.
+pub fn sorted<T: Element, const COUNT: usize>(
+    rng: &mut Rng,
+    order: Order,
+    draw: fn(&mut Rng) -> T,
+) -> [T; COUNT] {
+    let mut values = drawn(rng, COUNT, draw);
+    T::reference(&mut values);
+    if let Order::Descending = order {
+        values.reverse();
+    }
+    values
+        .try_into()
+        .expect("the draw holds the count of values it was asked for")
+}
+
+/// `zero_one` returns an array of 0s and 1s of `T`: bit `at` of `bits` decides
+/// whether position `at` holds the one value or the zero value.
+pub fn zero_one<T: Element, const N: usize>(bits: u128) -> [T; N] {
+    std::array::from_fn(|at| T::zero_one(bits >> at & 1 == 1))
+}
+
+/// The kinds of input a check runs, beside the ones every check runs: an input
+/// where one value fills the array, an input in order, its reverse, and random
+/// input, half of it drawn from a few values, so that equal values are common.
+pub struct Shapes {
+    /// The edge values of the type rotated through the array and spread over it.
+    pub edges: bool,
+    /// The end of the order and the count of answers whose values the sorted input
+    /// carries at its front, with the rest of the sorted array behind them. `None`
+    /// runs no such input.
+    pub kept_in_front: Option<(End, usize)>,
+    /// Every input of 0s and 1s up to [`MAX_EXHAUSTIVE`], and random ones of the
+    /// same shape above it, the way the checks of a plain sort stand in
+    /// (`crates/sort-functions/sortnet-mlir/tests/execution.rs`).
+    pub zero_one: bool,
+}
+
+/// One input a check runs: the values, the words that name the kind of draw they
+/// came from, and whether every value is a 0 or a 1.
+pub struct Draw<T> {
+    /// The values the function reads.
+    pub values: Vec<T>,
+    /// What the input looks like, for the message of an assertion.
+    pub kind: &'static str,
+    /// Whether every value is a 0 or a 1.
+    pub zero_one: bool,
+}
+
+/// `draws` returns every input a check runs on `count` values, drawn by `rng`, in
+/// the order the checks run them. `random` is how many inputs of each random kind the
+/// check draws: the array form of a family names [`RANDOM_INPUTS`], and a form whose
+/// one input already holds a whole multi names a smaller budget, as the pointer and
+/// multi forms of the top-k family do. [`inputs`] is this builder for a caller whose
+/// function takes one array, and a check of a multi form calls this one directly so
+/// that one input holds the whole multi. `name` words the function in the message
+/// that guards the inputs of 0s and 1s.
+pub fn draws<T: Element>(
+    rng: &mut Rng,
+    count: usize,
+    random: usize,
+    name: &str,
+    shapes: &Shapes,
+) -> Vec<Draw<T>> {
+    let input = |values: Vec<T>, kind: &'static str, zero_one: bool| Draw {
+        values,
+        kind,
+        zero_one,
+    };
+    let mut draws = Vec::new();
+    if shapes.edges {
+        let edges = T::edges();
+        for start in 0..edges.len() {
+            draws.push(input(edge_input(count, start, 1), "rotated edge", false));
+            draws.push(input(edge_input(count, start, 7), "spread edge", false));
+        }
+    }
+    // One value of the type filling the array: a value that repeats has to reach the
+    // answer as often as the reference sort keeps it, and no compare of two of them
+    // may move a carried value away from the key it entered beside.
+    for &value in &T::edges() {
+        draws.push(input(vec![value; count], "all equal", false));
+    }
+    let mut sorted: Vec<T> = (0..count).map(|_| T::ordinary(rng)).collect();
+    T::reference(&mut sorted);
+    draws.push(input(sorted.clone(), "sorted", false));
+    let mut reversed = sorted.clone();
+    reversed.reverse();
+    draws.push(input(reversed, "reversed", false));
+    // The kept answers at the front of the array and the other values behind them: a
+    // network that read only the registers it kept would answer wrong.
+    if let Some((end, kept)) = shapes.kept_in_front {
+        let (front, behind) = end.split(&sorted, kept);
+        let mut turned = front.to_vec();
+        turned.extend_from_slice(behind);
+        draws.push(input(turned, "the answers in the first register", false));
+    }
+    for _ in 0..random {
+        draws.push(input(
+            (0..count).map(|_| T::random(rng)).collect(),
+            "random",
+            false,
+        ));
+        draws.push(input(
+            (0..count).map(|_| T::small(rng)).collect(),
+            "small random",
+            false,
+        ));
+    }
+    let exhaustive = count <= MAX_EXHAUSTIVE;
+    let owed = match (shapes.zero_one, exhaustive) {
+        (false, _) => 0,
+        (true, true) => 1 << count,
+        (true, false) => random,
+    };
+    if shapes.zero_one {
+        if exhaustive {
+            draws.extend((0..(1_u128 << count)).map(|bits| {
+                input(
+                    (0..count)
+                        .map(|at| T::zero_one(bits >> at & 1 == 1))
+                        .collect(),
+                    "0 and 1",
+                    true,
+                )
+            }));
+        } else {
+            draws.extend((0..random).map(|_| {
+                let threshold = rng.next_u64() % (count as u64 + 1);
+                input(
+                    (0..count)
+                        .map(|_| T::zero_one(rng.next_u64() % (count as u64) < threshold))
+                        .collect(),
+                    "random 0 and 1",
+                    true,
+                )
+            }));
+        }
+    }
+    assert_eq!(
+        draws.iter().filter(|draw| draw.zero_one).count(),
+        owed,
+        "{name} does not see the inputs of 0s and 1s that {count} values are owed",
+    );
+    draws
+}
+
+/// One input of a check of the key-value or top-k family, as an array of the length
+/// the function takes.
+pub struct Input<T, const N: usize> {
+    /// The values the function reads.
+    pub values: [T; N],
+    /// What the input looks like, for the message of an assertion.
+    pub kind: &'static str,
+    /// Whether every value is a 0 or a 1, which is the input a family is owed in
+    /// full up to [`MAX_EXHAUSTIVE`].
+    pub zero_one: bool,
+}
+
+/// `inputs` returns every input a check runs on an array of `N` values, drawn by
+/// `rng`, in the order the checks run them. See [`draws`] for the kinds and for
+/// `name`.
+pub fn inputs<T: Element, const N: usize>(
+    rng: &mut Rng,
+    random: usize,
+    name: &str,
+    shapes: &Shapes,
+) -> Vec<Input<T, N>> {
+    draws(rng, N, random, name, shapes)
+        .into_iter()
+        .map(|draw| Input {
+            values: draw.values.try_into().expect("the draw holds the array"),
+            kind: draw.kind,
+            zero_one: draw.zero_one,
+        })
+        .collect()
+}
+
+macro_rules! integer_element {
+    ($($ty:ty),*) => {$(
+        impl Element for $ty {
+            fn zero_one(one: bool) -> Self {
+                <$ty>::from(one)
+            }
+            fn random(rng: &mut Rng) -> Self {
+                rng.next_u64() as $ty
+            }
+            fn small(rng: &mut Rng) -> Self {
+                // Values from -4 to 3. For the unsigned types the negative ones wrap
+                // to the top of the range, which is still only 8 values.
+                ((rng.next_u64() % 8) as i64 - 4) as $ty
+            }
+            fn ordinary(rng: &mut Rng) -> Self {
+                Self::random(rng)
+            }
+            fn edges() -> Vec<Self> {
+                vec![<$ty>::MIN, <$ty>::MAX, 0, 1, <$ty>::MAX - 1, <$ty>::MIN.wrapping_add(1)]
+            }
+            fn reference(values: &mut [Self]) {
+                values.sort_unstable();
+            }
+            fn same(a: Self, b: Self) -> bool {
+                a == b
+            }
+        }
+    )*};
+}
+integer_element!(i8, i16, i32, i64, u8, u16, u32, u64);
+
+macro_rules! float_element {
+    ($ty:ty, $bits:ty, $quiet:expr) => {
+        impl Element for $ty {
+            fn zero_one(one: bool) -> Self {
+                if one { 1.0 } else { 0.0 }
+            }
+            fn random(rng: &mut Rng) -> Self {
+                // Every bit pattern, so NaNs and infinities occur too.
+                <$ty>::from_bits(rng.next_u64() as $bits)
+            }
+            fn small(rng: &mut Rng) -> Self {
+                let edges = Self::edges();
+                edges[(rng.next_u64() % edges.len() as u64) as usize]
+            }
+            fn ordinary(rng: &mut Rng) -> Self {
+                // A whole number converts to NaN never, and 0 converts to
+                // positive zero.
+                (rng.next_u64() as i32) as $ty
+            }
+            fn edges() -> Vec<Self> {
+                let quiet: $bits = $quiet;
+                vec![
+                    <$ty>::NAN,
+                    -<$ty>::NAN,
+                    <$ty>::from_bits(quiet | 1),
+                    -<$ty>::from_bits(quiet | 1),
+                    <$ty>::from_bits(<$ty>::INFINITY.to_bits() | 1),
+                    <$ty>::INFINITY,
+                    <$ty>::NEG_INFINITY,
+                    <$ty>::MAX,
+                    <$ty>::MIN,
+                    <$ty>::MIN_POSITIVE,
+                    <$ty>::from_bits(1),
+                    -<$ty>::from_bits(1),
+                    0.0,
+                    -0.0,
+                    1.0,
+                    -1.0,
+                ]
+            }
+            fn reference(values: &mut [Self]) {
+                values.sort_unstable_by(<$ty>::total_cmp);
+            }
+            fn same(a: Self, b: Self) -> bool {
+                a.to_bits() == b.to_bits()
+            }
+        }
+    };
+}
+float_element!(f32, u32, 0x7FC0_0000);
+float_element!(f64, u64, 0x7FF8_0000_0000_0000);
+
+/// The two 16-bit floats of `sortnet-mlir-core`, which a listing compares with
+/// the hardware minimum and maximum of their own type (design decision D3). Their
+/// `Ord` is the total order of IEEE 754, the order the keys of the other floats
+/// give, so the reference sort is the plain one.
+///
+/// The two draws keep NaN and negative zero out of the input. `vminph`, `vmaxph`
+/// and the two `bf16` instructions of the same family answer a compare of a NaN
+/// with the *other* operand, and a compare of the two zeros with either of them,
+/// so a listing has no promise to keep for those patterns. A key-domain listing,
+/// which is what the other floats sort with, does order them, and it needs a
+/// listing of its own (no `bf16` listing has run on hardware yet).
+macro_rules! half_float_element {
+    ($ty:ty) => {
+        impl Element for $ty {
+            fn zero_one(one: bool) -> Self {
+                if one { <$ty>::ONE } else { <$ty>::ZERO }
+            }
+            fn random(rng: &mut Rng) -> Self {
+                // Every bit pattern of a number, so that infinities and
+                // subnormals occur too.
+                loop {
+                    let value = <$ty>::from_bits(rng.next_u64() as u16);
+                    if !value.is_nan() && value.to_bits() & 0x7F_FF != 0 {
+                        return value;
+                    }
+                }
+            }
+            fn small(rng: &mut Rng) -> Self {
+                let edges = Self::edges();
+                edges[(rng.next_u64() % edges.len() as u64) as usize]
+            }
+            fn ordinary(rng: &mut Rng) -> Self {
+                // A whole number between -128 and 128. Both formats write every
+                // one of those exactly, so the draw never turns into a NaN and 0
+                // stays positive zero.
+                let whole = (rng.next_u64() % 257) as i32 - 128;
+                <$ty>::from_f32(whole as f32)
+            }
+            fn edges() -> Vec<Self> {
+                // The same value with its sign bit set, of whatever kind it was.
+                let negative = |value: $ty| <$ty>::from_bits(value.to_bits() | 0x8000);
+                vec![
+                    <$ty>::INFINITY,
+                    <$ty>::NEG_INFINITY,
+                    <$ty>::MAX,
+                    <$ty>::MIN,
+                    <$ty>::MIN_POSITIVE,
+                    <$ty>::SMALLEST_SUBNORMAL,
+                    negative(<$ty>::SMALLEST_SUBNORMAL),
+                    <$ty>::ZERO,
+                    <$ty>::ONE,
+                    negative(<$ty>::ONE),
+                ]
+            }
+            fn reference(values: &mut [Self]) {
+                values.sort_unstable();
+            }
+            fn same(a: Self, b: Self) -> bool {
+                a.to_bits() == b.to_bits()
+            }
+        }
+    };
+}
+half_float_element!(sortnet_mlir_core::F16);
+half_float_element!(sortnet_mlir_core::BF16);

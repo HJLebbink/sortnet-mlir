@@ -1,0 +1,18 @@
+[package]
+name = "sortnet-draw"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license = "MIT"
+
+[dependencies]
+sortnet-network = { path = "../sortnet-network" }
+thiserror = "2"
+
+# The readers of `data/` that every test of sortnet-draw uses.
+[dev-dependencies]
+sortnet-testkit = { path = "../sortnet-testkit" }
+
+[lints]
+workspace = true
