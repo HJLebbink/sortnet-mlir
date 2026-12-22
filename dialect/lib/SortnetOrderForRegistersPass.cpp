@@ -53,10 +53,7 @@ void orderBlock(Block &block, unsigned registerBits,
   if (stepCount < 2) {
     return;
   }
-  SmallVector<unsigned> given;
-  for (unsigned step : llvm::seq<unsigned>(0, stepCount)) {
-    given.push_back(step);
-  }
+  const auto given = llvm::to_vector(llvm::seq<unsigned>(0, stepCount));
   const unsigned givenTrips =
       registerorder::tripsOf(built.program, given, registers);
   if (givenTrips == 0) {

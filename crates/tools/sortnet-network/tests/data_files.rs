@@ -68,18 +68,24 @@ fn every_sorting_network_up_to_32_inputs_is_proven() {
 /// source, which `data/README.md` names.
 #[test]
 fn every_wider_sorting_network_passes_the_random_checks() {
-    let seed = SEED;
-    for (path, file) in data_files() {
-        if let DataNetwork::Sorting(sorting) = &file.network {
-            let network = sorting.network();
-            if network.inputs() > MAX_PROOF_INPUTS {
-                let mut rng = Rng::new(seed);
-                check::random_zero_one(network, &mut rng, RANDOM_WORDS)
-                    .and_then(|()| check::random_integers(network, &mut rng, RANDOM_INTEGER_INPUTS))
-                    .unwrap_or_else(|e| panic!("{} (seed {seed:#X}): {e}", path.display()));
-            }
+    std::thread::scope(|scope| {
+        for (path, file) in data_files() {
+            scope.spawn(move || {
+                let DataNetwork::Sorting(sorting) = &file.network else {
+                    return;
+                };
+                let network = sorting.network();
+                if network.inputs() > MAX_PROOF_INPUTS {
+                    let mut rng = Rng::new(SEED);
+                    check::random_zero_one(network, &mut rng, RANDOM_WORDS)
+                        .and_then(|()| {
+                            check::random_integers(network, &mut rng, RANDOM_INTEGER_INPUTS)
+                        })
+                        .unwrap_or_else(|e| panic!("{} (seed {SEED:#X}): {e}", path.display()));
+                }
+            });
         }
-    }
+    });
 }
 
 #[test]

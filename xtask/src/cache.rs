@@ -209,6 +209,46 @@ impl Tool {
     }
 }
 
+/// The options of a command that lowers functions through the cached stages.
+#[derive(clap::Args, Default)]
+pub(crate) struct CacheOptions {
+    /// Lower every function through the tools again, instead of reading back the
+    /// result an earlier run kept for the same tool, the same flags and the same
+    /// input text.
+    #[arg(long)]
+    no_cache: bool,
+    /// Keep the toolchain results of the run in FOLDER instead of in the
+    /// `gen-cache` folder beside the dialect build folder. The folder is taken as
+    /// it stands, and it holds nothing the repository needs: deleting it costs a
+    /// run its speed and nothing else.
+    #[arg(long, value_name = "FOLDER")]
+    gen_cache: Option<PathBuf>,
+}
+
+impl CacheOptions {
+    /// `open` returns the cache the options ask for: [`Cache::off`] for `--no-cache`, and
+    /// [`Cache::open`] otherwise.
+    pub(crate) fn open(
+        &self,
+        toolchain: &Toolchain,
+        sortnet_opt: &Path,
+        cuda: Option<&Cuda>,
+        rustfmt: Option<&str>,
+    ) -> Cache {
+        if self.no_cache {
+            Cache::off(toolchain, sortnet_opt, cuda)
+        } else {
+            Cache::open(
+                toolchain,
+                sortnet_opt,
+                cuda,
+                rustfmt,
+                self.gen_cache.as_deref(),
+            )
+        }
+    }
+}
+
 /// The results of the earlier runs that a run of `cargo xtask gen` may reuse.
 pub(crate) struct Cache {
     /// The folder of the entries.

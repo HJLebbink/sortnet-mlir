@@ -92,17 +92,16 @@ fn key_check_values<T: Element>(draws: usize, rng: &mut Rng) -> Vec<T> {
 }
 
 /// `holds_the_promise` tells whether one result of a key-value function keeps the
-/// promise of design decision D18: the keys are what the reference sort of `order`
+/// promise of design decision D18: the keys are `wanted`, what the reference sort
 /// leaves, the carried positions each answer once, and the key at a position
 /// entered beside the position the carried vector holds there.
 fn holds_the_promise<K: Element, const N: usize>(
     keys_in: &[K; N],
+    wanted: &[K],
     keys_out: &[K; N],
     carried: &[usize],
-    order: Order,
 ) -> bool {
-    let entered = carried.iter().copied();
-    kept_every_pair(keys_in, &expected(keys_in, order), Some(keys_out), entered)
+    kept_every_pair(keys_in, wanted, Some(keys_out), carried.iter().copied())
 }
 
 /// `check` runs one listing on one input and asks the three questions of the
@@ -114,6 +113,7 @@ fn check<K, C, const N: usize>(
     order: Order,
     listing: &Listing<K, C, N>,
     input: &Input<K, N>,
+    wanted_keys: &[K],
 ) where
     K: KeyDomain,
     C: Element + TryFrom<usize> + TryInto<usize>,
@@ -134,7 +134,7 @@ fn check<K, C, const N: usize>(
     sort(&mut keys, &mut carried);
     let entered = positions(&carried.0);
     assert!(
-        holds_the_promise(&keys_in, &keys.0, &entered, order),
+        holds_the_promise(&keys_in, wanted_keys, &keys.0, &entered),
         "{name} at {feature_set} does not keep every carried value beside its own key on \
          the {kind} input (seed {SEED:#X}):\nkeys in  {keys_in:?}\nkeys out \
          {:?}\ncarried  {entered:?}",
@@ -147,12 +147,12 @@ fn check<K, C, const N: usize>(
     // register of the feature set holds it; with several registers the lane order
     // that design decision D5 tracks sits between the two, and equal keys may part
     // differently.
-    if !(distinct(&keys_in) || (zero_one && one_register::<K, N>(*register_bits))) {
+    if !(distinct(wanted_keys) || (zero_one && one_register::<K, N>(*register_bits))) {
         return;
     }
-    let mut wanted_keys: [K::Key; N] = keys_in.map(K::key);
+    let mut moved: [K::Key; N] = keys_in.map(K::key);
     let mut wanted: Vec<usize> = (0..N).collect();
-    network.apply_carried(&mut wanted_keys, &mut wanted, order);
+    network.apply_carried(&mut moved, &mut wanted, order);
     assert!(
         entered == wanted,
         "{name} at {feature_set} moves the carried values the wrong way on the {kind} \
@@ -161,11 +161,9 @@ fn check<K, C, const N: usize>(
     );
 }
 
-/// `distinct` tells whether the input holds every key once, which is where the
+/// `distinct` tells whether the `sorted` keys hold every key once, which is where the
 /// entered key that stands at a sorted position is forced.
-fn distinct<K: Element, const N: usize>(keys: &[K; N]) -> bool {
-    let mut sorted = *keys;
-    K::reference(&mut sorted);
+fn distinct<K: Element>(sorted: &[K]) -> bool {
     sorted.windows(2).all(|pair| !K::same(pair[0], pair[1]))
 }
 
@@ -194,9 +192,10 @@ where
     }
     let mut rng = Rng::new(SEED);
     let inputs = inputs::<K, N>(&mut rng, RANDOM_INPUTS, name, &SHAPES);
-    for listing in listings {
-        for input in &inputs {
-            check(name, order, listing, input);
+    for input in &inputs {
+        let wanted = expected(&input.values, order);
+        for listing in listings {
+            check(name, order, listing, input, &wanted);
         }
     }
 }
@@ -226,7 +225,7 @@ fn rejects_a_carried_move<T: KeyDomain>(shape: &str, network: &Network, order: O
         let keys = zero_one::<T, 16>(bits);
         let (keys_out, carried) = per_position::<T, 16>(network, &keys, order);
         assert!(
-            !holds_the_promise(&keys, &keys_out, &carried, order),
+            !holds_the_promise(&keys, &expected(&keys, order), &keys_out, &carried),
             "{shape} keeps every carried value beside its own key even though each \
              position decided its own move, on the input of 0s and 1s {bits:#064b}"
         );

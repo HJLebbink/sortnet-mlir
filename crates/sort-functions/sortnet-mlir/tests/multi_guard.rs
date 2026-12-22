@@ -28,303 +28,125 @@
 /// builds a listing of those shapes, so no Arm token offers their methods.
 #[cfg(any(sortnet_asm_x86, sortnet_asm_arm))]
 mod edge_of_the_last_array {
-    #![allow(unsafe_code, reason = "a page guard is an OS call, not a listing")]
-
     use sortnet_mlir::Aligned;
     #[cfg(sortnet_asm_x86)]
     use sortnet_mlir::Avx512;
-    use sortnet_testkit::guard::Pages;
+    use sortnet_testkit::guard::{Edge, Pages};
     use sortnet_testkit::timing::SEED;
-    use sortnet_testkit::{Element, Order, Rng, drawn, expected};
+    use sortnet_testkit::{Element, Order, Rng, agree, drawn, expected};
+    #[cfg(sortnet_asm_x86)]
+    use sortnet_testkit::{End, keeps, kept};
 
-    /// The back-to-back method of one multi function at one feature set, kept as
-    /// a value so that the three tests below can walk the feature sets of the
-    /// processor in one loop.
+    /// The multi method of one feature set in its back-to-back form.
     type BackToBack<T, const N: usize> = Box<dyn Fn(&mut [[T; N]])>;
 
-    /// The aligned method of one multi function at one feature set.
+    /// The multi method of one feature set in its aligned form.
     type AlignedMulti<T, const N: usize> = Box<dyn Fn(&mut [Aligned<[T; N]>])>;
 
-    /// The strided method of one multi function at one feature set, which takes
-    /// the values of the multi and the distance between two arrays in values.
+    /// The multi method of one feature set in its strided form.
     type StridedMulti<T> = Box<dyn Fn(&mut [T], usize)>;
 
-    /// `multi_at_the_page_edge` sorts `count` arrays of `N` values that sit back to
-    /// back and end at the last committed byte of the guard with the method
-    /// `back_to_back`, and compares every one of them with the reference sort.
-    fn multi_at_the_page_edge<T, const N: usize>(
-        name: &str,
-        count: usize,
-        back_to_back: &BackToBack<T, N>,
-    ) where
-        T: Element,
-    {
-        let bytes = count * N * std::mem::size_of::<T>();
-        let mut rng = Rng::new(SEED);
-        let drawn = drawn::<[T; N]>(&mut rng, count, an_array::<T, N>);
-        let pages = Pages::reserve();
-        assert!(
-            bytes <= pages.room_bytes(),
-            "{name}: the multi is past one page"
-        );
-        let start = pages.writable_end() - bytes;
-        // SAFETY: the multi of `bytes` bytes starts far enough inside the
-        // committed page to end at its last byte, so the slice covers committed
-        // memory alone, and nothing else holds this storage while it runs.
-        let multi = unsafe { std::slice::from_raw_parts_mut(start as *mut [T; N], count) };
-        for (slot, array) in multi.iter_mut().zip(&drawn) {
-            *slot = *array;
-        }
-        (back_to_back)(multi);
-        for (index, (got, drawn)) in multi.iter().zip(&drawn).enumerate() {
-            let want = expected(drawn, Order::Ascending);
-            let same = got
-                .iter()
-                .zip(&want)
-                .all(|(&got, &want)| T::same(got, want));
-            assert!(
-                same,
-                "{name}: array {index} of a multi that ends the committed page\ndrew   \
-                 {drawn:?}\nresult {got:?}\nwant   {want:?}",
-            );
-        }
-        eprintln!("{name} came back from the guard");
-    }
-
-    /// `aligned_multi_at_the_page_edge` sorts `count` aligned arrays that end at
-    /// the last committed byte, with the method `aligned`. Each array
-    /// brings the padding a block load reads, which is why this form hands every
-    /// array of its slice to the listing.
-    fn aligned_multi_at_the_page_edge<T, const N: usize>(
-        name: &str,
-        count: usize,
-        aligned: &AlignedMulti<T, N>,
-    ) where
-        T: Element,
-    {
-        let bytes = count * std::mem::size_of::<Aligned<[T; N]>>();
-        let mut rng = Rng::new(SEED);
-        let drawn = drawn::<[T; N]>(&mut rng, count, an_array::<T, N>);
-        let pages = Pages::reserve();
-        assert!(
-            bytes <= pages.room_bytes(),
-            "{name}: the multi is past one page"
-        );
-        let start = pages.writable_end() - bytes;
-        assert_eq!(
-            start % 64,
-            0,
-            "{name}: an aligned multi has to start on a 64-byte boundary"
-        );
-        // SAFETY: the objects start far enough inside the committed page that the
-        // last of them ends at its last byte, so they cover committed memory alone.
-        let multi = unsafe { std::slice::from_raw_parts_mut(start as *mut Aligned<[T; N]>, count) };
-        for (slot, array) in multi.iter_mut().zip(&drawn) {
-            slot.0 = *array;
-        }
-        (aligned)(multi);
-        for (index, (got, drawn)) in multi.iter().zip(&drawn).enumerate() {
-            let want = expected(drawn, Order::Ascending);
-            let same = got
-                .0
-                .iter()
-                .zip(&want)
-                .all(|(&got, &want)| T::same(got, want));
-            assert!(
-                same,
-                "{name}: array {index} of an aligned multi that ends the committed \
-                 page\ndrew   {drawn:?}\nresult {:?}\nwant   {want:?}",
-                got.0,
-            );
-        }
-        eprintln!("{name} came back from the guard");
-    }
-
-    /// `strided_multi_at_the_page_edge` sorts `count` arrays of `N` values that
-    /// stand `stride` values apart in one slice with the method `strided`, which
-    /// ends at the last committed
-    /// byte. The slice holds room for exactly `count` arrays, which is the count
-    /// the method works out for itself from the length and the stride.
-    fn strided_multi_at_the_page_edge<T, const N: usize>(
+    /// `multi_at_the_page_edge` lays `count` arrays against the guard page, `stride` values
+    /// apart, runs `sort` on the values, and compares every array with the reference sort. The
+    /// back-to-back form is the stride of `N`.
+    fn multi_at_the_page_edge<T: Element, const N: usize>(
         name: &str,
         count: usize,
         stride: usize,
-        strided: &StridedMulti<T>,
-    ) where
-        T: Element,
-    {
+        sort: impl Fn(&mut [T]),
+    ) {
+        let arrays = drawn::<[T; N]>(&mut Rng::new(SEED), count, an_array::<T, N>);
         let values = (count - 1) * stride + N;
-        let bytes = values * std::mem::size_of::<T>();
-        let mut rng = Rng::new(SEED);
-        let drawn = drawn::<[T; N]>(&mut rng, count, an_array::<T, N>);
-        let pages = Pages::reserve();
-        assert!(
-            bytes <= pages.room_bytes(),
-            "{name}: the multi is past one page"
-        );
-        let start = pages.writable_end() - bytes;
-        // SAFETY: the slice of `values` values ends at the last committed byte, so
-        // it covers committed memory alone, and the `count` arrays at `stride`
-        // inside it are the ones drawn below.
-        let multi = unsafe { std::slice::from_raw_parts_mut(start as *mut T, values) };
-        for (index, array) in drawn.iter().enumerate() {
-            multi[index * stride..index * stride + N].copy_from_slice(array);
+        let mut pages = Pages::reserve_beside::<T>(values, Edge::End);
+        let multi = pages.slice_at::<T>(values, Edge::End);
+        for (slot, array) in multi.chunks_mut(stride).zip(&arrays) {
+            slot[..N].copy_from_slice(array);
         }
-        (strided)(multi, stride);
-        for (index, array) in drawn.iter().enumerate() {
-            let got = &multi[index * stride..index * stride + N];
-            let want = expected(array, Order::Ascending);
-            let same = got
-                .iter()
-                .zip(&want)
-                .all(|(&got, &want)| T::same(got, want));
-            assert!(
-                same,
-                "{name}: array {index} of a strided multi that ends the committed \
-                 page\ndrew   {array:?}\nresult {got:?}\nwant   {want:?}",
-            );
+        sort(multi);
+        for (got, array) in multi.chunks(stride).zip(&arrays) {
+            assert_sorted(name, array, &got[..N]);
         }
-        eprintln!("{name} came back from the guard");
     }
 
-    /// The shape of the two forms of the top-k family that the three tests below take
-    /// to the edge of the last array: a `u16` array of the family table that hands back
-    /// 8 of its values, both ends of the order of that shape. An array of 256 `u16` is
-    /// 512 bytes, a whole number of blocks, which is why neither form of the family has
-    /// to keep an array out of the reach of its listing.
+    /// `aligned_multi_at_the_page_edge` is [`multi_at_the_page_edge`] of the aligned form, whose
+    /// arrays are objects of the caller.
+    fn aligned_multi_at_the_page_edge<T: Element, const N: usize>(
+        name: &str,
+        count: usize,
+        sort: &AlignedMulti<T, N>,
+    ) {
+        let arrays = drawn::<[T; N]>(&mut Rng::new(SEED), count, an_array::<T, N>);
+        let mut pages = Pages::reserve_beside::<Aligned<[T; N]>>(count, Edge::End);
+        let multi = pages.slice_at::<Aligned<[T; N]>>(count, Edge::End);
+        for (slot, array) in multi.iter_mut().zip(&arrays) {
+            slot.0 = *array;
+        }
+        sort(multi);
+        for (got, array) in multi.iter().zip(&arrays) {
+            assert_sorted(name, array, &got.0);
+        }
+    }
+
+    /// `assert_sorted` fails unless `got` is what the reference sort leaves of `array`.
+    fn assert_sorted<T: Element>(name: &str, array: &[T], got: &[T]) {
+        let want = expected(array, Order::Ascending);
+        assert!(
+            agree(got, &want),
+            "{name}: an array of a multi that ends the committed page (seed {SEED:#X})\n\
+             drew   {array:?}\nresult {got:?}\nwant   {want:?}",
+        );
+    }
+
+    /// The array length of the top-k shape of the checks below, and the count of values that
+    /// an answer holds.
     #[cfg(sortnet_asm_x86)]
     const TOP_K_N: usize = 256;
     #[cfg(sortnet_asm_x86)]
     const TOP_K_K: usize = 8;
 
-    /// The byte the answer page is filled with before a multi form runs, so that the
-    /// check can tell a byte the listing wrote from a byte it left alone.
+    /// The byte that fills the page of the answers before a call. A byte that a method wrote
+    /// beside its answers stands out from the fill.
     #[cfg(sortnet_asm_x86)]
     const FILL: u8 = 0xa5;
 
-    /// `top_k_answer_is_wanted` fails when `answer` holds another 8 values of `array`
-    /// than the reference of the family of design decision D24 hands back from one end of
-    /// the order. The family promises the values and not their order, so both sides go
-    /// through the reference sort before the comparison, as the execution checks of the
-    /// aligned form do (`crates/sort-functions/sortnet-mlir/tests/topk.rs`).
+    /// `assert_kept` fails unless `answer` holds the values that the reference of `end` keeps.
     #[cfg(sortnet_asm_x86)]
-    fn top_k_answer_is_wanted(
-        name: &str,
-        array: &[u16],
-        answer: &[u16; TOP_K_K],
-        largest: bool,
-        seed: u64,
-    ) {
-        let wanted = expected(array, Order::Ascending);
-        let start = if largest { TOP_K_N - TOP_K_K } else { 0 };
-        let want = wanted
-            .get(start..start + TOP_K_K)
-            .expect("the family keeps 8 values of a 256-value array");
-        let mut kept = *answer;
-        u16::reference(&mut kept);
-        for (index, (&got, &want)) in kept.iter().zip(want).enumerate() {
-            assert!(
-                u16::same(got, want),
-                "{name} at the edge of the last array handed back {got} as its value \
-                 {index} of an answer, where the reference of the family names {want}\n\
-                 drew   {array:?}\n(seed {seed})",
-            );
-        }
+    fn assert_kept(name: &str, array: &[u16], answer: &[u16; TOP_K_K], end: End) {
+        let want = kept::<u16, TOP_K_K>(array, end);
+        assert!(
+            keeps(answer, &want),
+            "{name} answers {answer:?} at the edge of the last array, and the reference keeps \
+             {want:?} of {array:?} (seed {SEED:#X})",
+        );
     }
 
-    /// The pointer form of the top-k family of design decision D21 reads its whole count
-    /// of values with a masked move, and the bytes beside that count belong to nobody:
-    /// here the last value of the array is the last committed byte of the process, and a
-    /// listing that read one value further dies on the guard page beside it. A move of
-    /// the whole vector instead of one of the count is the mistake the masked listing
-    /// exists to avoid. The answers sit in memory of their own, and the values
-    /// are only read, which the second check below the call holds too (design decisions
-    /// D4 and D21).
+    /// The two pointer forms of the top-k family read the values of the caller and no value
+    /// past the last one, write no value of the caller, and answer from the right end.
     #[cfg(sortnet_asm_x86)]
     #[test]
-    fn top_k_pointer_form_reads_to_its_last_value_and_no_further() {
+    fn a_top_k_pointer_form_reads_to_its_last_value_and_no_further() {
         sortnet_testkit::with_token!(
             Avx512 as "AVX-512",
             report "the pointer form of the top-k family stands untested on this processor",
             otherwise {},
             |token| {
-                let seed = SEED;
-                let mut rng = Rng::new(seed);
+                let mut rng = Rng::new(SEED);
                 let drawn: Vec<u16> = (0..TOP_K_N).map(|_| u16::random(&mut rng)).collect();
-                let pages = Pages::reserve();
-                let start = pages.writable_end() - TOP_K_N * std::mem::size_of::<u16>();
-                // SAFETY: the 256 values from `start` end at the last committed byte of the
-                // guard, so the slice covers committed memory alone, and nothing else holds
-                // this storage while it runs.
-                let values =
-                    unsafe { std::slice::from_raw_parts_mut(start as *mut u16, TOP_K_N) };
+                let mut pages = Pages::reserve_beside::<u16>(TOP_K_N, Edge::End);
+                let values = pages.slice_at::<u16>(TOP_K_N, Edge::End);
                 values.copy_from_slice(&drawn);
-                let mut answer: [u16; TOP_K_K] = [0; TOP_K_K];
+                let mut answer = [0; TOP_K_K];
                 token.topk_u16_256_k8_ptr(values, &mut answer);
-                top_k_answer_is_wanted(
-                    "sortnet_topk_u16_256_k8_ptr",
-                    values,
-                    &answer,
-                    true,
-                    seed,
-                );
-                assert_eq!(
-                    values,
-                    &drawn[..],
-                    "sortnet_topk_u16_256_k8_ptr wrote into the values it only reads (seed {seed})",
-                );
-            }
-        );
-    }
-
-    /// The smallest form of the same shape keeps the lanes of its masked move that
-    /// stand past the count of values at the largest value of the type, which no answer
-    /// of the form may ever pick, and its last value is again the last committed byte.
-    #[cfg(sortnet_asm_x86)]
-    #[test]
-    fn top_k_smallest_pointer_form_reads_to_its_last_value_and_no_further() {
-        sortnet_testkit::with_token!(
-            Avx512 as "AVX-512",
-            report "the pointer form of the top-k family stands untested on this processor",
-            otherwise {},
-            |token| {
-                let seed = SEED;
-                let mut rng = Rng::new(seed);
-                let drawn: Vec<u16> = (0..TOP_K_N).map(|_| u16::random(&mut rng)).collect();
-                let pages = Pages::reserve();
-                let start = pages.writable_end() - TOP_K_N * std::mem::size_of::<u16>();
-                // SAFETY: the 256 values from `start` end at the last committed byte of the
-                // guard, so the slice covers committed memory alone.
-                let values =
-                    unsafe { std::slice::from_raw_parts_mut(start as *mut u16, TOP_K_N) };
-                values.copy_from_slice(&drawn);
-                let mut answer: [u16; TOP_K_K] = [0; TOP_K_K];
+                assert_kept("topk_u16_256_k8_ptr", &drawn, &answer, End::Largest);
                 token.topk_u16_256_k8_desc_ptr(values, &mut answer);
-                top_k_answer_is_wanted(
-                    "sortnet_topk_u16_256_k8_desc_ptr",
-                    values,
-                    &answer,
-                    false,
-                    seed,
-                );
-                assert_eq!(
-                    values,
-                    &drawn[..],
-                    "sortnet_topk_u16_256_k8_desc_ptr wrote into the values it only reads (seed {seed})",
-                );
+                assert_kept("topk_u16_256_k8_desc_ptr", &drawn, &answer, End::Smallest);
+                assert_eq!(values, &drawn[..], "a method wrote into the values (seed {SEED:#X})");
             }
         );
     }
 
-    /// The multi form of the top-k family of design decision D17 walks `count` arrays at
-    /// a stride behind one another and hands `count` answers to a second buffer at an
-    /// output stride, both of them the last committed bytes of the process here: the
-    /// last value of the last array is the last byte of the run of inputs, and the last
-    /// value of the last answer is the last byte of the run of answers. A stride of 256
-    /// values reads exactly the array the listing is pointed at, and an output stride of
-    /// 8 values writes exactly the answer the listing owes the caller. The one store of
-    /// the whole block instead of the answer alone trips the guard page beside the
-    /// answers (design decisions D17, D26 and D4).
+    /// The multi form of the top-k family reads no byte past the last array, writes no byte
+    /// beside its answers, and writes into no array.
     #[cfg(sortnet_asm_x86)]
     #[test]
     fn top_k_multi_form_reads_and_writes_only_its_own_arrays_and_answers() {
@@ -333,68 +155,31 @@ mod edge_of_the_last_array {
             report "the multi form of the top-k family stands untested on this processor",
             otherwise {},
             |token| {
-        for count in COUNTS {
-            let seed = SEED;
-            let mut rng = Rng::new(seed);
-            let drawn = drawn::<[u16; TOP_K_N]>(&mut rng, count, an_array::<u16, TOP_K_N>);
-            let input_bytes = count * TOP_K_N * std::mem::size_of::<u16>();
-            let answer_bytes = count * TOP_K_K * std::mem::size_of::<u16>();
-            let inputs = Pages::reserve();
-            let answers = Pages::reserve();
-            assert!(
-                input_bytes <= inputs.room_bytes() && answer_bytes <= answers.room_bytes(),
-                "the {count} arrays of the top-k multi form do not fit one page"
-            );
-            let input_start = inputs.writable_end() - input_bytes;
-            let answer_start = answers.writable_end() - answer_bytes;
-            // SAFETY: the objects from `input_start` end at the last committed byte of
-            // their guard, so they cover committed memory alone, and the stride the
-            // checks below pass is the distance between two of them.
-            let multi = unsafe {
-                std::slice::from_raw_parts_mut(input_start as *mut [u16; TOP_K_N], count)
-            };
-            for (slot, array) in multi.iter_mut().zip(&drawn) {
-                *slot = *array;
-            }
-            answers.fill(FILL);
-            // SAFETY: the `count` answers from `answer_start` end at the last committed
-            // byte of their guard, and each holds the 8 values the form hands back.
-            let answered = unsafe {
-                std::slice::from_raw_parts_mut(answer_start as *mut [u16; TOP_K_K], count)
-            };
-            token.topk_u16_256_k8_multi(multi, answered);
-            for (index, (answer, array)) in answered.iter().zip(&drawn).enumerate() {
-                let name = format!(
-                    "sortnet_topk_u16_256_k8_multi, array {index} of a multi of {count} \
-                     that ends the committed page"
-                );
-                top_k_answer_is_wanted(&name, array, answer, true, seed);
-            }
-            // Every byte of the answer page beside the answers still holds the fill,
-            // which is the write side of design decision D4: the form writes its 8 values
-            // and nothing else of the buffer.
-            let written = answer_start..answer_start + answer_bytes;
-            if let Some(offset) = answers.untouched_outside(std::slice::from_ref(&written), FILL) {
-                panic!(
-                    "sortnet_topk_u16_256_k8_multi wrote byte {offset} of the page that \
-                     holds its answers, beside the {count} of them it was asked for \
-                     (seed {seed})",
-                );
-            }
-            for (array, drawn) in multi.iter().zip(&drawn) {
-                assert_eq!(
-                    array, drawn,
-                    "sortnet_topk_u16_256_k8_multi wrote into the arrays it only reads \
-                     (seed {seed})",
-                );
-            }
-        }
+                for count in COUNTS {
+                    let mut rng = Rng::new(SEED);
+                    let drawn = drawn::<[u16; TOP_K_N]>(&mut rng, count, an_array::<u16, TOP_K_N>);
+                    let mut inputs = Pages::reserve_beside::<[u16; TOP_K_N]>(count, Edge::End);
+                    let multi = inputs.slice_at::<[u16; TOP_K_N]>(count, Edge::End);
+                    multi.copy_from_slice(&drawn);
+                    let mut answers = Pages::reserve_beside::<[u16; TOP_K_K]>(count, Edge::End);
+                    answers.fill(FILL);
+                    let answered = answers.slice_at::<[u16; TOP_K_K]>(count, Edge::End);
+                    token.topk_u16_256_k8_multi(multi, answered);
+                    for (answer, array) in answered.iter().zip(&drawn) {
+                        assert_kept("topk_u16_256_k8_multi", array, answer, End::Largest);
+                    }
+                    assert_eq!(multi, &drawn[..], "the method wrote into an array");
+                    let start = answered.as_ptr().addr();
+                    let written = start..start + std::mem::size_of_val(answered);
+                    let outside =
+                        answers.untouched_outside::<u8>(std::slice::from_ref(&written), FILL);
+                    assert_eq!(outside, None, "the method wrote beside its {count} answers");
+                }
             }
         );
     }
 
-    /// `an_array` returns one array of `N` values drawn from the generator of rule 12. A
-    /// check hands it to `drawn`, which repeats it once per array of the multi.
+    /// `an_array` returns one array of random values.
     fn an_array<T: Element, const N: usize>(rng: &mut Rng) -> [T; N] {
         std::array::from_fn(|_| T::random(rng))
     }
@@ -453,17 +238,23 @@ mod edge_of_the_last_array {
             let methods = methods_of!(sort_f32_52_asc_multi as BackToBack<f32, 52>);
             for (feature_set, method) in methods {
                 let name = format!("{feature_set} f32 x 52, {count} arrays");
-                multi_at_the_page_edge(&name, count, &method);
+                multi_at_the_page_edge::<f32, 52>(&name, count, 52, |values| {
+                    method(values.as_chunks_mut().0);
+                });
             }
             let methods = methods_of!(sort_u16_52_asc_multi as BackToBack<u16, 52>);
             for (feature_set, method) in methods {
                 let name = format!("{feature_set} u16 x 52, {count} arrays");
-                multi_at_the_page_edge(&name, count, &method);
+                multi_at_the_page_edge::<u16, 52>(&name, count, 52, |values| {
+                    method(values.as_chunks_mut().0);
+                });
             }
             let methods = methods_of!(sort_f32_6_asc_multi as BackToBack<f32, 6>);
             for (feature_set, method) in methods {
                 let name = format!("{feature_set} f32 x 6, {count} arrays");
-                multi_at_the_page_edge(&name, count, &method);
+                multi_at_the_page_edge::<f32, 6>(&name, count, 6, |values| {
+                    method(values.as_chunks_mut().0);
+                });
             }
         }
     }
@@ -479,13 +270,15 @@ mod edge_of_the_last_array {
                 for stride in [52, 64] {
                     let name =
                         format!("{feature_set} f32 x 52, {count} arrays at a stride of {stride}");
-                    strided_multi_at_the_page_edge::<f32, 52>(&name, count, stride, &method);
+                    multi_at_the_page_edge::<f32, 52>(&name, count, stride, |values| {
+                        method(values, stride);
+                    });
                 }
             }
             let methods = methods_of!(sort_f32_6_asc_multi_strided as StridedMulti<f32>, stride);
             for (feature_set, method) in methods {
                 let name = format!("{feature_set} f32 x 6, {count} arrays at a stride of 6");
-                strided_multi_at_the_page_edge::<f32, 6>(&name, count, 6, &method);
+                multi_at_the_page_edge::<f32, 6>(&name, count, 6, |values| method(values, 6));
             }
         }
     }

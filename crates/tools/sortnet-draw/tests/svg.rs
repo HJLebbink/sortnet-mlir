@@ -8,8 +8,8 @@
 use std::num::NonZeroU16;
 use std::path::PathBuf;
 
-use sortnet_draw::{DrawError, Wires, draw, draw_layers};
-use sortnet_network::Pair;
+use sortnet_draw::{DrawError, Wires, draw_layers};
+use sortnet_network::{Network, Pair};
 use sortnet_testkit::data;
 
 fn folder(name: &str) -> PathBuf {
@@ -58,9 +58,22 @@ fn compares_and_wires(image: &str) -> &str {
     &image[start..end]
 }
 
+/// The picture of a flat list of compares, whose every compare stands in the earliest layer
+/// that the two inputs of the compare allow.
+fn draw(compares: &[Pair]) -> String {
+    let inputs = compares.iter().map(|pair| pair.hi() + 1).max().unwrap_or(0);
+    let network = Network::from_compares(inputs, compares.iter().copied()).expect("a network");
+    let layers: Vec<Vec<Pair>> = network
+        .layers()
+        .iter()
+        .map(|layer| layer.pairs().to_vec())
+        .collect();
+    draw_layers(&layers, Wires::Plain).expect("the list holds a compare")
+}
+
 /// The port draws the compares and wires of `compares` the way the script did.
 fn assert_draws(name: &str, compares: &[Pair]) {
-    let drawn = draw(compares, Wires::Plain).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let drawn = draw(compares);
     assert_eq!(
         compares_and_wires(&drawn),
         compares_and_wires(&reference(name)),
@@ -120,7 +133,7 @@ fn shape(compare: Pair) -> String {
 #[test]
 fn the_drawing_holds_every_compare_of_the_list_once() {
     for compares in [issue2(), pr7(), data::compares("sort-016.txt")] {
-        let drawn = draw(&compares, Wires::Plain).expect("the list holds a compare");
+        let drawn = draw(&compares);
         assert_eq!(
             drawn.matches("m9 0V").count(),
             compares.len(),
@@ -140,7 +153,7 @@ fn the_drawing_holds_every_compare_of_the_list_once() {
 #[test]
 fn the_first_layer_and_every_second_layer_after_it_get_a_gray_background() {
     for (compares, layers) in with_layers() {
-        let drawn = draw(&compares, Wires::Plain).expect("the list holds a compare");
+        let drawn = draw(&compares);
         assert_eq!(
             backgrounds(&drawn).matches('M').count(),
             layers.div_ceil(2),
@@ -152,7 +165,7 @@ fn the_first_layer_and_every_second_layer_after_it_get_a_gray_background() {
 #[test]
 fn every_layer_has_its_number_below_it() {
     for (compares, layers) in with_layers() {
-        let drawn = draw(&compares, Wires::Plain).expect("the list holds a compare");
+        let drawn = draw(&compares);
         let expected: Vec<String> = (1..=layers).map(|layer| layer.to_string()).collect();
         assert_eq!(layer_numbers(&drawn), expected, "{drawn}");
     }
@@ -170,18 +183,13 @@ fn with_layers() -> [(Vec<Pair>, usize); 3] {
 }
 
 #[test]
-fn a_list_without_compares_has_nothing_to_draw() {
-    assert_eq!(draw(&[], Wires::Plain), Err(DrawError::Empty));
-}
-
-#[test]
 fn every_register_gets_a_colored_band_and_its_number_at_the_left() {
     // Inputs 0 and 1 form register 0, with wires at 60 and 120. Inputs 2 and 3
     // form register 1, with wires at 180 and 240. A band reaches half a row
     // past the wires of its register, and the two registers get two colors.
     // The wires start right of the margin of 105 that holds the numbers.
     let lanes = NonZeroU16::new(2).expect("2 is not zero");
-    let drawn = draw(&[pair(0, 3), pair(1, 2)], Wires::Registers { lanes })
+    let drawn = draw_layers(&[vec![pair(0, 3), pair(1, 2)]], Wires::Registers { lanes })
         .expect("the list holds a compare");
     for (fill, top, bottom) in [("#dbe8f5", 30, 150), ("#fbe6c8", 150, 270)] {
         let band = format!("<path fill='{fill}' d='M0 {top}H");
@@ -196,33 +204,15 @@ fn every_register_gets_a_colored_band_and_its_number_at_the_left() {
 }
 
 /// A file can keep three compares that share no input in three layers of its
-/// own. A cut that moves each compare as early as its two inputs allow puts all
-/// three into one layer, so the two entry points differ in their columns.
-fn three_layers_one_cut() -> Vec<Vec<Pair>> {
-    vec![vec![pair(0, 1)], vec![pair(2, 3)], vec![pair(4, 5)]]
-}
-
+/// own, and each layer of the caller becomes a column. A cut that moves each compare as
+/// early as the two inputs of the compare allow would draw one column.
 #[test]
-fn the_caller_layers_are_the_columns_and_the_greedy_cut_makes_fewer() {
-    let layers = three_layers_one_cut();
-    let as_file = draw_layers(&layers, Wires::Plain).expect("the layers hold a compare");
-    let three: Vec<String> = (1..=3).map(|layer| layer.to_string()).collect();
-    assert_eq!(
-        layer_numbers(&as_file),
-        three,
-        "one column per caller layer"
-    );
+fn the_layers_of_the_caller_are_the_columns() {
+    let layers = [vec![pair(0, 1)], vec![pair(2, 3)], vec![pair(4, 5)]];
+    let drawn = draw_layers(&layers, Wires::Plain).expect("the layers hold a compare");
+    assert_eq!(layer_numbers(&drawn), ["1", "2", "3"], "{drawn}");
     // The first and the third column are the odd ones, so two are shaded.
-    assert_eq!(backgrounds(&as_file).matches('M').count(), 2, "{as_file}");
-    let flat: Vec<Pair> = layers.iter().flatten().copied().collect();
-    let as_list = draw(&flat, Wires::Plain).expect("the list holds a compare");
-    let one: Vec<String> = (1..=1).map(|layer| layer.to_string()).collect();
-    assert_eq!(
-        layer_numbers(&as_list),
-        one,
-        "three compares that share no input fit one layer"
-    );
-    assert_eq!(backgrounds(&as_list).matches('M').count(), 1, "{as_list}");
+    assert_eq!(backgrounds(&drawn).matches('M').count(), 2, "{drawn}");
 }
 
 /// The columns of a drawn file are the layers of the file, so the numbers below

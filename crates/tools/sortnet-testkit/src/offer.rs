@@ -39,6 +39,9 @@
 ///   writes what a closure cannot: a field of a struct, the implementation of a trait,
 ///   one row of a benchmark. That macro then keeps its own `#[cfg]`, because it knows
 ///   which build compiles the code around it.
+/// - `on_target <caller>!(<arguments>)` hands the token and the word to a macro of the
+///   caller, on the target that assembles the listing of the set and nowhere else. A
+///   benchmark writes the row of a listing that way.
 ///
 /// ```text
 /// sortnet_testkit::offer_at!(avx512, into feature_sets, report stringify!(sort_u32_16_asc),
@@ -102,6 +105,18 @@ macro_rules! offer {
     (@arm $token:path, $label:literal, $bits:literal, $word:ident,
      facts $call:ident ! ($($arg:tt)*)) => {
         $call!(arm, $token, $label, $bits, $word, $($arg)*);
+    };
+
+    // The row of a listing stands on the target that assembles the listing.
+    (@x86 $token:path, $label:literal, $bits:literal, $word:ident,
+     on_target $call:ident ! ($($arg:tt)*)) => {
+        #[cfg(sortnet_asm_x86)]
+        $call!($token, $word, $($arg)*);
+    };
+    (@arm $token:path, $label:literal, $bits:literal, $word:ident,
+     on_target $call:ident ! ($($arg:tt)*)) => {
+        #[cfg(sortnet_asm_arm)]
+        $call!($token, $word, $($arg)*);
     };
 
     // The two walks of a check, on either target.

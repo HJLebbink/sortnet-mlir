@@ -84,22 +84,11 @@ private:
   Signedness signedness = Signedness::Signed;
 };
 
-/// `Array` is the vector an apply sorts. `ElementKind` is the kind of the keys
-/// of the array; `Array` answers how many keys the array holds, so that one
-/// cast of the input type decides what the array of an op means.
-class Array {
-public:
-  explicit Array(ApplyOp op)
-      : keyCount(cast<VectorType>(op.getInput().getType()).getDimSize(0)) {}
-
-  /// `width` returns how many keys the array holds. The width of one key is
-  /// `ElementKind::bits`.
-  [[nodiscard]] int64_t width() const { return keyCount; }
-
-private:
-  /// How many keys the array holds.
-  int64_t keyCount = 0;
-};
+/// `width` returns how many keys the vector holds that `op` sorts. The width of
+/// one key is `ElementKind::bits`.
+[[nodiscard]] inline int64_t width(ApplyOp op) {
+  return cast<VectorType>(op.getInput().getType()).getDimSize(0);
+}
 
 /// `Direction` is the `order` of an apply: which position of a pair ends up
 /// with the smaller of the two values of the pair.
@@ -193,20 +182,13 @@ private:
   std::optional<bool> side;
 };
 
-/// `Hint` is the data hint of an apply, the attribute `expect`: what the tool
-/// that wrote the IR knows about the keys. A hint lets a lowering build a
-/// shorter path for the keys the hint names; the result of the apply stays the
-/// same.
-class Hint {
-public:
-  explicit Hint(ApplyOp op) : sorted(op.getExpect() == Expect::Sorted) {}
-
-  /// `expectsSorted` tells whether the keys often stand in order already.
-  [[nodiscard]] bool expectsSorted() const { return sorted; }
-
-private:
-  bool sorted;
-};
+/// `expectsSorted` tells whether the attribute `expect` of `op` says that the
+/// keys often stand in order already. The hint of the tool that wrote the IR
+/// lets a lowering build a shorter path for such keys; the result of the apply
+/// stays the same.
+[[nodiscard]] inline bool expectsSorted(ApplyOp op) {
+  return op.getExpect() == Expect::Sorted;
+}
 
 namespace {
 

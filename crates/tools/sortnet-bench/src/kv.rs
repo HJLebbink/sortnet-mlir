@@ -505,7 +505,7 @@ macro_rules! kv_listing_rows {
      $element:expr, $order:expr, $method:ident, $feature_set:ident) => {
         kv_timed_feature_set!(
             $feature_set,
-            facts kv_listing_at!(
+            on_target kv_listing_body!(
                 ($bench, $feature_sets, $key, $carried, $n, $element, $order, $method)
             )
         );
@@ -554,20 +554,6 @@ macro_rules! kv_timed_feature_set {
     };
 }
 
-/// `kv_listing_at!` is the handler of that table for one listing of the family. Only the
-/// target that assembles the listing times the listing, as `bench_at!` of `sorts.rs` keeps
-/// that gate.
-macro_rules! kv_listing_at {
-    (x86, $token:path, $label:literal, $bits:literal, $word:ident, $row:tt) => {
-        #[cfg(sortnet_asm_x86)]
-        kv_listing_body!($word, $row);
-    };
-    (arm, $token:path, $label:literal, $bits:literal, $word:ident, $row:tt) => {
-        #[cfg(sortnet_asm_arm)]
-        kv_listing_body!($word, $row);
-    };
-}
-
 /// `kv_listing_body!` times both modes of one listing whose field of `FeatureSets` holds
 /// the token that proves the processor runs the feature set of the listing. Where
 /// `llvm-mca` models no faster SVE2 listing than the NEON listing, the `Sve2` method calls
@@ -575,7 +561,7 @@ macro_rules! kv_listing_at {
 /// of the row is the type of the carried array and the word the generated list carries,
 /// which is how the rows of a function name the listing that the rows share.
 macro_rules! kv_listing_body {
-    ($word:ident,
+    ($token:path, $word:ident,
      ($bench:ident, $feature_sets:ident, $key:ty, $carried:ty, $n:literal, $element:expr,
       $order:expr, $method:ident)) => {
         if let Some(token) = $feature_sets.$word {

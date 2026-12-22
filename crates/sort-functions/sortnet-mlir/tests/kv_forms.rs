@@ -117,33 +117,6 @@ struct Forms<K, C, const N: usize> {
     strided: Strided<K, C>,
 }
 
-/// `PaddingCarried` is a carried type of the pointer form, and the value that the masked
-/// read of the form
-/// puts into every lane behind the count. The key beside such a lane sorts last, so no
-/// move reads the value back, and any value of the type would do. The read fills the
-/// all-ones pattern of the type, which is the greatest value for every carried type of
-/// the family.
-trait PaddingCarried: Element {
-    /// `behind` returns the carried value of a lane behind the count.
-    fn behind() -> Self;
-}
-
-/// `carried_padding` gives each carried type of the family the value of a lane behind
-/// the count. Every carried type counts the places of the array beside which the carried
-/// type is carried, so
-/// every carried type is unsigned, and the all-ones pattern of the type is the greatest
-/// value of the type.
-macro_rules! carried_padding {
-    ($($ty:ty),* $(,)?) => {$(
-        impl PaddingCarried for $ty {
-            fn behind() -> Self {
-                Self::MAX
-            }
-        }
-    )*};
-}
-carried_padding!(u8, u16, u32, u64);
-
 /// `holds_the_pairs_of_a_pointer_form` tells whether one pair that the pointer form
 /// sorted keeps the promise of the form, which is the promise of design decision D18 less
 /// the pairs that
@@ -168,7 +141,7 @@ fn holds_the_pairs_of_a_pointer_form<K, C>(
 ) -> bool
 where
     K: Element + PaddingKey,
-    C: Element + TryFrom<usize> + PaddingCarried,
+    C: Element + TryFrom<usize> + PaddingKey,
 {
     let length = keys_in.len();
     if keys_out.len() != length || carried.len() != length {
@@ -183,7 +156,10 @@ where
         return false;
     }
     let padding = K::behind(order);
-    let filled_value = C::behind();
+    // The masked read fills the all-ones pattern of the carried type, which is the greatest
+    // value, because every carried type is unsigned. The key beside such a lane sorts last,
+    // so no move reads the value back.
+    let filled_value = C::behind(Order::Ascending);
     // Every filled lane entered the network as one pair, the padding key beside the
     // value that nothing reads back. Each filled lane can end the sort in the place of one
     // pair
@@ -308,7 +284,7 @@ fn check<K, C, const N: usize>(
 fn run<K, C, const N: usize>(name: &str, order: Order, forms: &Forms<K, C, N>)
 where
     K: Element + PaddingKey,
-    C: Element + TryFrom<usize> + PaddingCarried,
+    C: Element + TryFrom<usize> + PaddingKey,
 {
     let mut rng = Rng::new(SEED);
     for input in inputs::<K, N>(&mut rng, name) {
@@ -539,7 +515,7 @@ impl Keys {
 fn sweep<K, C>(name: &str, order: Order, buckets: &[Bucket<K, C>])
 where
     K: Element + PaddingKey,
-    C: Element + TryFrom<usize> + PaddingCarried,
+    C: Element + TryFrom<usize> + PaddingKey,
 {
     let mut rng = Rng::new(SEED);
     for length in 0..=LONGEST {
@@ -809,76 +785,36 @@ fn the_multi_check_rejects_a_form_that_gives_both_arrays_one_stride() {
 
 #[cfg(sortnet_asm_x86)]
 mod edge_of_the_pairs {
-    #![allow(unsafe_code, reason = "a page guard is an OS call, not a listing")]
-
     use super::{Avx512, Element, Order, expected};
     use sortnet_testkit::Rng;
-    use sortnet_testkit::guard::Pages;
+    use sortnet_testkit::agree;
+    use sortnet_testkit::guard::{Edge, Pages};
     use sortnet_testkit::timing::SEED;
 
     /// The lengths the guard runs: the whole array of one listing, and a short pair whose
     /// last byte is the last committed byte of the guard.
     const LENGTHS: [usize; 2] = [16, 5];
 
-    /// `pairs_at_the_page_edge` places the `length` pairs of one function so that the
-    /// array named `keys_last` ends at the last committed byte of the guard, the other
-    /// array of the pair at the far end of one committed page, sorts the pairs with the
-    /// pointer form, and compares the keys with the reference sort of the order. A form
-    /// that read beside the last pair of the array reaches a page that nothing committed,
-    /// and the run stops there: the check is that the run of the test reaches the end.
-    fn pairs_at_the_page_edge<K, C>(
+    /// `pairs_at_the_page_edge` lays each array of `length` pairs against a guard page of its own,
+    /// sorts the pairs with `sort`, and compares the keys with the reference sort.
+    fn pairs_at_the_page_edge<K: Element, C: Element>(
         name: &str,
         length: usize,
-        keys_last: bool,
         order: Order,
-        sort: &mut dyn FnMut(&mut [K], &mut [C]),
-    ) where
-        K: Element,
-        C: Element,
-    {
-        let key_bytes = length * std::mem::size_of::<K>();
-        let carried_bytes = length * std::mem::size_of::<C>();
-        let at_edge = if keys_last { key_bytes } else { carried_bytes };
-        let bytes = key_bytes + carried_bytes;
-        let pages = Pages::reserve();
-        assert!(
-            2 * bytes <= pages.room_bytes(),
-            "{name}: the pair of slices is past one page"
-        );
+        sort: impl Fn(&mut [K], &mut [C]),
+    ) {
         let mut rng = Rng::new(SEED);
-        let keys: Vec<K> = (0..length).map(|_| K::random(&mut rng)).collect();
-        let carried: Vec<C> = (0..length).map(|_| C::random(&mut rng)).collect();
-        // The array that ends at the last committed byte starts a whole number of values
-        // of the array short of that byte, so the array is aligned: the page end is
-        // aligned, and the count of bytes of an array is a multiple of the width of the
-        // value of the array. The other array of the pair needs no such care, because the
-        // pointer form takes the two arrays wherever the caller put the two: the second
-        // array stands at the far end of the page, where a read beside the first array
-        // cannot reach the second array.
-        let edge_start = pages.writable_end() - at_edge;
-        let far_start = pages.writable_start();
-        let (keys_at, carried_at) = if keys_last {
-            (edge_start, far_start)
-        } else {
-            (far_start, edge_start)
-        };
-        // SAFETY: each region covers `bytes` of the committed page, the two regions
-        // together hold no more than the page holds, and nothing else holds the storage
-        // while the check runs.
-        let (keys_slice, carried_slice) = unsafe {
-            let keys = std::slice::from_raw_parts_mut(keys_at as *mut K, length);
-            let carried = std::slice::from_raw_parts_mut(carried_at as *mut C, length);
-            (keys, carried)
-        };
-        keys_slice.copy_from_slice(&keys);
-        carried_slice.copy_from_slice(&carried);
-        sort(keys_slice, carried_slice);
-        let wanted = expected(&keys, order);
+        let keys_in: Vec<K> = (0..length).map(|_| K::random(&mut rng)).collect();
+        let carried_in: Vec<C> = (0..length).map(|_| C::random(&mut rng)).collect();
+        let mut key_pages = Pages::reserve_beside::<K>(length, Edge::End);
+        let mut carried_pages = Pages::reserve_beside::<C>(length, Edge::End);
+        let keys = key_pages.slice_at::<K>(length, Edge::End);
+        let carried = carried_pages.slice_at::<C>(length, Edge::End);
+        keys.copy_from_slice(&keys_in);
+        carried.copy_from_slice(&carried_in);
+        sort(keys, carried);
         assert!(
-            keys_slice
-                .iter()
-                .zip(&wanted)
-                .all(|(&got, &want)| K::same(got, want)),
+            agree(keys, &expected(&keys_in, order)),
             "{name}: the pointer form of a pair of slices ending at the last committed byte \
              did not sort its keys"
         );
@@ -897,31 +833,26 @@ mod edge_of_the_pairs {
             report "the guard of the pointer form stands untested here",
             otherwise {},
             |cpu| {
-        for &length in &LENGTHS {
-            for &keys_last in &[true, false] {
-                pairs_at_the_page_edge::<u32, u32>(
-                    "sort_kv_u32_u32_256_ptr",
-                    length,
-                    keys_last,
-                    Order::Ascending,
-                    &mut |keys, carried| cpu.sort_kv_u32_u32_256_ptr(keys, carried),
-                );
-                pairs_at_the_page_edge::<u8, u16>(
-                    "sort_kv_u8_u16_256_ptr",
-                    length,
-                    keys_last,
-                    Order::Ascending,
-                    &mut |keys, carried| cpu.sort_kv_u8_u16_256_ptr(keys, carried),
-                );
-                pairs_at_the_page_edge::<f64, u64>(
-                    "sort_kv_f64_u64_256_desc_ptr",
-                    length,
-                    keys_last,
-                    Order::Descending,
-                    &mut |keys, carried| cpu.sort_kv_f64_u64_256_desc_ptr(keys, carried),
-                );
-            }
-        }
+                for &length in &LENGTHS {
+                    pairs_at_the_page_edge::<u32, u32>(
+                        "sort_kv_u32_u32_256_ptr",
+                        length,
+                        Order::Ascending,
+                        |keys, carried| cpu.sort_kv_u32_u32_256_ptr(keys, carried),
+                    );
+                    pairs_at_the_page_edge::<u8, u16>(
+                        "sort_kv_u8_u16_256_ptr",
+                        length,
+                        Order::Ascending,
+                        |keys, carried| cpu.sort_kv_u8_u16_256_ptr(keys, carried),
+                    );
+                    pairs_at_the_page_edge::<f64, u64>(
+                        "sort_kv_f64_u64_256_desc_ptr",
+                        length,
+                        Order::Descending,
+                        |keys, carried| cpu.sort_kv_f64_u64_256_desc_ptr(keys, carried),
+                    );
+                }
             }
         );
     }

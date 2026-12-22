@@ -158,7 +158,7 @@ fn parts_binding(function: &Function, feature_set: &'static FeatureSet) -> (Stri
          // {safety}\n\
          unsafe {{ {link}({gives}) }}\n\
          }}\n",
-        method = function.parts_method(),
+        method = function.form_method(Form::Parts),
         order = function.order.word(),
         length = function.length(),
         takes = takes.join(", "),
@@ -401,9 +401,7 @@ fn topk_multi_methods(function: &Function, feature_set: &'static FeatureSet) -> 
     let kept = kept_count(function);
     let ty = function.element().rust_type();
     let which = function.order.topk_word();
-    let back_to_back = function.multi_method();
-    let aligned = function.multi_method_aligned();
-    let strided = function.multi_method_strided();
+    let [back_to_back, aligned, strided] = function.multi_methods();
     let link = listing_link(function, Form::Multi, feature_set);
     let safety = safety_tail(function, Form::Multi, feature_set);
     let stride_line = stride_expr("stride", ty, length);
@@ -742,7 +740,7 @@ fn kv_ptr_method(function: &Function, feature_set: &FeatureSet) -> String {
     let length = function.length();
     let order = function.order.word();
     let (key, carried) = kv_types(function);
-    let method = function.drop_in_method();
+    let method = function.form_method(Form::Pointer);
     let link = listing_link(function, Form::Pointer, feature_set);
     let safety = safety_tail(function, Form::Pointer, feature_set);
     // Writing to a String cannot fail.
@@ -799,9 +797,7 @@ fn kv_multi_methods(function: &Function, feature_set: &FeatureSet) -> String {
     let (key, carried) = kv_types(function);
     let link = listing_link(function, Form::Multi, feature_set);
     let safety = safety_tail(function, Form::Multi, feature_set);
-    let back_to_back = function.multi_method();
-    let aligned = function.multi_method_aligned();
-    let strided = function.multi_method_strided();
+    let [back_to_back, aligned, strided] = function.multi_methods();
     let array = function.method.as_str();
     let stride_line = stride_expr("stride", key, length);
     let carried_stride_line = stride_expr("carried_stride", carried, length);
@@ -1043,7 +1039,7 @@ pub(super) fn drop_in_module(
         let _ = writeln!(
             text,
             "fn {}(values: *mut {}, length: usize);",
-            link_name(&function.drop_in_symbol(), drop_in_feature_set()),
+            link_name(&function.form_symbol(Form::Pointer), drop_in_feature_set()),
             function.element().rust_type()
         );
     }
@@ -1066,13 +1062,13 @@ pub(super) fn drop_in_module(
              // proves that the CPU has the {name} extensions the listing uses.\n\
              unsafe {{ {link}(values.as_mut_ptr(), values.len()) }}\n\
              }}",
-            method = function.drop_in_method(),
+            method = function.form_method(Form::Pointer),
             length = function.length(),
             ty = function.element().rust_type(),
             order = function.order.word(),
             token = feature_set.token,
             name = feature_set.title,
-            link = link_name(&function.drop_in_symbol(), drop_in_feature_set()),
+            link = link_name(&function.form_symbol(Form::Pointer), drop_in_feature_set()),
         );
     }
     text.push_str("}\n");
@@ -1137,9 +1133,7 @@ fn multi_methods(function: &Function, feature_set: &FeatureSet) -> String {
     let order = function.order.word();
     let link = listing_link(function, Form::Multi, feature_set);
     let safety = safety_tail(function, Form::Multi, feature_set);
-    let back_to_back = function.multi_method();
-    let aligned = function.multi_method_aligned();
-    let strided = function.multi_method_strided();
+    let [back_to_back, aligned, strided] = function.multi_methods();
     let plain = function.method.as_str();
     let stride_line = stride_expr("stride", ty, length);
     let count_line = count_expr("count", "values", length, "stride");

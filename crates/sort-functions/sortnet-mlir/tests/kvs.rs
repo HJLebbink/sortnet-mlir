@@ -1,25 +1,13 @@
 //! Every generated stable key-value function of design decision D18 keeps the values of
-//! equal keys in the order they entered in. A function takes an array of keys and an
-//! array of values, sorts the keys, and moves every value to the position its key
-//! takes. The listing packs the key and the position of each pair into one wider word
-//! and sorts the words, so a tie between two equal keys is broken by their positions,
-//! which is what a carried key-value sort leaves free (design decision D18).
+//! equal keys in the order the values entered in. A function takes an array of keys and an
+//! array of values, sorts the keys, and moves every value to the position of the key. The
+//! listing packs the key and the position of each pair into one wider word and sorts the
+//! words, so the positions break a tie between two equal keys.
 //!
-//! The checks ask four questions of a run that carries the positions
-//! `0 .. length - 1`: the keys come out as the reference sort leaves them, every
-//! position answers once, so that no value is lost or doubled, the key that stands at a
-//! position is the key that left the input at the position the array names there, and
-//! the positions of equal keys rise in the order they entered in. A second check hands
-//! the array
-//! beside the keys random values instead of positions and compares both arrays with
-//! the stable reference of the same input, value for value. The two cover every pair,
-//! because a carried type that counts the positions of its array holds them all, and
-//! the random values reach a pair whose type is too narrow to name one.
-//!
-//! A function sorts ascending or descending, and the two orders keep the same promise:
-//! ties leave in input order in both of them. The descending answer is therefore the
-//! ascending answer reversed, with the values of each run of equal keys turned back to
-//! the front. One test compares the two listings of a pair on the same input.
+//! One check decides a run: the two arrays equal the answer of a stable sort of the same
+//! input, value for value. Each function answers for two arrays of values. The positions
+//! `0 .. length - 1` show a lost value, a doubled value and a tie in the wrong order. Random
+//! values use every bit of the type, and the positions do not.
 //!
 //! The inputs are every input of 0s and 1s up to 16 keys, an input where one key fills
 //! the array, an input in order and its reverse, and random input, half of it drawn
@@ -44,9 +32,11 @@
 
 use sortnet_mlir::Aligned;
 use sortnet_network::Order;
-use sortnet_testkit::carried::{indices, kept_every_pair, positions};
+use sortnet_testkit::carried::indices;
+use sortnet_testkit::key::KeyDomain;
 use sortnet_testkit::timing::SEED;
 use sortnet_testkit::{Element, Input, RANDOM_INPUTS, Rng, Shapes, expected, inputs};
+use std::cmp::Reverse;
 
 /// The kinds of input the stability checks run. The exhaustive 0-and-1 sweep is where
 /// a tie is as common as it gets, which is where a stable move turns a value around or
@@ -72,185 +62,44 @@ struct Listing<K, C, const N: usize> {
     descending: Sort<K, C, N>,
 }
 
-/// `keeps_the_stable_promise` is the reading of one result that asks the four questions
-/// of the module header of a run whose carried array holds positions: the keys are what
-/// the reference sort of `order` leaves, every position of the array answers once, the
-/// key that left the position a carried index names is the key that stands there, and
-/// the positions of equal keys rise in the order they entered in.
-fn keeps_the_stable_promise<K: Element, const N: usize>(
-    keys_in: &[K; N],
-    keys_out: &[K; N],
-    carried: &[usize],
-    order: Order,
-) -> bool {
-    let entered = carried.iter().copied();
-    kept_every_pair(keys_in, &expected(keys_in, order), Some(keys_out), entered)
-        && groups(keys_out)
-            .iter()
-            .all(|&(from, to)| carried[from..to].windows(2).all(|pair| pair[0] < pair[1]))
-}
-
-/// `groups` returns the ranges of equal keys of an array the reference sort has ordered,
-/// each as the first position of the run and one past its last.
-fn groups<K: Element>(keys: &[K]) -> Vec<(usize, usize)> {
-    let mut runs = Vec::new();
-    let mut from = 0;
-    while from < keys.len() {
-        let mut to = from + 1;
-        while to < keys.len() && K::same(keys[from], keys[to]) {
-            to += 1;
-        }
-        runs.push((from, to));
-        from = to;
-    }
-    runs
-}
-
-/// `stable_reference` returns what a stable sort of `keys_in` in `order` leaves at every
-/// position of both arrays: the keys as the reference sort leaves them, and beside each
-/// one the value of the entered key that stands there, the values of a run of equal keys
-/// following the order they entered in.
-fn stable_reference<K: Element, C: Copy, const N: usize>(
+/// `stable_reference` returns the answer of a stable sort of `keys_in` in `order`: the keys as
+/// the reference sort leaves the keys, and beside each key the value that entered with the key.
+/// The values of equal keys follow the order the values entered in.
+fn stable_reference<K: KeyDomain, C: Copy, const N: usize>(
     keys_in: &[K; N],
     values_in: &[C; N],
     order: Order,
 ) -> (Vec<K>, Vec<C>) {
-    let wanted = expected(keys_in, order);
-    let mut values = Vec::with_capacity(N);
-    for (from, to) in groups(&wanted) {
-        let entered: Vec<usize> = (0..N)
-            .filter(|&at| K::same(keys_in[at], wanted[from]))
-            .collect();
-        // The sorted keys are the entered keys reordered, so every entered key answers
-        // to exactly one position of exactly one run.
-        assert_eq!(
-            entered.len(),
-            to - from,
-            "a run of the sorted keys holds no entered key"
-        );
-        values.extend(entered.iter().map(|&at| values_in[at]));
+    let mut places: Vec<usize> = (0..N).collect();
+    match order {
+        Order::Ascending => places.sort_by_key(|&at| keys_in[at].key()),
+        Order::Descending => places.sort_by_key(|&at| Reverse(keys_in[at].key())),
     }
-    (wanted, values)
+    let values = places.iter().map(|&at| values_in[at]).collect();
+    (expected(keys_in, order), values)
 }
 
-/// `keys_and_values` runs one listing on one input and reads both arrays back.
-fn keys_and_values<K, C, const N: usize>(
+/// `check` runs one listing on one input and compares both arrays with `wanted`, the answer of
+/// [`stable_reference`].
+fn check<K: Element, C: Element, const N: usize>(
+    what: &str,
     sort: &Sort<K, C, N>,
-    keys_in: &[K; N],
+    input: &Input<K, N>,
     values_in: &[C; N],
-) -> ([K; N], [C; N])
-where
-    K: Element,
-    C: Element,
-{
-    let mut keys = Aligned(*keys_in);
+    wanted: &(Vec<K>, Vec<C>),
+) {
+    let mut keys = Aligned(input.values);
     let mut values = Aligned(*values_in);
     sort(&mut keys, &mut values);
-    (keys.0, values.0)
-}
-
-/// `check_positions` runs one listing on one input with the positions beside its keys
-/// and asks the three questions of the module header.
-fn check_positions<K, C, const N: usize>(
-    name: &str,
-    order: Order,
-    feature_set: &str,
-    sort: &Sort<K, C, N>,
-    input: &Input<K, N>,
-) where
-    K: Element,
-    C: Element + TryFrom<usize> + TryInto<usize>,
-{
-    let (keys, values) = keys_and_values(sort, &input.values, &indices::<C, N>());
-    let entered = positions(&values);
+    let (keys, values) = (keys.0, values.0);
+    let same = keys.iter().zip(&wanted.0).all(|(&a, &b)| K::same(a, b))
+        && values.iter().zip(&wanted.1).all(|(&a, &b)| C::same(a, b));
     assert!(
-        keeps_the_stable_promise(&input.values, &keys, &entered, order),
-        "{name} at {feature_set} does not keep the values of equal keys in the order \
-         they entered in on the {} input (seed {SEED:#X}):\nkeys in  {:?}\nkeys out \
-         {:?}\ncarried  {entered:?}",
-        input.kind,
-        input.values,
-        keys,
-    );
-}
-
-/// `check_values` runs one listing on one input whose values are its own and compares
-/// both arrays with [`stable_reference`], value for value.
-fn check_values<K, C, const N: usize>(
-    name: &str,
-    order: Order,
-    feature_set: &str,
-    sort: &Sort<K, C, N>,
-    input: &Input<K, N>,
-    values_in: &[C; N],
-) where
-    K: Element,
-    C: Element,
-{
-    let (keys, values) = keys_and_values(sort, &input.values, values_in);
-    let (wanted_keys, wanted_values) = stable_reference(&input.values, values_in, order);
-    assert!(
-        keys.iter()
-            .zip(&wanted_keys)
-            .all(|(&there, &here)| K::same(there, here)),
-        "{name} at {feature_set} does not leave the keys as a stable sort of the {} input \
-         (seed {SEED:#X}):\nkeys in   {:?}\nkeys out  {:?}\nwanted    {wanted_keys:?}",
-        input.kind,
-        input.values,
-        keys,
-    );
-    assert!(
-        values
-            .iter()
-            .zip(&wanted_values)
-            .all(|(&there, &here)| C::same(there, here)),
-        "{name} at {feature_set} does not move the values of the {} input the way a stable \
-         sort moves them (seed {SEED:#X}):\nkeys in    {:?}\nvalues in  {:?}\nvalues \
-         out {values:?}\nwanted     {wanted_values:?}",
-        input.kind,
-        input.values,
-        values_in,
-    );
-}
-
-/// `check_orders` runs the two listings of one pair on the same input and asks that the
-/// descending answer be the ascending answer reversed, with every run of equal keys
-/// turned back to the order its values entered in. Stability is the promise at both ends
-/// of the order, so a descending listing that reversed its ties fails here.
-fn check_orders<K, C, const N: usize>(
-    name: &str,
-    listing: &Listing<K, C, N>,
-    input: &Input<K, N>,
-    values_in: &[C; N],
-) where
-    K: Element,
-    C: Element,
-{
-    let (up_keys, up_values) = keys_and_values(&listing.ascending, &input.values, values_in);
-    let (down_keys, down_values) = keys_and_values(&listing.descending, &input.values, values_in);
-    let mut wanted_keys = up_keys;
-    let mut wanted_values = up_values;
-    wanted_keys.reverse();
-    wanted_values.reverse();
-    for (from, to) in groups(&wanted_keys) {
-        wanted_keys[from..to].reverse();
-        wanted_values[from..to].reverse();
-    }
-    assert!(
-        down_keys
-            .iter()
-            .zip(&wanted_keys)
-            .all(|(&there, &here)| K::same(there, here))
-            && down_values
-                .iter()
-                .zip(&wanted_values)
-                .all(|(&there, &here)| C::same(there, here)),
-        "{name} at {} does not sort the {} input as its ascending listing does with the \
-         ties kept in input order (seed {SEED:#X}):\nkeys up     {up_keys:?}\nvalues \
-         up    {up_values:?}\nkeys down   {down_keys:?}\nvalues down {down_values:?}\n\
-         wanted    {wanted_keys:?}, {wanted_values:?}",
-        listing.feature_set,
-        input.kind,
+        same,
+        "{what} does not answer as a stable sort of the {} input (seed {SEED:#X}):\n\
+         keys in    {:?}\nvalues in  {values_in:?}\nkeys out   {keys:?}\nvalues out {values:?}\n\
+         wanted     {:?}\n           {:?}",
+        input.kind, input.values, wanted.0, wanted.1,
     );
 }
 
@@ -260,30 +109,28 @@ fn check_orders<K, C, const N: usize>(
 /// way the sort checks report it (`crates/sort-functions/sortnet-mlir/tests/execution.rs`).
 fn run<K, C, const N: usize>(name: &str, listings: &[Listing<K, C, N>])
 where
-    K: Element,
-    C: Element + TryFrom<usize> + TryInto<usize>,
+    K: KeyDomain,
+    C: Element + TryFrom<usize>,
 {
     let mut rng = Rng::new(SEED);
     let inputs = inputs::<K, N>(&mut rng, RANDOM_INPUTS, name, &SHAPES);
-    // The values of a second pass over the inputs, drawn once per function so that a
-    // failure names the array that lost a value.
-    let drawn: Vec<[C; N]> = (0..inputs.len())
-        .map(|_| [(); N].map(|()| C::random(&mut rng)))
-        .collect();
-    for listing in listings {
-        let orders = [
-            (Order::Ascending, &listing.ascending),
-            (Order::Descending, &listing.descending),
-        ];
-        for (at, input) in inputs.iter().enumerate() {
-            for &(order, sort) in &orders {
-                check_positions(name, order, listing.feature_set, sort, input);
-                check_values(name, order, listing.feature_set, sort, input, &drawn[at]);
+    for input in &inputs {
+        let drawn = [(); N].map(|()| C::random(&mut rng));
+        for values_in in [&indices::<C, N>(), &drawn] {
+            for order in [Order::Ascending, Order::Descending] {
+                let wanted = stable_reference(&input.values, values_in, order);
+                for listing in listings {
+                    let sort = match order {
+                        Order::Ascending => &listing.ascending,
+                        Order::Descending => &listing.descending,
+                    };
+                    let what = format!("{name} {order:?} at {}", listing.feature_set);
+                    check(&what, sort, input, values_in, &wanted);
+                }
             }
         }
-        for (at, input) in inputs.iter().enumerate() {
-            check_orders(name, listing, input, &drawn[at]);
-        }
+    }
+    for listing in listings {
         eprintln!(
             "{name}: {} ran {} inputs in both orders",
             listing.feature_set,

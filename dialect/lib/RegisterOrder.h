@@ -185,10 +185,8 @@ constexpr unsigned stepField = 23;
   llvm::SmallVector<unsigned> heldValues;
   unsigned used[2] = {0, 0};
   unsigned trips = 0;
-  auto fileIndex = [&](unsigned value) -> unsigned {
-    return fileOf(program.values[value], registers) == RegisterClass::Vector
-               ? 0
-               : 1;
+  auto fileIndex = [&](unsigned value) {
+    return static_cast<unsigned>(fileOf(program.values[value], registers));
   };
   auto upcoming = [&](unsigned value) {
     return nextRead[value] < readsAt[value].size()
@@ -203,9 +201,8 @@ constexpr unsigned stepField = 23;
   // `makeRoom` sends values of `file` to memory until `needed` more registers
   // fit, farthest next read first. A value that a step reads at `now` stays.
   auto makeRoom = [&](unsigned file, unsigned needed, unsigned now) {
-    const unsigned limit = file == 0
-                               ? capacity(RegisterClass::Vector, registers)
-                               : capacity(RegisterClass::Mask, registers);
+    const unsigned limit =
+        capacity(static_cast<RegisterClass>(file), registers);
     while (used[file] + needed > limit) {
       unsigned victim = never;
       unsigned farthest = 0;
@@ -468,47 +465,10 @@ private:
         list.erase(found);
       }
     };
-    // `satisfy` marks `step` satisfied, and frees the steps that waited for it
-    // alone, through every late step that comes free on the way.
+    // `makeReady` notes that `step` may run. A late step that may run counts as
+    // satisfied and joins `freed`, the steps that `settle` still has to mark.
     llvm::SmallVector<unsigned> freed;
-    auto satisfy = [&](unsigned first) {
-      freed.push_back(first);
-      while (!freed.empty()) {
-        const unsigned step = freed.pop_back_val();
-        if (satisfied[step]) {
-          continue;
-        }
-        satisfied[step] = true;
-        for (unsigned later : waitedBy[step]) {
-          if (--blocking[later] != 0) {
-            continue;
-          }
-          mayRun[later] = true;
-          switch (program.steps[later].placement) {
-          case Placement::Chosen:
-            if (!done[later]) {
-              insertSorted(chosenReady, later);
-            }
-            break;
-          case Placement::Early:
-            if (!done[later]) {
-              insertSorted(earlyReady, later);
-            }
-            break;
-          case Placement::Late:
-            freed.push_back(later);
-            break;
-          }
-        }
-      }
-    };
-    for (unsigned step : llvm::seq<unsigned>(0, stepCount)) {
-      blocking[step] = waitsFor[step].size();
-    }
-    for (unsigned step : llvm::seq<unsigned>(0, stepCount)) {
-      if (blocking[step] != 0 || mayRun[step]) {
-        continue;
-      }
+    auto makeReady = [&](unsigned step) {
       mayRun[step] = true;
       switch (program.steps[step].placement) {
       case Placement::Chosen:
@@ -518,10 +478,34 @@ private:
         insertSorted(earlyReady, step);
         break;
       case Placement::Late:
-        satisfy(step);
+        freed.push_back(step);
         break;
       }
+    };
+    // `settle` marks the steps of `freed` satisfied, and frees the steps that
+    // waited for the marked steps alone, through every late step that comes
+    // free on the way.
+    auto settle = [&]() {
+      while (!freed.empty()) {
+        const unsigned step = freed.pop_back_val();
+        if (satisfied[step]) {
+          continue;
+        }
+        satisfied[step] = true;
+        for (unsigned later : waitedBy[step]) {
+          if (--blocking[later] == 0) {
+            makeReady(later);
+          }
+        }
+      }
+    };
+    for (unsigned step : llvm::seq<unsigned>(0, stepCount)) {
+      blocking[step] = waitsFor[step].size();
+      if (blocking[step] == 0) {
+        makeReady(step);
+      }
     }
+    settle();
     // The values in registers, most recently read or written last.
     llvm::SmallVector<unsigned> recent;
     llvm::SmallVector<unsigned> result;
@@ -535,10 +519,8 @@ private:
     // The random shift of the height of one walk: a sixteenth of the longest
     // path of the block, which moves a step past a step of similar height but
     // not past a step on a much longer path.
-    unsigned longest = 0;
-    for (unsigned step : llvm::seq<unsigned>(0, stepCount)) {
-      longest = std::max(longest, height[step]);
-    }
+    const unsigned longest =
+        height.empty() ? 0 : *std::max_element(height.begin(), height.end());
     const Schedule schedule{earliest, height,
                             std::max<unsigned>(1, longest / 16)};
 
@@ -550,17 +532,10 @@ private:
       for (unsigned later : waitedBy[step]) {
         earliest[later] = std::max(earliest[later], ready);
       }
-      switch (program.steps[step].placement) {
-      case Placement::Chosen:
-        eraseSorted(chosenReady, step);
-        break;
-      case Placement::Early:
-        eraseSorted(earlyReady, step);
-        break;
-      case Placement::Late:
-        break;
-      }
-      satisfy(step);
+      eraseSorted(chosenReady, step);
+      eraseSorted(earlyReady, step);
+      freed.push_back(step);
+      settle();
       const Step &current = program.steps[step];
       for (unsigned value : current.reads) {
         --remainingReads[value];
@@ -643,11 +618,7 @@ private:
       if (chosen == never) {
         // A cycle of steps that wait for each other cannot come from a block
         // of straight-line code; the program order is the safe answer.
-        llvm::SmallVector<unsigned> programOrder;
-        for (unsigned step : llvm::seq<unsigned>(0, stepCount)) {
-          programOrder.push_back(step);
-        }
-        return programOrder;
+        return llvm::to_vector(llvm::seq<unsigned>(0, stepCount));
       }
       (void)bring(chosen);
       run(chosen);

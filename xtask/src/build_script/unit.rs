@@ -1,16 +1,7 @@
 // The shared unit of the build scripts: the lines that join the generated listings into the one
-// file a crate assembles. `cargo xtask gen` writes this text whole, so it holds only items that
-// a carrying script calls.
+// file that a crate assembles.
 
-/// `Unit` is the unit of one instruction set: the directive that turns its feature on for the
-/// assembler, which the baseline CPU of the crate that assembles the unit does not have, and the
-/// two spellings of the line that opens one function in a section of its own.
-struct Unit {
-    extension: &'static str,
-    coff_section: &'static str,
-    elf_section: &'static str,
-    elf_section_tail: &'static str,
-}
+use std::io::Write;
 
 /// `StandIn` is the folder of a second feature set whose listings a unit holds in place of the
 /// forms its own folder holds none of, beside the name that ends the file of a listing of that
@@ -18,93 +9,76 @@ struct Unit {
 /// second feature set holds the strong copies (design decision D23). A package passes `None`.
 type StandIn<'a> = (&'a str, &'a std::path::Path);
 
-impl Unit {
-    /// `join` writes `<name>.s` into `out`: every listing of `own` in file name order, each with
-    /// the lines the assembler of the target takes, behind the directive that turns the feature
-    /// of the unit on. A unit that stands in for a second feature set marks the listings it borrows
-    /// weakly, which is the case a package has none of.
-    fn join(
-        &self,
-        out: &std::path::Path,
-        name: &str,
-        own: &std::path::Path,
-        stand_in: Option<StandIn<'_>>,
-    ) {
-        let coff = matches!(
-            std::env::var("CARGO_CFG_TARGET_OS")
-                .unwrap_or_default()
-                .as_str(),
-            "windows" | "uefi"
-        );
-        let mut unit = String::from(self.extension);
-        for listing in listings(own) {
-            self.append(&mut unit, &listing, coff, false);
-        }
-        if let Some((delegate, folder)) = stand_in {
-            for listing in listings(folder) {
-                if has_own_listing(own, &listing, delegate, name) {
-                    continue;
-                }
-                self.append(&mut unit, &listing, coff, true);
-            }
-        }
-        let path = out.join(format!("{name}.s"));
-        std::fs::write(&path, unit).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+/// `write_unit` writes `<name>.s` into `out`: every listing of `own` in file name order, each
+/// with the lines that the assembler of the target takes, behind `extension`, the directive that
+/// turns the feature of the unit on. A unit that stands in for a second feature set marks the
+/// borrowed listings weakly. The listings of a feature set hold up to 200 MB, so each listing
+/// goes to the file on its own.
+fn write_unit(
+    extension: &str,
+    out: &std::path::Path,
+    name: &str,
+    own: &std::path::Path,
+    stand_in: Option<StandIn<'_>>,
+) {
+    let path = out.join(format!("{name}.s"));
+    let fail = |e: std::io::Error| -> ! { panic!("{}: {e}", path.display()) };
+    let mut unit = std::fs::File::create(&path).unwrap_or_else(|e| fail(e));
+    let mut write = |text: &str| unit.write_all(text.as_bytes()).unwrap_or_else(|e| fail(e));
+    write(extension);
+    for listing in listings(own) {
+        write(&assembled(&listing, false));
     }
-
-    /// `append` adds one listing to the unit. A target whose objects are ELF takes neither of the
-    /// two COFF-only lines of a listing: it reads the line that opens a function in the ELF
-    /// spelling, and it rejects the Windows unwind lines.
-    ///
-    /// With `weak` set, the listing is the copy of another folder's listing, so its symbol is
-    /// marked weak where that folder marks it global and the linker keeps one of the two.
-    fn append(&self, unit: &mut String, listing: &std::path::Path, coff: bool, weak: bool) {
-        let text = std::fs::read_to_string(listing)
-            .unwrap_or_else(|e| panic!("{}: {e}", listing.display()));
-        let stem = listing
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or_else(|| panic!("{} has no file stem", listing.display()));
-        let mut to_mark = weak.then(|| standing_symbol(&text, stem, listing));
-        for line in text.lines() {
-            let directive = line.trim_start();
-            if !coff {
-                if let Some(section) = self.elf_section_of(directive) {
-                    unit.push_str(&section);
-                    continue;
-                }
-                if directive.starts_with(".seh_") {
-                    continue;
-                }
+    if let Some((delegate, folder)) = stand_in {
+        for listing in listings(folder) {
+            if !has_own_listing(own, &listing, delegate, name) {
+                write(&assembled(&listing, true));
             }
-            let want = to_mark.as_deref();
-            if let Some(symbol) = want.filter(|symbol| is_global_of(line, symbol)) {
-                // The assembler refuses a symbol that is global and weak at once, so the
-                // line loses the global directive instead of gaining a weak one.
-                unit.push_str(&format!("\t.weak\t{symbol}\n"));
-                to_mark = None;
+        }
+    }
+}
+
+/// `assembled` returns one listing as the assembler of the target takes the listing. A target
+/// whose objects are ELF takes neither of the two COFF-only lines of a listing: the assembler
+/// reads the line that opens a function in the ELF spelling, and rejects the Windows unwind
+/// lines.
+///
+/// With `weak` set, the listing is the copy of another folder's listing, so its symbol is
+/// marked weak where that folder marks it global and the linker keeps one of the two.
+fn assembled(listing: &std::path::Path, weak: bool) -> String {
+    let system = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let coff = matches!(system.as_str(), "windows" | "uefi");
+    let text =
+        std::fs::read_to_string(listing).unwrap_or_else(|e| panic!("{}: {e}", listing.display()));
+    let stem = listing
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_else(|| panic!("{} has no file stem", listing.display()));
+    let mut to_mark = weak.then(|| standing_symbol(&text, stem, listing));
+    let mut unit = String::with_capacity(text.len());
+    for line in text.lines() {
+        if !coff {
+            if let Some(section) = elf_section(line) {
+                unit.push_str(&section);
+                unit.push('\n');
                 continue;
             }
-            unit.push_str(line);
-            unit.push('\n');
+            if line.trim_start().starts_with(".seh_") {
+                continue;
+            }
         }
+        let want = to_mark.as_deref();
+        if let Some(symbol) = want.filter(|symbol| is_global_of(line, symbol)) {
+            // The assembler refuses a symbol that is global and weak at once, so the
+            // line loses the global directive instead of gaining a weak one.
+            unit.push_str(&format!("\t.weak\t{symbol}\n"));
+            to_mark = None;
+            continue;
+        }
+        unit.push_str(line);
+        unit.push('\n');
     }
-
-    /// `elf_section_of` returns the line that opens the same section as the COFF line
-    /// `directive`, in the spelling an ELF assembler reads, or `None` for a line that opens no
-    /// section. A line that opens a section in a spelling other than [`Unit::coff_section`]
-    /// stands as it is, so that the assembler of the target reports it.
-    fn elf_section_of(&self, directive: &str) -> Option<String> {
-        let name = directive
-            .strip_prefix(self.coff_section)?
-            .split(',')
-            .next()
-            .filter(|name| !name.is_empty())?;
-        Some(format!(
-            "\t{}{name}{}",
-            self.elf_section, self.elf_section_tail
-        ))
-    }
+    unit
 }
 
 /// `standing_symbol` returns the symbol a listing makes visible with its own global line,

@@ -113,7 +113,7 @@ impl Tree<'_> {
 
 impl Function {
     /// `packed_stages` returns the MLIR of one stable key-value function of design
-    /// decision D18, which [`Function::stages`] does not write: the family sorts no
+    /// decision D18, which [`Function::stage1_named`] does not write: the family sorts no
     /// vector of keys. One word holds the key of a pair in the high half of the word
     /// and the position of that pair in the low half, the plain network of that size
     /// sorts the words, and one move takes the carried values to the positions the
@@ -171,11 +171,7 @@ impl Function {
         };
         let mut text = self.packed_banner(variant, movement);
         if key.compares_with_keys() {
-            text.push_str(
-                "// The floats sort in the order of Rust's total_cmp: each value maps to an\n\
-                 // integer key, the keys sort as signed integers, and the same mapping\n\
-                 // turns them back (design decision D3).\n",
-            );
+            text.push_str(FLOAT_ORDER);
         }
         let _ = write!(
             text,
@@ -241,17 +237,7 @@ impl Function {
         let mut source = "%input";
         let mut source_type = memory.clone();
         if key.compares_with_keys() {
-            text.push_str(&emit_float_map(&FloatMap {
-                end: End::ToKeys,
-                ind,
-                bitcast: true,
-                values: &memory,
-                keys: &keys,
-                stem: "input",
-                from: "%input",
-                bits: "%input_bits",
-                to: "%keys",
-            }));
+            text.push_str(&emit_keys_of_floats(ind, true, &memory, &keys));
             source = "%keys";
             source_type = keys.clone();
         }
@@ -274,36 +260,21 @@ impl Function {
             self.order.word(),
             packed.signedness(),
         );
-        let (operand, operand_type) = if m == n {
-            ("%packed", words.clone())
-        } else {
-            ("%padded", wide_words.clone())
-        };
-        text.push_str(&emit_apply(&Apply {
-            ind,
-            results: "%sorted_packed",
-            operand,
-            payload: "",
-            attributes: &attributes,
-            operand_type: &operand_type,
-            payload_types: "",
-            keys: (m > n).then(|| Widen {
-                values: "%packed",
-                filler: "%filler",
-                padded: "%padded",
-                sorted_padded: "%sorted_packed",
-                sorted: "%sorted_words",
-                narrow: &words,
-                wide: &wide_words,
-                count: n,
-            }),
-            carried: None,
-        }));
         let sorted = if m == n {
             "%sorted_packed"
         } else {
             "%sorted_words"
         };
+        let lanes = Lanes {
+            plain: "%packed",
+            filler: "%filler",
+            padded: "%padded",
+            sorted_padded: "%sorted_packed",
+            sorted,
+            narrow: words.clone(),
+            wide: wide_words,
+        };
+        text.push_str(&emit_apply(ind, &attributes, (n, m), &lanes, None));
         // The keys leave through the high half, and the positions through the low one.
         let shift_back = if packed.is_unsigned() {
             "shrui"
@@ -320,17 +291,14 @@ impl Function {
         );
         let mut sorted_keys = "%sorted_keys";
         if key.compares_with_keys() {
-            text.push_str(&emit_float_map(&FloatMap {
-                end: End::FromKeys,
+            text.push_str(&emit_floats_of_keys(
                 ind,
-                bitcast: true,
-                values: &memory,
-                keys: &keys,
-                stem: "sorted",
-                from: "%sorted_keys",
-                bits: "%sorted_map",
-                to: "%sorted_out",
-            }));
+                true,
+                &memory,
+                &keys,
+                "%sorted_map",
+                "%sorted_out",
+            ));
             sorted_keys = "%sorted_out";
         }
         let _ = writeln!(

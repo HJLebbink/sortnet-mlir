@@ -86,7 +86,7 @@ namespace {
                                            RegisterWidth registerWidth,
                                            LoweringChoice lowering) {
   facets::ElementKind keys(op);
-  const int64_t width = facets::Array(op).width();
+  const int64_t width = facets::width(op);
   if (!paysToTrack(keys, width, registerWidth, lowering)) {
     return wholeVector::lowerWholeVector(builder, op, workarounds, masks);
   }

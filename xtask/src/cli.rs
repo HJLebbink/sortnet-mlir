@@ -67,8 +67,8 @@ pub(crate) enum Command {
     /// (design decision D22). The winners go to `search/<processor>.csv`, which
     /// `cargo xtask gen` reads. A pair of a function and a CPU feature set whose
     /// timing still matches its candidate listings is not timed again; `--all` times
-    /// every pair, and `--filter` narrows the run to the functions whose symbol hold
-    /// a substring.
+    /// every pair, and `--filter` narrows the run to the functions whose symbol matches
+    /// a regular expression.
     Search(search::Args),
     /// Run the MLIR tests with FileCheck
     TestMlir(LlvmRoot),

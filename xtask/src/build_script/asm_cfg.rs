@@ -1,6 +1,5 @@
-// The rule that says whose listings the build target assembles, which every script that
-// gates such a call carries. `cargo xtask gen` writes this text whole, so it holds only
-// items that a carrying script calls.
+// The rule that says whose listings the build target assembles, for every build script that
+// gates such a call.
 
 /// `Asm` is one instruction set whose listings `cargo xtask gen` writes. `llc` lowers them
 /// for one target, and a listing assembles nowhere else: its names and its unwind

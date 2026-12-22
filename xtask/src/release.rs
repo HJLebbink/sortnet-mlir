@@ -132,7 +132,7 @@ pub(crate) fn holds(listing: &ListingId, plan: &DropInPlan) -> bool {
     listing.feature_set.packaged
         && holds_kind(listing, plan)
         && holds_form(listing)
-        && holds_element(listing.element(), listing.feature_set)
+        && listing.feature_set.builds(listing.element())
 }
 
 /// `holds_any` answers whether `function` has a listing of any form at any CPU feature
@@ -218,15 +218,6 @@ fn holds_reaches(listing: &ListingId, plan: &DropInPlan) -> bool {
     }
 }
 
-/// The release holds no listing of an element type the CPU feature set does not build.
-/// Such a listing exists neither in `generated/` nor in a package: a feature set
-/// builds a type only when its `llc` flags turn on the feature that type's
-/// hardware minimum and maximum need (`FeatureSet::builds`, design decision D6), so
-/// meeting one means the folder holds a file that no run of this build wrote.
-fn holds_element(element: Element, feature_set: &FeatureSet) -> bool {
-    feature_set.builds(element)
-}
-
 /// The release holds the pointer form of the feature set with a masked move, and at the four
 /// without one the form of [`catalog::padded_form`]: the drop-in sort of the first reads and
 /// writes exactly the values of a slice under a mask of their own count, and the drop-in sort
@@ -257,14 +248,7 @@ mod tests {
     fn listings() -> &'static Listings {
         static LISTINGS: LazyLock<Listings> = LazyLock::new(|| {
             let mut map = BTreeMap::new();
-            for family in [
-                crate::fixtures::sorts(),
-                crate::fixtures::topks(),
-                crate::fixtures::topk_checks(),
-                crate::fixtures::key_values(),
-                crate::fixtures::topk_key_values(),
-                crate::fixtures::merges(),
-            ] {
+            for family in crate::fixtures::cpu_families() {
                 map.extend(catalog::listing_map(family));
             }
             Listings { map }
@@ -360,8 +344,6 @@ mod tests {
             kind: ListingKind::GpuSort {
                 key: element,
                 length: size,
-                arch: crate::catalog::GPU_ARCH,
-                version: crate::catalog::GPU_VERSION,
             },
             order,
             form,

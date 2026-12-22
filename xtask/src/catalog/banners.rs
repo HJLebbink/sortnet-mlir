@@ -411,21 +411,9 @@ fn boundary_words(subject: &str, decisions: &str) -> String {
 /// columns each, so that a generated file reads as the hand-written MLIR does.
 /// A new line in `text` starts a new comment paragraph.
 fn comment(text: &str) -> String {
-    const WIDTH: usize = 80;
-    let mut out = String::new();
-    for paragraph in text.lines() {
-        let mut line = String::from("//");
-        for word in paragraph.split_whitespace() {
-            if line.len() + word.len() + 1 > WIDTH {
-                out.push_str(&line);
-                out.push('\n');
-                line = String::from("//");
-            }
-            line.push(' ');
-            line.push_str(word);
-        }
-        out.push_str(&line);
-        out.push('\n');
-    }
-    out
+    const WIDTH: usize = 80 - "// ".len();
+    text.lines()
+        .flat_map(|paragraph| data::wrap(paragraph, WIDTH))
+        .map(|line| format!("{}\n", format!("// {line}").trim_end()))
+        .collect()
 }

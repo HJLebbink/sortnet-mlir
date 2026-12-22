@@ -1,6 +1,5 @@
 // The shared check of the stamp that names the run which wrote the generated files, and the
-// shared copy of one of them into `OUT_DIR`. `cargo xtask gen` writes this text whole, so it
-// holds only items that a carrying script calls.
+// shared copy of one of them into `OUT_DIR`.
 
 /// The file beside the generated files that names the version of the run that wrote them.
 const VERSION_TXT: &str = "version.txt";

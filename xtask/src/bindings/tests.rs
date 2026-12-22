@@ -389,11 +389,11 @@ fn the_multi_sve2_methods_of_an_unshipped_listing_call_the_neon_listing() {
     let text = without_sve2(&function);
     let sve2 = FeatureSet::row(SVE2_SET);
     assert!(
-        !text.contains(&link_name(&function.multi_symbol(), sve2)),
+        !text.contains(&link_name(&function.form_symbol(Form::Multi), sve2)),
         "the bindings bind a multi listing that no run writes:\n{text}"
     );
     let neon = FeatureSet::row(NEON_SET);
-    let link = link_name(&function.multi_symbol(), neon);
+    let link = link_name(&function.form_symbol(Form::Multi), neon);
     // The Sve2 impl is the last of the file, so its text runs to the end.
     let body = &text[item(&text, "impl Sve2 {")..];
     for call in [
@@ -425,8 +425,8 @@ fn the_sve2_method_of_each_form_calls_the_listing_the_run_wrote_for_that_form() 
     let sve2 = FeatureSet::row(SVE2_SET);
     let neon = FeatureSet::row(NEON_SET);
     let array = link_name(&function.symbol, sve2);
-    let multi = link_name(&function.multi_symbol(), neon);
-    let standing_in = link_name(&function.multi_symbol(), sve2);
+    let multi = link_name(&function.form_symbol(Form::Multi), neon);
+    let standing_in = link_name(&function.form_symbol(Form::Multi), sve2);
     let text = all_feature_sets(&[with_own_listings(&function, &[Form::Aligned])]);
     assert!(
         text.contains(&format!("unsafe {{ {array}(values.0.as_mut_ptr()) }}")),
@@ -491,8 +491,7 @@ fn multi_whole_block() -> Function {
 fn the_multi_methods_sort_the_last_array_of_a_part_block_multi_alone() {
     let function = multi_function();
     let text = bindings(&function);
-    let back_to_back = function.multi_method();
-    let strided = function.multi_method_strided();
+    let [back_to_back, _, strided] = function.multi_methods();
     for (method, call) in [
         (
             back_to_back.as_str(),
@@ -524,7 +523,7 @@ fn the_multi_methods_sort_the_last_array_of_a_part_block_multi_alone() {
 fn the_aligned_multi_method_hands_every_array_of_its_slice_to_its_listing() {
     for function in [multi_function(), multi_whole_block()] {
         let text = bindings(&function);
-        let aligned = function.multi_method_aligned();
+        let [_, aligned, _] = function.multi_methods();
         let at = item(&text, &format!("pub fn {aligned}("));
         // The body of this method only: the strided one follows it, and that
         // one does cut its last array out of the listing.
@@ -570,7 +569,7 @@ fn a_whole_block_multi_hands_its_last_array_to_the_listing_too() {
 #[test]
 fn the_multi_listing_is_declared_with_a_pointer_a_count_and_a_stride() {
     let function = multi_function();
-    let symbol = function.multi_symbol();
+    let symbol = function.form_symbol(Form::Multi);
     for feature_set in function.feature_sets() {
         let text = feature_set_bindings(&function, feature_set);
         let link = link_name(&symbol, feature_set);
@@ -615,7 +614,7 @@ fn the_drop_in_form_is_a_public_module_of_the_feature_set_that_has_a_mask() {
     assert!(
         text.contains(&format!(
             "pub fn {}(_cpu: {}, values: &mut [u32]) {{",
-            function.drop_in_method(),
+            function.form_method(Form::Pointer),
             feature_set.token
         )),
         "the drop-in function takes no token and no slice:\n{text}"
@@ -623,7 +622,7 @@ fn the_drop_in_form_is_a_public_module_of_the_feature_set_that_has_a_mask() {
     assert!(
         text.contains(&format!(
             "unsafe {{ {}(values.as_mut_ptr(), values.len()) }}",
-            link_name(&function.drop_in_symbol(), feature_set)
+            link_name(&function.form_symbol(Form::Pointer), feature_set)
         )),
         "the drop-in function does not call the masked listing of its length:\n{text}"
     );
@@ -666,7 +665,10 @@ fn kept_declarations(functions: &[Function], feature_set: &'static FeatureSet) -
             && forms.contains(&Form::Pointer)
             && release.keeps(function, Form::Pointer, feature_set);
         if keeps_drop_in {
-            names.insert(link_name(&function.drop_in_symbol(), drop_in_feature_set()));
+            names.insert(link_name(
+                &function.form_symbol(Form::Pointer),
+                drop_in_feature_set(),
+            ));
         }
     }
     names
@@ -732,7 +734,7 @@ fn the_release_dispatchers_sort_both_orders_with_a_generated_listing() {
         .filter(|function| crate::release::holds_any(function, plan()))
         .cloned()
         .collect();
-    let text = dispatch_rs(&functions, Scope::Release(plan()));
+    let text = dispatch_rs(&functions, plan());
     assert!(
         !text.contains(") => false,"),
         "a release dispatcher leaves one end of the order to the caller, whose sort \
@@ -866,8 +868,8 @@ fn a_drop_in_listing_without_modelled_cycles_stops_the_run() {
 fn every_drop_in_arm_calls_the_size_the_model_rates_cheapest_among_those_that_hold_it() {
     let functions = fixtures::sorts();
     let cycles = modelled();
-    let text = dispatch_rs(functions, Scope::All(plan()));
-    for element in dispatched_elements(functions, Scope::All(&DropInPlan::default())) {
+    let text = dispatch_rs(functions, plan());
+    for element in dispatched_elements(functions) {
         let name = element.name();
         let largest = functions
             .iter()
@@ -924,7 +926,7 @@ fn every_drop_in_arm_calls_the_size_the_model_rates_cheapest_among_those_that_ho
 /// release rule reads (design decisions D21 and D25).
 #[test]
 fn every_function_of_the_dispatch_file_stands_behind_an_arm() {
-    let text = dispatch_rs(fixtures::sorts(), Scope::All(plan()));
+    let text = dispatch_rs(fixtures::sorts(), plan());
     for element in Element::ALL {
         let name = element.name();
         let prefix = format!("fn sort_{name}_");
@@ -955,7 +957,7 @@ fn every_function_of_the_dispatch_file_stands_behind_an_arm() {
 #[test]
 fn the_drop_in_call_list_names_every_size_an_arm_calls() {
     let functions = fixtures::sorts();
-    let dispatch = dispatch_rs(functions, Scope::All(plan()));
+    let dispatch = dispatch_rs(functions, plan());
     let mut called = BTreeSet::new();
     for element in Element::ALL {
         for order in Order::ALL {
@@ -973,6 +975,29 @@ fn the_drop_in_call_list_names_every_size_an_arm_calls() {
     assert_eq!(listed, called);
 }
 
+/// Every element type of the padded sorts names a size of both orders, and a type
+/// without a padded sort has no entry: the macro turns an entry into a sort, and a sort
+/// without a size holds no slice.
+#[test]
+fn every_type_of_the_padded_sorts_names_the_methods_of_both_orders() {
+    let text = padded_sorts_rs(fixtures::sorts());
+    let entries: Vec<&str> = text
+        .split_once("padded_sorts! {\n")
+        .expect("the file invokes the macro")
+        .1
+        .split("    }\n")
+        .filter(|entry| entry.contains(" {\n"))
+        .collect();
+    assert!(!entries.is_empty());
+    for entry in entries {
+        let (name, sizes) = entry.split_once(" {\n").expect("an entry opens a brace");
+        assert!(!sizes.is_empty(), "{name} names no size");
+        for size in sizes.lines() {
+            assert!(size.contains("_asc") && size.contains("_desc"), "{size}");
+        }
+    }
+}
+
 /// The largest lengths the crate reads are the largest sizes the dispatchers call: the
 /// longest slice of a plain dispatcher, and the two largest sizes of a key-value one. A
 /// package reads the same lengths as the repository, even where its scope keeps no
@@ -985,7 +1010,7 @@ fn the_largest_lengths_are_the_largest_sizes_the_dispatchers_call() {
             .map(str::to_string)
             .collect()
     };
-    let dispatch = dispatch_rs(fixtures::sorts(), Scope::All(plan()));
+    let dispatch = dispatch_rs(fixtures::sorts(), plan());
     let mut longest = 0;
     for element in Element::ALL {
         for order in Order::ALL {
@@ -994,18 +1019,15 @@ fn the_largest_lengths_are_the_largest_sizes_the_dispatchers_call() {
             }
         }
     }
-    let stub = constants(&dispatch_stub_rs(fixtures::sorts(), Scope::All(plan())));
+    let stub = constants(&dispatch_stub_rs(fixtures::sorts()));
     assert_eq!(
         stub,
         [format!(
             "pub(crate) const LARGEST_GENERATED: usize = {longest};"
         )]
     );
-    assert_eq!(
-        constants(&dispatch_stub_rs(&[], Scope::Release(plan()))),
-        stub
-    );
-    let key_value = kv_dispatch_rs(fixtures::key_values(), Scope::All(plan()));
+    assert_eq!(constants(&dispatch_stub_rs(&[])), stub);
+    let key_value = kv_dispatch_rs(fixtures::key_values());
     let sizes: BTreeSet<u16> = key_value
         .lines()
         .filter_map(|line| line.strip_prefix("fn sort_kv_"))
@@ -1021,10 +1043,7 @@ fn the_largest_lengths_are_the_largest_sizes_the_dispatchers_call() {
             format!("pub(crate) const SECOND_LARGEST_KV_GENERATED: usize = {second_largest};"),
         ]
     );
-    assert_eq!(
-        constants(&kv_dispatch_rs(&[], Scope::Release(plan()))),
-        constants(&key_value)
-    );
+    assert_eq!(constants(&kv_dispatch_rs(&[])), constants(&key_value));
 }
 
 /// Every token offers the three multi methods of a function that has the
@@ -1032,8 +1051,8 @@ fn the_largest_lengths_are_the_largest_sizes_the_dispatchers_call() {
 #[test]
 fn every_token_offers_the_three_multi_methods() {
     let function = multi_function();
-    let symbol = function.multi_symbol();
-    let method = function.multi_method();
+    let symbol = function.form_symbol(Form::Multi);
+    let [method, ..] = function.multi_methods();
     let text = bindings(&function);
     for feature_set in function.feature_sets() {
         let at = item(&text, &format!("impl {} {{", feature_set.token));
@@ -1174,97 +1193,6 @@ fn the_two_key_value_lists_hold_every_function_of_the_family_once() {
             function.symbol,
         );
     }
-}
-
-/// Every stable key-value listing masks the position out of the word the network
-/// sorted before its move reads it (design decision D18). The listing packs a key and a
-/// position of its own into one word, so the word that leaves the network holds the key
-/// above the position, and a move that counted with that word would read at the address
-/// the key sits at, which lies beside the array the caller owns. The check reads the
-/// text the run writes into `generated/mlir/` for every function of the family, both
-/// orders, and every CPU feature set the function stands at, which is everything the
-/// generator can write for the family: the family holds the aligned form alone, and one
-/// function writes the mask and the move together, so the mask stands in no listing as
-/// an option a call leaves out.
-#[test]
-fn every_stable_key_value_listing_masks_the_position_of_its_move_before_the_move() {
-    let mut listings = 0;
-    for function in fixtures::stable_key_values() {
-        let length = usize::from(function.length());
-        for (feature_set, variants) in function.feature_sets().iter().zip(function.candidates()) {
-            let variant = variants
-                .first()
-                .expect("a function stands at a feature set that holds a network");
-            let name = function.name_at(feature_set);
-            listings += 1;
-            let text = function.stage1(variant, &name);
-            let lines: Vec<&str> = text.lines().collect();
-            let held = |needle: &str| {
-                lines
-                    .iter()
-                    .position(|line| line.contains(needle))
-                    .unwrap_or_else(|| panic!("`{name}` holds no line with {needle}:\n{text}"))
-            };
-            let pack = held("%packed = arith.ori %keys_high, %low");
-            let apply = held("%sorted_packed = sortnet.apply");
-            let mask = held("%low_masked = arith.andi");
-            let moved = lines
-                .iter()
-                .position(|line| {
-                    line.contains("vector.gather") || line.contains("llvm.call_intrinsic")
-                })
-                .unwrap_or_else(|| panic!("`{name}` holds no move of the family:\n{text}"));
-            assert!(
-                pack < apply && apply < mask && mask < moved,
-                "`{name}` packs the pairs, sorts the words, masks the positions and \
-                 moves the values, in that order:\n{text}",
-            );
-            assert_eq!(
-                lines
-                    .iter()
-                    .filter(|line| line.contains("arith.andi"))
-                    .count(),
-                1,
-                "`{name}` holds another mask than the one between the network and the \
-                 move:\n{text}",
-            );
-            let masked = lines[mask];
-            assert!(
-                masked.contains("%sorted_packed") || masked.contains("%sorted_words"),
-                "`{name}` masks a word the network did not sort: {masked}",
-            );
-            assert!(
-                masked.contains(&format!("vector<{length}x")),
-                "`{name}` masks an array of another count than its own: {masked}",
-            );
-            assert!(
-                lines.iter().any(|line| {
-                    line.contains("%posmask = arith.constant")
-                        && line.contains(&format!("dense<{}>", length - 1))
-                }),
-                "`{name}` holds no constant wide enough to count the positions of \
-                 {length} keys:\n{text}",
-            );
-            // The mask belongs to the move alone. The keys leave through their own
-            // array by a route that never reads a masked word, so the one mask cannot be
-            // the mask of the keys read as a move that forgot its own.
-            for line in lines
-                .iter()
-                .filter(|line| line.contains("vector.store") && line.contains("%values"))
-            {
-                assert!(
-                    !line.contains("%low"),
-                    "`{name}` stores its keys out of a position the mask took, which \
-                     leaves the move with no mask of its own: {line}",
-                );
-            }
-        }
-    }
-    assert!(
-        listings > 0,
-        "the stable key-value family stands at no feature set, so the check of its mask \
-         read no listing",
-    );
 }
 
 /// The list of the stable key-value family holds one line per pair and count, naming

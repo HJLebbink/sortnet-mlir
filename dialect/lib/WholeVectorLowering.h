@@ -38,7 +38,7 @@ namespace mlir::sortnet::wholeVector {
 lowerWholeVector(OpBuilder &builder, ApplyOp op,
                  lowering::Workarounds workarounds,
                  const maskpolicy::MaskPolicy &masks) {
-  const int64_t width = facets::Array(op).width();
+  const int64_t width = facets::width(op);
   NetworkAttr network = op.getNetwork();
   facets::Direction order(op);
   facets::ElementKind keys(op);
@@ -88,9 +88,9 @@ lowerWholeVector(OpBuilder &builder, ApplyOp op,
             ? arith::SelectOp::create(builder, named(""), mask, max, min)
             : arith::SelectOp::create(builder, named(""), mask, min, max);
     if (payload) {
-      carried = payload.movedWithinVector(
-          builder, named, sorted, current, carried,
-          [&] { return partnersOf(carried, "_carried_partner"); });
+      carried = payload.moved(builder, named, sorted, current, carried, [&] {
+        return partnersOf(carried, "_carried_partner");
+      });
     }
     current = sorted;
   }

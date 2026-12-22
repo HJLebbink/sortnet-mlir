@@ -351,18 +351,10 @@ fn batcher(args: &Batcher) -> Result<(), String> {
 /// `data/`, which `root` holds.
 fn select(root: &Path, args: &Select) -> Result<(), String> {
     let (registers, lanes, top) = (args.registers, args.lanes, args.top);
-    let name = format!("sort-{:03}.txt", top.get());
-    let group_path = root.join("data").join(&name);
-    let DataNetwork::Sorting(group) = read(&group_path)? else {
-        return Err(format!(
-            "{} is not a sorting network: keeping {} values needs a sorter of that many",
-            group_path.display(),
-            top.get()
-        ));
-    };
-    let selection = group
+    let file = crate::catalog::sorter_file(top.get());
+    let selection = crate::catalog::read_sorter(&root.join(&file))?
         .selection(registers, lanes)
-        .map_err(|e| format!("{}: {e}", name))?;
+        .map_err(|e| format!("{file}: {e}"))?;
     let channels = selection
         .outputs()
         .iter()

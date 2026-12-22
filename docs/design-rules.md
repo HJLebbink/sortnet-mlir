@@ -239,7 +239,8 @@ defines the format.
 | The benchmark CSV columns              | `cargo xtask bench --compare`, spreadsheets                               | A test checks the header line                                      |
 
 The exported names come from the catalog in xtask, and
-`crates/sort-functions/sortnet-mlir/tests/listings.rs` checks the names.
+the test `each_folder_holds_exactly_the_listings_that_a_run_writes` of xtask checks
+the names.
 
 Renaming an exported function or a CSV column breaks every reader of the name.
 Make such a change in a separate commit.

@@ -7,6 +7,12 @@ description = "The SSE4.2 sorting networks of sortnet-mlir, with the capability 
 license = "MIT"
 publish.workspace = true
 
+# The crate holds no test and no example, and a test program would assemble every listing a
+# second time.
+[lib]
+test = false
+doctest = false
+
 [dependencies]
 sortnet-mlir-core = { workspace = true }
 

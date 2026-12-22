@@ -450,12 +450,7 @@ impl Form {
     /// where the aligned form needs a word of its own because the column names every
     /// form of a function, one winner each.
     pub(crate) fn name(self) -> &'static str {
-        match self {
-            Form::Aligned => "aligned",
-            Form::Pointer => "ptr",
-            Form::Multi => "multi",
-            Form::Parts => "parts",
-        }
+        self.word().unwrap_or("aligned")
     }
 
     /// `from_name` returns the form that `name` names, for a search file that is read
@@ -650,14 +645,8 @@ pub(crate) enum ListingKind {
     Merge { element: Element, part: u16 },
 
     /// Design decision D11: one case the pass `--sortnet-to-gpu` answers, `length` keys
-    /// of `key` in one array, walked to PTX for the architecture `arch` at the kernel
-    /// version `version`.
-    GpuSort {
-        key: Element,
-        length: u16,
-        arch: &'static str,
-        version: &'static str,
-    },
+    /// of `key` in one array, walked to PTX for the architecture [`GPU_ARCH`].
+    GpuSort { key: Element, length: u16 },
 }
 
 impl ListingKind {
@@ -793,16 +782,10 @@ impl ListingKind {
             ListingKind::Merge { part, .. } => {
                 format!("sortnet_merge_{element}_{part}x{part}_{}", order.suffix())
             }
-            ListingKind::GpuSort {
-                length,
-                arch,
-                version,
-                ..
-            } => format!(
-                "sortnet_gpu_sort_{element}_{length}_{}_{}_{}",
+            ListingKind::GpuSort { length, .. } => format!(
+                "sortnet_gpu_sort_{element}_{length}_{}_{GPU_ARCH}_v{}",
                 order.suffix(),
-                arch,
-                version
+                crate::generation::compatible_version(crate::generation::VERSION)
             ),
         };
         match form.word() {
@@ -1188,37 +1171,34 @@ impl Function {
         ListingId::of_function(self, form, feature_set)
     }
 
-    /// `drop_in_symbol` returns the symbol of the pointer form of the function: the
-    /// masked form of design decision D21, which the dispatcher of the drop-in sort
-    /// calls with a slice, and a top-k function calls with the first `n` values of a
-    /// slice plus an answer array of the caller's own.
-    pub(crate) fn drop_in_symbol(&self) -> String {
-        Function::symbol_of(&self.kind, self.order, Form::Pointer, &self.feature_sets)
-    }
-    /// `drop_in_method` returns the Rust method of the drop-in form.
-    pub(crate) fn drop_in_method(&self) -> String {
-        format!("{}_ptr", self.method)
-    }
-
-    /// `multi_symbol` returns the symbol of the multi form of the function,
-    /// which sorts `count` arrays of the length of the function in one call
-    /// (design decision D17).
-    pub(crate) fn multi_symbol(&self) -> String {
-        Function::symbol_of(&self.kind, self.order, Form::Multi, &self.feature_sets)
-    }
-
-    /// `form_symbol` returns the symbol that `form` of the function defines: the plain
-    /// symbol of the array form, [`Function::drop_in_symbol`] of the masked form of
-    /// design decision D21, and [`Function::multi_symbol`] of the multi form of design
-    /// decision D17. The CPU feature set that [`crate::generation::listing_name`] adds
-    /// to the symbol belongs to the listing, not to the function.
+    /// `form_symbol` returns the symbol that `form` of the function defines, which is
+    /// [`Function::symbol`] for the aligned form. The CPU feature set that
+    /// [`crate::generation::listing_name`] adds to the symbol belongs to the listing, not to
+    /// the function.
     pub(crate) fn form_symbol(&self, form: Form) -> String {
-        match form {
-            Form::Aligned => self.symbol.clone(),
-            Form::Pointer => self.drop_in_symbol(),
-            Form::Multi => self.multi_symbol(),
-            Form::Parts => Function::symbol_of(&self.kind, self.order, form, &self.feature_sets),
+        Function::symbol_of(&self.kind, self.order, form, &self.feature_sets)
+    }
+
+    /// `form_method` returns the Rust method of `form` of the function. The method of the
+    /// multi form takes the arrays back to back ([`Function::multi_methods`]).
+    pub(crate) fn form_method(&self, form: Form) -> String {
+        match form.word() {
+            Some(word) => format!("{}_{word}", self.method),
+            None => self.method.clone(),
         }
+    }
+
+    /// `multi_methods` returns the three Rust methods of the multi form (design decision
+    /// D17): the first takes the arrays back to back, the second takes a slice of arrays that
+    /// each start at a 64-byte boundary, and the third takes one flat slice and the distance
+    /// between two arrays in values.
+    pub(crate) fn multi_methods(&self) -> [String; 3] {
+        let method = self.form_method(Form::Multi);
+        [
+            method.clone(),
+            format!("{method}_aligned"),
+            format!("{method}_strided"),
+        ]
     }
 
     /// `front` returns the count of the values that the parts form of the function reads from
@@ -1226,30 +1206,6 @@ impl Function {
     /// for a function without that form.
     pub(crate) fn front(&self) -> Option<(u16, u16)> {
         self.front.map(|front| (front, self.length() - front))
-    }
-
-    /// `parts_method` returns the Rust method of the parts form.
-    pub(crate) fn parts_method(&self) -> String {
-        format!("{}_parts", self.method)
-    }
-
-    /// `multi_method` returns the Rust method of the multi form that takes the
-    /// arrays back to back. The other two multi methods add a suffix to the plain
-    /// multi name (design decision D17).
-    pub(crate) fn multi_method(&self) -> String {
-        format!("{}_multi", self.method)
-    }
-
-    /// `multi_method_aligned` returns the Rust method of the multi form that takes a
-    /// slice of arrays that each start at a 64-byte boundary (design decision D17).
-    pub(crate) fn multi_method_aligned(&self) -> String {
-        format!("{}_aligned", self.multi_method())
-    }
-
-    /// `multi_method_strided` returns the Rust method of the multi form that takes one
-    /// flat slice and the distance between two arrays in values (design decision D17).
-    pub(crate) fn multi_method_strided(&self) -> String {
-        format!("{}_strided", self.multi_method())
     }
 
     /// `forms` returns every form the run writes for the function at `feature_set`,

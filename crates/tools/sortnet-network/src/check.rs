@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use crate::error::CheckError;
-use crate::network::Network;
+use crate::network::{Network, Pair};
 use crate::rng::Rng;
 
 /// The largest input count that a proof accepts. A proof tests all `2^n`
@@ -49,7 +49,7 @@ pub(crate) fn every_zero_one(network: &Network) -> Result<(), CheckError> {
     let inputs = network.inputs();
     proof_width(inputs)?;
     let positions = usize::from(inputs);
-    let compares = flat_compares(network);
+    let compares: Vec<Pair> = network.compares().collect();
     // Input x lives in word x / 64, at bit x % 64. Below 6 positions, one word
     // repeats every input, which a check may test more than once.
     let words: u64 = 1 << positions.saturating_sub(6);
@@ -81,7 +81,7 @@ pub(crate) fn every_zero_one(network: &Network) -> Result<(), CheckError> {
 /// found one.
 fn search_words(
     positions: usize,
-    compares: &[(usize, usize)],
+    compares: &[Pair],
     range: std::ops::Range<u64>,
     stop: &AtomicBool,
 ) -> Option<Vec<bool>> {
@@ -116,10 +116,7 @@ pub(crate) fn every_merge_input(network: &Network, left: u16) -> Result<(), Chec
     }
     let low: Vec<u16> = (0..left).collect();
     let high: Vec<u16> = (left..inputs).collect();
-    let compares: Vec<(u16, u16)> = network
-        .compares()
-        .map(|pair| (pair.lo(), pair.hi()))
-        .collect();
+    let compares: Vec<Pair> = network.compares().collect();
     match first_unsorted_pair(&compares, &low, &high) {
         Some((low_ones, high_ones)) => Err(unsorted(
             &compares,
@@ -146,7 +143,7 @@ pub(crate) fn every_merge_input(network: &Network, left: u16) -> Result<(), Chec
 /// Every position of every compare of `compares` lies inside the two runs, which is
 /// what makes the two runs independent of the rest of the network.
 pub(crate) fn first_unsorted_pair(
-    compares: &[(u16, u16)],
+    compares: &[Pair],
     low: &[u16],
     high: &[u16],
 ) -> Option<(usize, usize)> {
@@ -172,10 +169,12 @@ pub(crate) fn first_unsorted_pair(
         .iter()
         .map(|&position| rank[usize::from(position)])
         .collect();
-    let inside: Vec<(usize, usize)> = compares
+    let rank_of = |position: u16| rank[usize::from(position)] as u16;
+    let inside: Vec<Pair> = compares
         .iter()
-        .map(|&(lo, hi)| (rank[usize::from(lo)], rank[usize::from(hi)]))
-        .collect();
+        .map(|pair| Pair::new(rank_of(pair.lo()), rank_of(pair.hi())))
+        .collect::<Result<_, _>>()
+        .expect("the ranks keep the order of the positions");
 
     let upper_counts = high.len() + 1;
     let pairs = (low.len() + 1) * upper_counts;
@@ -230,7 +229,7 @@ fn run_bits(
 /// input about as many 1s as 0s, and a fault that shows only with few 1s, or
 /// with few 0s, would never be found.
 pub fn random_zero_one(network: &Network, rng: &mut Rng, words: u64) -> Result<(), CheckError> {
-    let compares = flat_compares(network);
+    let compares: Vec<Pair> = network.compares().collect();
     let positions = usize::from(network.inputs());
     let mut input = vec![0_u64; positions];
     let mut values = vec![0_u64; positions];
@@ -271,24 +270,18 @@ pub fn random_integers(network: &Network, rng: &mut Rng, count: u64) -> Result<(
         input.fill_with(|| rng.next_u64() as u32 as i32);
         values.copy_from_slice(&input);
         network.apply(&mut values);
-        if !is_sorted(&values) {
+        if !values.is_sorted() {
             return Err(CheckError::UnsortedIntegers { input });
         }
     }
     Ok(())
 }
 
-fn flat_compares(network: &Network) -> Vec<(usize, usize)> {
-    network
-        .compares()
-        .map(|pair| (usize::from(pair.lo()), usize::from(pair.hi())))
-        .collect()
-}
-
 /// `exchange_zero_one` applies one compare-exchange to two values of 0 or 1:
-/// afterwards `lo` holds the smaller of the two and `hi` the larger.
-/// [`run_words`] is the same rule applied to 64 inputs at once.
-pub(crate) fn exchange_zero_one(values: &mut [bool], lo: usize, hi: usize) {
+/// afterwards the lower position holds the smaller of the two and the higher position
+/// the larger. [`run_words`] is the same rule applied to 64 inputs at once.
+pub(crate) fn exchange_zero_one(values: &mut [bool], compare: Pair) {
+    let (lo, hi) = (usize::from(compare.lo()), usize::from(compare.hi()));
     let (lower, higher) = (values[lo], values[hi]);
     values[lo] = lower && higher;
     values[hi] = lower || higher;
@@ -296,17 +289,18 @@ pub(crate) fn exchange_zero_one(values: &mut [bool], lo: usize, hi: usize) {
 
 /// `unsorted` returns the error of an `input` that `compares` leave unsorted. The error holds
 /// the output the compares give, so the message shows the positions the network gets wrong.
-pub(crate) fn unsorted<T: Copy + Into<usize>>(compares: &[(T, T)], input: Vec<bool>) -> CheckError {
+pub(crate) fn unsorted(compares: &[Pair], input: Vec<bool>) -> CheckError {
     let mut output = input.clone();
-    for &(lo, hi) in compares {
-        exchange_zero_one(&mut output, lo.into(), hi.into());
+    for &compare in compares {
+        exchange_zero_one(&mut output, compare);
     }
     CheckError::UnsortedZeroOne { input, output }
 }
 
 /// `run_words` runs every compare on 64 inputs of 0s and 1s at once.
-fn run_words(compares: &[(usize, usize)], values: &mut [u64]) {
-    for &(lo, hi) in compares {
+fn run_words(compares: &[Pair], values: &mut [u64]) {
+    for compare in compares {
+        let (lo, hi) = (usize::from(compare.lo()), usize::from(compare.hi()));
         let (a, b) = (values[lo], values[hi]);
         values[lo] = a & b;
         values[hi] = a | b;
@@ -319,8 +313,4 @@ fn unsorted_bits(values: &[u64]) -> u64 {
     values
         .windows(2)
         .fold(0, |unsorted, pair| unsorted | (pair[0] & !pair[1]))
-}
-
-fn is_sorted<T: Ord>(values: &[T]) -> bool {
-    values.windows(2).all(|pair| pair[0] <= pair[1])
 }

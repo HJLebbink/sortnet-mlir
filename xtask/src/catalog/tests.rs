@@ -29,18 +29,12 @@ fn the_padding_key_sorts_last() {
 /// decisions D11 and D25).
 #[test]
 fn the_map_holds_the_name_of_every_listing_file_the_run_writes() {
-    let families: [&[Function]; 7] = [
-        fixtures::sorts(),
-        fixtures::key_values(),
-        fixtures::topks(),
-        fixtures::topk_checks(),
-        fixtures::topk_key_values(),
-        fixtures::merges(),
-        fixtures::gpus(),
-    ];
     let mut names = std::collections::BTreeSet::new();
     let mut written = 0;
-    for family in families {
+    for family in fixtures::cpu_families()
+        .into_iter()
+        .chain([fixtures::gpus()])
+    {
         for function in family {
             for feature_set in function.feature_sets() {
                 for form in function.forms(feature_set) {

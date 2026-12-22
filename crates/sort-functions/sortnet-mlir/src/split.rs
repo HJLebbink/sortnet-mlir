@@ -199,9 +199,6 @@ mod tests {
     /// The two orders of every check.
     const ORDERS: [Order; 2] = [Order::Ascending, Order::Descending];
 
-    /// The byte of a room beside the slice of a check.
-    const FILL: u8 = 0xA5;
-
     /// `every_type!` runs one check for the ten element types on the feature set `$cpu`, where
     /// the processor has the feature set.
     macro_rules! every_type {
@@ -244,18 +241,7 @@ mod tests {
             let mut pages = Pages::reserve_beside::<T>(4_097, edge);
             for (order, length) in ORDERS.into_iter().zip([1_000, 4_097]) {
                 let input: Vec<T> = (0..length).map(|_| T::random(&mut rng)).collect();
-                pages.fill(FILL);
-                let values = pages.slice_at::<T>(length, edge);
-                values.copy_from_slice(&input);
-                sort(values, order);
-                let wanted = expected(&input, order);
-                let what = std::any::type_name::<T>();
-                let same = values.iter().zip(&wanted).all(|(&a, &b)| T::same(a, b));
-                assert!(same, "{length} values of {what} in {order:?}");
-                let start = values.as_ptr().addr();
-                let written = start..start + size_of_val(values);
-                let beside = pages.untouched_outside::<u8>(&[written], FILL);
-                assert_eq!(beside, None, "a byte beside {length} values of {what}");
+                pages.check_sort(edge, &input, order, sort);
             }
         }
     }

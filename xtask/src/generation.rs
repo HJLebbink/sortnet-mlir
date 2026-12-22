@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use crate::cache::Cache;
+use crate::cache::CacheOptions;
 use crate::catalog::{Element, Form};
 use crate::progress::Progress;
 use crate::toolchain::Cuda;
@@ -103,17 +103,9 @@ pub(crate) struct Args {
         value_parser = feature_set_of
     )]
     feature_sets: Vec<&'static FeatureSet>,
-    /// Lower every function through the tools again, instead of reading back the
-    /// result an earlier run kept for the same tool, the same flags and the same
-    /// input text.
-    #[arg(long)]
-    no_cache: bool,
-    /// Keep the toolchain results of the run in FOLDER instead of in the
-    /// `gen-cache` folder beside the dialect build folder. The folder is taken as
-    /// it stands, and it holds nothing the repository needs: deleting it costs a
-    /// run its speed and nothing else.
-    #[arg(long, value_name = "FOLDER")]
-    gen_cache: Option<PathBuf>,
+    /// The cache of the toolchain results.
+    #[command(flatten)]
+    cache: CacheOptions,
     /// Print what the run spent its time on: the wall time of the lowering, the
     /// ten functions that took the longest of it, and how long one function was
     /// still lowering while no other thread had work left. The seconds each tool
@@ -272,17 +264,12 @@ pub(crate) fn write(root: &Path, args: &Args) -> Result<(), String> {
     // none still lowers and writes everything of the CPU catalog, so the toolkit
     // staying away is a warning and not an error (`crate::gpu`).
     let cuda = Cuda::find(args.cuda.cuda_home.as_deref());
-    let cache = if args.no_cache {
-        Cache::off(&toolchain, &sortnet_opt, cuda.as_ref())
-    } else {
-        Cache::open(
-            &toolchain,
-            &sortnet_opt,
-            cuda.as_ref(),
-            rustfmt_stamp(root).as_deref(),
-            args.gen_cache.as_deref(),
-        )
-    };
+    let cache = args.cache.open(
+        &toolchain,
+        &sortnet_opt,
+        cuda.as_ref(),
+        rustfmt_stamp(root).as_deref(),
+    );
     let tools = Tools {
         toolchain: &toolchain,
         sortnet_opt: &sortnet_opt,
@@ -429,7 +416,7 @@ impl Timings {
         Timings {
             on,
             began: Instant::now(),
-            threads: std::thread::available_parallelism().map_or(1, usize::from),
+            threads: crate::threads::at_most(usize::MAX),
             spans: Mutex::new(Vec::new()),
             steps: Mutex::new(Vec::new()),
         }

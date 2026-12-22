@@ -1,19 +1,21 @@
 //! Every generated sort function, at every CPU feature set of that function that the
 //! processor of the machine has, returns exactly what the sort of the standard
-//! library returns: `sort_unstable`
-//! for the integers, sorting by `total_cmp` for the 32 and 64-bit floats, and the
-//! total order of `Ord` for the two 16-bit floats (design
+//! library returns: `sort_unstable` for the integers, sorting by `total_cmp` for the
+//! 32 and 64-bit floats, and the total order of `Ord` for the two 16-bit floats (design
 //! decision D3). The inputs are every input of 0s and 1s up to 16 values, edge
 //! values, and random values. The generated list names the feature sets of each
 //! function, which differ by element type: only the AVX-512 FP16 and AVX10.2
 //! feature sets compare the two 16-bit floats, and the processor of the machine may lack
-//! either. The
-//! two Arm feature sets run on AArch64 Linux.
+//! either. The two Arm feature sets run on AArch64 Linux.
 //!
 //! The `multi` module adds the multi form of every function (design decision
 //! D17). The form sorts `count` arrays at a stride, with guard values between the
 //! arrays and after the last one that must not change, in storage that starts
 //! off a 64-byte boundary.
+//!
+//! The checks take slices and the length of an array as a value. A check that was generic over
+//! the length would be compiled for each of the 346 pairs of a type and a length, which takes
+//! more than 3 GB of memory.
 
 use std::ops::Range;
 
@@ -21,7 +23,7 @@ use sortnet_mlir::Aligned;
 use sortnet_mlir::{BF16, F16};
 use sortnet_testkit::guard::first_moved;
 use sortnet_testkit::timing::SEED;
-use sortnet_testkit::{Element, Order, Rng, expected};
+use sortnet_testkit::{Element, Order, Rng, agree, expected};
 
 /// Random inputs per function and kind of draw.
 const RANDOM_INPUTS: usize = 3_000;
@@ -29,127 +31,94 @@ const RANDOM_INPUTS: usize = 3_000;
 const MAX_EXHAUSTIVE: usize = 16;
 /// Random inputs per function, array count and stride of the multi form. The
 /// multi tests repeat every layout for every function and feature set, so the multi tests
-/// draw
-/// far fewer inputs than the single-array checks do.
+/// draw far fewer inputs than the single-array checks do.
 const MULTI_INPUTS: usize = 40;
 /// The array counts of the multi form, zero included: the multi of none must
 /// touch nothing.
 const MULTI_COUNTS: [usize; 3] = [0, 1, 5];
 
-/// The sort function of one CPU feature set.
-type Sort<T, const N: usize> = Box<dyn Fn(&mut Aligned<[T; N]>)>;
-/// The multi method that takes the arrays one after another.
-type BackToBack<T, const N: usize> = dyn Fn(&mut [[T; N]]);
-/// The multi method that takes one aligned array each.
-type AlignedSort<T, const N: usize> = dyn Fn(&mut [Aligned<[T; N]>]);
+/// The sort function of one CPU feature set, on the values of one array or of one multi.
+type Sort<T> = Box<dyn Fn(&mut [T])>;
 /// The multi method that takes the values of a strided multi, which works out the count
 /// of arrays from the number of values and the stride.
-type StridedSort<T> = dyn Fn(&mut [T], usize);
+type StridedSort<T> = Box<dyn Fn(&mut [T], usize)>;
 
 /// The three multi methods of one function at one CPU feature set (design decision
 /// D17). Each method sorts one set of arrays, laid out the way the name of the method
-/// says: one array
-/// after another, one aligned array each, or one array at every `stride`th
-/// value.
-struct Multi<T, const N: usize> {
-    /// The method that takes the arrays one after another.
-    back_to_back: Box<BackToBack<T, N>>,
-    /// The method that takes one aligned array each.
-    aligned: Box<AlignedSort<T, N>>,
-    /// The method that takes the values of a strided multi, which works out the count of
-    /// arrays from the number of values and the stride.
-    strided: Box<StridedSort<T>>,
+/// says: one array after another, one aligned array each, or one array at every
+/// `stride`th value.
+struct Multi<T> {
+    back_to_back: Sort<T>,
+    /// The values hold one array more than the method sorts, as a guard.
+    aligned: Sort<T>,
+    strided: StridedSort<T>,
 }
 
-/// One check of the multi form, described for the message of an assertion of the check.
-#[derive(Clone, Copy)]
-struct Case<'a> {
-    /// The multi function under test.
-    name: &'a str,
-    /// The CPU feature set that runs the check.
-    feature_set: &'a str,
-    /// The layout the check puts the arrays in.
-    form: &'a str,
-    /// The order the function sorts in.
-    order: Order,
-    /// The seed of the random inputs, for repeating a failed run.
-    seed: u64,
-}
-
-/// `case_of` is `case` of another layout of one multi.
-fn case_of<'a>(case: Case<'a>, form: &'a str) -> Case<'a> {
-    Case { form, ..case }
-}
-
-impl Case<'_> {
-    /// `message` is the head of the message of an assertion of the check.
-    fn message(&self) -> String {
-        format!(
-            "{} at {} sorts the multi {} the wrong way (seed {:#X})",
-            self.name, self.feature_set, self.form, self.seed
-        )
+/// `in_aligned` hands the values of `values` to `sort` in aligned arrays of `N` values, and
+/// brings the answers back.
+fn in_aligned<T: Copy, const N: usize>(
+    values: &mut [T],
+    sort: impl FnOnce(&mut [Aligned<[T; N]>]),
+) {
+    let (arrays, _) = values.as_chunks_mut::<N>();
+    let mut aligned: Vec<Aligned<[T; N]>> = arrays.iter().map(|array| Aligned(*array)).collect();
+    sort(&mut aligned);
+    for (array, sorted) in arrays.iter_mut().zip(&aligned) {
+        *array = sorted.0;
     }
 }
 
 /// `check` runs every feature set on `input` and compares each result with the
 /// reference sort.
-fn check<T: Element, const N: usize>(
-    name: &str,
-    order: Order,
-    feature_sets: &[(&str, Sort<T, N>)],
-    input: [T; N],
-) {
-    let expected = expected(&input, order);
+fn check<T: Element>(name: &str, order: Order, feature_sets: &[(&str, Sort<T>)], input: &[T]) {
+    let expected = expected(input, order);
     for (feature_set, sort) in feature_sets {
-        let mut values = Aligned(input);
+        let mut values = input.to_vec();
         sort(&mut values);
-        let same = values.0.iter().zip(&expected).all(|(&a, &b)| T::same(a, b));
         assert!(
-            same,
-            "{name} at {feature_set} (seed {SEED:#X}):\ninput    {input:?}\nresult   {:?}\nexpected {expected:?}",
-            values.0
+            agree(&values, &expected),
+            "{name} at {feature_set} (seed {SEED:#X}):\n\
+             input    {input:?}\nresult   {values:?}\nexpected {expected:?}",
         );
     }
 }
 
-/// `run` checks one function on every kind of input. A function of no feature set that
-/// the processor of the machine has is reported and passes: the listing of the function
-/// needs a CPU that only another machine has, such as a `bf16` sort without AVX10.2. The
-/// names of the feature sets come from the generated list, so an unknown name is a
+/// `run` checks one function of `n` values on every kind of input. A function of no feature
+/// set that the processor of the machine has is reported and passes: the listing of the
+/// function needs a CPU that only another machine has, such as a `bf16` sort without AVX10.2.
+/// The names of the feature sets come from the generated list, so an unknown name is a
 /// compile error, and a test of `xtask` checks that list against the catalog.
-fn run<T: Element, const N: usize>(name: &str, order: Order, feature_sets: &[(&str, Sort<T, N>)]) {
+fn run<T: Element>(name: &str, n: usize, order: Order, feature_sets: &[(&str, Sort<T>)]) {
     if feature_sets.is_empty() {
         eprintln!("{name}: this processor runs none of its feature sets, so the check is skipped");
         return;
     }
+    let check = |input: Vec<T>| check(name, order, feature_sets, &input);
     let mut rng = Rng::new(SEED);
-    if N <= MAX_EXHAUSTIVE {
-        for bits in 0..(1_u32 << N) {
-            let input = std::array::from_fn(|p| T::zero_one((bits >> p) & 1 == 1));
-            check(name, order, feature_sets, input);
+    if n <= MAX_EXHAUSTIVE {
+        for bits in 0..(1_u32 << n) {
+            check((0..n).map(|p| T::zero_one((bits >> p) & 1 == 1)).collect());
         }
     } else {
         for _ in 0..RANDOM_INPUTS {
-            // A different density of 1s for each input, so that inputs with
-            // few 1s and with few 0s occur.
-            let threshold = rng.next_u64() % (N as u64 + 1);
-            let input =
-                std::array::from_fn(|_| T::zero_one(rng.next_u64() % (N as u64) < threshold));
-            check(name, order, feature_sets, input);
+            let threshold = rng.next_u64() % (n as u64 + 1);
+            let mut draw = |_| T::zero_one(rng.next_u64() % (n as u64) < threshold);
+            check((0..n).map(&mut draw).collect());
         }
     }
     let edges = T::edges();
     for start in 0..edges.len() {
-        let input = std::array::from_fn(|p| edges[(start + p) % edges.len()]);
-        check(name, order, feature_sets, input);
-        let input = std::array::from_fn(|p| edges[(start + p * 7) % edges.len()]);
-        check(name, order, feature_sets, input);
+        for step in [1, 7] {
+            check(
+                (0..n)
+                    .map(|p| edges[(start + p * step) % edges.len()])
+                    .collect(),
+            );
+        }
     }
     for _ in 0..RANDOM_INPUTS {
-        let input = std::array::from_fn(|_| T::random(&mut rng));
-        check(name, order, feature_sets, input);
-        let input = std::array::from_fn(|_| T::small(&mut rng));
-        check(name, order, feature_sets, input);
+        check((0..n).map(|_| T::random(&mut rng)).collect());
+        check((0..n).map(|_| T::small(&mut rng)).collect());
     }
 }
 
@@ -163,10 +132,12 @@ fn run<T: Element, const N: usize>(name: &str, order: Order, feature_sets: &[(&s
 /// `global_asm!` assembles a listing of the other set nowhere
 /// (`docs/design-rules.md` rule 10).
 macro_rules! push_feature_sets {
-    ($feature_sets:ident, $method:ident, [$($feature_set:ident),* $(,)?]) => {
+    ($feature_sets:ident, $method:ident, $ty:ty, $n:literal, [$($feature_set:ident),* $(,)?]) => {
         $(sortnet_testkit::offer_at!(
             $feature_set, into $feature_sets, report stringify!($method),
-            |token, name| (name, Box::new(move |v| token.$method(v)))
+            |token, name| (name, Box::new(move |values: &mut [$ty]| {
+                in_aligned::<$ty, $n>(values, |arrays| token.$method(&mut arrays[0]));
+            }))
         );)*
     };
 }
@@ -185,8 +156,8 @@ macro_rules! sort_functions {
             // Linux, so a function whose listings stand at x86 feature sets alone
             // leaves the vector unmutated there.
             #[allow(unused_mut)]
-            let mut feature_sets: Vec<(&str, Sort<$ty, $n>)> = Vec::new();
-            push_feature_sets!(feature_sets, $method, [$($feature_set),*]);
+            let mut feature_sets: Vec<(&str, Sort<$ty>)> = Vec::new();
+            push_feature_sets!(feature_sets, $method, $ty, $n, [$($feature_set),*]);
             if feature_sets.is_empty() {
                 eprintln!(
                     "{}: this processor runs none of [{}] feature sets, so the check is skipped",
@@ -195,7 +166,7 @@ macro_rules! sort_functions {
                 );
                 return;
             }
-            run::<$ty, $n>(stringify!($method), Order::$order, &feature_sets);
+            run::<$ty>(stringify!($method), $n, Order::$order, &feature_sets);
         }
     )*};
 }
@@ -204,74 +175,127 @@ macro_rules! sort_functions {
 /// that the processor of the machine runs, each holding the three multi methods of one
 /// function. The generated list names the feature sets (see [`push_feature_sets!`]).
 macro_rules! push_multi_feature_sets {
-    ($feature_sets:ident, $back:ident, $aligned:ident, $strided:ident, [$($feature_set:ident),* $(,)?]) => {
+    ($feature_sets:ident, $back:ident, $aligned:ident, $strided:ident, $ty:ty, $n:literal, [$($feature_set:ident),* $(,)?]) => {
         $(sortnet_testkit::offer_at!(
             $feature_set, into $feature_sets, report stringify!($back),
             |token, name| (name, Multi {
-                back_to_back: Box::new(move |v| token.$back(v)),
-                aligned: Box::new(move |v| token.$aligned(v)),
-                strided: Box::new(move |v, s| token.$strided(v, s)),
+                back_to_back: Box::new(move |values: &mut [$ty]| {
+                    token.$back(values.as_chunks_mut::<$n>().0);
+                }),
+                aligned: Box::new(move |values: &mut [$ty]| {
+                    in_aligned::<$ty, $n>(values, |arrays| {
+                        let (_guard, multi) = arrays.split_last_mut().expect("a guard array");
+                        token.$aligned(multi);
+                    });
+                }),
+                strided: Box::new(move |values, stride| token.$strided(values, stride)),
             })
         );)*
     };
 }
 
-/// `run_multi` checks the three multi methods of one function, at every array
-/// count of [`MULTI_COUNTS`] and at a stride equal to the length of an array and
-/// at one larger, which puts the arrays both back to back and apart. A function of
-/// no feature set that the processor of the machine has is reported and passes, as in
+/// `run_multi` checks the three multi methods of one function of `n` values, at every array
+/// count of [`MULTI_COUNTS`] and, for the strided method, at a stride equal to the length of
+/// an array and at one larger, which puts the arrays both back to back and apart. A function
+/// of no feature set that the processor of the machine has is reported and passes, as in
 /// [`run`].
-fn run_multi<T: Element + 'static, const N: usize>(
-    name: &str,
-    order: Order,
-    feature_sets: &[(&str, Multi<T, N>)],
-) {
+fn run_multi<T: Element>(name: &str, n: usize, order: Order, feature_sets: &[(&str, Multi<T>)]) {
     if feature_sets.is_empty() {
         eprintln!("{name}: this processor runs none of its feature sets, so the check is skipped");
         return;
     }
     let mut rng = Rng::new(SEED);
     for count in MULTI_COUNTS {
-        for stride in [N, N + 1] {
+        for stride in [n, n + 1] {
             for _ in 0..MULTI_INPUTS {
-                let mut arrays: Vec<[T; N]> = Vec::with_capacity(count);
-                for _ in 0..count {
-                    arrays.push(std::array::from_fn(|_| T::random(&mut rng)));
-                }
+                let arrays: Vec<Vec<T>> = (0..count)
+                    .map(|_| (0..n).map(|_| T::random(&mut rng)).collect())
+                    .collect();
+                let multi = Arrays::new(&arrays, n, order);
                 for (feature_set, methods) in feature_sets {
-                    let case = Case {
-                        name,
-                        feature_set,
-                        form: "",
-                        order,
-                        seed: SEED,
-                    };
-                    check_back_to_back(
-                        case_of(case, "back to back"),
-                        &methods.back_to_back,
-                        &arrays,
+                    let name = format!("{name} at {feature_set}");
+                    // The aligned method gets one array more than it sorts. The slice of the
+                    // strided method ends one value before the end of one more array, so the
+                    // count that the method works out is the count drawn here.
+                    let sort = &methods.back_to_back;
+                    multi.check(
+                        &format!("{name} back to back"),
+                        n,
+                        count * n,
+                        sort,
                         &mut rng,
                     );
-                    check_aligned(
-                        case_of(case, "aligned"),
-                        &methods.aligned,
-                        &arrays,
+                    let sort = &methods.aligned;
+                    multi.check(
+                        &format!("{name} aligned"),
+                        n,
+                        (count + 1) * n,
+                        sort,
                         &mut rng,
                     );
-                    check_strided(
-                        case_of(case, "strided"),
-                        &methods.strided,
-                        &arrays,
-                        stride,
-                        &mut rng,
-                    );
+                    let sort = |values: &mut [T]| (methods.strided)(values, stride);
+                    let span = count * stride + (n - 1);
+                    multi.check(&format!("{name} strided"), stride, span, sort, &mut rng);
                 }
             }
         }
     }
 }
 
-/// `storage` returns a vector of `len` random values and the number of values that
+/// `Arrays` holds the arrays of one multi and the answers of the reference sort.
+struct Arrays<'a, T> {
+    arrays: &'a [Vec<T>],
+    wanted: Vec<Vec<T>>,
+    /// The values of one array.
+    n: usize,
+}
+
+impl<T: Element> Arrays<'_, T> {
+    fn new(arrays: &[Vec<T>], n: usize, order: Order) -> Arrays<'_, T> {
+        let wanted = arrays.iter().map(|array| expected(array, order)).collect();
+        Arrays { arrays, wanted, n }
+    }
+
+    /// `check` lays the arrays `stride` values apart, hands `sort` the `span` values from the
+    /// first array on, and compares every array with the reference sort. No value that belongs
+    /// to no array may change: the values in front of the first array, between the arrays, and
+    /// after the last array all count.
+    fn check(
+        &self,
+        what: &str,
+        stride: usize,
+        span: usize,
+        sort: impl Fn(&mut [T]),
+        rng: &mut Rng,
+    ) {
+        let (mut values, front) = storage(span, rng);
+        let places: Vec<Range<usize>> = (0..self.arrays.len())
+            .map(|index| front + index * stride..front + index * stride + self.n)
+            .collect();
+        for (place, array) in places.iter().zip(self.arrays) {
+            values[place.clone()].copy_from_slice(array);
+        }
+        let before = values.clone();
+        sort(&mut values[front..front + span]);
+        for ((place, array), want) in places.iter().zip(self.arrays).zip(&self.wanted) {
+            let got = &values[place.clone()];
+            assert!(
+                agree(got, want),
+                "{what} sorts the multi the wrong way (seed {SEED:#X}):\n\
+                 array  {array:?}\nresult {got:?}\nwant   {want:?}",
+            );
+        }
+        if let Some(at) = first_moved(&before, &values, &places) {
+            panic!(
+                "{what} (seed {SEED:#X}): value {at}, which belongs to no array, changed from \
+                 {:?} to {:?}",
+                before[at], values[at],
+            );
+        }
+    }
+}
+
+/// `storage` returns a vector of more than `len` random values and the number of values that
 /// stand in front of the multi. The multi starts so many values into the vector,
 /// at a multiple of sixteen bytes, because a value of the multi is never moved
 /// by less than that, and at the first such start that misses a 64-byte
@@ -289,153 +313,6 @@ fn storage<T: Element>(len: usize, rng: &mut Rng) -> (Vec<T>, usize) {
     (values, front)
 }
 
-/// `placed` writes `arrays` into `values` at `front` values of the vector, one every
-/// `stride`th value, and returns the values from before the write, which are the
-/// guards every check reads back afterwards.
-fn placed<T: Element, const N: usize>(
-    values: &mut [T],
-    arrays: &[[T; N]],
-    front: usize,
-    stride: usize,
-) -> Vec<T> {
-    for (index, array) in arrays.iter().enumerate() {
-        values[front + index * stride..][..N].copy_from_slice(array);
-    }
-    values.to_vec()
-}
-
-/// `check_sorted` compares every array of the multi, read out of `values` at the stride
-/// of the multi, with the reference sort.
-fn check_sorted<T: Element, const N: usize>(
-    case: Case,
-    arrays: &[[T; N]],
-    values: &[T],
-    front: usize,
-    stride: usize,
-) {
-    for (index, array) in arrays.iter().enumerate() {
-        let start = front + index * stride;
-        let want = expected(array, case.order);
-        let got = &values[start..start + N];
-        let same = got.iter().zip(&want).all(|(&a, &b)| T::same(a, b));
-        assert!(
-            same,
-            "{}:\narray  {array:?}\nresult {got:?}\nwant   {want:?}",
-            case.message(),
-        );
-    }
-}
-
-/// `check_untouched` compares every value of `values` that holds no array of the
-/// multi with the value drawn before the call, so that a function that writes
-/// outside the arrays that the function sorts cannot pass. The values in front of the
-/// first array, the values between the arrays, and the values after the last array all
-/// count.
-fn check_untouched<T: Element>(
-    case: Case,
-    values: &[T],
-    before: &[T],
-    front: usize,
-    stride: usize,
-    count: usize,
-    n: usize,
-) {
-    // The places the multi owns: the first `n` values of each of the `count` arrays
-    // that stand `stride` apart behind `front`.
-    let written: Vec<Range<usize>> = (0..count)
-        .map(|index| {
-            let start = front + index * stride;
-            start..start + n
-        })
-        .collect();
-    let Some(offset) = first_moved(before, values, &written) else {
-        return;
-    };
-    let (was, got) = (before[offset], values[offset]);
-    panic!(
-        "{}: value {offset}, which belongs to no array, changed from {was:?} to {got:?}",
-        case.message(),
-    );
-}
-
-/// `check_back_to_back` runs the method that takes the arrays one after another.
-fn check_back_to_back<T: Element, const N: usize>(
-    case: Case,
-    sort: &BackToBack<T, N>,
-    arrays: &[[T; N]],
-    rng: &mut Rng,
-) {
-    let (mut values, front) = storage(arrays.len() * N, rng);
-    let before = placed(&mut values, arrays, front, N);
-    {
-        let (multi, _) = values[front..front + arrays.len() * N].as_chunks_mut::<N>();
-        sort(multi);
-    }
-    check_sorted(case, arrays, &values, front, N);
-    check_untouched(case, &values, &before, front, N, arrays.len(), N);
-}
-
-/// `check_aligned` runs the method that takes one aligned array each. The
-/// aligned layout cannot start off a 64-byte boundary, which is what makes the aligned
-/// form aligned; the off-boundary storage is the check of the other two forms. One
-/// array more than the multi holds stands after the multi, where an array that writes
-/// past the end of the array would land.
-fn check_aligned<T: Element, const N: usize>(
-    case: Case,
-    sort: &AlignedSort<T, N>,
-    arrays: &[[T; N]],
-    rng: &mut Rng,
-) {
-    let mut values: Vec<Aligned<[T; N]>> = (0..arrays.len() + 1)
-        .map(|_| Aligned(std::array::from_fn(|_| T::random(rng))))
-        .collect();
-    for (index, array) in arrays.iter().enumerate() {
-        values[index].0 = *array;
-    }
-    let before = values.clone();
-    sort(&mut values[..arrays.len()]);
-    for (index, array) in arrays.iter().enumerate() {
-        let want = expected(array, case.order);
-        let got = &values[index].0;
-        let same = got.iter().zip(&want).all(|(&a, &b)| T::same(a, b));
-        assert!(
-            same,
-            "{}:\narray  {array:?}\nresult {got:?}\nwant   {want:?}",
-            case.message(),
-        );
-    }
-    let guard = &values[arrays.len()].0;
-    let same = guard
-        .iter()
-        .zip(&before[arrays.len()].0)
-        .all(|(&a, &b)| T::same(a, b));
-    assert!(
-        same,
-        "{}: the array after the last one of the multi changed",
-        case.message(),
-    );
-}
-
-/// `check_strided` runs the method that takes the values of a strided multi,
-/// which counts the arrays from the number of values and the stride. The slice given to
-/// the method holds exactly `count * stride + (n - 1)` values, so the last array ends
-/// one value before the end of the slice and the count that the function works out is the
-/// count drawn here. What stands behind the slice is a guard too.
-fn check_strided<T: Element, const N: usize>(
-    case: Case,
-    sort: &StridedSort<T>,
-    arrays: &[[T; N]],
-    stride: usize,
-    rng: &mut Rng,
-) {
-    let span = arrays.len() * stride + (N - 1);
-    let (mut values, front) = storage(span, rng);
-    let before = placed(&mut values, arrays, front, stride);
-    sort(&mut values[front..front + span], stride);
-    check_sorted(case, arrays, &values, front, stride);
-    check_untouched(case, &values, &before, front, stride, arrays.len(), N);
-}
-
 /// `multi_functions!` makes one test per generated multi function, over the CPU
 /// feature sets of that function, which the line names. A missing feature set is reported,
 /// because the listing of the feature set then goes untested here.
@@ -447,9 +324,9 @@ macro_rules! multi_functions {
             // AArch64 Linux, so a function whose listings stand at x86 feature
             // sets alone leaves the vector unmutated there.
             #[allow(unused_mut)]
-            let mut feature_sets: Vec<(&str, Multi<$ty, $n>)> = Vec::new();
-            push_multi_feature_sets!(feature_sets, $back, $aligned, $strided, [$($feature_set),*]);
-            run_multi::<$ty, $n>(stringify!($back), Order::$order, &feature_sets);
+            let mut feature_sets: Vec<(&str, Multi<$ty>)> = Vec::new();
+            push_multi_feature_sets!(feature_sets, $back, $aligned, $strided, $ty, $n, [$($feature_set),*]);
+            run_multi::<$ty>(stringify!($back), $n, Order::$order, &feature_sets);
         }
     )*};
 }
@@ -475,12 +352,14 @@ mod multi {
 #[test]
 #[should_panic(expected = "has no room for an array of 16 values")]
 fn a_stride_with_no_room_for_an_array_panics() {
-    let mut feature_sets: Vec<(&str, Multi<u32, 16>)> = Vec::new();
+    let mut feature_sets: Vec<(&str, Multi<u32>)> = Vec::new();
     push_multi_feature_sets!(
         feature_sets,
         sort_u32_16_asc_multi,
         sort_u32_16_asc_multi_aligned,
         sort_u32_16_asc_multi_strided,
+        u32,
+        16,
         [avx512, avx2, sse42, neon, sve2]
     );
     let (_, methods) = feature_sets
@@ -495,31 +374,25 @@ fn a_stride_with_no_room_for_an_array_panics() {
 #[test]
 #[should_panic(expected = "which belongs to no array")]
 fn a_multi_that_writes_past_its_last_array_is_caught() {
-    let case = Case {
-        name: "a multi that writes past its last array",
-        feature_set: "the test",
-        form: "strided",
-        order: Order::Ascending,
-        seed: 0,
-    };
-    let mut rng = Rng::new(0);
-    let arrays: Vec<[u32; 4]> = (0..2)
-        .map(|_| std::array::from_fn(|_| <u32 as Element>::random(&mut rng)))
+    let mut rng = Rng::new(SEED);
+    let arrays: Vec<Vec<u32>> = (0..2)
+        .map(|_| (0..4).map(|_| <u32 as Element>::random(&mut rng)).collect())
         .collect();
     let stride = 5;
-    check_strided(
-        case,
-        &|values: &mut [u32], stride| {
-            // Sort both arrays the way the check expects, then write one value
-            // past the last array.
-            for start in [0, stride] {
-                <u32 as Element>::reference(&mut values[start..start + 4]);
-            }
-            let last = values.len() - 1;
-            values[last] = values[last].wrapping_add(1);
-        },
-        &arrays,
+    let sort = |values: &mut [u32]| {
+        // Sort both arrays the way the check expects, then write one value past the last array.
+        for start in [0, stride] {
+            <u32 as Element>::reference(&mut values[start..start + 4]);
+        }
+        let last = values.len() - 1;
+        values[last] = values[last].wrapping_add(1);
+    };
+    let multi = Arrays::new(&arrays, 4, Order::Ascending);
+    multi.check(
+        "a multi that writes past its last array",
         stride,
+        2 * stride + 3,
+        sort,
         &mut rng,
     );
 }

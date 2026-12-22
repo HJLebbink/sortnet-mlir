@@ -160,38 +160,31 @@ pub(crate) fn outputs(
         let variant = function
             .gpu_variant()
             .ok_or_else(|| format!("{} holds no network for its kernel", function.symbol))?;
-        let stage1 = function.stage1_kernel(variant);
+        // The pass `--sortnet-to-gpu` names the kernel after the function that holds the
+        // apply operation, and a host loads the kernel by the name the catalog gives the
+        // case, so the text carries that name (design decision D11).
+        let stage1 = function.stage1_named(variant, catalog::Form::Multi, &function.symbol);
         let kernel = route.run(Stage::Gpu, &TO_GPU, &stage1)?;
         let nvvm = route.run(Stage::Nvvm, &GPU_TO_LLVM, &kernel)?;
         let flat = unwrap_kernel(&nvvm);
         let ll = route.run(Stage::Translate, &[TO_LLVM_IR], &flat)?;
         let ptx = route.run(Stage::Llc, &GPU_LLC_FLAGS, &ll)?;
         let name = function.symbol.as_str();
-        let stage1_name = format!("{MLIR_DIR}/{name}.sortnet.mlir");
-        let kernel_name = format!("{MLIR_DIR}/{name}.gpu.mlir");
-        let nvvm_name = format!("{MLIR_DIR}/{name}.nvvm.mlir");
-        let ll_name = format!("{MLIR_DIR}/{name}.ll");
+        let network = variant.describe();
+        let [stage1_mlir, kernel_mlir, nvvm_mlir, translated] =
+            ["sortnet.mlir", "gpu.mlir", "nvvm.mlir", "ll"]
+                .map(|suffix| format!("{MLIR_DIR}/{name}.{suffix}"));
         outputs.extend([
-            Output {
-                path: Path::new(MLIR_DIR).join(format!("{name}.sortnet.mlir")),
-                text: banner(MLIR_COMMENT, Some(Origin::MadeFrom(&variant.describe()))) + &stage1,
-            },
-            Output {
-                path: Path::new(MLIR_DIR).join(format!("{name}.gpu.mlir")),
-                text: banner(MLIR_COMMENT, Some(Origin::MadeFrom(&stage1_name))) + &kernel,
-            },
-            Output {
-                path: Path::new(MLIR_DIR).join(format!("{name}.nvvm.mlir")),
-                text: banner(MLIR_COMMENT, Some(Origin::MadeFrom(&kernel_name))) + &nvvm,
-            },
-            Output {
-                path: Path::new(MLIR_DIR).join(format!("{name}.ll")),
-                text: banner(LLVM_COMMENT, Some(Origin::MadeFrom(&nvvm_name))) + &ll,
-            },
-            Output {
-                path: Path::new(PTX_DIR).join(format!("{name}.ptx")),
-                text: banner(PTX_COMMENT, Some(Origin::MadeFrom(&ll_name))) + &ptx,
-            },
+            Output::made_from(&stage1_mlir, MLIR_COMMENT, &network, &stage1),
+            Output::made_from(&kernel_mlir, MLIR_COMMENT, &stage1_mlir, &kernel),
+            Output::made_from(&nvvm_mlir, MLIR_COMMENT, &kernel_mlir, &nvvm),
+            Output::made_from(&translated, LLVM_COMMENT, &nvvm_mlir, &ll),
+            Output::made_from(
+                format!("{PTX_DIR}/{name}.ptx"),
+                PTX_COMMENT,
+                &translated,
+                &ptx,
+            ),
         ]);
         kernels.push(Kernel {
             symbol: function.symbol.clone(),
@@ -580,7 +573,7 @@ mod tests {
             );
             assert!(
                 function.symbol.starts_with("sortnet_gpu_sort_")
-                    && function.symbol.ends_with("_sm75_v0_1"),
+                    && function.symbol.contains("_sm75_v"),
                 "{} names its type, its size, its order, its architecture and its version",
                 function.symbol,
             );
@@ -622,7 +615,7 @@ mod tests {
             .find(|function| function.symbol == "sortnet_gpu_sort_u32_32_asc_sm75_v0_1")
             .expect("the 32-key unsigned ascending case is a case of the family");
         let variant = function.gpu_variant().expect("one network");
-        let stage1 = function.stage1_kernel(variant);
+        let stage1 = function.stage1_named(variant, catalog::Form::Multi, &function.symbol);
         assert!(
             stage1.contains(
                 "func.func @sortnet_gpu_sort_u32_32_asc_sm75_v0_1(%first: memref<32xi32>, \

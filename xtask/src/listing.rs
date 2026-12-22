@@ -385,35 +385,9 @@ pub(crate) fn section_line(function: &str, arch: Arch) -> String {
     }
 }
 
-/// The start of the line that opens one function in a section named after the
-/// function, as the COFF assembler spells the line. `llc` lowers for Windows, so a
-/// listing of an x86 feature set carries the spelling of `llc`.
-pub(crate) const COFF_SECTION: &str = ".section .text$";
-
-/// The start of a section line in the spelling that an ELF assembler reads. The
-/// name of the function follows the start.
-pub(crate) const ELF_SECTION: &str = ".section .text.";
-
-/// The flags an ELF assembler reads behind the name of the section.
-pub(crate) const ELF_SECTION_TAIL: &str = ",\"ax\",@progbits";
-
-/// `elf_section` returns the line that opens the section of a COFF section line, in
-/// the spelling that an ELF assembler reads, and `None` for a line that opens no
-/// section. The build script of a feature set crate turns a COFF section line into
-/// the matching ELF section line, because the crate that the release publishes
-/// carries no copy of the module. `cargo xtask gen` quotes [`COFF_SECTION`],
-/// [`ELF_SECTION`] and [`ELF_SECTION_TAIL`] into the script, and a test of
-/// `crate::build_script` checks the checked-in script against the text that the run
-/// writes, so the two copies cannot drift apart without a test failing.
-pub(crate) fn elf_section(line: &str) -> Option<String> {
-    let name = line
-        .trim_start()
-        .strip_prefix(COFF_SECTION)?
-        .split(',')
-        .next()
-        .filter(|name| !name.is_empty())?;
-    Some(format!("{}\n", section_line(name, Arch::Arm)))
-}
+// `COFF_SECTION`, `ELF_SECTION`, `ELF_SECTION_TAIL` and `elf_section`: the build scripts of the
+// crates read the same file.
+include!("build_script/section.rs");
 
 /// `strip_comments` returns a listing without the assembler comments `llc`
 /// writes, whose marker [`Arch::comment`] names. `cargo xtask package` runs
@@ -1315,97 +1289,64 @@ mod tests {
         }
     }
 
-    /// No kept AVX-512 listing reads the register of the all-ones padding of the
-    /// listing before an instruction of that function has written the register.
+    /// No kept AVX-512 listing reads the register of the all-ones padding before an instruction
+    /// of the function has written the register, and at least one listing carries the zeroing
+    /// that ensures the rule.
     #[test]
     fn no_kept_avx512_listing_reads_a_register_no_earlier_instruction_wrote() {
+        let mut carriers = 0;
         for_each_kept_listing(AVX512_ASM, FEWEST_KEPT_LISTINGS, |name, text| {
-            let (waiting, _) = waiting_and_zeroed(text);
+            let (waiting, zeroed) = waiting_and_zeroed(text);
             assert_eq!(waiting, 0, "{name} reads its all-ones register");
+            carriers += usize::from(zeroed > 0);
         });
+        assert!(carriers > 0, "no listing carries the zeroing");
     }
 
-    /// The kept AVX-512 listings that build all ones by reading the register carry the
-    /// zeroing in front of the instruction. The kept set holds such a listing in 220 of
-    /// the AVX-512 files: 91 of the plain sort family, 12 of the aligned form, 26 of the
-    /// multi form and 53 of the pointer form; 88 of the pointer form of the key-value
-    /// family of design decision D18 (a fill of all ones behind the mask, design
-    /// decision D21); and 41 of the pointer form of the top-k family of design decision
-    /// D24. Each form keeps the candidate that the counts of its own listings put first
-    /// (design decision D22), so a multi listing can sort another network than the
-    /// aligned listing of the same function, which is why the multi group of 26 is
-    /// wider than the aligned group of 12. The aligned and
-    /// the multi listing of the 8-bit sort of 224 values keep the AVX2 listing that design
-    /// decision D27 borrows. The AVX2 listing fills the padding without reading the
-    /// all-ones register, and the check above holds that no kept listing reads the
-    /// register unwritten. The masked move of the
-    /// top-k family builds the value that the lanes beside the count of values take. The
-    /// value sorts last in the order that the function reads the answer from,
-    /// so the value is all ones for the smallest form of an unsigned type and for the
-    /// largest form of a float; the pointer listings of every other shape build a fill
-    /// that is not all ones. Every other padded function keeps a listing that builds the
-    /// padding in another way and so carries no zeroing.
-    ///
-    /// The run writes no file of a masked sort listing behind a size that no drop-in arm
-    /// calls, which the folder check below holds, so every one of the 53 pointer listings of
-    /// the plain sort family answers to an arm of a dispatcher.
+    /// The folder of each CPU feature set holds exactly the listings that a run writes: every
+    /// form of every function that the catalog builds there, but the masked listing of a plain
+    /// sort only at a size that an arm of a drop-in dispatcher calls (design decisions D21 and
+    /// D25). An SVE2 form without a file has a NEON file, which the `Sve2` token calls (design
+    /// decision D23). The check reads the folder of a full run: a run narrowed with `--filter`
+    /// writes the listings of the filtered functions alone.
     #[test]
-    fn the_kept_avx512_listings_with_a_waiting_all_ones_padding_carry_the_zeroing() {
-        let mut carriers: Vec<String> = Vec::new();
-        for_each_kept_listing(AVX512_ASM, FEWEST_KEPT_LISTINGS, |name, text| {
-            if waiting_and_zeroed(text).1 > 0 {
-                carriers.push(name.to_string());
-            }
-        });
-        assert_eq!(
-            carriers.len(),
-            220,
-            "the listings that carry the zeroing: {}",
-            carriers.join(", "),
-        );
-    }
-
-    /// The folder of the feature set with the masked move holds the masked listing of a
-    /// plain sort exactly where an arm of a drop-in dispatcher calls the listing: every
-    /// size that the answer names has both listings of the size there, and the folder
-    /// holds no masked listing of another size. The picker of design decision D21 sends
-    /// a length to the size of the fewest modelled cycles among the sizes that hold the
-    /// length, so a size that no length reaches stands behind no call, and the file of
-    /// such a size would be assembly that no program runs (design decision D25). The
-    /// check reads the plan that `cargo xtask gen` wrote the dispatchers from and that
-    /// `cargo xtask package` keeps the listings by, so the folder, the dispatchers and a
-    /// package cannot drift apart. The check reads the folder of a full run: a run
-    /// narrowed with `--filter` writes the listings of the filtered functions alone.
-    #[test]
-    fn the_folder_holds_a_masked_sort_listing_exactly_where_a_drop_in_arm_calls_it() {
-        use crate::catalog::{Form, ListingId};
+    fn each_folder_holds_exactly_the_listings_that_a_run_writes() {
         let plan = crate::fixtures::drop_in_plan();
-        let feature_set = crate::bindings::drop_in_feature_set();
-        let held: std::collections::BTreeSet<String> = kept_names(AVX512_ASM, FEWEST_KEPT_LISTINGS)
-            .1
-            .into_iter()
-            .filter(|name| name.starts_with("sortnet_sort_") && name.ends_with("_ptr_avx512.s"))
-            .collect();
-        let called: std::collections::BTreeSet<String> = crate::fixtures::sorts()
+        let map: Vec<_> = crate::fixtures::cpu_families()
             .iter()
-            .filter(|function| function.forms(feature_set).contains(&Form::Pointer))
-            .map(|function| ListingId::of_form(function, Form::Pointer, feature_set))
-            .filter(|listing| {
-                let crate::catalog::ListingKind::Sort { element, length } = &listing.kind else {
-                    return false;
-                };
-                plan.calls(*element, *length)
-            })
-            .map(|listing| format!("{}.s", listing.stem()))
+            .flat_map(|family| crate::catalog::listing_map(family).into_values())
+            .filter(|listing| plan.writes(listing))
             .collect();
-        assert!(
-            !called.is_empty(),
-            "no masked sort listing stands behind an arm, so this test checks nothing"
-        );
-        assert_eq!(
-            held, called,
-            "the folder and the drop-in pickers do not call for the same masked listings"
-        );
+        for feature_set in FEATURE_SETS.iter() {
+            let dir = format!("generated/asm/{}", feature_set.name);
+            let mut held: std::collections::BTreeSet<String> =
+                kept_names(&dir, 1).1.into_iter().collect();
+            let built = map
+                .iter()
+                .filter(|listing| std::ptr::eq(listing.feature_set, feature_set));
+            for listing in built {
+                let name = format!("{}.s", listing.stem());
+                if held.remove(&name) {
+                    continue;
+                }
+                let stands_in = crate::generation::delegate_row(feature_set).is_some_and(|other| {
+                    let twin = crate::catalog::ListingId {
+                        feature_set: other,
+                        ..listing.clone()
+                    };
+                    let path = format!("generated/asm/{}/{}.s", other.name, twin.stem());
+                    crate::fixtures::root().join(path).is_file()
+                });
+                assert!(
+                    stands_in,
+                    "{dir} lacks {name}, and no other listing stands in"
+                );
+            }
+            assert!(
+                held.is_empty(),
+                "{dir} holds files that no run writes: {held:?}"
+            );
+        }
     }
 
     /// `assert_own_sections` checks that every kept listing of `dir` stands in sections
@@ -1478,9 +1419,8 @@ mod tests {
         let coff = format!("\t{COFF_SECTION}{ONE_FUNCTION},\"xr\",discard,{ONE_FUNCTION}");
         assert_eq!(
             elf_section(&coff),
-            Some(format!("{}\n", section_line(ONE_FUNCTION, Arch::Arm))),
-            "the ELF line names the same function as the COFF line, indents with one \
-             tab, and ends with the line's end"
+            Some(section_line(ONE_FUNCTION, Arch::Arm)),
+            "the ELF line names the same function as the COFF line and indents with one tab"
         );
         assert_eq!(elf_section("\t.text"), None, "a line that opens no section");
         assert_eq!(

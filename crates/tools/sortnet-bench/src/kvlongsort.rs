@@ -8,7 +8,7 @@
 //! One row is one implementation, one pair of types, one count of pairs, one shape of the keys
 //! and one order. A row prints the fastest and the middle of `--repetitions` timed blocks, the
 //! spread of those blocks, the nanoseconds one pair costs, and a note. A row whose blocks
-//! differ by a fifth or more carries the note `not measured`, because a machine that was busy
+//! differ by a quarter or more carries the note `not measured`, because a machine that was busy
 //! throughout says nothing about the code. Intel's key-value sort answers the ascending order
 //! alone, as the rows of `longsort` time it, so it has no row of the descending order.
 //!
@@ -287,8 +287,8 @@ impl Table {
     {
         if row == Row::Xss && self.xss.is_none() {
             println!(
-                "{element},{N},{},{keys},{order:?},,,,'not measured': x86-simd-sort has no \
-                 key-value sort here",
+                "{element},{N},{},{keys},{order:?},,,,,,,'not measured': x86-simd-sort has \
+                 no key-value sort here",
                 row.word(),
                 keys = shape.word(),
             );

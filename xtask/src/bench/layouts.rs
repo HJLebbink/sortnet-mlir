@@ -64,8 +64,7 @@ impl Layouts {
             crate::files::remove_dir(&folder)?;
         }
         crate::files::make_dir(&folder)?;
-        let suffix = std::env::consts::EXE_SUFFIX;
-        let built = target.join("release").join(format!("{bin}{suffix}"));
+        let built = toolchain::exe_path(&target.join("release"), bin);
         let target = target.display().to_string();
         let mut programs = Vec::with_capacity(LAYOUTS);
         for number in 0..LAYOUTS {
@@ -76,7 +75,7 @@ impl Layouts {
             args.extend(["--target-dir", &target, "--"]);
             args.extend(link.iter().map(String::as_str));
             run_command(&toolchain::cargo(), &args, b"", Some(root))?;
-            let program = folder.join(format!("{bin}-{number}{suffix}"));
+            let program = toolchain::exe_path(&folder, &format!("{bin}-{number}"));
             crate::files::copy_file(&built, &program)?;
             programs.push(program);
         }

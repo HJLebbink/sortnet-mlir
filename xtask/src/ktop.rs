@@ -97,7 +97,7 @@ pub(crate) fn outputs(
     sortnet_opt: &Path,
     cache: &Cache,
 ) -> Result<Vec<Output>, String> {
-    let sorter = catalog::topk_sorter(root, TOP)?;
+    let sorter = catalog::read_sorter(&root.join(catalog::sorter_file(TOP)))?;
     let feature_set = FeatureSet::row(FEATURE_SET);
     let only = [feature_set];
     let mut built = BTreeMap::new();
@@ -118,7 +118,7 @@ pub(crate) fn outputs(
             let source = format!(
                 "the selection network of {} over {registers} registers of {lanes} lanes, \
                  storing {what}",
-                catalog::topk_sorter_file(TOP)
+                catalog::sorter_file(TOP)
             );
             let name = format!("select_512_k{TOP}{}", store.suffix());
             let function = Function::experiment(
@@ -141,13 +141,12 @@ pub(crate) fn outputs(
             // The first line names the stage file in `generated/mlir/`, which
             // this run does not keep.
             let body = listing.text.split_once('\n').map_or("", |(_, body)| body);
-            outputs.push(Output {
-                path: Path::new(KTOP_DIR).join(&file),
-                text: generation::banner(
-                    Arch::X86.comment(),
-                    Some(Origin::MadeFrom(source.as_str())),
-                ) + body,
-            });
+            outputs.push(Output::made_from(
+                format!("{KTOP_DIR}/{file}"),
+                Arch::X86.comment(),
+                &source,
+                body,
+            ));
             let link = generation::link_name(&function.symbol, feature_set);
             let ty = element.rust_type();
             // Writing to a String cannot fail.

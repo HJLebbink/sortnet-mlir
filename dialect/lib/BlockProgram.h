@@ -373,7 +373,7 @@ private:
     auto waitFor = [](registerorder::Step &step, ArrayRef<Move> earlier,
                       const Move &move) {
       for (const Move &other : earlier) {
-        if (other.overlaps(move)) {
+        if (other.step != move.step && other.overlaps(move)) {
           step.after.push_back(other.step);
         }
       }
@@ -407,15 +407,12 @@ private:
       for (const MemoryEffects::EffectInstance &effect : effects) {
         const Move move{static_cast<unsigned>(index), effect.getValue(), span};
         const Value array = arrayOf(move.memref);
-        if (!isa<MemoryEffects::Read>(effect.getEffect())) {
+        const bool reads = isa<MemoryEffects::Read>(effect.getEffect());
+        if (!reads) {
           waitFor(step, readers[array], move);
         }
         waitFor(step, writers[array], move);
-      }
-      for (const MemoryEffects::EffectInstance &effect : effects) {
-        const Move move{static_cast<unsigned>(index), effect.getValue(), span};
-        const bool reads = isa<MemoryEffects::Read>(effect.getEffect());
-        (reads ? readers : writers)[arrayOf(move.memref)].push_back(move);
+        (reads ? readers : writers)[array].push_back(move);
       }
       touching.push_back(index);
     }

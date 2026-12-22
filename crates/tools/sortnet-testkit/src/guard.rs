@@ -37,8 +37,8 @@
 
 use std::ops::Range;
 
-use crate::Element;
 use crate::Rng;
+use crate::{Element, Order, agree, expected};
 
 /// The guard values [`Guarded`] lays on each side of the answer of a listing.
 pub const GUARDS: usize = 8;
@@ -297,6 +297,33 @@ impl Pages {
             let address = self.writable_start() + at * bytes_of_one;
             (held != value && !written.iter().any(|block| block.contains(&address))).then_some(at)
         })
+    }
+
+    /// `check_sort` copies `input` to `edge` of the room and asks `sort` to sort the copy in
+    /// `order`. The answer has to be the answer of the reference sort. An access past the
+    /// edge stops the run on the reserved page, and a write beside the slice on the other
+    /// side changes a byte of the fill. `sort` returns whether the sort takes the length.
+    pub fn check_sort<T: Element>(
+        &mut self,
+        edge: Edge,
+        input: &[T],
+        order: Order,
+        sort: impl FnOnce(&mut [T], Order) -> bool,
+    ) {
+        const FILL: u8 = 0xA5;
+        let what = format!("{} values of {}", input.len(), std::any::type_name::<T>());
+        self.fill(FILL);
+        let values = self.slice_at::<T>(input.len(), edge);
+        values.copy_from_slice(input);
+        assert!(sort(values, order), "the sort takes no {what}");
+        assert!(
+            agree(values, &expected(input, order)),
+            "{what} in {order:?}"
+        );
+        let start = values.as_ptr().addr();
+        let written = start..start + size_of_val(values);
+        let beside = self.untouched_outside::<u8>(&[written], FILL);
+        assert_eq!(beside, None, "a byte beside {what} changed");
     }
 
     /// `block_start` returns the address [`Pages::at_the_end`] of the same type puts

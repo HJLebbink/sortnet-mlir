@@ -248,73 +248,53 @@ fn topk_lanes(feature_set: &FeatureSet, element: Element) -> u16 {
     feature_set.register_bits / bits
 }
 
-/// One shape of the top-k families, as [`topk_shapes`] hands the shape to a family:
-/// the count of values that the function keeps, the count of registers of the array
-/// of the function, the lanes that one register of the feature set of the function
-/// holds, the width that the function sorts, the feature sets at which the function
-/// stands, and the order of the answers of the function.
-struct TopkShape<'a, W> {
-    /// The count of values the function keeps.
-    k: u16,
-    /// The count of registers of the array of the function.
-    registers: u16,
-    /// The lanes that one register of the feature set holds.
-    lanes: u16,
-    /// The width that the function sorts: one element type, or the key and the
-    /// carried type of a function that moves a value beside every key.
-    width: &'a W,
-    /// The feature sets that the function stands at, which hold the listing of the
-    /// function.
-    feature_sets: &'a [&'static FeatureSet],
-}
-
-/// `topk_shapes` walks the shapes that the two top-k families share and hands each
-/// shape to `keep`. For every `k` and register row of [`TOPK_ROWS`], every width of
-/// `widths` whose key type the register of `feature_sets` holds in at least `k`
-/// lanes, and every register count of the row that every feature set pays for, the
-/// walk builds the network that moves the `k` largest values onto the last `k`
-/// channels of the array and calls `keep` once for each order. `key` names the type
-/// of one key of a width, and `answers` tells whether a width answers anything for
-/// an array of `length` values. The [`Inputs`] of the run hold every network that
-/// the walk made, so the walk builds each network once.
-fn topk_shapes<W>(
+/// `topk_shapes` returns the functions of the two top-k families at `feature_sets`. For
+/// every `k` and register row of [`TOPK_ROWS`], every width of `widths` whose key type the
+/// register of `feature_sets` holds in at least `k` lanes, and every register count of the
+/// row that every feature set pays for, the walk builds the network that moves the `k`
+/// largest values onto the last `k` channels of the array and makes one function of each
+/// order. A width is the type of a key and the type of the value beside the key, if any. The
+/// walk drops the shapes whose carried type counts no position of so long an array
+/// ([`carried_counts_positions`]). The [`Inputs`] of the run hold every network that the
+/// walk made, so the walk builds each network once.
+fn topk_shapes(
     inputs: &mut Inputs,
     feature_sets: &[&'static FeatureSet],
-    widths: &[W],
-    key: impl Fn(&W) -> Element,
-    answers: impl Fn(&W, u16) -> bool,
-    mut keep: impl FnMut(&TopkShape<'_, W>, &SelectionNetwork, Order),
-) -> Result<(), String> {
-    for (k, registers) in TOPK_ROWS {
+    widths: impl Iterator<Item = (Element, Option<Element>)> + Clone,
+) -> Result<Vec<Function>, String> {
+    let mut functions = Vec::new();
+    for (k, rows) in TOPK_ROWS {
         let sorter = inputs.group_sorter(k)?;
-        for width in widths {
-            let lanes = topk_lanes(feature_sets[0], key(width));
+        for (key, carried) in widths.clone() {
+            let lanes = topk_lanes(feature_sets[0], key);
             if lanes < k {
                 continue;
             }
-            for &registers in registers {
-                if !feature_sets.iter().all(|held| topk_holds(held, registers)) {
-                    continue;
-                }
-                if !answers(width, registers * lanes) {
+            for &registers in rows {
+                if !feature_sets.iter().all(|held| topk_holds(held, registers))
+                    || carried.is_some_and(|carried| {
+                        !carried_counts_positions(carried, registers * lanes)
+                    })
+                {
                     continue;
                 }
                 let selection =
                     selection_network(&sorter, k, registers, lanes, &mut inputs.selections)?;
-                let shape = TopkShape {
-                    k,
-                    registers,
-                    lanes,
-                    width,
-                    feature_sets,
-                };
                 for order in Order::ALL {
-                    keep(&shape, &selection, order);
+                    let shape = (k, registers, lanes);
+                    functions.push(Function::selecting(
+                        &selection,
+                        shape,
+                        key,
+                        carried,
+                        feature_sets,
+                        order,
+                    ));
                 }
             }
         }
     }
-    Ok(())
+    Ok(functions)
 }
 
 /// `topk_functions` returns the functions of the top-k family (design decision
@@ -346,24 +326,8 @@ fn topk_shapes<W>(
 pub(crate) fn topk_functions(inputs: &mut Inputs) -> Result<Vec<Function>, String> {
     let mut functions = Vec::new();
     for group in topk_groups() {
-        topk_shapes(
-            inputs,
-            &group,
-            &TOP_ELEMENTS,
-            |element| *element,
-            |_, _| true,
-            |shape, selection, order| {
-                functions.push(Function::topk(
-                    selection,
-                    shape.k,
-                    *shape.width,
-                    shape.feature_sets,
-                    shape.registers,
-                    shape.lanes,
-                    order,
-                ));
-            },
-        )?;
+        let widths = TOP_ELEMENTS.into_iter().map(|element| (element, None));
+        functions.extend(topk_shapes(inputs, &group, widths)?);
     }
     Ok(sorted_by_symbol(functions))
 }
@@ -402,13 +366,12 @@ pub(crate) fn topk_check_functions(inputs: &mut Inputs) -> Result<Vec<Function>,
         // the aligned listing alone: nothing dispatches the two extra forms of a
         // shape that no caller names, and every gen run would pay to lower the two
         // extra forms.
-        let mut function = Function::topk(
+        let mut function = Function::selecting(
             &selection,
-            k,
+            (k, registers, lanes),
             element,
+            None,
             &[top_avx512()],
-            registers,
-            lanes,
             Order::Ascending,
         );
         function.extra_forms = false;
@@ -576,45 +539,14 @@ fn carried_counts_positions(value: Element, length: u16) -> bool {
 /// of the family rebuilds exactly that network to follow the values, so a second
 /// feature set of one shape would need a second network of the shape on one line.
 pub(crate) fn topk_kv_functions(inputs: &mut Inputs) -> Result<Vec<Function>, String> {
-    let mut functions = Vec::new();
-    topk_shapes(
+    let widths = TOPK_KV_PAIRS
+        .into_iter()
+        .map(|(key, carried)| (key, Some(carried)));
+    Ok(sorted_by_symbol(topk_shapes(
         inputs,
         &[top_avx512()],
-        &TOPK_KV_PAIRS,
-        |(element, _)| *element,
-        |(_, carried), length| carried_counts_positions(*carried, length),
-        |shape, selection, order| {
-            functions.push(Function::topk_key_value(
-                selection,
-                shape.k,
-                *shape.width,
-                shape.feature_sets,
-                shape.registers,
-                shape.lanes,
-                order,
-            ));
-        },
-    )?;
-    Ok(sorted_by_symbol(functions))
-}
-
-/// `topk_sorter_file` returns the file of the network that sorts one group of `k`
-/// lanes, which is the base that every selection network of the family copies onto
-/// the groups of the selection network.
-pub(crate) fn topk_sorter_file(k: u16) -> String {
-    format!("data/sort-{k:03}.txt")
-}
-
-/// `topk_sorter` returns the network of [`topk_sorter_file`], which sorts one
-/// group of `k` lanes.
-pub(crate) fn topk_sorter(root: &Path, k: u16) -> Result<SortingNetwork, String> {
-    let file = topk_sorter_file(k);
-    let path = root.join(&file);
-    let read = data::read(&path).map_err(|e| format!("{file}: {e}"))?;
-    let DataNetwork::Sorting(sorting) = read.network else {
-        return Err(format!("{file} is not a sorting network"));
-    };
-    Ok(sorting)
+        widths,
+    )?))
 }
 
 /// `selection_network` returns the network that moves the `k` largest of
@@ -637,7 +569,7 @@ pub(crate) fn selection_network(
         );
         sorter
             .selection(registers, lanes)
-            .map_err(|e| format!("{}: {e}", topk_sorter_file(k)))
+            .map_err(|e| format!("{}: {e}", sorter_file(k)))
     })
 }
 
@@ -1001,10 +933,6 @@ const GPU_WIDEST_THREAD: u16 = 16;
 /// development and timing.
 pub(crate) const GPU_ARCH: &str = "sm75";
 
-/// The version tag a GPU kernel name carries, the way the symbol of a CPU listing
-/// carries the part of the crate version that semver compares.
-pub(crate) const GPU_VERSION: &str = "v0_1";
-
 /// The key type of a GPU kernel and the array sizes that the kernel answers. A
 /// 32-bit key runs at each of the three sizes whose winning mapping the trials
 /// timed; a 64-bit key runs at 64 keys alone, which is the single 64-bit size the
@@ -1087,113 +1015,63 @@ pub(super) fn feature_sets_of(element: Element) -> Vec<&'static FeatureSet> {
 }
 
 impl Function {
-    /// `topk` returns the top-k function of `element` that answers with the `k`
-    /// values `order` names of the input array, over `registers` registers of
-    /// `lanes` lanes, so the input array holds `registers * lanes` values (design
-    /// decision D24). The whole input array takes part in the network, so every
-    /// lane of every register is a network position, and the network's promise
-    /// holds the `k` values on the last `k` positions: the ascending form keeps
-    /// the `k` largest there, and the descending form runs that network with every
-    /// compare the other way round, which keeps the `k` smallest.
+    /// `selecting` returns the top-k function of `shape`, the count `k` of kept values, the
+    /// count of registers of the input array and the count of lanes of one register, so the
+    /// input array holds `registers * lanes` values of `key` (design decision D24). Every
+    /// lane of every register is a network position, and the network's promise holds the `k`
+    /// values on the last `k` positions: the ascending form keeps the `k` largest there, and
+    /// the descending form runs that network with every compare the other way round, which
+    /// keeps the `k` smallest. The `k` answers come out in any order, and the function writes
+    /// only the answers, to an answer array of the caller.
     ///
-    /// The symbol names the CPU feature set whose listing the function has, because
-    /// the family was built at the single feature set whose instructions compare the
-    /// type, and that feature set is the only feature set most of the function has
-    /// (design decision D6). The `k` answers come out in any order, and the function
-    /// writes only the answers: the input array keeps every value the caller left there,
-    /// and the caller reads the answers from a separate answer array.
+    /// `carried` names the type of the values that stand beside the keys in a second array,
+    /// if any. A carried value moves with the paired key: every compare that moves a key moves the
+    /// paired value too, under the single decision per pair that design decision D18 records,
+    /// which keeps a value from being copied over a value of the pair.
     ///
-    /// The two forms that design decision D21 and D17 name stand at the AVX-512
-    /// feature set alone, which is the single one whose masked move the pointer
-    /// form needs, and [`Function::forms`] is what keeps both there. The only
-    /// caller that builds a shape to prove a parameter contract clears the flag
-    /// after building the shape, because nothing dispatches the forms of a shape no
-    /// caller names.
-    fn topk(
+    /// Only the family without carried values has the two extra forms of design decisions D21
+    /// and D17. [`Function::forms`] keeps both forms at the AVX-512 feature set, the single
+    /// one with the masked move that the pointer form needs. The parameter check clears the
+    /// flag, because nothing calls the extra forms of a shape of the check.
+    fn selecting(
         selection: &SelectionNetwork,
-        k: u16,
-        element: Element,
+        shape: (u16, u16, u16),
+        key: Element,
+        carried: Option<Element>,
         feature_sets: &[&'static FeatureSet],
-        registers: u16,
-        lanes: u16,
         order: Order,
     ) -> Function {
+        let (k, registers, lanes) = shape;
         let length = registers * lanes;
-        let count = feature_sets.len();
-        Function::base(
-            ListingKind::TopK { element, length, k },
-            order,
-            true,
-            feature_sets.to_vec(),
-            Function::single_candidate(
-                Function::selection_variant(selection, k, registers, lanes),
-                count,
-            ),
-        )
-    }
-
-    /// `topk_key_value` returns the top-k function of `k`, `pair` and `order`:
-    /// `pair` names the type of the keys and the type of the values that stand
-    /// beside the keys, and the network moves the `k` keys `order` names, the
-    /// largest or the smallest, over `registers` registers of `lanes` lanes, beside
-    /// the values that entered beside the keys (design decisions D24 and D18). The
-    /// keys and the values arrive in two arrays the function only reads, and the two
-    /// answers leave through arrays the caller owns.
-    ///
-    /// A carried value moves with the key beside which the value stands: every
-    /// compare that moves a key moves the paired value too, under the single
-    /// decision per pair that design decision D18 records, which is what keeps a
-    /// value from being copied over a value of the pair. The symbol names the CPU
-    /// feature set whose listing the function has, as [`Function::symbol_of`] words
-    /// the name.
-    fn topk_key_value(
-        selection: &SelectionNetwork,
-        k: u16,
-        pair: (Element, Element),
-        feature_sets: &[&'static FeatureSet],
-        registers: u16,
-        lanes: u16,
-        order: Order,
-    ) -> Function {
-        let (element, carried) = pair;
-        let length = registers * lanes;
-        let count = feature_sets.len();
-        Function::base(
-            ListingKind::TopKKeyValue {
-                key: element,
+        let kind = match carried {
+            Some(carried) => ListingKind::TopKKeyValue {
+                key,
                 carried,
                 length,
                 k,
             },
-            order,
-            false,
-            feature_sets.to_vec(),
-            Function::single_candidate(
-                Function::selection_variant(selection, k, registers, lanes),
-                count,
-            ),
-        )
-    }
-
-    /// `selection_variant` returns the single candidate of a top-k function: the
-    /// selection network of [`topk_sorter_file`] over `registers` registers of
-    /// `lanes` lanes, with the three lists of design decision D24 that say which
-    /// positions the network keeps.
-    fn selection_variant(
-        selection: &SelectionNetwork,
-        k: u16,
-        registers: u16,
-        lanes: u16,
-    ) -> Variant {
-        Variant {
+            None => ListingKind::TopK {
+                element: key,
+                length,
+                k,
+            },
+        };
+        let variant = Variant {
             network: selection.network().clone(),
             source: Source::Selection {
-                path: topk_sorter_file(k),
+                path: sorter_file(k),
                 registers,
                 lanes,
             },
             selection: Some(Selection::of(selection)),
-        }
+        };
+        Function::base(
+            kind,
+            order,
+            carried.is_none(),
+            feature_sets.to_vec(),
+            Function::single_candidate(variant, feature_sets.len()),
+        )
     }
 
     /// `merge` returns the function that merges two sorted arrays of `half` values
@@ -1380,8 +1258,6 @@ impl Function {
             ListingKind::GpuSort {
                 key: element,
                 length,
-                arch: GPU_ARCH,
-                version: GPU_VERSION,
             },
             order,
             false,

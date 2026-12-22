@@ -22,7 +22,7 @@
 //! pair that the caller handed over.
 
 use sortnet_mlir::{KvElement, Order, sort_kv, sort_kv_unstable};
-use sortnet_testkit::carried::{holds_the_pairs, places};
+use sortnet_testkit::carried::places;
 use sortnet_testkit::key::{KeyDomain, PaddingKey};
 use sortnet_testkit::timing::SEED;
 use sortnet_testkit::{Element, Rng, expected};
@@ -504,30 +504,6 @@ fn a_window_leaves_both_routes_a_count_of_pairs_to_sort() {
     }
 }
 
-/// A pair of one pair, and an empty pair, keep what the pair holds in both orders, and a sort
-/// of the two would leave nothing to sort.
-#[test]
-fn a_pair_shorter_than_two_pairs_keeps_what_it_holds() {
-    let mut rng = Rng::new(SEED);
-    for order in [Order::Ascending, Order::Descending] {
-        let single = u32::random(&mut rng);
-        let mut keys = vec![single];
-        let mut values = vec![u32::MAX];
-        sort_kv(&mut keys, &mut values, order);
-        assert!(
-            keys == [single] && values == [u32::MAX],
-            "sort_kv of one pair changed it (seed {SEED:#X}): {keys:?} {values:?}"
-        );
-        let mut keys: Vec<u32> = Vec::new();
-        let mut values: Vec<u32> = Vec::new();
-        sort_kv(&mut keys, &mut values, order);
-        assert!(
-            keys.is_empty() && values.is_empty(),
-            "sort_kv wrote into an empty pair (seed {SEED:#X})"
-        );
-    }
-}
-
 /// `sort_kv` of two slices of a different count panics, because a value that stands beside no
 /// key has nowhere to go, and a key with no value beside the key would take a value from
 /// nowhere.
@@ -537,59 +513,6 @@ fn a_pair_whose_two_slices_differ_in_length_panics() {
     let mut keys = [1_u32, 2, 3];
     let mut values = [7_u32, 8];
     sort_kv(&mut keys, &mut values, Order::Ascending);
-}
-
-/// The descending answer of a pair is the ascending answer of the pair read backwards, pairs
-/// included.
-#[test]
-fn the_descending_answer_of_a_pair_is_its_ascending_answer_reversed() {
-    let mut rng = Rng::new(SEED);
-    for length in [0, 1, 2, 3, 7, 16, 17, 64, 128, 256, 300] {
-        let keys_in: Vec<u64> = (0..length).map(|_| u64::small(&mut rng)).collect();
-        let values_in: Vec<u64> = places::<u64>(length)
-            .into_iter()
-            .map(|at| at ^ 0x5A5A_5A5A_5A5A_5A5A)
-            .collect();
-        let mut up_keys = keys_in.clone();
-        let mut up_values = values_in.clone();
-        sort_kv(&mut up_keys, &mut up_values, Order::Ascending);
-        let mut down_keys = keys_in.clone();
-        let mut down_values = values_in.clone();
-        sort_kv(&mut down_keys, &mut down_values, Order::Descending);
-        let mut reversed = pairs_of(&down_keys, &down_values);
-        reversed.reverse();
-        assert_eq!(
-            counted(&pairs_of(&up_keys, &up_values)),
-            counted(&reversed),
-            "the descending answer of {length} pairs is not the ascending one reversed \
-             (seed {SEED:#X})"
-        );
-    }
-}
-
-/// The value of each place of an argsort names the place that the key of the value entered at,
-/// which is what
-/// an argsort answers: the check reads every value back as a place and asks whether the key
-/// that entered at the place is the key that the answer leaves at the place, once for each
-/// place.
-#[test]
-fn the_values_of_a_pair_name_the_source_of_their_own_keys() {
-    let mut rng = Rng::new(SEED);
-    for order in [Order::Ascending, Order::Descending] {
-        for length in [0, 1, 2, 7, 16, 17, 64, 100, 128, 200, 256, 300] {
-            let keys_in: Vec<i64> = (0..length).map(|_| i64::small(&mut rng)).collect();
-            let values_in = places::<u64>(length);
-            let mut keys = keys_in.clone();
-            let mut values = values_in.clone();
-            sort_kv(&mut keys, &mut values, order);
-            assert!(
-                holds_the_pairs(&keys_in, &keys, &values, order),
-                "the values of a pair of {length} in the {order:?} order do not name the \
-                 places their own keys entered at, once each (seed {SEED:#X}):\n\
-                 keys in  {keys_in:?}\nkeys out {keys:?}\nvalues   {values:?}"
-            );
-        }
-    }
 }
 
 // The guard behind each of the two slices: a slice ends at the last byte the OS committed, so

@@ -17,12 +17,10 @@
 use std::path::{Path, PathBuf};
 
 use crate::files;
-use crate::generation::MLIR_DIR;
+use crate::generation::{GENERATED, MLIR_DIR};
 use crate::gpu::GPU_COUNTS_MD;
+use crate::threads;
 use crate::toolchain::run_command;
-
-/// The folder of the generated files, in the repository and in an archive.
-const GENERATED: &str = "generated";
 
 /// The folder and the file of `generated/` that no digest covers and no archive holds. No
 /// build and no test reads either of the two. [`MLIR_DIR`] holds most of the bytes of
@@ -52,6 +50,10 @@ const UNPACKED: &str = "build/fetched";
 /// The count of hexadecimal digits of a hash that `git hash-object` prints.
 const HASH_DIGITS: usize = 40;
 
+/// The files that one run of `git` hashes, and the runs at one time.
+const HASHED_AT_ONCE: usize = 1_000;
+const HASHERS: usize = 8;
+
 /// `Digest` names the published files of a folder: the hash of the list of the files,
 /// where each line holds the hash and the path of one file. Two folders share a digest
 /// only when the folders hold the same published files with the same bytes.
@@ -63,26 +65,23 @@ impl Digest {
     /// content of `generated/`. `git` hashes the bytes as the bytes stand, so a
     /// line-ending setting of the machine changes no digest.
     fn of_folder(dir: &Path) -> Result<Digest, String> {
-        let mut names = files::files_below(dir, &[])?
-            .iter()
-            .map(|path| {
-                path.strip_prefix(dir)
-                    .map(crate::shown)
-                    .map_err(|e| format!("{}: {e}", crate::shown(path)))
-            })
-            .collect::<Result<Vec<String>, String>>()?;
+        let mut names = files::names_below(dir)?;
         names.retain(|name| {
             let path = Path::new(GENERATED).join(name);
             !UNPUBLISHED.iter().any(|entry| path.starts_with(entry))
         });
-        names.sort();
         // `git` reads a relative path from the top folder of the repository, whatever the
         // current folder is, so `git` gets full paths.
         let paths: Vec<String> = names
             .iter()
             .map(|name| crate::shown(&dir.join(name)))
             .collect();
-        let hashes = git_hash(&["--no-filters", "--stdin-paths"], &lines(&paths))?;
+        // The files hold 700 MB, so several runs of `git` share the paths.
+        let chunks: Vec<&[String]> = paths.chunks(HASHED_AT_ONCE).collect();
+        let hashes = threads::in_order(threads::at_most(HASHERS), chunks.len(), |at| {
+            git_hash(&["--no-filters", "--stdin-paths"], &lines(chunks[at]))
+        });
+        let hashes: String = hashes.into_iter().collect::<Result<_, String>>()?;
         let hashes: Vec<&str> = hashes.lines().collect();
         if hashes.len() != names.len() {
             return Err(format!(

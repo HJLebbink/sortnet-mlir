@@ -23,10 +23,6 @@ use crate::fixtures;
 /// The file, below the repository root, that holds one digest per stage-1 file.
 const RECORDED: &str = "xtask/tests/stage1-digests.tsv";
 
-/// The word the digest file holds for the aligned form, whose listing carries the
-/// symbol of the function alone and no word of the form ([`Form::word`]).
-const ALIGNED: &str = "aligned";
-
 /// The lines that open the digest file: what the file holds and which test writes it.
 const HEADER: &str = concat!(
     "# One line per stage-1 file that `cargo xtask gen` writes.\n",
@@ -63,7 +59,7 @@ impl Item {
         let place = self
             .feature_set
             .map_or(GPU_ARCH, |feature_set| feature_set.name);
-        let form = self.form.word().unwrap_or(ALIGNED);
+        let form = self.form.name();
         format!(
             "{}/{}/{}/{}",
             self.function.symbol, place, form, self.candidate
@@ -73,22 +69,13 @@ impl Item {
     /// `text` returns the stage-1 text the writer makes for the file, asked for the
     /// way the lowering of [`crate::generation::lower_all`] asks for it.
     fn text(&self) -> String {
-        let variant = &self.variants[self.candidate];
-        match self.form {
-            Form::Aligned => {
-                let feature_set = self
-                    .feature_set
-                    .expect("the aligned form is a listing of a CPU feature set");
-                self.function
-                    .stage1(variant, &self.function.name_at(feature_set))
-            }
-            Form::Pointer => self.function.stage1_masked(variant),
-            Form::Parts => self.function.stage1_parts(variant),
-            Form::Multi => match self.feature_set {
-                Some(_) => self.function.stage1_multi(variant),
-                None => self.function.stage1_kernel(variant),
-            },
-        }
+        let name = match (self.feature_set, self.form) {
+            (Some(feature_set), Form::Aligned) => self.function.name_at(feature_set),
+            (Some(_), form) => self.function.form_symbol(form),
+            (None, _) => self.function.symbol.clone(),
+        };
+        self.function
+            .stage1_named(&self.variants[self.candidate], self.form, &name)
     }
 }
 
@@ -100,15 +87,7 @@ impl Item {
 /// eighth.
 fn items() -> Vec<Item> {
     let mut items = Vec::new();
-    for family in [
-        fixtures::sorts(),
-        fixtures::topks(),
-        fixtures::topk_checks(),
-        fixtures::key_values(),
-        fixtures::stable_key_values(),
-        fixtures::topk_key_values(),
-        fixtures::merges(),
-    ] {
+    for family in fixtures::cpu_families() {
         for function in family {
             for (at, feature_set) in function.feature_sets().iter().copied().enumerate() {
                 let variants = &function.candidates()[at];

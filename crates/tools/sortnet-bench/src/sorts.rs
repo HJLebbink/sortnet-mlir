@@ -290,24 +290,10 @@ macro_rules! bench_row {
      $method:ident, $feature_set:ident) => {
         sortnet_testkit::offer_at!(
             $feature_set,
-            facts bench_at!((
+            on_target bench_row_body!((
                 $bench, $feature_sets, $ty, $n, $element, $order, $mode, $method
             ))
         );
-    };
-}
-
-/// `bench_at!` is the handler of that table for one row. Only the target that assembles
-/// the listing times the listing. The program applies that gate here, because `Xss` and
-/// `Vqsort` stand behind the cfg of the architecture that builds each library.
-macro_rules! bench_at {
-    (x86, $token:path, $label:literal, $bits:literal, $word:ident, $row:tt) => {
-        #[cfg(sortnet_asm_x86)]
-        bench_row_body!($word, $row);
-    };
-    (arm, $token:path, $label:literal, $bits:literal, $word:ident, $row:tt) => {
-        #[cfg(sortnet_asm_arm)]
-        bench_row_body!($word, $row);
     };
 }
 
@@ -318,7 +304,7 @@ macro_rules! bench_at {
 /// `sortnet_testkit::columns::listing_implementation` gives that name, which is how
 /// `cargo xtask bench` looks the rows of a feature set up in the table of the run.
 macro_rules! bench_row_body {
-    ($word:ident,
+    ($token:path, $word:ident,
      ($bench:expr, $feature_sets:expr, $ty:ty, $n:literal, $element:expr, $order:expr,
       $mode:expr, $method:ident)) => {
         if let Some(token) = $feature_sets.$word {

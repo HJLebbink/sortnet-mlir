@@ -33,6 +33,7 @@
 //! of a tool for many functions in one run to the output of a run per function, which
 //! is what lets the generator lower in batches.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::cache::Stage;
@@ -43,38 +44,29 @@ use crate::generation::{
     FEATURE_SETS, FeatureSet, ForcedLowering, Ordering, TO_LLVM_IR, limits_track, llc_flags,
     pipeline_run,
 };
+use crate::threads;
 use crate::toolchain::{Toolchain, run_command};
 
-/// The folders that hold MLIR tests.
-const TEST_DIRS: [&str; 1] = ["dialect/test"];
+/// The folder of the MLIR tests.
+const TEST_DIR: &str = "dialect/test";
 
 pub(crate) fn run(root: &Path, args: &LlvmRoot) -> Result<(), String> {
     let toolchain = Toolchain::find(args.llvm_root.as_deref())?;
     let dialect_bin = crate::dialect::build(root, toolchain.root())?;
     check_format(&toolchain, root)?;
     let substitutions = substitutions();
-    let mut tests = Vec::new();
-    for dir in TEST_DIRS {
-        collect(&root.join(dir), &mut tests)?;
-    }
+    let mut tests = crate::files::files_below(&root.join(TEST_DIR), &["mlir"])?;
     tests.sort();
     // The test files share nothing, and each test file spends time inside the
     // tools of a RUN line, so one thread runs one test file. The line of a test
     // file is printed in the order of the files, after every thread has finished,
     // and not in the order the threads finish.
-    let outcomes: Vec<(String, Result<usize, String>)> = std::thread::scope(|scope| {
-        let (tools, driver, names) = (&toolchain, &dialect_bin, &substitutions);
-        let running: Vec<_> = tests
-            .iter()
-            .map(|test| {
-                let shown = crate::shown(test.strip_prefix(root).unwrap_or(test));
-                scope.spawn(move || (shown, run_test(tools, driver, names, test)))
-            })
-            .collect();
-        running
-            .into_iter()
-            .map(|handle| handle.join().expect("an MLIR test thread does not panic"))
-            .collect()
+    let cores = threads::at_most(usize::MAX);
+    let outcomes = threads::in_order(cores, tests.len(), |at| {
+        let test = &tests[at];
+        let shown = crate::shown(test.strip_prefix(root).unwrap_or(test));
+        let lines = run_test(&toolchain, &dialect_bin, &substitutions, test);
+        (shown, lines)
     });
     let mut failures = Vec::new();
     for (shown, outcome) in &outcomes {
@@ -89,7 +81,7 @@ pub(crate) fn run(root: &Path, args: &LlvmRoot) -> Result<(), String> {
     }
     if failures.is_empty() {
         println!("{} MLIR tests passed", tests.len());
-        let sortnet_opt = dialect_bin.join(format!("sortnet-opt{}", std::env::consts::EXE_SUFFIX));
+        let sortnet_opt = crate::toolchain::exe_path(&dialect_bin, "sortnet-opt");
         let functions = catalog::functions(&mut catalog::Inputs::new(root)?)?;
         let cases = route_cases(&functions);
         let routes = check_routes(&sortnet_opt, &cases)?;
@@ -161,29 +153,9 @@ fn route_cases(functions: &[catalog::Function]) -> Vec<RouteCase<'_>> {
 /// offer the second route of design decision D5, names another route than the pass
 /// took.
 fn check_routes(sortnet_opt: &Path, cases: &[RouteCase<'_>]) -> Result<usize, String> {
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    let answers: Vec<Result<Route, String>> = std::thread::scope(|scope| {
-        let running: Vec<_> = cases
-            .chunks(cases.len().div_ceil(threads).max(1))
-            .map(|chunk| {
-                scope.spawn(move || {
-                    chunk
-                        .iter()
-                        .map(|&(function, feature_set, variant)| {
-                            route_differs(sortnet_opt, function, feature_set, variant)
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        running
-            .into_iter()
-            .flat_map(|handle| {
-                handle
-                    .join()
-                    .expect("a routing check thread does not panic")
-            })
-            .collect()
+    let answers = threads::in_order(threads::at_most(usize::MAX), cases.len(), |at| {
+        let (function, feature_set, variant) = cases[at];
+        route_differs(sortnet_opt, function, feature_set, variant)
     });
     let mut compared = 0;
     let mut differing = Vec::new();
@@ -233,7 +205,7 @@ fn check_batches(
             .take(BATCH_CASES)
             .map(|(function, _, variant)| {
                 (
-                    function.stage1(variant, &function.symbol),
+                    function.stage1(variant, catalog::Form::Aligned),
                     function.symbol.as_str(),
                 )
             })
@@ -311,7 +283,7 @@ fn route_differs(
     feature_set: &FeatureSet,
     variant: &catalog::Variant,
 ) -> Result<Route, String> {
-    let stage1 = function.stage1(variant, &function.symbol);
+    let stage1 = function.stage1(variant, catalog::Form::Aligned);
     let lowered = |forcing: Option<ForcedLowering>| {
         let pipeline = pipeline_run(feature_set, Ordering::Machine, false, forcing);
         run_command(sortnet_opt, &[pipeline.as_str()], stage1.as_bytes(), None)
@@ -350,34 +322,37 @@ fn route_differs(
     }))
 }
 
-/// `substitutions` returns each substitution name with the text that stands for
-/// the name, apart from `%s` and `%S`. The aligned form and the machine ordering
-/// stand for the listing that `cargo xtask gen` writes first for a function, which is
-/// the one a RUN line of a test compares its `llc` output against. The longest name comes
-/// first, because `run_test` replaces the names in order and `%llc-avx512` also opens
-/// `%llc-avx512fp16`.
-fn substitutions() -> Vec<(String, String)> {
-    let mut list = Vec::new();
-    for feature_set in &FEATURE_SETS {
-        list.push((
-            format!("%llc-{}", feature_set.name),
-            format!("llc {}", llc_flags(feature_set).join(" ")),
-        ));
-        list.push((
-            format!("%lower-cpu-{}", feature_set.name),
-            pipeline_run(feature_set, Ordering::Machine, false, None),
-        ));
-    }
-    list.sort_by_key(|(name, _)| std::cmp::Reverse(name.len()));
-    list
+/// `substitutions` returns the text that stands for each `%` name of a RUN line, apart from
+/// `%s` and `%S`. The aligned form and the machine ordering stand for the listing that
+/// `cargo xtask gen` writes first for a function, which a RUN line compares its `llc` output
+/// against.
+fn substitutions() -> BTreeMap<String, String> {
+    let of_row = |row: &FeatureSet| {
+        let llc = format!("llc {}", llc_flags(row).join(" "));
+        let lower = pipeline_run(row, Ordering::Machine, false, None);
+        [
+            (format!("llc-{}", row.name), llc),
+            (format!("lower-cpu-{}", row.name), lower),
+        ]
+    };
+    FEATURE_SETS.iter().flat_map(of_row).collect()
 }
 
-fn collect(dir: &Path, tests: &mut Vec<PathBuf>) -> Result<(), String> {
-    if !dir.is_dir() {
-        return Ok(());
+/// `substituted` returns `command` with the text of each `%` name, which `text_of` returns.
+fn substituted<'a>(
+    command: &str,
+    text_of: impl Fn(&str) -> Option<&'a str>,
+) -> Result<String, String> {
+    let mut parts = command.split('%');
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let ends_name = |c: char| !c.is_ascii_alphanumeric() && c != '-';
+        let (name, rest) = part.split_at(part.find(ends_name).unwrap_or(part.len()));
+        let text = text_of(name).ok_or_else(|| format!("no text stands for %{name}"))?;
+        out.push_str(text);
+        out.push_str(rest);
     }
-    tests.extend(crate::files::files_below(dir, &["mlir"])?);
-    Ok(())
+    Ok(out)
 }
 
 /// The folders that hold the C++ files of the dialect.
@@ -411,7 +386,7 @@ fn check_format(toolchain: &Toolchain, root: &Path) -> Result<(), String> {
 fn run_test(
     toolchain: &Toolchain,
     dialect_bin: &Path,
-    substitutions: &[(String, String)],
+    substitutions: &BTreeMap<String, String>,
     test: &Path,
 ) -> Result<usize, String> {
     let text = crate::files::read_file(test)?;
@@ -422,18 +397,18 @@ fn run_test(
         let Some(command) = line.trim_start().strip_prefix("// RUN:") else {
             continue;
         };
-        let mut command = command.to_string();
-        for (name, value) in substitutions {
-            command = command.replace(name.as_str(), value);
-        }
-        let command = command.replace("%s", &file).replace("%S", &dir);
+        let command = substituted(command, |name| match name {
+            "s" => Some(file.as_str()),
+            "S" => Some(dir.as_str()),
+            name => substitutions.get(name).map(String::as_str),
+        })?;
         let mut input = String::new();
         for stage in command.split(" | ") {
             let words = words(stage);
             let (program, args) = words
                 .split_first()
                 .ok_or("an empty command in a RUN line")?;
-            let built = dialect_bin.join(format!("{program}{}", std::env::consts::EXE_SUFFIX));
+            let built = crate::toolchain::exe_path(dialect_bin, program);
             let tool = toolchain.path(program);
             let program = if built.is_file() {
                 built
@@ -478,19 +453,25 @@ fn words(command: &str) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{substitutions, words};
+    use super::{substituted, words};
 
-    /// A RUN line names one feature set, so the runner never replaces a name inside a
-    /// longer name that comes later in the list.
+    /// A RUN line takes the text of the whole name behind `%`, also where the name of another
+    /// feature set opens the name, and a name without a text is an error.
     #[test]
-    fn a_longer_substitution_name_comes_before_the_name_that_opens_it() {
-        let names: Vec<String> = substitutions().into_iter().map(|(name, _)| name).collect();
-        for (at, name) in names.iter().enumerate() {
-            let later = names[at + 1..]
-                .iter()
-                .find(|later| later.starts_with(name.as_str()));
-            assert_eq!(later, None, "{name} comes first");
-        }
+    fn a_run_line_takes_the_text_of_the_whole_name() {
+        let text_of = |name: &str| match name {
+            "s" => Some("a.mlir"),
+            "llc-avx512" => Some("llc -one"),
+            "llc-avx512fp16" => Some("llc -two"),
+            _ => None,
+        };
+        let run = |command| substituted(command, text_of);
+        assert_eq!(
+            run("opt %s | %llc-avx512"),
+            Ok("opt a.mlir | llc -one".into())
+        );
+        assert_eq!(run("%llc-avx512fp16 -o -"), Ok("llc -two -o -".into()));
+        assert!(run("%llc-avx521").is_err());
     }
 
     /// A blank splits two words of one command of a RUN line, and the blanks inside a

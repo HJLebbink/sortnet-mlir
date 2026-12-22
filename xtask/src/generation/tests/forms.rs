@@ -37,13 +37,19 @@ fn the_multi_form_ranks_the_candidates_of_its_own_list() {
     function.extra_forms = true;
     let (feature_set, candidates) = fixtures::at_feature_set(&function, NEON_SET);
     let variant = &candidates[0];
-    let build = FeatureSetBuild {
+    let build = FeatureSetBuild::new(
         feature_set,
-        built: form_candidates(variant, "sortnet_lower_two_u32_asc", [1, 9]),
-        masked: Vec::new(),
-        multi: form_candidates(variant, "sortnet_lower_two_u32_asc_multi", [9, 1]),
-        parts: Vec::new(),
-    };
+        [
+            (
+                Form::Aligned,
+                form_candidates(variant, "sortnet_lower_two_u32_asc", [1, 9]),
+            ),
+            (
+                Form::Multi,
+                form_candidates(variant, "sortnet_lower_two_u32_asc_multi", [9, 1]),
+            ),
+        ],
+    );
     let lowered = emit(&function, &[build], &select::TimedWinners::new());
     let aligned = listing_of(&lowered, "neon", &function.symbol).expect("the aligned listing");
     let multi = listing_of(&lowered, "neon", &function.form_symbol(Form::Multi))
@@ -92,13 +98,23 @@ fn the_parts_form_of_a_drop_in_sort_follows_the_aligned_form() {
     let function = a_parts_sort();
     let (feature_set, candidates) = fixtures::at_feature_set(function, NEON_SET);
     let variant = &candidates[0];
-    let build = FeatureSetBuild {
+    let build = FeatureSetBuild::new(
         feature_set,
-        built: form_candidates(variant, function.symbol.as_str(), [1, 9]),
-        masked: Vec::new(),
-        multi: form_candidates(variant, function.form_symbol(Form::Multi).as_str(), [1, 1]),
-        parts: form_candidates(variant, function.form_symbol(Form::Parts).as_str(), [9, 1]),
-    };
+        [
+            (
+                Form::Aligned,
+                form_candidates(variant, function.symbol.as_str(), [1, 9]),
+            ),
+            (
+                Form::Multi,
+                form_candidates(variant, function.form_symbol(Form::Multi).as_str(), [1, 1]),
+            ),
+            (
+                Form::Parts,
+                form_candidates(variant, function.form_symbol(Form::Parts).as_str(), [9, 1]),
+            ),
+        ],
+    );
     let lowered = emit(function, &[build], &select::TimedWinners::new());
     let parts = listing_of(&lowered, NEON_SET, &function.form_symbol(Form::Parts))
         .expect("the parts listing");
@@ -125,17 +141,27 @@ fn the_pointer_form_of_a_drop_in_sort_follows_the_aligned_form() {
     let function = sort("sortnet_sort_u32_16_asc");
     let (feature_set, candidates) = fixtures::at_feature_set(function, AVX512_SET);
     let variant = &candidates[0];
-    let build = FeatureSetBuild {
+    let build = FeatureSetBuild::new(
         feature_set,
-        built: form_candidates(variant, function.symbol.as_str(), [1, 9]),
-        masked: form_candidates(
-            variant,
-            function.form_symbol(Form::Pointer).as_str(),
-            [9, 1],
-        ),
-        multi: form_candidates(variant, function.form_symbol(Form::Multi).as_str(), [1, 1]),
-        parts: Vec::new(),
-    };
+        [
+            (
+                Form::Aligned,
+                form_candidates(variant, function.symbol.as_str(), [1, 9]),
+            ),
+            (
+                Form::Pointer,
+                form_candidates(
+                    variant,
+                    function.form_symbol(Form::Pointer).as_str(),
+                    [9, 1],
+                ),
+            ),
+            (
+                Form::Multi,
+                form_candidates(variant, function.form_symbol(Form::Multi).as_str(), [1, 1]),
+            ),
+        ],
+    );
     assert_eq!(
         masked_candidate(function, &build, 0, build.feature_set),
         0,

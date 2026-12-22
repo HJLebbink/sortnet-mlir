@@ -91,7 +91,7 @@ fn check<T: Element, const N: usize, const K: usize>(
     name: &str,
     top: &TopK<T, N, K>,
     input: &Input<T, N>,
-    end: End,
+    wanted: &[T],
     seed: u64,
 ) {
     let Input {
@@ -99,7 +99,6 @@ fn check<T: Element, const N: usize, const K: usize>(
         kind,
         zero_one: _,
     } = *input;
-    let wanted = kept::<T, K>(&input, end);
     // The memory of the answer, with a guard of the type of the answer on each side. A
     // write outside the `K` answers shows up as a guard that changed.
     let mut buffer = Guarded::<T>::new(&mut Rng::new(seed), K);
@@ -113,7 +112,7 @@ fn check<T: Element, const N: usize, const K: usize>(
         buffer.memory(),
     );
     assert!(
-        keeps(&answer, &wanted),
+        keeps(&answer, wanted),
         "{name} keeps the wrong values on the {kind} input (seed {seed:#X}):\n\
          input  {input:?}\nanswer {:?}\nwanted {wanted:?}",
         expected(&answer, Order::Ascending),
@@ -143,10 +142,10 @@ fn run<T: Element, const N: usize, const K: usize>(
     let seed = SEED;
     let mut rng = Rng::new(seed);
     let inputs = inputs::<T, N>(&mut rng, RANDOM_INPUTS, name, &shapes(end, K));
-    for (which, top) in functions {
-        let label = format!("{name} at {which}");
-        for input in &inputs {
-            check(&label, top, input, end, seed);
+    for input in &inputs {
+        let wanted = kept::<T, K>(&input.values, end);
+        for (which, top) in functions {
+            check(&format!("{name} at {which}"), top, input, &wanted, seed);
         }
     }
 }
@@ -234,62 +233,6 @@ include!(concat!(
     "/../../../generated/rust/topk_smallest_functions.rs"
 ));
 
-/// The two forms of one shape take the answers of the two forms from opposite ends of
-/// the order, so the check of the smallest forms has to fail a function that kept the
-/// largest. The wrong version here is the largest listing of the shape of 32 `u32`
-/// values answering with 8, which the family holds in both forms: on an input whose two
-/// ends hold different values, the answer of the wrong version is not the `K` smallest
-/// of a plain sort, and a run of the check over such inputs catches every wrong answer.
-#[cfg(not(sortnet_asm_arm))]
-#[test]
-fn a_function_that_kept_the_largest_values_fails_the_check_of_the_smallest_forms() {
-    sortnet_testkit::with_token!(
-        Avx512 as "AVX-512",
-        report "the check of the smallest forms is not run at that feature set",
-        otherwise {},
-        |token| {
-            const N: usize = 32;
-            const K: usize = 8;
-            let seed = SEED;
-            let mut rng = Rng::new(seed);
-            let mut passed = 0;
-            let mut checked = 0;
-            for _ in 0..1_000 {
-                let values: [u32; N] = std::array::from_fn(|_| u32::random(&mut rng));
-                let mut sorted = values;
-                u32::reference(&mut sorted);
-                let largest = kept::<u32, K>(&sorted, End::Largest);
-                let smallest = kept::<u32, K>(&sorted, End::Smallest);
-                // One kind of input that both ends answer alike: the values of the input
-                // are all equal, so the sort keeps equal values at either end and no
-                // check can tell the two forms apart on the input.
-                if largest
-                    .iter()
-                    .zip(&smallest)
-                    .all(|(&a, &b)| u32::same(a, b))
-                {
-                    continue;
-                }
-                checked += 1;
-                let mut answer = [0_u32; K];
-                token.topk_u32_32_k8(&Aligned(values), &mut answer);
-                passed += usize::from(keeps(&answer, &smallest));
-            }
-            assert!(
-                checked > 0,
-                "every one of the 1_000 random inputs of 32 u32 values answered the two ends \
-                 of the order alike, so the run tested nothing (seed {seed:#X})"
-            );
-            assert_eq!(
-                passed, 0,
-                "the largest listing of the shape passed the check of the smallest forms on \
-                 {passed} of its {checked} inputs, so that check does not tell the two ends \
-                 apart (seed {seed:#X})"
-            );
-        }
-    );
-}
-
 /// `reject_the_other_end` fails when no `what` of `name` told the two ends of the
 /// order apart, or when the listing of one end answered as the other end on any input.
 /// `checked` counts the inputs that told the two ends apart and `passed` the inputs
@@ -306,89 +249,42 @@ fn reject_the_other_end(what: &str, name: &str, checked: usize, passed: usize, s
     );
 }
 
-/// `the_other_end_is_rejected` runs `largest`, the largest listing of one shape,
-/// through the reference of the smallest forms over random inputs whose two ends
-/// hold different values, and fails when the listing answers with the `K` smallest
-/// on any input. The largest listing of a shape is the wrong version of the
-/// smallest form, which makes the run a check of the check. An input whose two ends
-/// hold equal values says nothing: no check can tell the two forms apart on such an
-/// input.
-fn the_other_end_is_rejected<T: Element, const N: usize, const K: usize>(
+/// `the_other_end_is_rejected` runs `largest`, a listing that answers with the largest values
+/// of a shape, through the reference of the smallest forms, and fails when the listing answers
+/// with the `K` smallest values on any input. The listing is a wrong version of the smallest
+/// form, so the run checks the check. An input whose two ends hold equal values tells nothing
+/// apart and does not count.
+fn the_other_end_is_rejected<T: Element, const K: usize>(
     name: &str,
-    largest: &TopK<T, N, K>,
+    length: usize,
+    largest: impl Fn(&[T], &mut [T; K]),
 ) {
     // Random inputs per shape.
     const INPUTS: usize = 1_000;
-    let seed = SEED;
-    let mut rng = Rng::new(seed);
+    let mut rng = Rng::new(SEED);
     let mut passed = 0;
     let mut checked = 0;
     for _ in 0..INPUTS {
-        let values: [T; N] = std::array::from_fn(|_| T::random(&mut rng));
-        let mut sorted = values;
-        T::reference(&mut sorted);
-        let smallest = kept::<T, K>(&sorted, End::Smallest);
-        if kept::<T, K>(&sorted, End::Largest)
-            .iter()
-            .zip(&smallest)
-            .all(|(&a, &b)| T::same(a, b))
-        {
+        let values: Vec<T> = (0..length).map(|_| T::random(&mut rng)).collect();
+        let smallest = kept::<T, K>(&values, End::Smallest);
+        if keeps(&kept::<T, K>(&values, End::Largest), &smallest) {
             continue;
         }
         checked += 1;
         // The answers start as random values of the type, because an array of random
         // values may not be built from a parameter. The function writes every answer.
         let mut answer: [T; K] = std::array::from_fn(|_| T::random(&mut rng));
-        largest(&Aligned(values), &mut answer);
+        largest(&values, &mut answer);
         passed += usize::from(keeps(&answer, &smallest));
     }
-    reject_the_other_end("input", name, checked, passed, seed);
+    reject_the_other_end("input", name, checked, passed, SEED);
 }
 
-/// The largest listing of a shape is a deliberately wrong version of the smallest
-/// form of the shape, and the check of the smallest forms has to reject the wrong
-/// version: on an input
-/// whose two ends hold different values, the answer of the largest listing is not
-/// the `K` smallest of a plain sort. The shapes here are the shapes that the family
-/// grew by, the two counts of `k` beside 8, a new 8-bit width, a new 16-bit one, and the
-/// widest array of the family.
-#[cfg(not(sortnet_asm_arm))]
-#[test]
-fn the_largest_form_of_each_new_shape_fails_the_check_of_its_smallest_form() {
-    sortnet_testkit::with_token!(
-        Avx512 as "AVX-512",
-        report "the check of the two ends is not run at that feature set",
-        otherwise {},
-        |token| {
-            let u32_128_k4: TopK<u32, 128, 4> =
-                Box::new(move |values, out| token.topk_u32_128_k4(values, out));
-            the_other_end_is_rejected("topk_u32_128_k4", &u32_128_k4);
-            let u32_512_k16: TopK<u32, 512, 16> =
-                Box::new(move |values, out| token.topk_u32_512_k16(values, out));
-            the_other_end_is_rejected("topk_u32_512_k16", &u32_512_k16);
-            let u8_128_k8: TopK<u8, 128, 8> =
-                Box::new(move |values, out| token.topk_u8_128_k8(values, out));
-            the_other_end_is_rejected("topk_u8_128_k8", &u8_128_k8);
-            let i16_256_k8: TopK<i16, 256, 8> =
-                Box::new(move |values, out| token.topk_i16_256_k8(values, out));
-            the_other_end_is_rejected("topk_i16_256_k8", &i16_256_k8);
-            let u8_2048_k16: TopK<u8, 2048, 16> =
-                Box::new(move |values, out| token.topk_u8_2048_k16(values, out));
-            the_other_end_is_rejected("topk_u8_2048_k16", &u8_2048_k16);
-        }
-    );
-}
-
-/// The check of the two ends again at one CPU feature set of the family that design
-/// decision D24 did not build, for every feature set that the family stands at beside
-/// the AVX-512 one ([`push_topk_feature_sets!`]). The shapes are the two smallest of
-/// the feature set, the wider of the two the widest that the register counts of the feature
-/// set pay for,
-/// and the two are new functions of no other feature set: at the AVX2 feature set the 8
-/// largest of 64 `u32` in two registers and of 32 in four, at the SSE4.2 feature set
-/// the 8 largest of 32 `u8` and of 32 `u16`, at the two Arm feature sets the 4 largest
-/// of 128 `u8` and of 32 `u32`, which the `Sve2` token answers with the NEON listing
-/// of (design decision D23).
+/// `topk_other_end_at!` writes the check of the two ends for shapes of some CPU feature sets.
+/// The shapes are the shapes that the family grew by beside the first one: the counts of `k`
+/// beside 8, the 8-bit and 16-bit widths, the widest array of the family, and the two
+/// smallest shapes of each feature set below AVX-512 (design decision D24). The `Sve2` token
+/// answers with the NEON listing (design decision D23).
 macro_rules! topk_other_end_at {
     ($name:ident, $which:literal,
       [ $( [ $($feature_set:ident),* ], $method:ident, $ty:ty, $n:literal, $kept:literal ),*
@@ -412,12 +308,52 @@ macro_rules! topk_other_end_at {
                 }
                 for (feature_set, listing) in &largest {
                     let label = format!("{} at {feature_set}", stringify!($method));
-                    the_other_end_is_rejected(&label, listing);
+                    the_other_end_is_rejected::<$ty, $kept>(&label, $n, |values, out| {
+                        let values = values.try_into().expect("an array of the shape");
+                        listing(&Aligned(values), out);
+                    });
                 }
             )*
         }
     };
 }
+
+topk_other_end_at!(
+    the_largest_form_of_each_new_shape_at_avx512_fails_the_check_of_its_smallest_form,
+    "AVX-512",
+    [
+        [avx512],
+        topk_u32_32_k8,
+        u32,
+        32,
+        8,
+        [avx512],
+        topk_u32_128_k4,
+        u32,
+        128,
+        4,
+        [avx512],
+        topk_u32_512_k16,
+        u32,
+        512,
+        16,
+        [avx512],
+        topk_u8_128_k8,
+        u8,
+        128,
+        8,
+        [avx512],
+        topk_i16_256_k8,
+        i16,
+        256,
+        8,
+        [avx512],
+        topk_u8_2048_k16,
+        u8,
+        2048,
+        16
+    ]
+);
 
 topk_other_end_at!(
     the_largest_form_of_each_new_shape_at_avx2_fails_the_check_of_its_smallest_form,
@@ -932,44 +868,6 @@ include!(concat!(
     "/../../../generated/rust/topk_multi_functions.rs"
 ));
 
-/// `the_other_end_of_the_pointer_is_rejected` runs the masked listing that answers with
-/// the largest values of a shape through the reference of the smallest forms, over
-/// random inputs whose two ends hold different values, and fails when the listing
-/// answers with the `K` smallest on any input. The largest listing of a shape is the
-/// deliberately wrong version of the smallest form of the shape, and the run is the check of that
-/// check (design decisions D24 and D21).
-#[cfg(not(sortnet_asm_arm))]
-fn the_other_end_of_the_pointer_is_rejected<T, const K: usize>(
-    name: &str,
-    length: usize,
-    largest: &TopKPtr<T, K>,
-) where
-    T: Element,
-{
-    // Random inputs per shape.
-    const INPUTS: usize = 1_000;
-    let seed = SEED;
-    let mut rng = Rng::new(seed);
-    let mut passed = 0;
-    let mut checked = 0;
-    for _ in 0..INPUTS {
-        let values: Vec<T> = (0..length).map(|_| T::random(&mut rng)).collect();
-        let smallest = kept::<T, K>(&values, End::Smallest);
-        if kept::<T, K>(&values, End::Largest)
-            .iter()
-            .zip(&smallest)
-            .all(|(&a, &b)| T::same(a, b))
-        {
-            continue;
-        }
-        checked += 1;
-        let mut answer: [T; K] = std::array::from_fn(|_| T::random(&mut rng));
-        largest(&values, &mut answer);
-        passed += usize::from(keeps(&answer, &smallest));
-    }
-    reject_the_other_end("input", name, checked, passed, seed);
-}
-
 /// The masked listing of a shape that answers with the largest values is the wrong
 /// version of the smallest form of the shape, and the pointer check has to reject the
 /// wrong version. The shapes
@@ -982,15 +880,15 @@ fn the_largest_pointer_form_of_each_shape_fails_the_check_of_its_smallest_form()
         report "the check of the two ends is not run at that feature set",
         otherwise {},
         |token| {
-            let four: TopKPtr<u32, 4> =
-                Box::new(move |values, out| token.topk_u32_128_k4_ptr(values, out));
-            the_other_end_of_the_pointer_is_rejected("topk_u32_128_k4_ptr", 128, &four);
-            let sixteen: TopKPtr<u32, 16> =
-                Box::new(move |values, out| token.topk_u32_512_k16_ptr(values, out));
-            the_other_end_of_the_pointer_is_rejected("topk_u32_512_k16_ptr", 512, &sixteen);
-            let widest: TopKPtr<u8, 16> =
-                Box::new(move |values, out| token.topk_u8_2048_k16_ptr(values, out));
-            the_other_end_of_the_pointer_is_rejected("topk_u8_2048_k16_ptr", 2_048, &widest);
+            the_other_end_is_rejected::<u32, 4>("topk_u32_128_k4_ptr", 128, |values, out| {
+                token.topk_u32_128_k4_ptr(values, out)
+            });
+            the_other_end_is_rejected::<u32, 16>("topk_u32_512_k16_ptr", 512, |values, out| {
+                token.topk_u32_512_k16_ptr(values, out)
+            });
+            the_other_end_is_rejected::<u8, 16>("topk_u8_2048_k16_ptr", 2_048, |values, out| {
+                token.topk_u8_2048_k16_ptr(values, out)
+            });
         }
     );
 }

@@ -81,7 +81,17 @@ const MAX_ARRAYS: usize = 64;
 const MEMORY_BUDGET: usize = 4 << 20;
 
 /// The element types of the experiment, with the generated sorts they need.
-trait Large: Element + Ord + SortElement + XssElement {
+trait Large:
+    Element
+    + Ord
+    + SortElement
+    + XssElement
+    + BlockSort<32>
+    + BlockSort<64>
+    + BlockSort<128>
+    + BlockSort<256>
+    + BlockSort<512>
+{
     /// The name of the type in the report.
     const NAME: &'static str;
 
@@ -89,22 +99,6 @@ trait Large: Element + Ord + SortElement + XssElement {
     /// type: its maximum. The block sort writes it into the places that a
     /// partial block has over, and `Array::fill` writes it behind the values.
     fn last() -> Self;
-
-    /// `sort_block_128`, `sort_block_256` and `sort_block_512` sort one block
-    /// of that many values with the generated AVX-512 sort of the size.
-    fn sort_block_128(cpu: Avx512, values: &mut Aligned<[Self; 128]>);
-    /// `sort_block_256` sorts one block of 256 values.
-    fn sort_block_256(cpu: Avx512, values: &mut Aligned<[Self; 256]>);
-    /// `sort_block_512` sorts one block of 512 values.
-    fn sort_block_512(cpu: Avx512, values: &mut Aligned<[Self; 512]>);
-
-    /// `sort_candidates_32`, `sort_candidates_64` and `sort_candidates_128`
-    /// sort the candidates of a network merge whose window is half the size.
-    fn sort_candidates_32(cpu: Avx512, values: &mut Aligned<[Self; 32]>);
-    /// `sort_candidates_64` sorts 64 candidates.
-    fn sort_candidates_64(cpu: Avx512, values: &mut Aligned<[Self; 64]>);
-    /// `sort_candidates_128` sorts 128 candidates.
-    fn sort_candidates_128(cpu: Avx512, values: &mut Aligned<[Self; 128]>);
 }
 
 impl Large for u32 {
@@ -112,25 +106,6 @@ impl Large for u32 {
 
     fn last() -> Self {
         <Self>::MAX
-    }
-
-    fn sort_block_128(cpu: Avx512, values: &mut Aligned<[Self; 128]>) {
-        cpu.sort_u32_128_asc(values);
-    }
-    fn sort_block_256(cpu: Avx512, values: &mut Aligned<[Self; 256]>) {
-        cpu.sort_u32_256_asc(values);
-    }
-    fn sort_block_512(cpu: Avx512, values: &mut Aligned<[Self; 512]>) {
-        cpu.sort_u32_512_asc(values);
-    }
-    fn sort_candidates_32(cpu: Avx512, values: &mut Aligned<[Self; 32]>) {
-        cpu.sort_u32_32_asc(values);
-    }
-    fn sort_candidates_64(cpu: Avx512, values: &mut Aligned<[Self; 64]>) {
-        cpu.sort_u32_64_asc(values);
-    }
-    fn sort_candidates_128(cpu: Avx512, values: &mut Aligned<[Self; 128]>) {
-        cpu.sort_u32_128_asc(values);
     }
 }
 
@@ -140,25 +115,37 @@ impl Large for u64 {
     fn last() -> Self {
         <Self>::MAX
     }
+}
 
-    fn sort_block_128(cpu: Avx512, values: &mut Aligned<[Self; 128]>) {
-        cpu.sort_u64_128_asc(values);
-    }
-    fn sort_block_256(cpu: Avx512, values: &mut Aligned<[Self; 256]>) {
-        cpu.sort_u64_256_asc(values);
-    }
-    fn sort_block_512(cpu: Avx512, values: &mut Aligned<[Self; 512]>) {
-        cpu.sort_u64_512_asc(values);
-    }
-    fn sort_candidates_32(cpu: Avx512, values: &mut Aligned<[Self; 32]>) {
-        cpu.sort_u64_32_asc(values);
-    }
-    fn sort_candidates_64(cpu: Avx512, values: &mut Aligned<[Self; 64]>) {
-        cpu.sort_u64_64_asc(values);
-    }
-    fn sort_candidates_128(cpu: Avx512, values: &mut Aligned<[Self; 128]>) {
-        cpu.sort_u64_128_asc(values);
-    }
+/// The generated ascending AVX-512 sort of `N` values of the implementing type. A row sorts
+/// the blocks with one size and the candidates of a network merge, twice the window, with
+/// another size.
+trait BlockSort<const N: usize>: Sized {
+    /// `sort_block` sorts the `N` values.
+    fn sort_block(cpu: Avx512, values: &mut Aligned<[Self; N]>);
+}
+
+macro_rules! block_sorts {
+    ($($ty:ty, $n:literal, $method:ident;)*) => {$(
+        impl BlockSort<$n> for $ty {
+            fn sort_block(cpu: Avx512, values: &mut Aligned<[Self; $n]>) {
+                cpu.$method(values);
+            }
+        }
+    )*};
+}
+
+block_sorts! {
+    u32, 32, sort_u32_32_asc;
+    u32, 64, sort_u32_64_asc;
+    u32, 128, sort_u32_128_asc;
+    u32, 256, sort_u32_256_asc;
+    u32, 512, sort_u32_512_asc;
+    u64, 32, sort_u64_32_asc;
+    u64, 64, sort_u64_64_asc;
+    u64, 128, sort_u64_128_asc;
+    u64, 256, sort_u64_256_asc;
+    u64, 512, sort_u64_512_asc;
 }
 
 /// The code that builds and reads the aligned buffers a scheme works on. This
@@ -474,19 +461,14 @@ impl Bench {
 impl Bench {
     /// `block_rows` times the block sort on its own, and the same blocks merged
     /// pairwise by the branchless merge.
-    fn block_rows<T: Large, const B: usize>(
-        &mut self,
-        size: usize,
-        cpu: Avx512,
-        block_sort: impl Fn(Avx512, &mut Aligned<[T; B]>) + Copy,
-    ) {
+    fn block_rows<T: Large + BlockSort<B>, const B: usize>(&mut self, size: usize, cpu: Avx512) {
         self.row::<T, B>(
             size,
             "blocks-only",
             B,
             0,
             Check::Blocks { block: B },
-            |values, _scratch| sort_blocks::<T, B>(values, size, cpu, block_sort),
+            |values, _scratch| sort_blocks::<T, B>(values, size, cpu),
         );
         self.row::<T, B>(
             size,
@@ -494,41 +476,39 @@ impl Bench {
             B,
             0,
             Check::Sorted,
-            |values, scratch| sort_branchless::<T, B>(values, scratch, size, cpu, block_sort),
+            |values, scratch| sort_branchless::<T, B>(values, scratch, size, cpu),
         );
     }
 
     /// `network_row` times the same blocks merged `W` values at a time by the
     /// generated sort of the `C` candidates, where `C` is `2 * W`.
-    fn network_row<T: Large, const B: usize, const W: usize, const C: usize>(
+    fn network_row<T, const B: usize, const W: usize, const C: usize>(
         &mut self,
         size: usize,
         cpu: Avx512,
-        block_sort: impl Fn(Avx512, &mut Aligned<[T; B]>) + Copy,
-        candidate_sort: impl Fn(Avx512, &mut Aligned<[T; C]>) + Copy,
-    ) {
-        assert_eq!(
-            C,
-            2 * W,
-            "a window of {W} values reads twice as many candidates"
-        );
+    ) where
+        T: Large + BlockSort<B> + BlockSort<C>,
+    {
         self.row::<T, B>(
             size,
             "network-merge",
             B,
             W,
             Check::Sorted,
-            |values, scratch| {
-                sort_network_merge::<T, B, W, C>(
-                    values,
-                    scratch,
-                    size,
-                    cpu,
-                    block_sort,
-                    candidate_sort,
-                )
-            },
+            |values, scratch| sort_network_merge::<T, B, W, C>(values, scratch, size, cpu),
         );
+    }
+
+    /// `network_rows` times [`Bench::network_row`] at every window.
+    fn network_rows<T: Large + BlockSort<B>, const B: usize>(&mut self, size: usize, cpu: Avx512) {
+        for window in WINDOWS {
+            match window {
+                16 => self.network_row::<T, B, 16, 32>(size, cpu),
+                32 => self.network_row::<T, B, 32, 64>(size, cpu),
+                64 => self.network_row::<T, B, 64, 128>(size, cpu),
+                _ => unreachable!("{window} is not a window of this program"),
+            }
+        }
     }
 }
 
@@ -581,16 +561,15 @@ fn time_of_one_sort<T: Large, const B: usize>(
 /// `sort_blocks` sorts every block of `B` values within the first `size` values
 /// with the generated sort. The places behind `size` hold the value that sorts
 /// last, so a partial block brings its own values to the front.
-fn sort_blocks<T: Large, const B: usize>(
+fn sort_blocks<T: Large + BlockSort<B>, const B: usize>(
     values: &mut [T],
     size: usize,
     cpu: Avx512,
-    block_sort: impl Fn(Avx512, &mut Aligned<[T; B]>) + Copy,
 ) {
     for start in (0..size).step_by(B) {
         let end = (start + B).min(size);
         values[end..start + B].fill(T::last());
-        block_sort(cpu, aligned::block(&mut values[start..start + B]));
+        <T as BlockSort<B>>::sort_block(cpu, aligned::block(&mut values[start..start + B]));
     }
 }
 
@@ -598,14 +577,13 @@ fn sort_blocks<T: Large, const B: usize>(
 /// the generated sort, then the sorted runs are merged pairwise bottom up with
 /// the branchless merge. `scratch` holds `values.len()` values. The result ends
 /// in `values`.
-fn sort_branchless<T: Large, const B: usize>(
+fn sort_branchless<T: Large + BlockSort<B>, const B: usize>(
     values: &mut [T],
     scratch: &mut [T],
     size: usize,
     cpu: Avx512,
-    block_sort: impl Fn(Avx512, &mut Aligned<[T; B]>) + Copy,
 ) {
-    sort_blocks(values, size, cpu, block_sort);
+    sort_blocks::<T, B>(values, size, cpu);
     if merge_levels(values, scratch, size, B, merge_branchless) {
         values[..size].copy_from_slice(&scratch[..size]);
     }
@@ -614,22 +592,18 @@ fn sort_branchless<T: Large, const B: usize>(
 /// `sort_network_merge` sorts the first `size` values the same way, but merges
 /// `W` values at a time with the generated sort of the `C` candidates that the
 /// two runs hold ahead of their cursors, where `C` is `2 * W`.
-fn sort_network_merge<T: Large, const B: usize, const W: usize, const C: usize>(
+fn sort_network_merge<T, const B: usize, const W: usize, const C: usize>(
     values: &mut [T],
     scratch: &mut [T],
     size: usize,
     cpu: Avx512,
-    block_sort: impl Fn(Avx512, &mut Aligned<[T; B]>) + Copy,
-    candidate_sort: impl Fn(Avx512, &mut Aligned<[T; C]>) + Copy,
-) {
-    assert_eq!(
-        C,
-        2 * W,
-        "a window of {W} values reads twice as many candidates"
-    );
-    sort_blocks(values, size, cpu, block_sort);
+) where
+    T: Large + BlockSort<B> + BlockSort<C>,
+{
+    const { assert!(C == 2 * W, "a window reads twice as many candidates") };
+    sort_blocks::<T, B>(values, size, cpu);
     if merge_levels(values, scratch, size, B, |left, right, out| {
-        merge_network::<T, W, C>(left, right, out, cpu, candidate_sort)
+        merge_network::<T, W, C>(left, right, out, cpu)
     }) {
         values[..size].copy_from_slice(&scratch[..size]);
     }
@@ -710,12 +684,11 @@ fn merge_branchless<T: Copy + Ord>(left: &[T], right: &[T], out: &mut [T]) {
 /// The two windows and the `W` places the step fills make `out[k..k + C]`, so
 /// `C` values of the element type must fill a whole number of 64-byte lines and
 /// `out` must start at one: the generated sort sorts them in place.
-fn merge_network<T: Large, const W: usize, const C: usize>(
+fn merge_network<T: Large + BlockSort<C>, const W: usize, const C: usize>(
     left: &[T],
     right: &[T],
     out: &mut [T],
     cpu: Avx512,
-    candidate_sort: impl Fn(Avx512, &mut Aligned<[T; C]>) + Copy,
 ) {
     debug_assert_eq!(out.len(), left.len() + right.len());
     debug_assert_eq!(C, 2 * W);
@@ -725,7 +698,7 @@ fn merge_network<T: Large, const W: usize, const C: usize>(
     while i + W <= left.len() && j + W <= right.len() {
         out[k..k + W].copy_from_slice(&left[i..i + W]);
         out[k + W..k + C].copy_from_slice(&right[j..j + W]);
-        candidate_sort(cpu, aligned::block(&mut out[k..k + C]));
+        <T as BlockSort<C>>::sort_block(cpu, aligned::block(&mut out[k..k + C]));
         // The left window rises and the reversed right window falls, so the
         // candidates are bitonic: the pairs (left[i + x], right[j + W - 1 - x])
         // decide the W smallest, and each pair whose left value wins hands one
@@ -874,71 +847,18 @@ fn run_element<T: Large>(bench: &mut Bench, size: usize, cpu: Avx512, xss: Optio
     }
     for block in BLOCKS {
         match block {
-            128 => bench.block_rows::<T, 128>(size, cpu, T::sort_block_128),
-            256 => bench.block_rows::<T, 256>(size, cpu, T::sort_block_256),
-            512 => bench.block_rows::<T, 512>(size, cpu, T::sort_block_512),
+            128 => bench.block_rows::<T, 128>(size, cpu),
+            256 => bench.block_rows::<T, 256>(size, cpu),
+            512 => bench.block_rows::<T, 512>(size, cpu),
             _ => unreachable!("{block} is not a block size of this program"),
         }
     }
     for block in BLOCKS {
-        for window in WINDOWS {
-            match (block, window) {
-                (128, 16) => bench.network_row::<T, 128, 16, 32>(
-                    size,
-                    cpu,
-                    T::sort_block_128,
-                    T::sort_candidates_32,
-                ),
-                (128, 32) => bench.network_row::<T, 128, 32, 64>(
-                    size,
-                    cpu,
-                    T::sort_block_128,
-                    T::sort_candidates_64,
-                ),
-                (128, 64) => bench.network_row::<T, 128, 64, 128>(
-                    size,
-                    cpu,
-                    T::sort_block_128,
-                    T::sort_candidates_128,
-                ),
-                (256, 16) => bench.network_row::<T, 256, 16, 32>(
-                    size,
-                    cpu,
-                    T::sort_block_256,
-                    T::sort_candidates_32,
-                ),
-                (256, 32) => bench.network_row::<T, 256, 32, 64>(
-                    size,
-                    cpu,
-                    T::sort_block_256,
-                    T::sort_candidates_64,
-                ),
-                (256, 64) => bench.network_row::<T, 256, 64, 128>(
-                    size,
-                    cpu,
-                    T::sort_block_256,
-                    T::sort_candidates_128,
-                ),
-                (512, 16) => bench.network_row::<T, 512, 16, 32>(
-                    size,
-                    cpu,
-                    T::sort_block_512,
-                    T::sort_candidates_32,
-                ),
-                (512, 32) => bench.network_row::<T, 512, 32, 64>(
-                    size,
-                    cpu,
-                    T::sort_block_512,
-                    T::sort_candidates_64,
-                ),
-                (512, 64) => bench.network_row::<T, 512, 64, 128>(
-                    size,
-                    cpu,
-                    T::sort_block_512,
-                    T::sort_candidates_128,
-                ),
-                _ => unreachable!("({block}, {window}) is not a row of this program"),
-            }
+        match block {
+            128 => bench.network_rows::<T, 128>(size, cpu),
+            256 => bench.network_rows::<T, 256>(size, cpu),
+            512 => bench.network_rows::<T, 512>(size, cpu),
+            _ => unreachable!("{block} is not a block size of this program"),
         }
     }
 }
@@ -1007,7 +927,7 @@ mod tests {
             let buffer = holder.space();
             let total = a.len() + b.len();
             let out = &mut buffer[..total];
-            merge_network::<u32, 16, 32>(a, b, out, cpu, u32::sort_candidates_32);
+            merge_network::<u32, 16, 32>(a, b, out, cpu);
             assert_eq!(
                 out,
                 expected,
@@ -1026,7 +946,7 @@ mod tests {
         let buffer = holder.space();
         let total = left.len() + right.len();
         let out = &mut buffer[..total];
-        merge_network::<u32, 16, 32>(&left, &right, out, cpu, u32::sort_candidates_32);
+        merge_network::<u32, 16, 32>(&left, &right, out, cpu);
         assert_eq!(out, sorted_union(&left, &right));
     }
 
@@ -1039,7 +959,7 @@ mod tests {
         let buffer = holder.space();
         let total = left.len() + right.len();
         let out = &mut buffer[..total];
-        merge_network::<u32, 16, 32>(&left, &right, out, cpu, u32::sort_candidates_32);
+        merge_network::<u32, 16, 32>(&left, &right, out, cpu);
         assert_eq!(out, sorted_union(&left, &right));
     }
 
@@ -1051,12 +971,7 @@ mod tests {
         let mut array = Array::<u32, 512>::new(1_024, 0);
         array.fill(size, 1_024, &mut rng, true);
         let input = aligned::flat::<u32, 512>(&mut array.values)[..size].to_vec();
-        sort_blocks::<u32, 512>(
-            aligned::flat::<u32, 512>(&mut array.values),
-            size,
-            cpu,
-            u32::sort_block_512,
-        );
+        sort_blocks::<u32, 512>(aligned::flat::<u32, 512>(&mut array.values), size, cpu);
         let got = aligned::flat::<u32, 512>(&mut array.values);
         // Each block holds the values of that block of the input, sorted, and
         // the last block holds the padding behind them.
@@ -1129,21 +1044,18 @@ mod tests {
                         aligned::flat::<u32, 512>(&mut values.scratch),
                         size,
                         cpu,
-                        u32::sort_block_128,
                     ),
                     256 => sort_branchless::<u32, 256>(
                         aligned::flat::<u32, 512>(&mut values.values),
                         aligned::flat::<u32, 512>(&mut values.scratch),
                         size,
                         cpu,
-                        u32::sort_block_256,
                     ),
                     _ => sort_branchless::<u32, 512>(
                         aligned::flat::<u32, 512>(&mut values.values),
                         aligned::flat::<u32, 512>(&mut values.scratch),
                         size,
                         cpu,
-                        u32::sort_block_512,
                     ),
                 }
                 let got = aligned::flat::<u32, 512>(&mut values.values);
@@ -1163,24 +1075,18 @@ mod tests {
                         aligned::flat::<u32, 512>(&mut values.scratch),
                         size,
                         cpu,
-                        u32::sort_block_128,
-                        u32::sort_candidates_32,
                     ),
                     256 => sort_network_merge::<u32, 256, 32, 64>(
                         aligned::flat::<u32, 512>(&mut values.values),
                         aligned::flat::<u32, 512>(&mut values.scratch),
                         size,
                         cpu,
-                        u32::sort_block_256,
-                        u32::sort_candidates_64,
                     ),
                     _ => sort_network_merge::<u32, 512, 64, 128>(
                         aligned::flat::<u32, 512>(&mut values.values),
                         aligned::flat::<u32, 512>(&mut values.scratch),
                         size,
                         cpu,
-                        u32::sort_block_512,
-                        u32::sort_candidates_128,
                     ),
                 }
                 let got = aligned::flat::<u32, 512>(&mut values.values);
@@ -1216,8 +1122,6 @@ mod tests {
             aligned::flat::<u64, 256>(&mut array.scratch),
             size,
             cpu,
-            u64::sort_block_256,
-            u64::sort_candidates_32,
         );
         let got = aligned::flat::<u64, 256>(&mut array.values);
         assert_eq!(
@@ -1239,7 +1143,6 @@ mod tests {
             aligned::flat::<u64, 256>(&mut array.scratch),
             size,
             cpu,
-            u64::sort_block_256,
         );
         let got = &aligned::flat::<u64, 256>(&mut array.values)[..size];
         assert!(

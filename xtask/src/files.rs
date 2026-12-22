@@ -130,6 +130,22 @@ pub(crate) fn files_below(dir: &Path, extensions: &[&str]) -> Result<Vec<PathBuf
     Ok(found)
 }
 
+/// `names_below` returns the path of every file below `dir`, relative to `dir`, with `/`
+/// between the parts of a path, in the order of the paths.
+pub(crate) fn names_below(dir: &Path) -> Result<Vec<String>, String> {
+    let mut names: Vec<String> = files_below(dir, &[])?
+        .iter()
+        .map(|path| {
+            crate::shown(
+                path.strip_prefix(dir)
+                    .expect("the file lies below the folder"),
+            )
+        })
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
 /// `collect_below` adds every file of `dir`, and of every folder below the folder,
 /// whose extension `extensions` allows, as [`files_below`] reads the files.
 fn collect_below(dir: &Path, extensions: &[&str], found: &mut Vec<PathBuf>) -> Result<(), String> {

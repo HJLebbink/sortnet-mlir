@@ -184,7 +184,7 @@ macro_rules! sort_functions {
 macro_rules! push_sort_feature_sets {
     ($method:ident, $ty:ty, $n:literal, Ascending, [$($feature_set:ident),* $(,)?]) => {
         $(
-            timed_feature_set!($feature_set, facts sort_impl_at!(($method, $ty, $n)));
+            timed_feature_set!($feature_set, on_target sort_impl!(($method, $ty, $n)));
         )*
     };
     ($method:ident, $ty:ty, $n:literal, Descending, [$($feature_set:ident),* $(,)?]) => {};
@@ -211,23 +211,10 @@ macro_rules! timed_feature_set {
     };
 }
 
-/// `sort_impl_at!` is the handler of that table for an implementation, which stands on
-/// the target that assembles the listing of the feature set of the implementation.
-macro_rules! sort_impl_at {
-    (x86, $token:path, $label:literal, $bits:literal, $word:ident, $shape:tt) => {
-        #[cfg(sortnet_asm_x86)]
-        sort_impl!($token, $shape);
-    };
-    (arm, $token:path, $label:literal, $bits:literal, $word:ident, $shape:tt) => {
-        #[cfg(sortnet_asm_arm)]
-        sort_impl!($token, $shape);
-    };
-}
-
 /// `sort_impl!` writes the [`GeneratedSort`] implementation of the type and size of a
 /// sort, for the token that proves the feature set of the sort.
 macro_rules! sort_impl {
-    ($token:path, ($method:ident, $ty:ty, $n:literal)) => {
+    ($token:path, $word:ident, ($method:ident, $ty:ty, $n:literal)) => {
         impl GeneratedSort<$n, $token> for $ty {
             fn sort(cpu: $token, values: &mut Aligned<[Self; $n]>) {
                 cpu.$method(values);
@@ -294,21 +281,8 @@ macro_rules! topk_row {
      $feature_set:ident) => {
         timed_feature_set!(
             $feature_set,
-            facts topk_row_at!(($run, $rng, $ty, $n, $k, $end, $method))
+            on_target topk_row_body!(($run, $rng, $ty, $n, $k, $end, $method))
         );
-    };
-}
-
-/// `topk_row_at!` is the handler of that table for one row, which stands on the target
-/// that assembles the listing of the feature set of the row.
-macro_rules! topk_row_at {
-    (x86, $token:path, $label:literal, $bits:literal, $word:ident, $row:tt) => {
-        #[cfg(sortnet_asm_x86)]
-        topk_row_body!($token, $word, $row);
-    };
-    (arm, $token:path, $label:literal, $bits:literal, $word:ident, $row:tt) => {
-        #[cfg(sortnet_asm_arm)]
-        topk_row_body!($token, $word, $row);
     };
 }
 
