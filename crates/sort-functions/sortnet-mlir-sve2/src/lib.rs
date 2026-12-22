@@ -29,27 +29,14 @@ pub struct Sve2(());
 
 impl Sve2 {
     /// `detect` returns the token when the processor has the SVE2 feature set.
+    ///
+    /// The Arm listings lower for `aarch64-unknown-linux-gnu` (design decision D23), so the
+    /// token never appears on another architecture.
     pub fn detect() -> Option<Sve2> {
-        feature_set::sve2().then_some(Sve2(()))
-    }
-}
-
-/// The Arm listings lower for `aarch64-unknown-linux-gnu`, and SVE2 is the single
-/// feature the feature set turns on (design decision D23).
-#[cfg(target_arch = "aarch64")]
-mod feature_set {
-    use std::arch::is_aarch64_feature_detected as has;
-
-    pub(super) fn sve2() -> bool {
-        has!("sve2")
-    }
-}
-
-/// On another architecture no listing of the SVE2 feature set runs, so the token never
-/// appears.
-#[cfg(not(target_arch = "aarch64"))]
-mod feature_set {
-    pub(super) fn sve2() -> bool {
-        false
+        #[cfg(target_arch = "aarch64")]
+        let found = std::arch::is_aarch64_feature_detected!("sve2");
+        #[cfg(not(target_arch = "aarch64"))]
+        let found = false;
+        found.then_some(Sve2(()))
     }
 }

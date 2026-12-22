@@ -34,10 +34,10 @@
 //! a listing.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::bench;
-use crate::cache::Cache;
+use crate::cache::CacheOptions;
 use crate::generation::{CANDIDATES_RS, CANDIDATES_S, FEATURE_SETS, FeatureSet, TimingRow, Tools};
 use crate::{catalog, dynamic, generation, select};
 
@@ -48,25 +48,18 @@ pub(crate) struct Args {
     /// a timing whose fingerprint still matches the candidate listings.
     #[arg(long)]
     all: bool,
-    /// Time only the functions whose symbol hold the substring SUBSTRING, such as
+    /// Time only the functions whose symbol matches the regular expression REGEX, such as
     /// `u32_16`. The rows of every other function keep their bytes in the file.
-    #[arg(long, value_name = "SUBSTRING")]
+    #[arg(long, value_name = "REGEX")]
     filter: Option<String>,
     /// Print nothing of the work itself: no progress line and no summary of the
     /// timing. Warnings and errors still print, because they ask something of the
     /// reader.
     #[arg(long, short)]
     quiet: bool,
-    /// Lower every candidate through the tools again, instead of reading back the
-    /// result an earlier run kept for the same tool, the same flags and the same
-    /// input text.
-    #[arg(long)]
-    no_cache: bool,
-    /// Keep the toolchain results of the run in FOLDER instead of in the
-    /// `gen-cache` folder beside the dialect build folder. The folder is taken as
-    /// it stands, and it holds nothing the repository needs.
-    #[arg(long, value_name = "FOLDER")]
-    gen_cache: Option<PathBuf>,
+    /// The cache of the toolchain results.
+    #[command(flatten)]
+    cache: CacheOptions,
     /// Run the timing program on the logical processor CORE, instead of on the core
     /// that the benchmark pins to. A machine that runs several benchmarks at once
     /// keeps two of them off one processor that way.
@@ -199,12 +192,11 @@ fn timed_family(family: catalog::Kind) -> bool {
 /// writes the search file when a batch ends.
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let mut functions = catalog::sorted_by_symbol(generation::catalog_functions(root)?);
-    if let Some(substring) = &args.filter {
-        functions.retain(|function| function.symbol.contains(substring));
+    if let Some(text) = &args.filter {
+        let filter = sortnet_cli::Filter::new(text).map_err(|problem| problem.to_string())?;
+        functions.retain(|function| filter.selects(&function.symbol));
         if functions.is_empty() {
-            return Err(format!(
-                "no function of the catalog holds {substring} in its symbol"
-            ));
+            return Err(format!("the symbol of no function matches {text}"));
         }
     }
     // The listings of a family whose code this processor cannot run stay out of the
@@ -240,17 +232,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let (toolchain, sortnet_opt) = generation::tools(root, args.llvm.llvm_root.as_deref())?;
     // The GPU stages run nowhere here, so the CUDA toolkit is no part of the keys of
     // this run's cache, as the run that writes them leaves them to `cargo xtask gen`.
-    let cache = if args.no_cache {
-        Cache::off(&toolchain, &sortnet_opt, None)
-    } else {
-        Cache::open(
-            &toolchain,
-            &sortnet_opt,
-            None,
-            None,
-            args.gen_cache.as_deref(),
-        )
-    };
+    let cache = args.cache.open(&toolchain, &sortnet_opt, None, None);
     let tools = Tools {
         toolchain: &toolchain,
         sortnet_opt: &sortnet_opt,
@@ -374,15 +356,8 @@ fn keep_rows(
         let (function, build, form) = batch.rows[index];
         let timing = build.timed(form, times);
         let static_rule = build.static_kept(function, form);
-        let winner = build
-            .form(form)
-            .get(timing.rows[timing.kept].candidate)
-            .expect("a timed row names a candidate of the form");
-        let kept = crate::generation::Kept {
-            candidate: timing.rows[timing.kept].candidate,
-            listing: winner.listing_of(timing.rows[timing.kept].method),
-            align: timing.rows[timing.kept].align,
-        };
+        let row = &timing.rows[timing.kept];
+        let kept = generation::Kept::of(build, form, row.candidate, row.method, row.align);
         changed += usize::from(kept != static_rule);
         fresh.insert(
             (

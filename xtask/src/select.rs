@@ -331,9 +331,6 @@ fn rows<'a>(
 fn parse_timed(text: &str) -> Result<TimedWinners, String> {
     // The kept index of each triple, while its rows are read.
     let mut kept: BTreeMap<(String, String, String), Option<usize>> = BTreeMap::new();
-    // The row of the candidate before, so that the rows of one candidate network follow
-    // one another in the order of the ordering methods and the asks within each method.
-    let mut last: BTreeMap<(String, String, String), (usize, Option<usize>)> = BTreeMap::new();
     let mut winners: TimedWinners = BTreeMap::new();
     for (index, line) in rows_of_file(text)?.enumerate() {
         let problem = |what: &str| format!("line {}: {what}: {line}", index + 2);
@@ -366,7 +363,6 @@ fn parse_timed(text: &str) -> Result<TimedWinners, String> {
             .map_err(|_| problem("no candidate index"))?;
         let method = generation::Method::from_word(method).map_err(|_| problem("no method"))?;
         let align = Align::from_word(align).ok_or_else(|| problem("no ask of a listing"))?;
-        let order = generation::timed_row_order(method, align);
         let timed = winners.entry(key.clone()).or_insert_with(|| Timed {
             rows: Vec::new(),
             kept: 0,
@@ -375,26 +371,21 @@ fn parse_timed(text: &str) -> Result<TimedWinners, String> {
         if timed.fingerprint != fingerprint {
             return Err(problem("another fingerprint than the rows before"));
         }
-        let before = last.entry(key.clone()).or_insert((usize::MAX, None));
-        match before.1 {
-            // The first row of a candidate network names that network.
-            None => before.0 = candidate,
-            Some(previous) => {
-                if candidate == before.0 {
-                    if order <= previous {
-                        return Err(problem(
-                            "a row out of the order of the methods and the asks, or twice",
-                        ));
-                    }
-                } else if candidate > before.0 {
-                    before.0 = candidate;
-                } else {
-                    return Err(problem("a candidate out of order"));
-                }
+        // The rows of one candidate network follow one another, in the order of the
+        // ordering methods and of the asks within each method.
+        if let Some(before) = timed.rows.last() {
+            if candidate < before.candidate {
+                return Err(problem("a candidate out of order"));
+            }
+            if candidate == before.candidate
+                && generation::timed_row_order(method, align)
+                    <= generation::timed_row_order(before.method, before.align)
+            {
+                return Err(problem(
+                    "a row out of the order of the methods and the asks, or twice",
+                ));
             }
         }
-        before.1 = Some(order);
-
         let at = timed.rows.len();
         let kept = kept.entry(key).or_default();
         match (mark, *kept) {

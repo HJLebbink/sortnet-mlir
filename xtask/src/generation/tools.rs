@@ -27,8 +27,9 @@ use crate::cache::{Cache, Holder, Stage, cached, cached_many};
 use crate::catalog::Form;
 use crate::progress::Progress;
 use crate::toolchain::{RUSTFMT, RUSTFMT_FLAGS, Toolchain, run_command};
-use crate::{catalog, counts, mca, select, toolchain};
+use crate::{catalog, counts, mca, select, threads, toolchain};
 
+use crate::generation::PerForm;
 use crate::generation::batch::{self, Input};
 use crate::generation::{
     Arch, Built, Candidate, Coverage, FeatureSet, FeatureSetBuild, ForcedLowering, Listing,
@@ -258,21 +259,13 @@ pub(crate) fn mca_flags(feature_set: &FeatureSet, model: &[&'static str]) -> Vec
 /// the count of the cores.
 const FORMATTERS: usize = 8;
 
-/// `workers` returns the threads one parallel step of the run uses, which is the
-/// cores of the machine or `cap`, whichever is fewer.
-pub(crate) fn workers(cap: usize) -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(cap)
-}
-
 /// `tools` finds the LLVM toolchain that the `--llvm-root` option of the run names,
 /// and builds the dialect against it. It returns the toolchain and the path of the
 /// dialect's `sortnet-opt`.
 pub(crate) fn tools(root: &Path, llvm_root: Option<&Path>) -> Result<(Toolchain, PathBuf), String> {
     let toolchain = Toolchain::find(llvm_root)?;
-    let sortnet_opt = crate::dialect::build(root, toolchain.root())?
-        .join(format!("sortnet-opt{}", std::env::consts::EXE_SUFFIX));
+    let dialect = crate::dialect::build(root, toolchain.root())?;
+    let sortnet_opt = toolchain::exe_path(&dialect, "sortnet-opt");
     Ok((toolchain, sortnet_opt))
 }
 
@@ -356,7 +349,6 @@ pub(crate) fn lower_all<'a, T: Send>(
     // no thread is left alone with the big functions at the end. Each result keeps
     // the index of its function, so the outputs do not depend on the order in
     // which the threads finish (docs/design-rules.md rule 8).
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let mut order: Vec<usize> = (0..functions.len()).collect();
     // The cost of a function grows with its length and with the number of
     // networks it lowers. The sort is stable, so equal costs keep catalog order.
@@ -371,50 +363,31 @@ pub(crate) fn lower_all<'a, T: Send>(
     order.sort_by_key(|&i| std::cmp::Reverse(cost(&functions[i])));
     let costs: Vec<usize> = order.iter().map(|&i| cost(&functions[i])).collect();
     let blocks = blocks_of(&costs);
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let mut results: Vec<(usize, Result<T, String>)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..threads)
-            .map(|_| {
-                let (order, blocks, next, keep) = (&order, &blocks, &next, &keep);
-                let (progress, verbose, timings) =
-                    (Some(report.progress), report.verbose, report.timings);
-                scope.spawn(move || {
-                    let mut done = Vec::new();
-                    loop {
-                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(block) = blocks.get(at) else { break };
-                        let places = &order[block.clone()];
-                        let members: Vec<&'a catalog::Function> =
-                            places.iter().map(|&i| &functions[i]).collect();
-                        // The toolchain runs on every candidate at every
-                        // feature set, so a block is the work that takes
-                        // seconds: the lines go out before the block, which is
-                        // what tells a waiting reader how far the run has
-                        // come and what it is busy with.
-                        if verbose {
-                            for function in &members {
-                                println!("lowering {}", function.symbol)
-                            }
-                        }
-                        let began = Instant::now();
-                        let finish = |place: usize, feature_sets: Result<_, String>| {
-                            let made = feature_sets.and_then(|builds| keep(members[place], builds));
-                            done.push((places[place], made));
-                        };
-                        lower_block(tools, &members, timed, coverage, progress, only, finish);
-                        if let Some(timings) = timings {
-                            timings.lowered(&block_name(&members), began);
-                        }
-                    }
-                    done
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .flat_map(|handle| handle.join().expect("a lowering thread does not panic"))
-            .collect()
+    let made = threads::in_order(threads::at_most(usize::MAX), blocks.len(), |at| {
+        let places = &order[blocks[at].clone()];
+        let members: Vec<&'a catalog::Function> = places.iter().map(|&i| &functions[i]).collect();
+        // The toolchain runs on every candidate at every feature set, so a block is the work
+        // that takes seconds: the lines go out before the block, which is what tells a waiting
+        // reader how far the run has come and what it is busy with.
+        if report.verbose {
+            for function in &members {
+                println!("lowering {}", function.symbol)
+            }
+        }
+        let began = Instant::now();
+        let mut done = Vec::new();
+        let finish = |place: usize, feature_sets: Result<_, String>| {
+            let made = feature_sets.and_then(|builds| keep(members[place], builds));
+            done.push((places[place], made));
+        };
+        let progress = Some(report.progress);
+        lower_block(tools, &members, timed, coverage, progress, only, finish);
+        if let Some(timings) = report.timings {
+            timings.lowered(&block_name(&members), began);
+        }
+        done
     });
+    let mut results: Vec<(usize, Result<T, String>)> = made.into_iter().flatten().collect();
     results.sort_by_key(|(i, _)| *i);
     results.into_iter().map(|(_, made)| made).collect()
 }
@@ -603,37 +576,15 @@ impl<'a> Rustfmt<'a> {
     /// shared counter; only a few run at a time, because each of them holds a file
     /// of several megabytes in the memory of the program.
     pub(crate) fn all(&self, files: &[(PathBuf, String)]) -> Result<Vec<Output>, String> {
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let mut made: Vec<(usize, Result<Output, String>)> = std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..workers(FORMATTERS))
-                .map(|_| {
-                    let next = &next;
-                    scope.spawn(move || {
-                        let mut done = Vec::new();
-                        loop {
-                            let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            let Some((path, text)) = files.get(at) else {
-                                break;
-                            };
-                            let formatted = self.text(text).map(|text| Output {
-                                path: path.clone(),
-                                text,
-                            });
-                            done.push((at, formatted));
-                        }
-                        done
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .flat_map(|handle| handle.join().expect("a formatting thread does not panic"))
-                .collect()
+        let made = threads::in_order(threads::at_most(FORMATTERS), files.len(), |at| {
+            let (path, text) = &files[at];
+            let text = self.text(text)?;
+            Ok(Output {
+                path: path.clone(),
+                text,
+            })
         });
-        // The threads finish the files in no order, so the run writes them, and
-        // reports the failure of a file, in the order of `files`.
-        made.sort_by_key(|(at, _)| *at);
-        made.into_iter().map(|(_, made)| made).collect()
+        made.into_iter().collect()
     }
 
     /// `text` returns `text` as the formatter writes it: the text an earlier run
@@ -766,28 +717,12 @@ fn units_of<'a>(place: usize, function: &'a catalog::Function, work: &[Work<'a>]
     for (at, work) in work.iter().enumerate() {
         for &form in &work.forms {
             for &candidate in &work.candidates {
-                let (symbol, name, stage1) = match form {
-                    Form::Aligned => {
-                        let name = function.name_at(work.feature_set);
-                        let stage1 = function.stage1(candidate.variant, &name);
-                        (function.symbol.clone(), name, stage1)
-                    }
-                    Form::Pointer => {
-                        let name = function.drop_in_symbol();
-                        let stage1 = function.stage1_masked(candidate.variant);
-                        (name.clone(), name, stage1)
-                    }
-                    Form::Multi => {
-                        let name = function.multi_symbol();
-                        let stage1 = function.stage1_multi(candidate.variant);
-                        (name.clone(), name, stage1)
-                    }
-                    Form::Parts => {
-                        let name = function.form_symbol(Form::Parts);
-                        let stage1 = function.stage1_parts(candidate.variant);
-                        (name.clone(), name, stage1)
-                    }
+                let symbol = function.form_symbol(form);
+                let name = match form {
+                    Form::Aligned => function.name_at(work.feature_set),
+                    Form::Pointer | Form::Multi | Form::Parts => symbol.clone(),
                 };
+                let stage1 = function.stage1_named(candidate.variant, form, &name);
                 units.push(Unit {
                     function: place,
                     work: at,
@@ -870,7 +805,7 @@ fn listed<'a>(
         // one network stand next to each other, and the candidate that asks nothing of
         // the two options stands first, so the listing of an earlier candidate of the
         // network is there when a later candidate of that form repeats the code.
-        let mut lists: [Vec<Built<'a>>; 4] = Default::default();
+        let mut lists = PerForm::from_fn(|_| Vec::new());
         while let Some((unit, code)) = coded.next_if(|(unit, _)| unit.work == place) {
             let Unit {
                 feature_set,
@@ -878,38 +813,30 @@ fn listed<'a>(
                 source,
                 ..
             } = unit;
-            let form = Form::ALL
-                .iter()
-                .position(|form| *form == source.form)
-                .expect("the order of the forms holds every form");
+            let form = source.form;
             let made = code
-                .and_then(|code| built(tools, feature_set, source, code, &lists[form]))
+                .and_then(|code| built(tools, feature_set, source, code, lists.get(form)))
                 .map_err(|e| format!("{symbol}_{}: {e}", feature_set.name))?;
-            lists[form].push(made);
+            lists.get_mut(form).push(made);
             if let Some(progress) = progress {
                 progress.tick();
             }
         }
         let earlier = earlier_of_network(&work.candidates);
-        let [built, masked, multi, parts] = lists;
         let drops = drops_shared(
             &work.candidates,
             &earlier,
-            &[&built, &masked, &multi, &parts],
+            &Form::ALL.map(|form| lists.get(form).as_slice()),
         );
-        let kept = |list: Vec<Built<'a>>| -> Vec<Built<'a>> {
-            list.into_iter()
-                .enumerate()
-                .filter(|(index, _)| !drops[*index])
-                .map(|(_, built)| built)
-                .collect()
-        };
+        for form in Form::ALL {
+            let mut index = 0..;
+            lists
+                .get_mut(form)
+                .retain(|_| index.next().is_some_and(|index: usize| !drops[index]));
+        }
         feature_sets.push(FeatureSetBuild {
             feature_set: work.feature_set,
-            built: kept(built),
-            masked: kept(masked),
-            multi: kept(multi),
-            parts: kept(parts),
+            forms: lists,
         });
     }
     Ok(feature_sets)
@@ -938,7 +865,12 @@ fn model_arm_multi(tools: &Tools, feature_sets: &mut [FeatureSetBuild]) -> Resul
     };
     let sve2 = &mut from_sve2[0];
     let (neon_feature_set, sve2_feature_set) = (neon.feature_set, sve2.feature_set);
-    for (neon_built, sve2_built) in neon.multi.iter_mut().zip(&mut sve2.multi) {
+    for (neon_built, sve2_built) in neon
+        .forms
+        .get_mut(Form::Multi)
+        .iter_mut()
+        .zip(sve2.forms.get_mut(Form::Multi))
+    {
         if neon_built.same_code(sve2_built) && sve2_built.covered_by(neon_built) {
             continue;
         }

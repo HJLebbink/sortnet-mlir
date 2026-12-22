@@ -38,12 +38,23 @@ undocumented_unsafe_blocks = "warn"
 [profile.dev.package.sortnet-network]
 opt-level = 3
 
+# The debug data of variables takes more memory to write than the code of the two packages with
+# the most functions. Line tables keep the file and the line of a panic.
 [profile.dev.package.sortnet-mlir]
+opt-level = 3
+debug = "line-tables-only"
+
+[profile.dev.package.sortnet-bench]
+debug = "line-tables-only"
+
+# The checks of every family draw the inputs and sort the references in the
+# test kit.
+[profile.dev.package.sortnet-testkit]
 opt-level = 3
 
 # The sort methods of the feature-set crates and the dispatcher that calls
-# them are
-# what the execution checks of `crates/sort-functions/sortnet-mlir/tests/` run, so they are
+# them are what the execution checks of
+# `crates/sort-functions/sortnet-mlir/tests/` run, so the methods are
 # optimized in a dev build too.
 [profile.dev.package.sortnet-mlir-avx512]
 opt-level = 3
@@ -60,13 +71,7 @@ opt-level = 3
 [profile.dev.package.sortnet-mlir-sve2]
 opt-level = 3
 
-# The cache of `cargo xtask gen` hashes every entry text it reads back and
-# every stage text it keys an entry on, so a warm whole-catalog run hashes
-# about 4.5 GiB in the loops of `xtask/src/cache.rs`. The run takes 5.8 to
-# 6.4 s optimized and 8.6 to 9.2 s unoptimized; the seconds it still spends
-# are the catalog and the 28307 files it writes. The cost is on the build
-# side: a clean build of xtask takes 11.6 s instead of 4.8 s, and
-# `cargo test -p xtask` after a one line change takes 1.4 to 3.3 s longer,
-# because the tests themselves run 6 s faster.
+# A warm run of `cargo xtask gen` hashes every entry that the run reads back
+# from the cache, in the loops of `xtask/src/cache.rs`.
 [profile.dev.package.xtask]
 opt-level = 3

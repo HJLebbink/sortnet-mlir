@@ -42,10 +42,10 @@ namespace mlir::sortnet::orderguard {
 /// registers of that width.
 [[nodiscard]] inline bool guards(ApplyOp op, RegisterWidth width) {
   const int64_t lanes = facets::ElementKind(op).lanes(bitsOf(width));
-  if (!facets::Hint(op).expectsSorted() || lanes == 0) {
+  if (!facets::expectsSorted(op) || lanes == 0) {
     return false;
   }
-  const int64_t registers = llvm::divideCeil(facets::Array(op).width(), lanes);
+  const int64_t registers = llvm::divideCeil(facets::width(op), lanes);
   return registers <= targets::orderGuardRegisters(width);
 }
 
@@ -64,7 +64,7 @@ namespace mlir::sortnet::orderguard {
                                        lowering::NamedLoc named, ApplyOp op,
                                        int64_t lanes) {
   const Value keys = op.getInput();
-  const int64_t width = facets::Array(op).width();
+  const int64_t width = facets::width(op);
   const int64_t wide = llvm::divideCeil(width, lanes) * lanes;
   SmallVector<int64_t> here;
   SmallVector<int64_t> next;

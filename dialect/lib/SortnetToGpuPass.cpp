@@ -72,7 +72,7 @@ FailureOr<Operation *> arrayHolder(ApplyOp op) {
 /// network that names one side of a pair without keeping positions.
 FailureOr<Operation *> checkCase(ApplyOp op) {
   facets::ElementKind key(op);
-  const int64_t keys = facets::Array(op).width();
+  const int64_t keys = facets::width(op);
   if (!sizeOfTheCase(keys)) {
     return op.emitOpError(
         "lowers 16, 32 or 64 keys per array alone: above 64 keys the "

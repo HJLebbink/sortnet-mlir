@@ -30,31 +30,21 @@ use std::process::Command;
 
 use crate::bindings::{self, DropInPlan};
 use crate::catalog::Function;
-use crate::generation::{self, FeatureSet, delegate_row, listing_name};
+use crate::generation::{
+    self, ASM_DIR, DISPATCH_RS, DISPATCH_STUB_RS, FeatureSet, GENERATED, KV_DISPATCH_RS,
+    KV_DISPATCH_STUB_RS, PADDED_SORTS_RS, RUST_DIR, VERSION, VERSION_TXT, delegate_row,
+    listing_name,
+};
 use crate::release::{self, Listings, Scope};
 use crate::toolchain::{self, run_command};
 
-/// The folder of the generated files, both at the repository root and inside the package.
-const GENERATED: &str = "generated";
-/// The generated listings the package needs, relative to `generated/`.
-const ASM: &str = "asm";
-/// The generated Rust files the package needs, relative to `generated/`.
-const RUST: &str = "rust";
 /// The folder of the copied crate sources, relative to `generated/`. The crate root names one
 /// module of it per crate of the family.
 const CRATES: &str = "crates";
-/// The line that names the version the run wrote the generated files at. The build script of
-/// the package compares the stamp version with the version of the package. The stamp goes with
-/// the generated files a package copies, because a package whose stamp says another version
-/// does not build (design decision D25).
-const VERSION_TXT: &str = "version.txt";
 /// The manifest of the package.
 const MANIFEST: &str = "Cargo.toml";
 /// The license file at the repository root that the package carries.
 const LICENSES: [&str; 1] = ["LICENSE-MIT"];
-/// The version the package carries, taken from the workspace. Cargo names the `.crate` file
-/// after the package name and the version.
-const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The folder of the one package.
 const PACKAGE_DIR: &str = "crates/sort-functions/sortnet-mlir";
 /// The name of the one package.
@@ -68,48 +58,12 @@ const MAX_PACKAGE_BYTES: u64 = 9 * 1024 * 1024;
 /// crate that crates.io does not hold, and every crate of the repository carries this start.
 const REPOSITORY_CRATE: &str = "sortnet-";
 
-/// The dispatchers of the drop-in sort, which `crates/sort-functions/sortnet-mlir/src/dropin.rs`
-/// includes (design decision D21).
-const DISPATCH_RS: &str = "rust/dispatch.rs";
-/// The element list of the drop-in sort, which the package carries beside the dispatchers that
-/// name the elements (design decision D21).
-const DISPATCH_STUB_RS: &str = "rust/dispatch_stub.rs";
-/// The dispatchers of the key-value drop-in sort, which
-/// `crates/sort-functions/sortnet-mlir/src/kvdropin.rs` includes (design decision D21).
-const KV_DISPATCH_RS: &str = "rust/kv_dispatch.rs";
-/// The pair list of the key-value drop-in sort, which the package carries beside the
-/// dispatchers that name the pairs (design decision D21).
-const KV_DISPATCH_STUB_RS: &str = "rust/kv_dispatch_stub.rs";
-/// The sizes of the drop-in sort of the four CPU feature sets without a masked move, which the
-/// two modules of the padded drop-in sort include (design decision D21).
-const PADDED_SORTS_RS: &str = "rust/padded_sorts.rs";
-
 /// `carried_crates` returns the crates whose sources the package carries, each as the part of
 /// the folder name after `sortnet-mlir-`: the core crate, whose types the bindings name, and the
 /// crate of every packaged CPU feature set.
 fn carried_crates() -> impl Iterator<Item = &'static str> {
     std::iter::once("core")
         .chain(release::packaged_feature_sets().map(|feature_set| feature_set.name))
-}
-
-/// `packaged_rust_files` returns every generated Rust file the package carries: the bindings of
-/// each CPU feature set of the package beside the two dispatchers, their two lists, and the
-/// sizes of the padded drop-in sorts.
-fn packaged_rust_files() -> Vec<String> {
-    let mut files: Vec<String> = release::packaged_feature_sets()
-        .map(|row| format!("{RUST}/{}.rs", row.name))
-        .collect();
-    files.extend(
-        [
-            DISPATCH_RS,
-            DISPATCH_STUB_RS,
-            KV_DISPATCH_RS,
-            KV_DISPATCH_STUB_RS,
-            PADDED_SORTS_RS,
-        ]
-        .map(String::from),
-    );
-    files
 }
 
 /// `packaged_manifest` returns the `Cargo.toml` text that cargo writes the package from: the
@@ -257,7 +211,7 @@ fn package_catalog(
         .collect::<Vec<Function>>();
     let functions = match generation::calling_row() {
         Some(caller) => {
-            let folder = root.join(GENERATED).join(ASM).join(caller.name);
+            let folder = root.join(ASM_DIR).join(caller.name);
             generation::with_own_listings(&kept, &files(&folder)?)
         }
         None => kept,
@@ -303,16 +257,15 @@ fn stage(
     listings: &Listings,
     plan: &DropInPlan,
 ) -> Result<(), String> {
-    let from = root.join(GENERATED);
-    let to = crate_dir.join(GENERATED);
     unstage(crate_dir, None)?;
-    copy_sources(root, &to)?;
+    copy_sources(root, &crate_dir.join(GENERATED).join(CRATES))?;
     let mut folders: Vec<Folder> = Vec::new();
     for feature_set in release::packaged_feature_sets() {
-        let dir = from.join(ASM).join(feature_set.name);
-        let stems = copy_listings(&dir, &to.join(ASM).join(feature_set.name), listings, plan)?;
+        let folder = Path::new(ASM_DIR).join(feature_set.name);
+        let from = root.join(&folder);
+        let stems = copy_listings(&from, &crate_dir.join(&folder), listings, plan)?;
         folders.push(Folder {
-            path: dir,
+            path: from,
             feature_set,
             stems,
         });
@@ -321,34 +274,29 @@ fn stage(
     // The formatter of the generated Rust reads every one of the files, so the files go through
     // the cached route a run of `cargo xtask gen` takes, on the formatter threads of the
     // generator.
-    let files = packaged_rust_files()
+    let files: Vec<(PathBuf, String)> = release_rust_files(functions, plan)
         .into_iter()
-        .map(|file| Ok((to.join(&file), release_rust_file(&file, functions, plan)?)))
-        .collect::<Result<Vec<(PathBuf, String)>, String>>()?;
+        .map(|(file, text)| (crate_dir.join(file), text))
+        .collect();
     generation::format_package_files(root, &files)?;
-    // The stamp of the run that wrote the files above, which the build script of the package
-    // reads beside the generated Rust files.
-    crate::files::copy_file(
-        &from.join(RUST).join(VERSION_TXT),
-        &to.join(RUST).join(VERSION_TXT),
-    )?;
+    // The build script of the package compares the version of the stamp with the version of the
+    // package, so the stamp of the run that wrote the files goes with the files (design decision
+    // D25).
+    crate::files::copy_file(&root.join(VERSION_TXT), &crate_dir.join(VERSION_TXT))?;
     for license in LICENSES {
         crate::files::copy_file(&root.join(license), &crate_dir.join(license))?;
     }
     crate::files::write_file(packaged_manifest(manifest), &crate_dir.join(MANIFEST))
 }
 
-/// `copy_sources` copies the sources of every carried crate into `crates/<name>/` below `to`,
-/// the folder `generated/` of the package. The crate root of the package compiles each copy as a
+/// `copy_sources` copies the sources of every carried crate into the folder `<name>/` below `to`,
+/// the folder [`CRATES`] of the package. The crate root of the package compiles each copy as a
 /// module.
 fn copy_sources(root: &Path, to: &Path) -> Result<(), String> {
     for name in carried_crates() {
-        let src = source_folder(root, name);
-        for path in files(&src)? {
-            let file = path
-                .strip_prefix(&src)
-                .expect("files lists paths below src");
-            crate::files::copy_file(&path, &to.join(CRATES).join(name).join(file))?;
+        let from = source_folder(root, name);
+        for file in crate::files::names_below(&from)? {
+            crate::files::copy_file(&from.join(&file), &to.join(name).join(&file))?;
         }
     }
     Ok(())
@@ -361,32 +309,34 @@ fn source_folder(root: &Path, name: &str) -> PathBuf {
         .join("src")
 }
 
-/// `release_rust_file` returns the generated Rust text that the package holds under `file`: the
-/// bindings of the feature set that the file name names, the two dispatchers of the drop-in sort
-/// with their two lists, or the sizes of the padded drop-in sorts. Every one of them comes from
-/// the generators of `crate::bindings` read at the release scope, so the package declares exactly
-/// the listings that the package carries (design decision D25), and no method exists whose
-/// listing is absent. `plan` is the answer of the picker of design decision D21, read from the
-/// modelled cycles of the run that wrote the listings that the package stages. The release rule
-/// reads that answer too, for the sizes a dispatcher calls.
-fn release_rust_file(
-    file: &str,
-    functions: &[Function],
-    plan: &DropInPlan,
-) -> Result<String, String> {
-    let scope = Scope::Release(plan);
-    Ok(match file {
-        DISPATCH_RS => bindings::dispatch_rs(functions, scope),
-        DISPATCH_STUB_RS => bindings::dispatch_stub_rs(functions, scope),
-        KV_DISPATCH_RS => bindings::kv_dispatch_rs(functions, scope),
-        KV_DISPATCH_STUB_RS => bindings::kv_dispatch_stub_rs(),
-        PADDED_SORTS_RS => bindings::padded_sorts_rs(functions),
-        _ => {
-            let name = Path::new(file).file_stem().and_then(|stem| stem.to_str());
-            let feature_set = feature_set_named(name.unwrap_or_default())?;
-            bindings::feature_set_rs(functions, feature_set, scope)
-        }
-    })
+/// `release_rust_files` returns every generated Rust file the package carries, below the root of
+/// the repository or of the package, with the text of the file: the bindings of each CPU feature
+/// set of the package, the two dispatchers of the drop-in sort with their two lists, and the
+/// sizes of the padded drop-in sorts. Every text comes from the generators of
+/// `crate::bindings` read at the release scope, so the package declares exactly the listings that
+/// the package carries (design decision D25). `plan` is the answer of the picker of design
+/// decision D21, read from the modelled cycles of the run that wrote the listings that the package
+/// stages. The release rule reads that answer too, for the sizes a dispatcher calls.
+fn release_rust_files(functions: &[Function], plan: &DropInPlan) -> Vec<(PathBuf, String)> {
+    let bindings_of = |feature_set: &'static FeatureSet| {
+        (
+            Path::new(RUST_DIR).join(format!("{}.rs", feature_set.name)),
+            bindings::feature_set_rs(functions, feature_set, Scope::Release(plan)),
+        )
+    };
+    release::packaged_feature_sets()
+        .map(bindings_of)
+        .chain(
+            [
+                (DISPATCH_RS, bindings::dispatch_rs(functions, plan)),
+                (DISPATCH_STUB_RS, bindings::dispatch_stub_rs(functions)),
+                (KV_DISPATCH_RS, bindings::kv_dispatch_rs(functions)),
+                (KV_DISPATCH_STUB_RS, bindings::kv_dispatch_stub_rs()),
+                (PADDED_SORTS_RS, bindings::padded_sorts_rs(functions)),
+            ]
+            .map(|(file, text)| (PathBuf::from(file), text)),
+        )
+        .collect()
 }
 
 /// The workspace lock file, which cargo re-writes during a package build. While the staged
@@ -599,19 +549,13 @@ fn feature_set_of(listing: &Path) -> Result<&'static FeatureSet, String> {
         .and_then(Path::file_name)
         .and_then(|name| name.to_str())
         .unwrap_or_default();
-    feature_set_named(folder).map_err(|_| {
+    FeatureSet::named(folder).ok_or_else(|| {
         format!(
             "{}: its folder names no CPU feature set of this build. Run cargo xtask \
              gen first, or remove the file.",
             listing.display()
         )
     })
-}
-
-/// `feature_set_named` returns the CPU feature set of the build that `name` names.
-fn feature_set_named(name: &str) -> Result<&'static FeatureSet, String> {
-    FeatureSet::named(name)
-        .ok_or_else(|| format!("{name}: no CPU feature set of this build carries that name"))
 }
 
 /// `files` returns every file below `dir`.
@@ -726,7 +670,7 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
         stems: impl IntoIterator<Item = String>,
     ) -> Folder {
         Folder {
-            path: Path::new(GENERATED).join(ASM).join(feature_set.name),
+            path: Path::new(ASM_DIR).join(feature_set.name),
             feature_set,
             stems: stems.into_iter().collect(),
         }
@@ -818,10 +762,7 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
     /// catalog in, and what decides which forms of a feature set have a file of their own.
     fn listed_sorts() -> Vec<Function> {
         let caller = generation::calling_row().expect("a feature set runs a listing of another");
-        let folder = crate::repository_root()
-            .join(GENERATED)
-            .join(ASM)
-            .join(caller.name);
+        let folder = crate::repository_root().join(ASM_DIR).join(caller.name);
         let files = files(&folder).expect("cargo xtask gen wrote the listings of the feature set");
         generation::with_own_listings(crate::fixtures::sorts(), &files)
     }
@@ -866,11 +807,6 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
         stems
     }
 
-    /// The stamp that goes beside the generated files of a package and names the crate version of
-    /// the run that wrote the files. The build script of the package reads the stamp before the
-    /// build script copies a listing (design decision D25).
-    const STAMP: &str = "generated/rust/version.txt";
-
     /// `packaged_files` returns the files that have to lie inside the `.crate` file, as paths
     /// from the crate folder: the README that the `Cargo.toml` of the package names, the license
     /// file, the build script, and what [`stage`] writes under `generated/`: the copies of the
@@ -884,24 +820,21 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
             "LICENSE-MIT".to_string(),
             "build.rs".to_string(),
         ];
-        for file in packaged_rust_files() {
-            carried.push(format!("{GENERATED}/{file}"));
+        let listed = listed_sorts();
+        for (file, _) in release_rust_files(&listed, plan()) {
+            carried.push(crate::shown(&file));
         }
-        carried.push(STAMP.to_string());
+        carried.push(VERSION_TXT.to_string());
         for name in carried_crates() {
-            let src = source_folder(root, name);
-            for path in files(&src).expect("every carried crate holds a source folder") {
-                let file = path
-                    .strip_prefix(&src)
-                    .expect("files lists paths below src");
-                let file = crate::shown(file);
+            let sources = crate::files::names_below(&source_folder(root, name))
+                .expect("every carried crate holds a source folder");
+            for file in sources {
                 carried.push(format!("{GENERATED}/{CRATES}/{name}/{file}"));
             }
         }
-        let listed = listed_sorts();
         for feature_set in release::packaged_feature_sets() {
             for stem in held_files(&listed, feature_set) {
-                carried.push(format!("{GENERATED}/{ASM}/{}/{stem}.s", feature_set.name));
+                carried.push(format!("{ASM_DIR}/{}/{stem}.s", feature_set.name));
             }
         }
         carried
@@ -1221,14 +1154,9 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
     fn staged_files(crate_dir: &Path) -> Result<Vec<String>, String> {
         let generated = crate_dir.join(GENERATED);
         let mut files: Vec<String> = if generated.is_dir() {
-            files(&generated)?
+            crate::files::names_below(&generated)?
                 .into_iter()
-                .map(|path| {
-                    crate::shown(
-                        path.strip_prefix(crate_dir)
-                            .expect("files lists the paths below the crate folder"),
-                    )
-                })
+                .map(|name| format!("{GENERATED}/{name}"))
                 .collect()
         } else {
             Vec::new()

@@ -116,24 +116,13 @@ impl ArmListings {
         let Some(delegate) = self.delegate else {
             return Vec::new();
         };
-        let row = |function: &str, pair: ArmPair| select::Choice {
-            function: function.to_string(),
-            feature_set: delegate.pair_title,
-            candidates: vec![
-                (delegate.candidates[0].to_string(), pair.cycles.0),
-                (delegate.candidates[1].to_string(), pair.cycles.1),
-            ],
-            times: None,
-            kept: usize::from(pair.ships(delegate)),
-        };
-        let mut rows = Vec::new();
-        if let Some(pair) = self.plain {
-            rows.push(row(plain_symbol, pair));
-        }
-        if let Some(pair) = self.multi {
-            rows.push(row(multi_symbol, pair));
-        }
-        rows
+        [(plain_symbol, self.plain), (multi_symbol, self.multi)]
+            .into_iter()
+            .filter_map(|(function, pair)| {
+                let pair = pair?;
+                Some(delegate.choice(function, pair.cycles.into(), pair.ships(delegate)))
+            })
+            .collect()
     }
 }
 

@@ -390,7 +390,7 @@ void ApplyOp::getAsmResultNames(OpAsmSetValueNameFn setNameFn) {
 }
 
 LogicalResult ApplyOp::verify() {
-  const int64_t width = facets::Array(*this).width();
+  const int64_t width = facets::width(*this);
   if (width != getNetwork().getInputs()) {
     return emitOpError() << "has a network of " << getNetwork().getInputs()
                          << " inputs, but its vector holds " << width

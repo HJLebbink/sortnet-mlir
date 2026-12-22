@@ -24,27 +24,14 @@ pub struct Neon(());
 
 impl Neon {
     /// `detect` returns the token when the processor runs the NEON listings.
+    ///
+    /// The Arm listings lower for `aarch64-unknown-linux-gnu` (design decision D23), so the
+    /// token never appears on another architecture.
     pub fn detect() -> Option<Neon> {
-        feature_set::neon().then_some(Neon(()))
-    }
-}
-
-/// The Arm listings lower for `aarch64-unknown-linux-gnu`: NEON is the baseline
-/// of the architecture (design decision D23).
-#[cfg(target_arch = "aarch64")]
-mod feature_set {
-    use std::arch::is_aarch64_feature_detected as has;
-
-    pub(super) fn neon() -> bool {
-        has!("neon")
-    }
-}
-
-/// On another architecture no listing of the NEON feature set runs, so the token never
-/// appears.
-#[cfg(not(target_arch = "aarch64"))]
-mod feature_set {
-    pub(super) fn neon() -> bool {
-        false
+        #[cfg(target_arch = "aarch64")]
+        let found = std::arch::is_aarch64_feature_detected!("neon");
+        #[cfg(not(target_arch = "aarch64"))]
+        let found = false;
+        found.then_some(Neon(()))
     }
 }

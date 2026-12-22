@@ -47,7 +47,7 @@ pub(crate) fn padded_sorts_rs(functions: &[Function]) -> String {
             })
         {
             let method = match catalog::padded_form(element, function.length()) {
-                Some(Form::Parts) => function.parts_method(),
+                Some(Form::Parts) => function.form_method(Form::Parts),
                 Some(_) => function.method.clone(),
                 None => continue,
             };
@@ -190,21 +190,15 @@ impl DropInPlan {
 /// hold the slice, the smaller size where two of them cost the same. The list of
 /// functions is the only source of the sizes, so a new size needs no change here.
 ///
-/// `scope` decides which drop-in listings the dispatchers may call (design
-/// decision D25). A size whose listing `scope` leaves out returns `false` for
-/// the order of that listing instead of sorting, and the caller of the drop-in
-/// sort then sorts the slice the way Rust's sort does.
-///
 /// The size each length goes to comes from [`DropInPlan`], which the release rule reads
 /// as well: a masked listing is in a package exactly when an arm of this file calls it.
-pub(crate) fn dispatch_rs(functions: &[Function], scope: Scope) -> String {
-    let plan = scope.plan();
+pub(crate) fn dispatch_rs(functions: &[Function], plan: &DropInPlan) -> String {
     let mut text = dispatch_header(
         "use crate::dropin::Order;\n\
          use crate::{{drop_in, Avx512}};\n",
     );
     let feature_set = drop_in_feature_set();
-    for element in dispatched_elements(functions, scope) {
+    for element in dispatched_elements(functions) {
         // Only the sizes a picker calls need a function of their own, which are the sizes
         // whose masked listing the run writes: the file declares none whose arm no length
         // reaches.
@@ -214,58 +208,28 @@ pub(crate) fn dispatch_rs(functions: &[Function], scope: Scope) -> String {
             functions
                 .iter()
                 .filter(|function| function.element() == element)
-                .filter(|function| drop_in_kept(function, feature_set, scope)),
+                .filter(|function| drop_in_kept(function, feature_set, Scope::All(plan))),
         );
-        if sizes.is_empty() {
-            // The feature set of the drop-in form builds no listing of this type that
-            // this scope holds, so the file declares no dispatcher for it
-            // either: a method whose listing is missing does not exist (design
-            // decision D25).
-            continue;
-        }
         for (size, [ascending, descending]) in &sizes {
-            let fallback = ascending.is_empty() || descending.is_empty();
             // rustfmt joins the lines of each signature again, so the template
             // here stays within the column limit of this file.
             let _ = writeln!(
                 text,
                 "\n/// `sort_{name}_{size}` sorts a slice of at most {size} `{ty}` values\n\
                  /// with the drop-in form of the generated sort of {size} of them, in the\n\
-                 /// order asked for.{fallback}\n\
+                 /// order asked for.\n\
                  fn sort_{name}_{size}(cpu: Avx512, values: &mut [{ty}], order: Order)\n\
                  \x20-> bool {{\n\
                  \x20    match order {{",
-                fallback = if fallback {
-                    "\n/// An order whose listing this file does not declare leaves the slice \
-                     to\n/// the caller, which sorts it as Rust's sort does."
-                } else {
-                    ""
-                },
             );
             for (order, method) in [("Ascending", ascending), ("Descending", descending)] {
-                if method.is_empty() {
-                    // Writing to a String cannot fail.
-                    let _ = writeln!(text, "        Order::{order} => false,");
-                } else if fallback {
-                    let _ = writeln!(
-                        text,
-                        "        Order::{order} => {{\n\
-                         \x20           drop_in::{method}(cpu, values);\n\
-                         \x20           true\n\
-                         \x20       }},"
-                    );
-                } else {
-                    let _ = writeln!(
-                        text,
-                        "        Order::{order} => drop_in::{method}(cpu, values),"
-                    );
-                }
+                // Writing to a String cannot fail.
+                let _ = writeln!(
+                    text,
+                    "        Order::{order} => drop_in::{method}(cpu, values),"
+                );
             }
-            if fallback {
-                let _ = write!(text, "    }}\n}}\n");
-            } else {
-                let _ = write!(text, "    }}\n    true\n}}\n");
-            }
+            let _ = write!(text, "    }}\n    true\n}}\n");
         }
         let _ = writeln!(
             text,
@@ -319,7 +283,7 @@ fn methods_by_size<'a>(
     let mut sizes: BTreeMap<u16, [String; 2]> = BTreeMap::new();
     for function in functions {
         sizes.entry(function.length()).or_default()[end_of(function.order)] =
-            function.drop_in_method();
+            function.form_method(Form::Pointer);
     }
     sizes
 }
@@ -377,17 +341,15 @@ fn runs(taken: &BTreeMap<u16, u16>) -> Vec<(u16, u16, u16)> {
 
 /// `dispatched_elements` returns the element types the drop-in sort of design
 /// decision D21 reaches with a generated sort: the types of [`Element::ALL`] that
-/// have a drop-in listing of the AVX-512 feature set which `scope` keeps. The
+/// have a drop-in listing of the AVX-512 feature set. The
 /// dispatcher calls that listing, and only the elements that feature set builds
 /// have one. The two 16-bit floats are compared by instructions of two later
 /// feature sets, so the drop-in sort leaves their slices to Rust's sort (design
 /// decisions D3 and D21).
-pub(super) fn dispatched_elements(functions: &[Function], scope: Scope) -> Vec<Element> {
+pub(super) fn dispatched_elements(functions: &[Function]) -> Vec<Element> {
     let feature_set = drop_in_feature_set();
     let kept = |function: &Function| {
-        function.family() == Kind::Sort
-            && function.forms(feature_set).contains(&Form::Pointer)
-            && scope.keeps(function, Form::Pointer, feature_set)
+        function.family() == Kind::Sort && function.forms(feature_set).contains(&Form::Pointer)
     };
     Element::ALL
         .into_iter()
@@ -401,13 +363,13 @@ pub(super) fn dispatched_elements(functions: &[Function], scope: Scope) -> Vec<E
 
 /// `dispatch_stub_rs` returns the Rust text of the element list of the drop-in sort of
 /// design decision D21, before rustfmt: the [`Element::ALL`] types that have a dispatcher
-/// in [`dispatch_rs`] of the same `scope`, each beside the dispatcher and the reference
+/// in [`dispatch_rs`], each beside the dispatcher and the reference
 /// sort. `crates/sort-functions/sortnet-mlir/src/dropin.rs` includes the file as the list
 /// of its `SortElement` impls. The file also holds the largest length of the catalog,
 /// which every target of the crate reads.
-pub(crate) fn dispatch_stub_rs(functions: &[Function], scope: Scope) -> String {
+pub(crate) fn dispatch_stub_rs(functions: &[Function]) -> String {
     let mut text = banner(Comment::Line("//"), None) + "\nelement_sort! {\n";
-    for element in dispatched_elements(functions, scope) {
+    for element in dispatched_elements(functions) {
         let name = element.name();
         let ty = element.rust_type();
         // The floats sort in the order of `total_cmp`, which the key map of design
@@ -420,8 +382,6 @@ pub(crate) fn dispatch_stub_rs(functions: &[Function], scope: Scope) -> String {
         // Writing to a String cannot fail.
         let _ = writeln!(text, "    {ty} => sort_{name}, {reference},");
     }
-    // The length comes from the catalog, not from `scope`. A package then reads the same
-    // length as the repository.
     let _ = write!(
         text,
         "}}\n\n\
@@ -439,7 +399,7 @@ pub(crate) fn dispatch_stub_rs(functions: &[Function], scope: Scope) -> String {
 /// (`crates/sort-functions/sortnet-mlir/tests/listings.rs`, design decisions D21 and D25).
 pub(crate) fn drop_in_calls_rs(functions: &[Function], plan: &DropInPlan) -> String {
     let mut text = banner(Comment::Line("//"), None) + "\ndrop_in_calls! {\n";
-    for element in dispatched_elements(functions, Scope::All(plan)) {
+    for element in dispatched_elements(functions) {
         let sizes: BTreeSet<u16> = Order::ALL
             .into_iter()
             .flat_map(|order| plan.arms(element, order))
@@ -482,18 +442,12 @@ pub(crate) const KV_DROP_IN_PAIRS: [(Element, Element); 6] = [
 /// function of the family and nothing of its masked one, so a key-value picker has no
 /// cost to compare the sizes with, unlike the picker of the plain drop-in sort. The list
 /// of functions is the only source of the sizes, so a new size needs no change here.
-///
-/// `scope` decides which masked listings the dispatchers may call (design decision D25). A
-/// pair whose listings the scope leaves out gets a dispatcher that sorts nothing and
-/// answers `false`, which leaves the pair of slices to the caller's sort.
-pub(crate) fn kv_dispatch_rs(functions: &[Function], scope: Scope) -> String {
+pub(crate) fn kv_dispatch_rs(functions: &[Function]) -> String {
     let mut text = dispatch_header(
         "use crate::dropin::Order;\n\
          use crate::kvdropin::keep_the_pairs;\n\
          use crate::Avx512;\n",
     );
-    // The counts come from the catalog, not from `scope`. A package that keeps fewer
-    // listings than the repository then reads the same two counts as the repository.
     let (second_largest, largest) = catalog::kv_largest_lengths();
     let _ = write!(
         text,
@@ -512,7 +466,6 @@ pub(crate) fn kv_dispatch_rs(functions: &[Function], scope: Scope) -> String {
                 && function.element() == element
                 && function.carried() == Some(carried)
                 && function.forms(feature_set).contains(&Form::Pointer)
-                && scope.keeps(function, Form::Pointer, feature_set)
         };
         let (key, value) = (element.rust_type(), carried.rust_type());
         let name = pair_name(element, carried);
@@ -525,21 +478,11 @@ pub(crate) fn kv_dispatch_rs(functions: &[Function], scope: Scope) -> String {
             "\n/// `sort_kv_{name}` sorts `keys` in `order` and moves the value of `values`\n\
              /// that entered beside each of them, and returns whether it sorted them. It\n\
              /// returns `false` for a pair longer than the largest generated size, which the\n\
-             /// caller then sorts as Rust's sort does.{sizes}\n\
+             /// caller then sorts as Rust's sort does.\n\
              pub(crate) fn sort_kv_{name}(cpu: Avx512, keys: &mut [{key}], values: &mut [{value}],\n\
              \x20order: Order) -> bool {{\n\
              \x20    match (order, keys.len()) {{",
-            sizes = if sizes.is_empty() {
-                "\n/// No listing of this pair reaches a package, so no size and no order\n\
-                 /// sorts the pair here (design decision D25)."
-            } else {
-                ""
-            },
         );
-        if sizes.is_empty() {
-            let _ = write!(text, "        _ => false,\n    }}\n}}\n");
-            continue;
-        }
         // The size each length goes to: the smallest size that holds the length, which is
         // the same size in both orders. Below two pairs there is nothing to sort.
         let mut taken: BTreeMap<u16, u16> = BTreeMap::new();
@@ -553,16 +496,6 @@ pub(crate) fn kv_dispatch_rs(functions: &[Function], scope: Scope) -> String {
         for order in Order::ALL {
             for &(first, last, size) in &arms {
                 let pattern = arm_pattern(first, last);
-                if sizes[&size][end_of(order)].is_empty() {
-                    // The scope leaves the listing of this order out, so the arm leaves the
-                    // pair to the caller.
-                    let _ = writeln!(
-                        text,
-                        "        (Order::{}, {pattern}) => false,",
-                        order.variant()
-                    );
-                    continue;
-                }
                 let _ = writeln!(
                     text,
                     "        (Order::{}, {pattern}) => sort_kv_{name}_{size}(cpu, keys, values, order),",
@@ -591,22 +524,17 @@ pub(crate) fn kv_dispatch_rs(functions: &[Function], scope: Scope) -> String {
                  \x20    match order {{",
             );
             for (order, method) in [("Ascending", ascending), ("Descending", descending)] {
-                if method.is_empty() {
-                    // The scope leaves the listing of this order out, so the arm leaves the
-                    // pair to the caller.
-                    let _ = writeln!(text, "        Order::{order} => false,");
-                } else {
-                    let _ = writeln!(
-                        text,
-                        "        Order::{order} => {{\n\
-                         \x20        keep_the_pairs(cpu, keys, values, order, || [0{value}; {size}],\n\
-                         \x20            |keys, values| {{\n\
-                         \x20                cpu.{method}(keys, values)\n\
-                         \x20            }});\n\
-                         \x20        true\n\
-                         \x20    }},"
-                    );
-                }
+                // Writing to a String cannot fail.
+                let _ = writeln!(
+                    text,
+                    "        Order::{order} => {{\n\
+                     \x20        keep_the_pairs(cpu, keys, values, order, || [0{value}; {size}],\n\
+                     \x20            |keys, values| {{\n\
+                     \x20                cpu.{method}(keys, values)\n\
+                     \x20            }});\n\
+                     \x20        true\n\
+                     \x20    }},"
+                );
             }
             let _ = write!(text, "    }}\n}}\n");
         }
@@ -625,11 +553,6 @@ fn pair_name(key: Element, carried: Element) -> String {
 /// decision D21, before rustfmt: every [`KV_DROP_IN_PAIRS`] pair beside the dispatcher it
 /// calls, the compare that orders its keys, and the two keys that sort last.
 /// `crates/sort-functions/sortnet-mlir/src/kvdropin.rs` includes the file as the list of its `KvElement` impls.
-///
-/// A package reads the same list as the repository, because the two functions of the
-/// key-value drop-in sort are part of the crate's API in a package too. A package holds no
-/// listing of the key-value family, so every dispatcher there sorts nothing and the pair
-/// goes to Rust's sort (design decision D25).
 pub(crate) fn kv_dispatch_stub_rs() -> String {
     let mut text = banner(Comment::Line("//"), None) + "\nsort_kv_pairs! {\n";
     for (key, carried) in KV_DROP_IN_PAIRS {

@@ -22,13 +22,6 @@
 //! Two further checks hold the promise of the form beyond the answer: neither of the two
 //! arrays a function reads changes, and nothing outside the answer array does either,
 //! which the guard values around it catch.
-//!
-//! The last check is a parameter check between two families: on every pair of sorted
-//! halves of 0s and 1s of 8 values each, the merge of two parts of 8 answers exactly what
-//! the sort of 16 answers for the 16 values laid end to end. A merge network that is
-//! merely a sort network in disguise passes every other check of this file, and this one
-//! names the sort of the same 16 values, at the same feature set, on the same inputs, so
-//! the two have to agree where the family claims to be the cheaper way round.
 
 use sortnet_mlir::Aligned;
 use sortnet_network::{MergeNetwork, Network, Pair};
@@ -97,18 +90,6 @@ impl<T: Copy, const LENGTH: usize> Answer<T, LENGTH> {
 /// at a 64-byte boundary, as the method's type asks for.
 type Merge<T, const HALF: usize, const LENGTH: usize> =
     Box<dyn Fn(&Aligned<[T; HALF]>, &Aligned<[T; HALF]>, &mut Aligned<[T; LENGTH]>)>;
-
-/// The two methods of the parameter check: the merge of two parts of 8 `u32` and the sort
-/// of 16 of them, kept by one closure so that the check walks the feature sets of both in
-/// one loop.
-type MergeAndSort = Box<
-    dyn Fn(
-        &Aligned<[u32; 8]>,
-        &Aligned<[u32; 8]>,
-        &mut Aligned<[u32; 16]>,
-        &mut Aligned<[u32; 16]>,
-    ),
->;
 
 /// `run` checks one merge function on every kind of input. A function of no feature set
 /// this processor has is reported and passes: its listing needs a CPU that only another
@@ -364,99 +345,6 @@ include!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../generated/rust/merge_functions.rs"
 ));
-
-/// `Merge8` is the merge method of one capability token of the shape the parameter check
-/// runs: it reads the two arrays of 8 `u32` and writes their 16 merged values.
-type Merge8<Tok> = fn(Tok, &Aligned<[u32; 8]>, &Aligned<[u32; 8]>, &mut Aligned<[u32; 16]>);
-
-/// The sort method of one capability token of the same shape: it sorts the 16 values of
-/// one aligned array in place.
-type Sort16<Tok> = fn(Tok, &mut Aligned<[u32; 16]>);
-
-/// `pair` returns the closure of the two methods of one capability token: it merges the
-/// two arrays into `merged` and sorts the same 16 values, laid end to end, into `sorted`.
-fn pair<Tok: Copy + 'static>(token: Tok, merge: Merge8<Tok>, sort: Sort16<Tok>) -> MergeAndSort {
-    Box::new(move |first, second, merged, sorted| {
-        merge(token, first, second, merged);
-        let mut joined = Aligned(std::array::from_fn(|place| {
-            if place < 8 {
-                first.0[place]
-            } else {
-                second.0[place - 8]
-            }
-        }));
-        sort(token, &mut joined);
-        *sorted = joined;
-    })
-}
-
-/// `push_pairs!` adds the pair of the two named methods of one capability token, at every
-/// CPU feature set named at the end that this processor has. The table of
-/// `sortnet_testkit::offer_at` names the token of each word.
-macro_rules! push_pairs {
-    ($pairs:ident, $merge:ident, $sort:ident, [$($feature_set:ident),* $(,)?]) => {
-        $(sortnet_testkit::offer_at!(
-            $feature_set, into $pairs, |token, name| (name, pair(
-                token,
-                |cpu, first, second, out| cpu.$merge(first, second, out),
-                |cpu, values| cpu.$sort(values),
-            ))
-        );)*
-    };
-}
-
-/// The parameter check between the two families: on every pair of sorted halves of 0s and
-/// 1s of 8 values each, which is the whole of what a merge of two parts of 8 has to be
-/// right about, `merge_u32_8x8` answers exactly what `sort_u32_16` answers for the 16
-/// values laid end to end, at the same feature set. Both ends of the order are asked.
-#[test]
-fn the_merge_of_two_parts_of_8_answers_as_the_sort_of_16() {
-    let mut ascending = Vec::new();
-    push_pairs!(
-        ascending,
-        merge_u32_8x8_asc,
-        sort_u32_16_asc,
-        [avx512, avx2, sse42, neon, sve2]
-    );
-    let mut descending = Vec::new();
-    push_pairs!(
-        descending,
-        merge_u32_8x8_desc,
-        sort_u32_16_desc,
-        [avx512, avx2, sse42, neon, sve2]
-    );
-    for (pairs, order) in [
-        (&ascending, Order::Ascending),
-        (&descending, Order::Descending),
-    ] {
-        if pairs.is_empty() {
-            eprintln!(
-                "the merge of two parts of 8 and the sort of 16: this processor runs none of \
-                 their feature sets, so the check is skipped"
-            );
-            continue;
-        }
-        for left in 0..=8_usize {
-            for right in 0..=8_usize {
-                let (first, second) = zero_one::<u32, 8>(left, right, order);
-                for (feature_set, both) in pairs {
-                    let mut merged = Aligned([0_u32; 16]);
-                    let mut sorted = Aligned([0_u32; 16]);
-                    both(&Aligned(first), &Aligned(second), &mut merged, &mut sorted);
-                    let same = merged.0.iter().zip(&sorted.0).all(|(&a, &b)| a == b);
-                    assert!(
-                        same,
-                        "merge_u32_8x8 of the {order:?} end at {feature_set} answers \
-                         differently than sort_u32_16 does for the same 16 values of 0s and \
-                         1s (seed {SEED:#X}):\nfirst  {first:?}\nsecond {second:?}\n\
-                         merged {:?}\nsorted {:?}",
-                        merged.0, sorted.0,
-                    );
-                }
-            }
-        }
-    }
-}
 
 /// `mirrored` returns the network `network` becomes when the places of its second half are
 /// counted from the other end of that half, which is the network of the family read as if

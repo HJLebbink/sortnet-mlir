@@ -116,7 +116,7 @@ pub(crate) fn files(rows: &[TimingRow]) -> (String, String) {
         let symbol = &function.symbol;
         let feature_set = build.feature_set;
         let timed = build.timed_rows(*form);
-        let (front, last) = function.front().unwrap_or((0, 0));
+        let (front, _) = function.front().unwrap_or((0, 0));
         let links: Vec<String> = timed
             .iter()
             .map(|row| {
@@ -150,6 +150,7 @@ pub(crate) fn files(rows: &[TimingRow]) -> (String, String) {
                 if !coff {
                     if let Some(section) = listing::elf_section(line) {
                         listings.push_str(&section);
+                        listings.push('\n');
                         continue;
                     }
                     if line.trim_start().starts_with(".seh_") {
@@ -166,7 +167,7 @@ pub(crate) fn files(rows: &[TimingRow]) -> (String, String) {
         let carried = function.carried().map_or("none", |carried| carried.name());
         let _ = writeln!(
             list,
-            "    {symbol}, {}, {}, {}, {}, {carried}, {}, {:?}, {front}, {last}, [{}];",
+            "    {symbol}, {}, {}, {}, {}, {carried}, {}, {:?}, {front}, [{}];",
             feature_set.name,
             form.name(),
             feature_set.token,
@@ -287,7 +288,7 @@ mod tests {
         assert_eq!(
             list,
             "candidates! {\n    sortnet_lower_two_u32_desc, avx2, aligned, Avx2, u32, none, 2, \
-             Descending, 0, 0, [sortnet_lower_two_u32_desc_avx2_aligned_c0_plain_a64, \
+             Descending, 0, [sortnet_lower_two_u32_desc_avx2_aligned_c0_plain_a64, \
              sortnet_lower_two_u32_desc_avx2_aligned_c0_plain_a32, \
              sortnet_lower_two_u32_desc_avx2_aligned_c0_plain_a16, \
              sortnet_lower_two_u32_desc_avx2_aligned_c1_plain_a64, \
@@ -348,7 +349,7 @@ mod tests {
         assert_eq!(
             list,
             "candidates! {\n    sortnet_kv_i32_u32_32_asc, neon, aligned, Neon, i32, u32, 32, \
-             Ascending, 16, 16, [sortnet_kv_i32_u32_32_asc_neon_aligned_c0_plain_a64, \
+             Ascending, 16, [sortnet_kv_i32_u32_32_asc_neon_aligned_c0_plain_a64, \
              sortnet_kv_i32_u32_32_asc_neon_aligned_c0_plain_a32, \
              sortnet_kv_i32_u32_32_asc_neon_aligned_c0_plain_a16, \
              sortnet_kv_i32_u32_32_asc_neon_aligned_c1_plain_a64, \

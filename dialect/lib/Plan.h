@@ -83,6 +83,12 @@ struct LayerPlan {
   /// flag.
   SmallVector<bool> swapsSelect;
 
+  /// `indexOf` returns the place of `group`, one of `groups`, in the lists that
+  /// hold one entry per group.
+  [[nodiscard]] size_t indexOf(const Group &group) const {
+    return size_t(&group - groups.data());
+  }
+
   /// `movesLanes` reports whether group `at` changes the lane order: the inside
   /// rule and the two-register rule do, and the gather rule leaves the lane
   /// order of the register alone.
@@ -510,8 +516,7 @@ private:
   SmallVector<std::pair<size_t, size_t>> flipsOf(int64_t r, size_t first,
                                                  ArrayRef<size_t> tail) const {
     const auto groupOf = [&](size_t index) {
-      return size_t(findGroup(plans[index].groups, r) -
-                    plans[index].groups.data());
+      return plans[index].indexOf(*findGroup(plans[index].groups, r));
     };
     SmallVector<std::pair<size_t, size_t>> flips;
     if (lastCross[r] >= 0) {

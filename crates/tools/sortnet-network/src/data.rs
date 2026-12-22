@@ -110,19 +110,18 @@ pub(crate) fn file_forms() -> String {
     format!("{} or {}", rest.join(", "), last)
 }
 
-/// A written remark line is at most this wide, its `# ` prefix included.
-/// [`wrap`] breaks longer remarks at spaces, never inside a word.
-const LINE_WIDTH: usize = 80;
+/// A written remark is at most this wide behind the `# ` of the line. [`wrap`] breaks a
+/// longer remark at spaces, never inside a word.
+const REMARK_WIDTH: usize = 80 - "# ".len();
 
-/// `wrap` breaks one remark into the lines a `#` comment can carry, at
-/// spaces. A word longer than the width stays whole on a line of its own.
-/// An empty remark gives one empty line.
-fn wrap(note: &str) -> Vec<String> {
-    let budget = LINE_WIDTH - "# ".len();
+/// `wrap` breaks `text` at spaces into lines of at most `width` characters. A word
+/// longer than the width stays whole on a line of its own. An empty text gives one
+/// empty line.
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let mut line = String::new();
-    for word in note.split_whitespace() {
-        if !line.is_empty() && line.len() + 1 + word.len() > budget {
+    for word in text.split_whitespace() {
+        if !line.is_empty() && line.len() + 1 + word.len() > width {
             lines.push(std::mem::take(&mut line));
         }
         if !line.is_empty() {
@@ -367,17 +366,19 @@ fn parse_layer(line: &str) -> Option<Vec<(u16, u16)>> {
 /// stage-1 file, so this module owns it with the rest of the format
 /// (`docs/code-style.md` section 3).
 pub fn layer_text(layer: &Layer) -> String {
-    let pairs: Vec<String> = layer
-        .pairs()
-        .iter()
-        .map(|pair| format!("({},{})", pair.lo(), pair.hi()))
-        .collect();
-    format!("[{}]", pairs.join(","))
+    let mut text = String::from("[");
+    for (at, pair) in layer.pairs().iter().enumerate() {
+        let comma = if at == 0 { "" } else { "," };
+        // A String takes every write.
+        let _ = write!(text, "{comma}({},{})", pair.lo(), pair.hi());
+    }
+    text.push(']');
+    text
 }
 
 /// `write` returns the text of a network file. Reading that text with
 /// [`parse`] gives back the same `DataFile`. A remark longer than
-/// [`LINE_WIDTH`] comes back as one note per line it was wrapped to.
+/// [`REMARK_WIDTH`] comes back as one note per line it was wrapped to.
 pub fn write(file: &DataFile) -> String {
     let network = file.network.network();
     let plural = |count: usize, one: &str, many: &str| {
@@ -415,7 +416,7 @@ pub fn write(file: &DataFile) -> String {
         );
     }
     for note in &file.notes {
-        for line in wrap(note) {
+        for line in wrap(note, REMARK_WIDTH) {
             let _ = writeln!(text, "# {line}");
         }
     }
@@ -436,16 +437,16 @@ mod tests {
     fn long_remarks_wrap_at_spaces_within_the_width() {
         let note = "Two 64-input sorters followed by a Batcher odd-even merge \
                     (credit Bert Dobbelaere).";
-        let lines = wrap(note);
+        let lines = wrap(note, REMARK_WIDTH);
         assert!(lines.len() > 1, "the remark needs more than one line");
         for line in &lines {
-            assert!(line.len() + "# ".len() <= LINE_WIDTH, "{line}");
+            assert!(line.len() <= REMARK_WIDTH, "{line}");
         }
         assert_eq!(lines.join(" "), note);
         assert!(
             lines
                 .iter()
-                .all(|line| line.split(' ').all(|w| w.len() <= LINE_WIDTH)),
+                .all(|line| line.split(' ').all(|w| w.len() <= REMARK_WIDTH)),
             "no line breaks a word"
         );
     }
@@ -453,19 +454,19 @@ mod tests {
     #[test]
     fn short_and_empty_remarks_stay_one_line() {
         assert_eq!(
-            wrap("2 copies of sort-004.txt"),
+            wrap("2 copies of sort-004.txt", REMARK_WIDTH),
             ["2 copies of sort-004.txt"]
         );
-        assert_eq!(wrap(""), [""]);
-        assert_eq!(wrap("   "), [""]);
+        assert_eq!(wrap("", REMARK_WIDTH), [""]);
+        assert_eq!(wrap("   ", REMARK_WIDTH), [""]);
     }
 
     /// A word alone wider than the line stays whole: the width is a target,
     /// and breaking a word would garble the remark.
     #[test]
     fn a_word_wider_than_the_line_stays_whole() {
-        let word = "x".repeat(LINE_WIDTH + 10);
-        assert_eq!(wrap(&word), [word.as_str()]);
+        let word = "x".repeat(REMARK_WIDTH + 10);
+        assert_eq!(wrap(&word, REMARK_WIDTH), [word.as_str()]);
     }
 
     /// The advice for a wrong file name names every form `name_facts` accepts,

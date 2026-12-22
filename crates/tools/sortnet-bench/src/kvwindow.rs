@@ -310,10 +310,11 @@ impl Table {
     {
         if row == Row::Xss && self.xss.is_none() {
             println!(
-                "{element},{N},{},{},,,,'not measured': x86-simd-sort has no key-value \
-                 sort here",
-                row.word(),
+                "{element},{N},{},{},{},,,,,'not measured': x86-simd-sort has no \
+                 key-value sort here",
                 order_word(order),
+                row.word(),
+                mode.word(),
             );
             return;
         }

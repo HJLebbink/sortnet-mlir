@@ -69,7 +69,7 @@ fn the_padding_bits_of_a_masked_read_map_to_the_key_that_sorts_last() {
 #[test]
 fn the_drop_in_form_moves_only_the_values_of_the_slice() {
     let (function, variant) = padded_function(Element::U32);
-    let text = function.stage1_masked(&variant);
+    let text = function.stage1(&variant, Form::Pointer);
     assert!(text.contains(
         "func.func @sortnet_sort_u32_3_asc_ptr(%values: memref<3xi32>, %length: index) {"
     ));
@@ -88,7 +88,7 @@ fn the_drop_in_form_moves_only_the_values_of_the_slice() {
 #[test]
 fn the_drop_in_form_of_a_float_sorts_the_bits_it_reads() {
     let (function, variant) = padded_function(Element::F32);
-    let text = function.stage1_masked(&variant);
+    let text = function.stage1(&variant, Form::Pointer);
     assert!(text.contains("  %input_bits = vector.transfer_read %values[%c0], %pad, %mask {in_bounds = [true]} : memref<3xi32>, vector<3xi32>\n"));
     assert!(text.contains("  %pad = arith.constant 2147483647 : i32\n"));
     assert!(text.contains("  %padded_keys = vector.insert_strided_slice %keys, %filler {offsets = [0], strides = [1]} : vector<3xi32> into vector<4xi32>\n"));
@@ -112,7 +112,7 @@ fn the_drop_in_form_of_a_float_sorts_the_bits_it_reads() {
 #[test]
 fn the_multi_form_sorts_every_array_of_its_loop() {
     let (function, variant) = padded_function(Element::U32);
-    let text = function.stage1_multi(&variant);
+    let text = function.stage1(&variant, Form::Multi);
     assert!(
         text.contains(
             "func.func @sortnet_sort_u32_3_asc_multi(%first: memref<3xi32>, %count: index, \
@@ -171,7 +171,7 @@ fn the_multi_form_sorts_every_array_of_its_loop() {
 #[test]
 fn the_multi_form_keeps_the_constants_out_of_its_loop() {
     let (function, variant) = padded_function(Element::U32);
-    let text = function.stage1_multi(&variant);
+    let text = function.stage1(&variant, Form::Multi);
     let (_, loop_body) = text
         .split_once("scf.for %array")
         .expect("the multi form holds a loop");
@@ -197,7 +197,7 @@ fn the_multi_form_keeps_the_constants_out_of_its_loop() {
 #[test]
 fn the_multi_form_of_a_float_bitcasts_the_values_it_reads() {
     let (function, variant) = padded_function(Element::F32);
-    let text = function.stage1_multi(&variant);
+    let text = function.stage1(&variant, Form::Multi);
     assert!(
         text.contains(
             "    %input = vector.load %values[%offset] : memref<?xf32>, vector<3xf32>\n    \
@@ -217,7 +217,7 @@ fn the_multi_form_of_a_float_bitcasts_the_values_it_reads() {
 #[test]
 fn a_padded_integer_sort_stores_only_its_own_values() {
     let (function, variant) = padded_function(Element::I32);
-    let text = function.stage1(&variant, &function.symbol);
+    let text = function.stage1(&variant, Form::Aligned);
     assert!(text.contains("  %filler = arith.constant dense<2147483647> : vector<4xi32>\n"));
     assert!(text.contains(
         "  %padded = vector.insert_strided_slice %input, %filler {offsets = [0], strides = [1]} : vector<3xi32> into vector<4xi32>\n"
@@ -234,7 +234,7 @@ fn a_padded_integer_sort_stores_only_its_own_values() {
 #[test]
 fn a_padded_float_sort_pads_its_keys() {
     let (function, variant) = padded_function(Element::F32);
-    let text = function.stage1(&variant, &function.symbol);
+    let text = function.stage1(&variant, Form::Aligned);
     assert!(text.contains(
         "  %padded_keys = vector.insert_strided_slice %keys, %filler {offsets = [0], strides = [1]} : vector<3xi32> into vector<4xi32>\n"
     ));
@@ -267,7 +267,7 @@ fn the_lists_of_a_selection_travel_with_the_store_of_its_kept_values() {
             "select-16",
             "data/sort-004.txt".into(),
         );
-        function.stage1(&function.candidates[0][0], &function.symbol)
+        function.stage1(&function.candidates[0][0], Form::Aligned)
     };
     let whole = text(DataNetwork::Plain(selection.network().clone()));
     assert!(!whole.contains("keeps="), "{whole}");

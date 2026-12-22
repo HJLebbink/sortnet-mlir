@@ -16,6 +16,7 @@
 //! the runner that stores one share.
 
 use std::fmt::Debug;
+use std::sync::LazyLock;
 
 pub mod carried;
 pub mod columns;
@@ -352,8 +353,8 @@ macro_rules! float_element {
                 <$ty>::from_bits(rng.next_u64() as $bits)
             }
             fn small(rng: &mut Rng) -> Self {
-                let edges = Self::edges();
-                edges[(rng.next_u64() % edges.len() as u64) as usize]
+                static EDGES: LazyLock<Vec<$ty>> = LazyLock::new(<$ty>::edges);
+                EDGES[(rng.next_u64() % EDGES.len() as u64) as usize]
             }
             fn ordinary(rng: &mut Rng) -> Self {
                 // A whole number converts to NaN never, and 0 converts to
@@ -421,8 +422,8 @@ macro_rules! half_float_element {
                 }
             }
             fn small(rng: &mut Rng) -> Self {
-                let edges = Self::edges();
-                edges[(rng.next_u64() % edges.len() as u64) as usize]
+                static EDGES: LazyLock<Vec<$ty>> = LazyLock::new(<$ty>::edges);
+                EDGES[(rng.next_u64() % EDGES.len() as u64) as usize]
             }
             fn ordinary(rng: &mut Rng) -> Self {
                 // A whole number between -128 and 128. Both formats write every

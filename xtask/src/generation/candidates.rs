@@ -432,6 +432,25 @@ pub(crate) struct Kept {
     pub(crate) align: Align,
 }
 
+impl Kept {
+    /// `of` returns the listing of `form` that the ordering method `method` wrote for the
+    /// network `candidate`, asked to stand at `align`. A timed row and a ranked row name a
+    /// listing by the network, the method and the start.
+    pub(crate) fn of(
+        build: &FeatureSetBuild<'_>,
+        form: Form,
+        candidate: usize,
+        method: Method,
+        align: Align,
+    ) -> Kept {
+        Kept {
+            candidate,
+            listing: build.form(form)[candidate].listing_of(method),
+            align,
+        }
+    }
+}
+
 /// `PerForm` holds one value for every [`Form`] of a function.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PerForm<T>([T; Form::ALL.len()]);
@@ -442,10 +461,20 @@ impl<T> PerForm<T> {
         PerForm(Form::ALL.map(value))
     }
 
+    /// `place` returns the place of `form` in [`Form::ALL`].
+    fn place(form: Form) -> usize {
+        let at = Form::ALL.iter().position(|&each| each == form);
+        at.expect("every form stands in Form::ALL")
+    }
+
     /// `get` returns the value of `form`.
     pub(crate) fn get(&self, form: Form) -> &T {
-        let at = Form::ALL.iter().position(|&each| each == form);
-        &self.0[at.expect("every form stands in Form::ALL")]
+        &self.0[Self::place(form)]
+    }
+
+    /// `get_mut` is [`PerForm::get`] of a value to change.
+    pub(crate) fn get_mut(&mut self, form: Form) -> &mut T {
+        &mut self.0[Self::place(form)]
     }
 }
 
@@ -457,32 +486,32 @@ pub(crate) type Choices = PerForm<Kept>;
 /// The lowered candidates of one function at one CPU feature set.
 pub(crate) struct FeatureSetBuild<'a> {
     pub(crate) feature_set: &'static FeatureSet,
-    pub(crate) built: Vec<Built<'a>>,
-    /// The drop-in form of each candidate, in the order of `built`, at the feature
-    /// set with a [`FeatureSet::masked_move`]; empty at the other feature sets (design
-    /// decision D21).
-    pub(crate) masked: Vec<Built<'a>>,
-    /// The multi form of each candidate, in the order of `built`, at every
-    /// feature set; empty for the experiment functions of `cargo xtask lower`, which
-    /// sort one array (design decision D17).
-    pub(crate) multi: Vec<Built<'a>>,
-    /// The parts form of each candidate, in the order of `built`, for a function with
-    /// [`catalog::Function::front`] at a feature set without a masked move (design decision
-    /// D21).
-    pub(crate) parts: Vec<Built<'a>>,
+    /// The candidates of each form, in one order for every form, or no candidate of a form
+    /// that the feature set does not write: the pointer form stands at the feature set with a
+    /// [`FeatureSet::masked_move`], the parts form at the others for a function with
+    /// [`catalog::Function::front`] (design decision D21), and an experiment function of
+    /// `cargo xtask lower` has the aligned form alone (design decision D17).
+    pub(crate) forms: PerForm<Vec<Built<'a>>>,
 }
 
-impl FeatureSetBuild<'_> {
+impl<'a> FeatureSetBuild<'a> {
+    /// `new` returns the build of the `given` forms, and no candidate of another form.
+    #[cfg(test)]
+    pub(crate) fn new<const N: usize>(
+        feature_set: &'static FeatureSet,
+        given: [(Form, Vec<Built<'a>>); N],
+    ) -> FeatureSetBuild<'a> {
+        let mut forms = PerForm::from_fn(|_| Vec::new());
+        for (form, built) in given {
+            *forms.get_mut(form) = built;
+        }
+        FeatureSetBuild { feature_set, forms }
+    }
+
     /// `drop_stages` frees the texts of the stages before `llc` of every candidate, for a
     /// run that reads the listings alone.
     pub(crate) fn drop_stages(&mut self) {
-        let forms = [
-            &mut self.built,
-            &mut self.masked,
-            &mut self.multi,
-            &mut self.parts,
-        ];
-        for built in forms.into_iter().flatten() {
+        for built in self.forms.0.iter_mut().flatten() {
             built.stage1 = String::new();
             for listing in &mut built.listings {
                 listing.code = Arc::default();
@@ -490,15 +519,10 @@ impl FeatureSetBuild<'_> {
         }
     }
 
-    /// `form` returns the candidates of `form`, in the order of [`FeatureSetBuild::built`],
-    /// or an empty list at a feature set that writes no such listing.
-    pub(crate) fn form(&self, form: Form) -> &[Built<'_>] {
-        match form {
-            Form::Aligned => &self.built,
-            Form::Pointer => &self.masked,
-            Form::Multi => &self.multi,
-            Form::Parts => &self.parts,
-        }
+    /// `form` returns the candidates of `form`, or an empty list at a feature set that writes
+    /// no such listing.
+    pub(crate) fn form(&self, form: Form) -> &[Built<'a>] {
+        self.forms.get(form)
     }
 
     /// `timed` returns the rows that `cargo xtask search` writes for the candidates of
@@ -578,7 +602,7 @@ impl FeatureSetBuild<'_> {
     /// the change of a listing a decision the ranking made: where the ranking sees no
     /// gain, the listing stays the code the pass writes with both options off.
     pub(crate) fn static_choice(&self) -> usize {
-        let every: Vec<usize> = (0..self.built.len()).collect();
+        let every: Vec<usize> = (0..self.form(Form::Aligned).len()).collect();
         self.static_choice_among(&every, Form::Aligned).unwrap_or(0)
     }
 
@@ -748,7 +772,7 @@ impl<'a> FeatureSetBuild<'a> {
         listings: &[&str],
     ) -> Self {
         let mut build = Self::of_listings(feature_set, variant, listings);
-        for built in &mut build.built {
+        for built in build.forms.get_mut(Form::Aligned) {
             built.name = name.to_string();
         }
         build
@@ -767,13 +791,7 @@ impl<'a> FeatureSetBuild<'a> {
             .iter()
             .map(|raw| Built::fake(variant, raw, cycles, false, None))
             .collect();
-        FeatureSetBuild {
-            feature_set,
-            built,
-            masked: Vec::new(),
-            multi: Vec::new(),
-            parts: Vec::new(),
-        }
+        FeatureSetBuild::new(feature_set, [(Form::Aligned, built)])
     }
 
     /// `of_shared_pair` returns the two candidates of one network at `feature_set`:
@@ -790,13 +808,7 @@ impl<'a> FeatureSetBuild<'a> {
             .into_iter()
             .map(|((raw, cycles), shares)| Built::fake(variant, raw, Some(cycles), shares, None))
             .collect();
-        FeatureSetBuild {
-            feature_set,
-            built,
-            masked: Vec::new(),
-            multi: Vec::new(),
-            parts: Vec::new(),
-        }
+        FeatureSetBuild::new(feature_set, [(Form::Aligned, built)])
     }
 
     /// `of_forced_pair` returns the two candidates of one network at
@@ -818,13 +830,7 @@ impl<'a> FeatureSetBuild<'a> {
                 Built::fake(variant, raw, Some(cycles), false, forcing).with_trips(trips)
             })
             .collect();
-        FeatureSetBuild {
-            feature_set,
-            built,
-            masked: Vec::new(),
-            multi: Vec::new(),
-            parts: Vec::new(),
-        }
+        FeatureSetBuild::new(feature_set, [(Form::Aligned, built)])
     }
 }
 
@@ -1136,10 +1142,10 @@ pub(crate) fn masked_candidate(
     if function.family() != catalog::Kind::Sort {
         return kept;
     }
-    let Some(own) = build.built.get(kept) else {
+    let Some(own) = build.form(Form::Aligned).get(kept) else {
         return kept;
     };
-    let Some(straddling) = build.masked.get(kept) else {
+    let Some(straddling) = build.form(Form::Pointer).get(kept) else {
         return kept;
     };
     let lanes = u64::from(feature_set.register_bits) / u64::from(function.element().bits());
@@ -1152,12 +1158,12 @@ pub(crate) fn masked_candidate(
         wider >= inputs && wider % lanes == 0
     };
     build
-        .built
+        .form(Form::Aligned)
         .iter()
         .enumerate()
         .filter(|(_, padded)| fills(padded))
         .filter_map(|(index, _)| {
-            let padded = build.masked.get(index)?;
+            let padded = build.form(Form::Pointer).get(index)?;
             takes_the_padding(straddling, padded).then_some((index, padded))
         })
         .min_by(|(_, padded), (_, other)| {

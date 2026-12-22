@@ -21,12 +21,14 @@ fn built(group: &str, registers: u16, lanes: u16) -> SelectionNetwork {
         .unwrap_or_else(|e| panic!("{group}, {registers} x {lanes}: {e}"))
 }
 
-/// `keeps_the_largest` runs `rounds` inputs of `draw` through `selection` and
-/// checks that its channels hold the same values, as a multiset, as the top of a
-/// sorted copy of the input. The other values are left where the compares put
-/// them, so a check says nothing about them.
-fn keeps_the_largest<T>(
+/// `keeps_the_end` runs `rounds` inputs of `draw` through `selection` in `order` and
+/// checks that the channels of the selection hold the same values, as a multiset, as one
+/// end of a sorted copy of the input: the largest values of an ascending run, and the
+/// smallest of a descending run, which turns every compare around. The check says nothing
+/// about the other values.
+fn keeps_the_end<T>(
     selection: &SelectionNetwork,
+    order: Order,
     shape: &str,
     rounds: u64,
     mut draw: impl FnMut(&mut Rng) -> T,
@@ -40,9 +42,20 @@ fn keeps_the_largest<T>(
         let mut values: Vec<T> = (0..inputs).map(|_| draw(&mut rng)).collect();
         let mut sorted = values.clone();
         sorted.sort_unstable();
-        let mut wanted: Vec<T> = sorted[inputs - top..].to_vec();
-        wanted.sort_unstable();
-        selection.network().apply(&mut values);
+        let wanted = match order {
+            Order::Ascending => &sorted[inputs - top..],
+            Order::Descending => &sorted[..top],
+        };
+        match order {
+            Order::Ascending => selection.network().apply(&mut values),
+            // The compares never read the carried vector. `apply_carried` is the one run of
+            // the library that takes an order.
+            Order::Descending => {
+                selection
+                    .network()
+                    .apply_carried(&mut values, &mut vec![(); inputs], order);
+            }
+        }
         let mut kept: Vec<T> = selection
             .outputs()
             .iter()
@@ -51,7 +64,7 @@ fn keeps_the_largest<T>(
         kept.sort_unstable();
         assert_eq!(
             kept, wanted,
-            "{shape} keeps the wrong values at round {round} with seed {SEED}",
+            "{shape} keeps the wrong values of an {order:?} run at round {round} with seed {SEED}",
         );
     }
 }
@@ -109,58 +122,23 @@ fn the_four_largest_of_eight_registers_of_four_lanes_keeps_random_values() {
     // Every lane is one block, so the survivor is the whole of the last
     // register: lanes 0 to 3 of register 7.
     assert_eq!(selection.outputs(), [28, 29, 30, 31]);
-    keeps_the_largest(&selection, "4 of 8 x 4", 20_000, |rng| {
+    keeps_the_end(&selection, Order::Ascending, "4 of 8 x 4", 20_000, |rng| {
         rng.next_u64() as i32
     });
-    keeps_the_largest(&selection, "4 of 8 x 4 with ties", 20_000, |rng| {
-        (rng.next_u64() % 3) as i32
-    });
+    keeps_the_end(
+        &selection,
+        Order::Ascending,
+        "4 of 8 x 4 with ties",
+        20_000,
+        |rng| (rng.next_u64() % 3) as i32,
+    );
     for ones in [1, 8, 16, 24] {
-        keeps_the_largest(
+        keeps_the_end(
             &selection,
+            Order::Ascending,
             &format!("4 of 8 x 4 with {ones} ones"),
             20_000,
             |rng| (rng.next_u64() % 32) < ones,
-        );
-    }
-}
-
-/// `keeps_the_smallest` runs `rounds` inputs of `draw` through `selection` in
-/// descending order and checks that its channels hold the same values, as a
-/// multiset, as the first `top` of a sorted copy of the input. A descending run
-/// of a network turns every compare into its mirror, so the channels that hold
-/// the largest values of an ascending run hold the smallest of a descending one.
-fn keeps_the_smallest<T>(
-    selection: &SelectionNetwork,
-    shape: &str,
-    rounds: u64,
-    mut draw: impl FnMut(&mut Rng) -> T,
-) where
-    T: Ord + Copy + core::fmt::Debug,
-{
-    let inputs = usize::from(selection.network().inputs());
-    let top = usize::from(selection.top());
-    let mut rng = Rng::new(SEED);
-    for round in 0..rounds {
-        let mut values: Vec<T> = (0..inputs).map(|_| draw(&mut rng)).collect();
-        let mut sorted = values.clone();
-        sorted.sort_unstable();
-        let wanted = sorted[..top].to_vec();
-        // The carried vector takes no part in the compare: it is there because
-        // `apply_carried` is the run of the library that names an order.
-        let mut carried = vec![(); inputs];
-        selection
-            .network()
-            .apply_carried(&mut values, &mut carried, Order::Descending);
-        let mut kept: Vec<T> = selection
-            .outputs()
-            .iter()
-            .map(|&channel| values[usize::from(channel)])
-            .collect();
-        kept.sort_unstable();
-        assert_eq!(
-            kept, wanted,
-            "{shape} keeps the wrong smallest values at round {round} with seed {SEED}",
         );
     }
 }
@@ -187,10 +165,16 @@ fn the_same_selection_run_in_descending_order_keeps_the_smallest_values() {
             expected,
             "{shape}: the channels are those of the largest forms"
         );
-        keeps_the_smallest(&selection, shape, rounds, |rng| rng.next_u64() as i32);
-        keeps_the_smallest(&selection, &format!("{shape} with ties"), rounds, |rng| {
-            (rng.next_u64() % 3) as i32
+        keeps_the_end(&selection, Order::Descending, shape, rounds, |rng| {
+            rng.next_u64() as i32
         });
+        keeps_the_end(
+            &selection,
+            Order::Descending,
+            &format!("{shape} with ties"),
+            rounds,
+            |rng| (rng.next_u64() % 3) as i32,
+        );
     }
 }
 
@@ -210,13 +194,20 @@ fn both_512_value_layouts_keep_the_eight_largest() {
             [504, 505, 506, 507, 508, 509, 510, 511]
         );
         let shape = format!("8 of {registers} x {lanes} {name}");
-        keeps_the_largest(&selection, &shape, 2_000, |rng| rng.next_u64());
-        keeps_the_largest(&selection, &format!("{shape} with ties"), 2_000, |rng| {
-            rng.next_u64() % 5
+        keeps_the_end(&selection, Order::Ascending, &shape, 2_000, |rng| {
+            rng.next_u64()
         });
+        keeps_the_end(
+            &selection,
+            Order::Ascending,
+            &format!("{shape} with ties"),
+            2_000,
+            |rng| rng.next_u64() % 5,
+        );
         for ones in [1, 8, 64, 448, 511] {
-            keeps_the_largest(
+            keeps_the_end(
                 &selection,
+                Order::Ascending,
                 &format!("{shape} with {ones} ones"),
                 2_000,
                 |rng| (rng.next_u64() % 512) < ones,

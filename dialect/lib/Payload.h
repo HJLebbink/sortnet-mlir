@@ -58,21 +58,14 @@ public:
   /// of the layer (design decisions D3 and D18).
   [[nodiscard]] bool keysCanCarry() const { return !keys.isFloat(); }
 
-  /// `movedWithinVector` returns the carried vector of the whole array after
-  /// one layer, whose keys were `before` and are now `keys`, and whose carried
-  /// partners `partners` builds. The compare of the keys comes first, because
-  /// the shuffle of a carried vector may read the keys.
-  [[nodiscard]] Value
-  movedWithinVector(OpBuilder &builder, lowering::NamedLoc named, Value keys,
-                    Value before, Value ownCarried,
-                    llvm::function_ref<Value()> partners) const;
-
-  /// `movedWithinRegister` is `movedWithinVector` for one register of the
-  /// tracked lowering, whose carried partners the caller has already shuffled.
-  [[nodiscard]] Value movedWithinRegister(OpBuilder &builder,
-                                          lowering::NamedLoc named, Value keys,
-                                          Value before, Value ownCarried,
-                                          Value partners) const;
+  /// `moved` returns the carried values of a vector of keys after one layer.
+  /// The keys were `before` and are now `keys`, the carried values were
+  /// `ownCarried`, and `partners` builds the carried values of the partners.
+  /// The compare of the keys comes first, because the shuffle of a carried
+  /// vector may read the keys.
+  [[nodiscard]] Value moved(OpBuilder &builder, lowering::NamedLoc named,
+                            Value keys, Value before, Value ownCarried,
+                            llvm::function_ref<Value()> partners) const;
 
   /// `blended` returns the carried value of one register of a two-register
   /// compare. `won` says which side of each pair kept the minimum of the side,
@@ -87,26 +80,17 @@ private:
   facets::ElementKind keys;
 };
 
-inline Value
-Payload::movedWithinVector(OpBuilder &builder, lowering::NamedLoc named,
-                           Value keys, Value before, Value ownCarried,
-                           llvm::function_ref<Value()> partners) const {
+inline Value Payload::moved(OpBuilder &builder, lowering::NamedLoc named,
+                            Value keys, Value before, Value ownCarried,
+                            llvm::function_ref<Value()> partners) const {
   // The compare of the keys comes before the shuffle of the carried values,
   // which reads a pattern equal to the pattern of the keys of the layer, so
   // LLVM answers a narrow carried vector with the byte permute of the register
   // that already holds the carried values.
-  const Value moved = arith::CmpIOp::create(
+  const Value differs = arith::CmpIOp::create(
       builder, named("_moved"), arith::CmpIPredicate::ne, keys, before);
-  return arith::SelectOp::create(builder, named("_carried"), moved, partners(),
-                                 ownCarried);
-}
-
-[[nodiscard]] inline Value
-Payload::movedWithinRegister(OpBuilder &builder, lowering::NamedLoc named,
-                             Value keys, Value before, Value ownCarried,
-                             Value partners) const {
-  return movedWithinVector(builder, named, keys, before, ownCarried,
-                           [&] { return partners; });
+  return arith::SelectOp::create(builder, named("_carried"), differs,
+                                 partners(), ownCarried);
 }
 
 [[nodiscard]] inline Value Payload::blended(OpBuilder &builder,

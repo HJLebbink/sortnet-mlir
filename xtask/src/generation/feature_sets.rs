@@ -116,6 +116,25 @@ impl Delegate {
                 (Some(own), Some(other)) if other < own * (1.0 - self.margin)
             )
     }
+
+    /// `choice` returns the row of `generated/selection.md` that names which of the two
+    /// listings of `function` the feature set runs: `cycles` holds the modelled cost of each,
+    /// in the order of [`Delegate::candidates`], and `second` says that the second one runs.
+    pub(super) fn choice(
+        &self,
+        function: &str,
+        cycles: [Option<f64>; 2],
+        second: bool,
+    ) -> select::Choice {
+        let names = self.candidates.map(str::to_string);
+        select::Choice {
+            function: function.to_string(),
+            feature_set: self.pair_title,
+            candidates: names.into_iter().zip(cycles).collect(),
+            times: None,
+            kept: usize::from(second),
+        }
+    }
 }
 
 /// One CPU feature set of design decision D6.

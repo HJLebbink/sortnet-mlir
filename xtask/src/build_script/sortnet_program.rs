@@ -1,5 +1,6 @@
-// The program of `crates/sort-functions/sortnet-mlir/build.rs`, which `cargo xtask gen` writes into that script
-// after the shared sources of `xtask/src/build_script/`.
+// The program of `crates/sort-functions/sortnet-mlir/build.rs`. `cargo xtask gen` writes the shared
+// sources of `xtask/src/build_script/` and the program into that script, because the published
+// crate reads no file outside its folder (design decision D20).
 
 use std::path::PathBuf;
 
@@ -93,12 +94,6 @@ fn build_packaged_units(generated: &std::path::Path, out: &std::path::Path) {
         let own = generated.join("asm").join(name);
         println!("cargo:rerun-if-changed={}", own.display());
         copy_generated(generated, out, &format!("{name}.rs"));
-        let unit = Unit {
-            extension,
-            coff_section: COFF_SECTION,
-            elf_section: ELF_SECTION,
-            elf_section_tail: ELF_SECTION_TAIL,
-        };
-        unit.join(out, name, &own, None);
+        write_unit(extension, out, name, &own, None);
     }
 }

@@ -52,20 +52,21 @@ const SCRATCH: [[&str; 5]; 8] = [
     ["r11", "r11d", "r11w", "r11b", "r11b"],
 ];
 
+/// The names of the two other registers that an address counts from: the first array and the
+/// stack.
+const OTHER_BASES: [[&str; 5]; 2] = [
+    ["rdi", "edi", "di", "dil", "dil"],
+    ["rsp", "esp", "sp", "spl", "spl"],
+];
+
 /// `shorten` returns the listing `raw` of `llc` with shorter instructions, function by
 /// function.
 pub(super) fn shorten(raw: &str) -> String {
     let lines: Vec<&str> = raw.lines().collect();
-    let mut opens: Vec<usize> = (0..lines.len())
-        .filter(|&at| is_function_label(lines[at]))
-        .collect();
-    opens.push(lines.len());
+    let labels = (1..lines.len()).filter(|&at| is_function_label(lines[at]));
+    let bounds: Vec<usize> = [0].into_iter().chain(labels).chain([lines.len()]).collect();
     let mut out = String::with_capacity(raw.len());
-    for line in &lines[..opens[0]] {
-        out.push_str(line);
-        out.push('\n');
-    }
-    for bounds in opens.windows(2) {
+    for bounds in bounds.windows(2) {
         shorten_function(&lines[bounds[0]..bounds[1]], &mut out);
     }
     out
@@ -74,39 +75,37 @@ pub(super) fn shorten(raw: &str) -> String {
 /// `shorten_function` appends the function `lines` to `out`, with shorter instructions when
 /// the function is long.
 fn shorten_function(lines: &[&str], out: &mut String) {
-    let instructions = lines
-        .iter()
-        .filter(|line| split_instruction(line).is_some());
-    if instructions.count() < LONG_FUNCTION {
-        for line in lines {
-            out.push_str(line);
-            out.push('\n');
-        }
-        return;
-    }
-    let pointers = Pointers::of(lines);
+    let lines: Vec<Line> = lines.iter().map(|text| Line::of(text)).collect();
+    let instructions = lines.iter().filter(|line| line.instruction.is_some());
+    let long = instructions.count() >= LONG_FUNCTION;
+    let (from, pointers) = if long {
+        pointers(&lines)
+    } else {
+        (0, Vec::new())
+    };
     for (at, line) in lines.iter().enumerate() {
-        if at == pointers.from {
-            for pointer in &pointers.pointers {
-                let Pointer {
-                    register,
-                    base,
-                    middle,
-                } = pointer;
+        if at == from {
+            for pointer in &pointers {
+                let target = address(pointer.base, pointer.middle);
                 // A `String` takes every write.
-                let _ = writeln!(out, "\tlea\t{register}, {}", address(base, *middle));
+                let _ = writeln!(out, "\tlea\t{}, {target}", pointer.register);
             }
         }
-        let mut line = (*line).to_string();
-        if let Some((place, near)) = pointers.shorter_address(at, &line) {
-            line.replace_range(place, &near);
+        let mut text = line.text.to_string();
+        if let Some(access) = &line.access
+            && !NEAR.contains(&access.distance)
+            && let Some(pointer) = pointers.iter().find(|pointer| pointer.reaches(access))
+        {
+            let near = address(pointer.register, access.distance - pointer.middle);
+            text.replace_range(access.place.clone(), &near);
         }
-        if let Some((mnemonic, _)) = split_instruction(&line)
+        if long
+            && let Some((mnemonic, _)) = line.instruction
             && let Some(shorter) = shorter_move(mnemonic)
         {
-            line = line.replacen(mnemonic, shorter, 1);
+            text = text.replacen(mnemonic, shorter, 1);
         }
-        out.push_str(&line);
+        out.push_str(&text);
         out.push('\n');
     }
 }
@@ -123,10 +122,28 @@ fn shorter_move(mnemonic: &str) -> Option<&'static str> {
     }
 }
 
+/// `Line` is one line of a function, read once.
+struct Line<'text> {
+    text: &'text str,
+    /// The mnemonic and the operands, or `None` for a line that is no instruction.
+    instruction: Option<(&'text str, &'text str)>,
+    access: Option<Access<'text>>,
+}
+
+impl Line<'_> {
+    fn of(text: &str) -> Line<'_> {
+        Line {
+            text,
+            instruction: split_instruction(text),
+            access: access(text),
+        }
+    }
+}
+
 /// `Access` is the memory operand of an instruction that reads or writes a vector: a base
 /// register plus a fixed distance.
-struct Access<'line> {
-    base: &'line str,
+struct Access<'text> {
+    base: &'text str,
     distance: i64,
     /// Where the operand stands in the line, brackets included.
     place: Range<usize>,
@@ -168,141 +185,100 @@ fn address(base: &str, distance: i64) -> String {
 }
 
 /// `Pointer` is a general register that holds an address for the rest of a function.
-struct Pointer {
+struct Pointer<'text> {
     register: &'static str,
     /// The register that the address counts from.
-    base: String,
+    base: &'text str,
     /// The distance of the address from `base`.
     middle: i64,
 }
 
-impl Pointer {
+impl Pointer<'_> {
     /// `reaches` tells whether one byte holds the distance of the access from the pointer.
-    fn reaches(&self, base: &str, distance: i64) -> bool {
-        self.base == base && NEAR.contains(&(distance - self.middle))
+    fn reaches(&self, access: &Access) -> bool {
+        self.base == access.base && NEAR.contains(&(access.distance - self.middle))
     }
 }
 
-/// `Pointers` holds the pointers of one function.
-struct Pointers {
-    pointers: Vec<Pointer>,
-    /// The line in front of which the function sets the pointers.
-    from: usize,
-}
-
-impl Pointers {
-    /// `of` picks the pointers of the function `lines`. Each pointer takes the 256 bytes with
-    /// the most accesses that no earlier pointer reaches.
-    fn of(lines: &[&str]) -> Pointers {
-        let mut chosen = Pointers {
-            pointers: Vec::new(),
-            from: lines.len(),
-        };
-        // A function with a jump runs the lines in another order than the text, and an
-        // instruction with a 512-bit register or a mask counts a distance in whole registers,
-        // so one byte already reaches far.
-        let jumps_or_counts_registers = lines.iter().any(|line| {
-            split_instruction(line).is_some_and(|(mnemonic, operands)| {
-                mnemonic.starts_with('j') || operands.contains("zmm") || operands.contains("{k")
-            })
-        });
-        let Some(from) = lines.iter().position(|line| access(line).is_some()) else {
-            return chosen;
-        };
-        if jumps_or_counts_registers {
-            return chosen;
+/// `pointers` picks the pointers of a function, and the line in front of which the function
+/// sets the pointers. Each pointer takes the 256 bytes with the most accesses that no earlier
+/// pointer reaches.
+fn pointers<'text>(lines: &[Line<'text>]) -> (usize, Vec<Pointer<'text>>) {
+    let mut chosen = Vec::new();
+    // A function with a jump runs the lines in another order than the text, and an
+    // instruction with a 512-bit register or a mask counts a distance in whole registers,
+    // so one byte already reaches far.
+    let jumps_or_counts_registers = |(mnemonic, operands): (&str, &str)| {
+        mnemonic.starts_with('j') || operands.contains("zmm") || operands.contains("{k")
+    };
+    let from = lines.iter().position(|line| line.access.is_some());
+    let mut instructions = lines.iter().filter_map(|line| line.instruction);
+    let (Some(from), false) = (from, instructions.any(jumps_or_counts_registers)) else {
+        return (0, chosen);
+    };
+    let body = &lines[from..];
+    let mut far: BTreeMap<(&str, i64), usize> = BTreeMap::new();
+    for access in body.iter().filter_map(|line| line.access.as_ref()) {
+        if !NEAR.contains(&access.distance) {
+            *far.entry((access.base, access.distance)).or_default() += 1;
         }
-        let body = &lines[from..];
-        let mut far: BTreeMap<(&str, i64), usize> = BTreeMap::new();
-        for access in body.iter().filter_map(|line| access(line)) {
-            if !NEAR.contains(&access.distance) {
-                *far.entry((access.base, access.distance)).or_default() += 1;
-            }
-        }
-        let bases: BTreeSet<&str> = far.keys().map(|(base, _)| *base).collect();
-        let steady: BTreeSet<&str> = bases
-            .into_iter()
-            .filter(|base| is_steady(body, base))
-            .collect();
-        far.retain(|(base, _), _| steady.contains(base));
-        for register in SCRATCH {
-            if body.iter().any(|line| names(line, &register)) {
-                continue;
-            }
-            let served = |base: &str, middle: i64| -> usize {
-                far.iter()
-                    .filter(|((of, distance), _)| {
-                        *of == base && NEAR.contains(&(distance - middle))
-                    })
-                    .map(|(_, accesses)| accesses)
-                    .sum()
-            };
-            // The lowest access of the bytes of a pointer stands at the lowest distance that
-            // one byte holds.
-            let best = far
-                .keys()
-                .map(|&(base, distance)| (base, distance - NEAR.start()))
-                .max_by_key(|&(base, middle)| served(base, middle));
-            let Some((base, middle)) = best else { break };
-            if served(base, middle) < LEAST_ACCESSES {
-                break;
-            }
-            let pointer = Pointer {
-                register: register[0],
-                base: base.to_string(),
-                middle,
-            };
-            far.retain(|(base, distance), _| !pointer.reaches(base, *distance));
-            chosen.pointers.push(pointer);
-        }
-        chosen.from = from;
-        chosen
     }
-
-    /// `shorter_address` returns the address of `line`, line `at` of the function, against the
-    /// pointer that reaches the address, and the place of the address in the line.
-    fn shorter_address(&self, at: usize, line: &str) -> Option<(Range<usize>, String)> {
-        if at < self.from {
-            return None;
+    let mut bases: BTreeSet<&str> = far.keys().map(|(base, _)| *base).collect();
+    bases.retain(|base| is_steady(body, base));
+    far.retain(|(base, _), _| bases.contains(base));
+    let named: BTreeSet<&str> = body
+        .iter()
+        .filter_map(|line| line.instruction)
+        .flat_map(|(_, operands)| operands.split(|c: char| !c.is_ascii_alphanumeric()))
+        .collect();
+    for names in SCRATCH {
+        if names.iter().any(|name| named.contains(name)) {
+            continue;
         }
-        let Access {
+        let served = |base: &'text str, middle: i64| -> usize {
+            let reach = (base, middle + NEAR.start())..=(base, middle + NEAR.end());
+            far.range(reach).map(|(_, accesses)| accesses).sum()
+        };
+        // The lowest access of the bytes of a pointer stands at the lowest distance that
+        // one byte holds.
+        let best = far
+            .keys()
+            .map(|&(base, distance)| (base, distance - NEAR.start()))
+            .max_by_key(|&(base, middle)| served(base, middle));
+        let Some((base, middle)) = best else { break };
+        if served(base, middle) < LEAST_ACCESSES {
+            break;
+        }
+        far.retain(|&(of, distance), _| of != base || !NEAR.contains(&(distance - middle)));
+        chosen.push(Pointer {
+            register: names[0],
             base,
-            distance,
-            place,
-        } = access(line)?;
-        if NEAR.contains(&distance) {
-            return None;
-        }
-        let pointer = self
-            .pointers
-            .iter()
-            .find(|pointer| pointer.reaches(base, distance))?;
-        Some((place, address(pointer.register, distance - pointer.middle)))
+            middle,
+        });
     }
+    (from, chosen)
 }
 
 /// `is_steady` tells whether `base` keeps one value from the first line of `body` to the last
 /// access against `base`.
-fn is_steady(body: &[&str], base: &str) -> bool {
-    let last = body
-        .iter()
-        .rposition(|line| access(line).is_some_and(|access| access.base == base));
-    let Some(last) = last else { return true };
-    !body[..=last].iter().any(|line| {
-        split_instruction(line).is_some_and(|(mnemonic, operands)| {
-            let moves_stack = ["push", "pop", "call"].contains(&mnemonic);
-            let written = operands.split(',').next().map(str::trim);
-            written == Some(base) || (moves_stack && base == "rsp")
-        })
-    })
-}
-
-/// `names` tells whether the instruction of `line` holds one of the names of `register`.
-fn names(line: &str, register: &[&str]) -> bool {
-    split_instruction(line).is_some_and(|(_, operands)| {
-        operands
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| register.contains(&word))
+fn is_steady(body: &[Line], base: &str) -> bool {
+    let counts_from_base = |line: &Line| {
+        line.access
+            .as_ref()
+            .is_some_and(|access| access.base == base)
+    };
+    let Some(last) = body.iter().rposition(counts_from_base) else {
+        return true;
+    };
+    let mut tables = SCRATCH.iter().chain(&OTHER_BASES);
+    let Some(names) = tables.find(|names| names[0] == base) else {
+        return false;
+    };
+    let mut instructions = body[..=last].iter().filter_map(|line| line.instruction);
+    !instructions.any(|(mnemonic, operands)| {
+        let moves_stack = base == "rsp" && ["push", "pop", "call"].contains(&mnemonic);
+        let written = operands.split(',').next().map(str::trim);
+        moves_stack || written.is_some_and(|written| names.contains(&written))
     })
 }
 
@@ -437,6 +413,7 @@ mod tests {
             "\tvpminud\tymm0 {k1}, ymm1, ymm2\n",
             "\tsub\trsp, 64\n",
             "\tpush\trbx\n",
+            "\tmov\tesp, 64\n",
         ] {
             let listing = function(&format!("{far}{line}{far}"));
             assert_eq!(shorten(&listing), listing, "{line}");

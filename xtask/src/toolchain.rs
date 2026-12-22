@@ -89,7 +89,7 @@ pub(crate) fn rustfmt(root: &Path, text: &str) -> Result<String, String> {
 /// inside a folder the caller already holds needs no system at all. The test that
 /// lays out a fake toolchain spells the suffix again on its own, so that this
 /// rule is checked and not only used.
-fn exe_path(bin: &Path, name: &str) -> PathBuf {
+pub(crate) fn exe_path(bin: &Path, name: &str) -> PathBuf {
     bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 

@@ -7,21 +7,19 @@
 //! network, a colored band runs behind the wires of each register, and the
 //! number of the register stands at its left ([`Wires::Registers`]).
 //!
-//! [`draw_layers`] is the entry point for a caller that holds the layers, such
-//! as the layers of a network file. [`draw`] is the entry point for a caller
-//! that holds one flat list: it cuts the list itself, so that every compare
-//! lands in the earliest layer its two inputs allow. With [`Wires::Plain`], the
-//! compares and wires of [`draw`] are byte for byte what the script
-//! `sortingnetwork.py` of `github.com/brianpursley/sorting-network` printed
+//! The columns of [`draw_layers`] are the layers of the caller. With [`Wires::Plain`], and
+//! with the layers of `Network::from_compares`, the compares and wires are byte for byte what
+//! the script `sortingnetwork.py` of `github.com/brianpursley/sorting-network` printed
 //! with its layout optimization. The reference files under
 //! `crates/tools/sortnet-draw/tests/svg/` pin that text.
 
+use std::cmp::Reverse;
 use std::fmt::Write as _;
 use std::num::NonZeroU16;
 
 use sortnet_network::Pair;
 
-/// `DrawError` is the one way [`draw`] refuses its input.
+/// `DrawError` is the one way [`draw_layers`] refuses its input.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DrawError {
     /// The height of the image comes from the inputs the compares use, so an
@@ -72,7 +70,7 @@ const REGISTER_FILLS: [&str; 2] = ["#dbe8f5", "#fbe6c8"];
 /// The width of the margin at the left that holds the register numbers.
 const REGISTER_LABEL_WIDTH: u32 = X_SCALE;
 
-/// `Wires` says whether [`draw`] marks the registers of a matrix network
+/// `Wires` says whether [`draw_layers`] marks the registers of a matrix network
 /// (`docs/design-rules.md` rule 4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wires {
@@ -91,22 +89,6 @@ pub enum Wires {
 /// `wire_y` returns the height of the wire of `input`.
 fn wire_y(input: u16) -> u32 {
     Y_SCALE + u32::from(input) * Y_SCALE
-}
-
-/// `draw` returns the SVG text of `compares`, with the registers marked as
-/// `wires` says. It cuts the list into layers itself, and draws each layer in a
-/// column of its own, placing the compares within a column so that ones that
-/// would cross step aside for one another. The cut can use fewer columns than a
-/// network file states, because it moves each compare as early as its two inputs
-/// allow. A caller that holds a network calls [`draw_layers`] instead, so that
-/// the columns are the layers of the file.
-/// Every compare names its smaller position first, which [`Pair`] guarantees.
-///
-/// The text is one line and ends without a newline. It fails with
-/// [`DrawError::Empty`] when `compares` is empty, because then no compare
-/// names an input for the image to span.
-pub fn draw(compares: &[Pair], wires: Wires) -> Result<String, DrawError> {
-    draw_layers(&greedy_layers(compares), wires)
 }
 
 /// `draw_layers` returns the SVG text of `layers`, with the registers marked as
@@ -270,76 +252,19 @@ fn reported(length: u32) -> String {
     }
 }
 
-/// `greedy_layers` cuts the compares into layers, the compares that can run at
-/// the same depth, and returns them for [`draw`]. Each compare goes into the
-/// first layer after the last one that uses either of its inputs, so a compare
-/// always lands after every earlier compare it shares an input with. Within a
-/// layer, the compares keep the order of the list. The cut never uses more
-/// layers than the list needs, and it can use fewer than a file states.
-fn greedy_layers(compares: &[Pair]) -> Vec<Vec<Pair>> {
-    // `free_from[i]` is the first layer in which input `i` is not used yet.
-    let mut free_from: Vec<usize> = Vec::new();
-    let mut layers: Vec<Vec<Pair>> = Vec::new();
-    for &compare in compares {
-        let (lo, hi) = (usize::from(compare.lo()), usize::from(compare.hi()));
-        if free_from.len() <= hi {
-            free_from.resize(hi + 1, 0);
-        }
-        let layer = free_from[lo].max(free_from[hi]);
-        if layer == layers.len() {
-            layers.push(Vec::new());
-        }
-        layers[layer].push(compare);
-        free_from[lo] = layer + 1;
-        free_from[hi] = layer + 1;
-    }
-    layers
-}
-
 /// `order_within_layer` orders the compares of one layer, whose members share
 /// no input, so that the ones crossing the fewest others lead. Of those it
 /// takes the one that spans the most inputs, and of those again the one whose
 /// smaller position is lowest.
 fn order_within_layer(layer: &[Pair]) -> Vec<Pair> {
-    let mut left: Vec<Pair> = layer.to_vec();
-    // The counts are taken over the whole layer and never updated: a compare
-    // is placed against the layer as it was, not against what is left of it.
-    let mut crossings: Vec<usize> = left
-        .iter()
-        .map(|&compare| {
-            left.iter()
-                .filter(|&&other| crosses(compare, other))
-                .count()
-        })
-        .collect();
-    let mut order = Vec::with_capacity(layer.len());
-    while !left.is_empty() {
-        let fewest = *crossings
+    let crossings = |compare: Pair| {
+        layer
             .iter()
-            .min()
-            .expect("the layer holds a compare, so it holds a crossing count");
-        let mut candidates: Vec<usize> = (0..left.len())
-            .filter(|&at| crossings[at] == fewest)
-            .collect();
-        if candidates.len() > 1 {
-            let widest = candidates
-                .iter()
-                .map(|&at| span(left[at]))
-                .max()
-                .expect("the candidates hold a compare");
-            candidates.retain(|&at| span(left[at]) == widest);
-        }
-        // An empty `candidates` is impossible: the compare with the fewest
-        // crossings is in it.
-        let chosen = candidates
-            .into_iter()
-            .min_by_key(|&at| left[at].lo())
-            .expect("a compare has the fewest crossings");
-        order.push(left[chosen]);
-        // Both lists lose the same compare, so their entries stay in step.
-        left.remove(chosen);
-        crossings.remove(chosen);
-    }
+            .filter(|&&other| crosses(compare, other))
+            .count()
+    };
+    let mut order = layer.to_vec();
+    order.sort_by_cached_key(|&compare| (crossings(compare), Reverse(span(compare)), compare.lo()));
     order
 }
 

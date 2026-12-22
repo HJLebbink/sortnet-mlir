@@ -529,8 +529,8 @@ block.
 `Plan.h` answers a question about a layer (`planWholeLayer`),
 <!-- code: dialect/lib/Facets.h ElementKind::maximum -->
 `Facets.h` about an element or a direction (`ElementKind::maximum`),
-<!-- code: dialect/lib/Payload.h movedWithinVector -->
-`Payload.h` about a carried vector (`movedWithinVector`),
+<!-- code: dialect/lib/Payload.h moved -->
+`Payload.h` about a carried vector (`Payload::moved`),
 <!-- code: dialect/lib/TrackedLowering.h lowerTracked -->
 `TrackedLowering.h` for the tracked path (`lowerTracked`),
 <!-- code: dialect/lib/WholeVectorLowering.h lowerWholeVector -->

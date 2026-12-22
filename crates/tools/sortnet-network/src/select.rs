@@ -110,7 +110,7 @@ impl SortingNetwork {
             .collect();
         let mut selector = Selector::columns(self, groups)?;
 
-        let rounds = log2(blocks) + log2(registers);
+        let rounds = blocks.ilog2() + registers.ilog2();
         for left in (0..rounds).rev() {
             // The candidates are kept in ascending order of position, so the
             // neighbouring ones are the two halves of the next merge: the two
@@ -218,11 +218,7 @@ impl Selector {
         pairs: Vec<(usize, usize)>,
         sort_after: bool,
     ) -> Result<(), NetworkError> {
-        let compares: Vec<(u16, u16)> = layers
-            .iter()
-            .flat_map(|layer| layer.iter())
-            .map(|pair| (pair.lo(), pair.hi()))
-            .collect();
+        let compares: Vec<Pair> = layers.iter().flatten().copied().collect();
         let mut joined = Vec::with_capacity(pairs.len());
         for &(lower, higher) in &pairs {
             let (lower, higher) = (&self.candidates[lower], &self.candidates[higher]);
@@ -301,7 +297,7 @@ impl Selector {
 /// A compare of the round that reaches out of the pair makes the round depend on
 /// values the proof knows nothing about, so it fails too.
 fn prove_round(
-    compares: &[(u16, u16)],
+    compares: &[Pair],
     inputs: usize,
     lower: &[u16],
     higher: &[u16],
@@ -317,8 +313,8 @@ fn prove_round(
             // set again for every pair of counts.
             set_sorted_run(&mut values, lower, lower_ones);
             set_sorted_run(&mut values, higher, higher_ones);
-            for &(lo, hi) in &pair {
-                check::exchange_zero_one(&mut values, usize::from(lo), usize::from(hi));
+            for &compare in &pair {
+                check::exchange_zero_one(&mut values, compare);
             }
             let found = higher.iter().filter(|&&p| values[usize::from(p)]).count();
             let wanted = top.min(lower_ones + higher_ones);
@@ -433,11 +429,6 @@ pub(crate) fn every_zero_one(network: &Network, channels: &[u16]) -> Result<(), 
         }
     }
     Ok(())
-}
-
-/// `log2` returns the base-2 logarithm of a power of two, and 0 of one.
-fn log2(count: usize) -> u32 {
-    usize::BITS - 1 - count.leading_zeros()
 }
 
 #[cfg(test)]

@@ -371,9 +371,7 @@ fn against(root: &Path, folder: &Path, repetitions: u32) -> Result<(), String> {
         "sortnet-bench",
         &["--no-default-features", "--bin", "noise"],
     )?;
-    let noise = target
-        .join("release")
-        .join(format!("noise{}", std::env::consts::EXE_SUFFIX));
+    let noise = crate::toolchain::exe_path(&target.join("release"), "noise");
     print!("{}", run_pinned(root, &noise, &options, None)?);
     println!("wrote every timing to {}", csv.display());
     Ok(())

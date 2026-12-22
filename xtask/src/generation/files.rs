@@ -15,16 +15,18 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::catalog::{Form, Order};
 use crate::release::Scope;
-use crate::{bindings, build_script, catalog, counts, dynamic, listing, select, trips};
+use crate::{
+    bindings, build_script, catalog, counts, dynamic, files, listing, select, threads, trips,
+};
 
 use crate::generation::{
     Built, FeatureSet, Listing, Rustfmt, StandsIn, Tools, VERSION, calling_row, with_own_listings,
-    workers,
 };
 
 /// The one folder that holds every generated file.
-const GENERATED: &str = "generated";
+pub(crate) const GENERATED: &str = "generated";
 
 /// Stages 1, 3 and 4 of D7.
 pub(crate) const MLIR_DIR: &str = "generated/mlir";
@@ -33,7 +35,7 @@ pub(crate) const MLIR_DIR: &str = "generated/mlir";
 pub(crate) const ASM_DIR: &str = "generated/asm";
 
 /// The folder of the generated Rust files.
-const RUST_DIR: &str = "generated/rust";
+pub(crate) const RUST_DIR: &str = "generated/rust";
 
 /// One line per function, included by the execution checks and the benchmark.
 const SORT_FUNCTIONS_RS: &str = "generated/rust/sort_functions.rs";
@@ -96,18 +98,18 @@ const TOPK_KV_SMALLEST_FUNCTIONS_RS: &str = "generated/rust/topk_kv_smallest_fun
 const MERGE_FUNCTIONS_RS: &str = "generated/rust/merge_functions.rs";
 
 /// The dispatchers of the drop-in sort, included by `crates/sort-functions/sortnet-mlir`.
-const DISPATCH_RS: &str = "generated/rust/dispatch.rs";
+pub(crate) const DISPATCH_RS: &str = "generated/rust/dispatch.rs";
 
 /// The element types of the drop-in sort, one per line of the `element_sort!`
 /// call `crates/sort-functions/sortnet-mlir/src/dropin.rs` includes, each beside the dispatcher and
 /// the reference sort of its type, and the largest length a listing holds (design
 /// decision D21).
-const DISPATCH_STUB_RS: &str = "generated/rust/dispatch_stub.rs";
+pub(crate) const DISPATCH_STUB_RS: &str = "generated/rust/dispatch_stub.rs";
 
 /// One entry per element type and size of the drop-in sort of a CPU feature set without a
 /// masked move, included by `crates/sort-functions/sortnet-mlir/src/padded.rs` (design
 /// decision D21).
-const PADDED_SORTS_RS: &str = "generated/rust/padded_sorts.rs";
+pub(crate) const PADDED_SORTS_RS: &str = "generated/rust/padded_sorts.rs";
 
 /// One line per element type and size that an arm of the drop-in dispatchers calls,
 /// included by the check that the masked listings of the run are exactly those
@@ -117,12 +119,12 @@ const DROP_IN_CALLS_RS: &str = "generated/rust/drop_in_calls.rs";
 /// The dispatchers of the key-value drop-in sort of design decision D21, which the key
 /// and the value beside it go to together. `crates/sort-functions/sortnet-mlir/src/kvdropin.rs` includes the
 /// file as its `kv_dispatch` module.
-const KV_DISPATCH_RS: &str = "generated/rust/kv_dispatch.rs";
+pub(crate) const KV_DISPATCH_RS: &str = "generated/rust/kv_dispatch.rs";
 
 /// The pairs of the key-value drop-in sort, one per line of the `sort_kv_pairs!` call
 /// `crates/sort-functions/sortnet-mlir/src/kvdropin.rs` includes, each beside its dispatcher, the compare that
 /// orders its keys and the two keys that sort last (design decision D21).
-const KV_DISPATCH_STUB_RS: &str = "generated/rust/kv_dispatch_stub.rs";
+pub(crate) const KV_DISPATCH_STUB_RS: &str = "generated/rust/kv_dispatch_stub.rs";
 
 /// The two arrays of CPU feature set names, one per instruction-set family, which
 /// the checks of the listings walk folder by folder
@@ -135,7 +137,7 @@ const OFFER_TABLE_RS: &str = "generated/rust/offer_table.rs";
 
 /// The version that wrote the files beside it, on one line. Every build script
 /// that copies a generated file compares that line with its own crate version.
-const VERSION_TXT: &str = "generated/rust/version.txt";
+pub(crate) const VERSION_TXT: &str = "generated/rust/version.txt";
 
 const COUNTS_MD: &str = "generated/instruction-counts.md";
 
@@ -235,6 +237,22 @@ pub(crate) struct Output {
     pub(crate) text: String,
 }
 
+impl Output {
+    /// `made_from` returns the file `path` with the text `body` under the banner that names
+    /// `source`, which the file was made from.
+    pub(crate) fn made_from(
+        path: impl Into<PathBuf>,
+        comment: Comment,
+        source: &str,
+        body: &str,
+    ) -> Output {
+        Output {
+            path: path.into(),
+            text: banner(comment, Some(Origin::MadeFrom(source))) + body,
+        }
+    }
+}
+
 /// `write_outputs` writes the files of `made` that the lowering did not write, and names
 /// every file of `made` when `verbose`. With
 /// `full` it also deletes the generated files that are not among them. A quiet
@@ -253,33 +271,14 @@ pub(crate) fn write_outputs(
         let path = root.join(dir);
         crate::files::make_dir(&path)?;
     }
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let failures: Vec<(usize, String)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers(WRITERS))
-            .map(|_| {
-                let (next, outputs) = (&next, outputs);
-                scope.spawn(move || {
-                    let mut failed = Vec::new();
-                    loop {
-                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(output) = outputs.get(at) else { break };
-                        if let Err(error) = write_one(root, output) {
-                            failed.push((at, error));
-                        }
-                    }
-                    failed
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .flat_map(|handle| handle.join().expect("a writing thread does not panic"))
-            .collect()
+    let written = threads::in_order(threads::at_most(WRITERS), outputs.len(), |at| {
+        write_one(root, &outputs[at])
     });
-    // The threads finish the files in no order, so the run reports the failure of
-    // the earliest file of `outputs` whichever thread met it, and counts the rest.
-    let more = failures.len().saturating_sub(1);
-    if let Some((_, error)) = failures.into_iter().min_by_key(|(at, _)| *at) {
+    // The run reports the failure of the earliest file and counts the rest.
+    let mut failures = written.into_iter().filter_map(Result::err);
+    let first = failures.next();
+    let more = failures.count();
+    if let Some(error) = first {
         return Err(match more {
             0 => error,
             more => format!("{error}\n{more} more files failed to write."),
@@ -487,7 +486,7 @@ pub(crate) fn aggregate(
     });
     let listed = with_own_listings(functions, &written);
     let scope = Scope::All(&plan);
-    let dispatch = bindings::dispatch_rs(functions, scope);
+    let dispatch = bindings::dispatch_rs(functions, &plan);
     let mut rust_files: Vec<(PathBuf, String)> = bindings::bound_feature_sets()
         .map(|feature_set| {
             (
@@ -503,18 +502,21 @@ pub(crate) fn aggregate(
                     DROP_IN_FUNCTIONS_RS,
                     bindings::drop_in_functions_rs(functions),
                 ),
-                (TOPK_FUNCTIONS_RS, bindings::topk_functions_rs(functions)),
+                (
+                    TOPK_FUNCTIONS_RS,
+                    bindings::topk_list(functions, "topk_functions", Order::Ascending),
+                ),
                 (
                     TOPK_SMALLEST_FUNCTIONS_RS,
-                    bindings::topk_smallest_functions_rs(functions),
+                    bindings::topk_list(functions, "topk_smallest_functions", Order::Descending),
                 ),
                 (
                     TOPK_POINTER_FUNCTIONS_RS,
-                    bindings::topk_pointer_functions_rs(functions),
+                    bindings::topk_form_list(functions, "topk_pointer_functions", Form::Pointer),
                 ),
                 (
                     TOPK_MULTI_FUNCTIONS_RS,
-                    bindings::topk_multi_functions_rs(functions),
+                    bindings::topk_form_list(functions, "topk_multi_functions", Form::Multi),
                 ),
                 (
                     KV_FUNCTIONS_RS,
@@ -531,24 +533,31 @@ pub(crate) fn aggregate(
                 ),
                 (
                     TOPK_KV_FUNCTIONS_RS,
-                    bindings::topk_kv_functions_rs(functions, &kv_networks),
+                    bindings::topk_kv_list(
+                        functions,
+                        &kv_networks,
+                        "topk_kv_functions",
+                        Order::Ascending,
+                    ),
                 ),
                 (
                     TOPK_KV_SMALLEST_FUNCTIONS_RS,
-                    bindings::topk_kv_smallest_functions_rs(functions, &kv_networks),
+                    bindings::topk_kv_list(
+                        functions,
+                        &kv_networks,
+                        "topk_kv_smallest_functions",
+                        Order::Descending,
+                    ),
                 ),
                 (MERGE_FUNCTIONS_RS, bindings::merge_functions_rs(functions)),
                 (DISPATCH_RS, dispatch),
-                (
-                    DISPATCH_STUB_RS,
-                    bindings::dispatch_stub_rs(functions, scope),
-                ),
+                (DISPATCH_STUB_RS, bindings::dispatch_stub_rs(functions)),
                 (PADDED_SORTS_RS, bindings::padded_sorts_rs(functions)),
                 (
                     DROP_IN_CALLS_RS,
                     bindings::drop_in_calls_rs(functions, &plan),
                 ),
-                (KV_DISPATCH_RS, bindings::kv_dispatch_rs(functions, scope)),
+                (KV_DISPATCH_RS, bindings::kv_dispatch_rs(functions)),
                 (KV_DISPATCH_STUB_RS, bindings::kv_dispatch_stub_rs()),
                 (FEATURE_SET_NAMES_RS, bindings::feature_set_names_rs()),
                 (OFFER_TABLE_RS, bindings::offer_table_rs()),
@@ -737,8 +746,7 @@ pub(crate) fn form_files(
 ) -> (Vec<Output>, counts::Counts) {
     let feature_set = listing.feature_set;
     let file = listing.stem();
-    let stage1_path = Path::new(MLIR_DIR).join(format!("{file}.sortnet.mlir"));
-    let stage1_origin = crate::shown(&stage1_path);
+    let stage1_path = format!("{MLIR_DIR}/{file}.sortnet.mlir");
     // The name the listing carries is the one that renames: a listing borrowed from
     // another feature set (design decision D27) carries that one's name. A candidate
     // the tests hand over names no function, and then the symbol is the name its
@@ -763,30 +771,28 @@ pub(crate) fn form_files(
     if !ship {
         return (Vec::new(), row.standing_in(StandsIn::Call));
     }
+    let mlir = Comment::Line("//");
+    let network = made_from(listing, built.variant);
     let files = vec![
-        Output {
-            path: stage1_path,
-            text: banner(
-                Comment::Line("//"),
-                Some(Origin::MadeFrom(&made_from(listing, built.variant))),
-            ) + &built.stage1,
-        },
-        Output {
-            path: Path::new(MLIR_DIR).join(format!("{file}.llvm.mlir")),
-            text: banner(Comment::Line("//"), Some(Origin::MadeFrom(&stage1_origin)))
-                + &kept.code.llvm_mlir,
-        },
-        Output {
-            path: Path::new(MLIR_DIR).join(format!("{file}.ll")),
-            text: banner(Comment::Line(";"), Some(Origin::MadeFrom(&stage1_origin)))
-                + &kept.code.ll,
-        },
-        Output {
-            path: Path::new(ASM_DIR)
-                .join(feature_set.name)
-                .join(format!("{file}.s")),
-            text: banner(ASM_BANNER, Some(Origin::MadeFrom(&stage1_origin))) + &asm,
-        },
+        Output::made_from(&stage1_path, mlir, &network, &built.stage1),
+        Output::made_from(
+            format!("{MLIR_DIR}/{file}.llvm.mlir"),
+            mlir,
+            &stage1_path,
+            &kept.code.llvm_mlir,
+        ),
+        Output::made_from(
+            format!("{MLIR_DIR}/{file}.ll"),
+            Comment::Line(";"),
+            &stage1_path,
+            &kept.code.ll,
+        ),
+        Output::made_from(
+            format!("{ASM_DIR}/{}/{file}.s", feature_set.name),
+            ASM_BANNER,
+            &stage1_path,
+            &asm,
+        ),
     ];
     (files, row)
 }
@@ -795,26 +801,15 @@ pub(crate) fn form_files(
 /// make, relative to `root`.
 fn stale_files(root: &Path, made: &Made) -> Result<Vec<PathBuf>, String> {
     let made: std::collections::BTreeSet<&Path> = made.paths().collect();
-    let mut stale = Vec::new();
-    let mut pending = vec![PathBuf::from(GENERATED)];
-    while let Some(dir) = pending.pop() {
-        if !root.join(&dir).is_dir() {
-            continue;
-        }
-        let entries = std::fs::read_dir(root.join(&dir))
-            .map_err(|e| format!("{}: {e}", crate::shown(&dir)))?;
-        for entry in entries {
-            let entry = entry.map_err(|e| format!("{}: {e}", crate::shown(&dir)))?;
-            let path = dir.join(entry.file_name());
-            if entry.path().is_dir() {
-                pending.push(path);
-            } else if !made.contains(path.as_path()) {
-                stale.push(path);
-            }
-        }
+    let folder = root.join(GENERATED);
+    if !folder.is_dir() {
+        return Ok(Vec::new());
     }
-    stale.sort();
-    Ok(stale)
+    Ok(files::names_below(&folder)?
+        .into_iter()
+        .map(|name| Path::new(GENERATED).join(name))
+        .filter(|path| !made.contains(path.as_path()))
+        .collect())
 }
 
 /// `uncalled_masked_sort` tells whether `path` is one of the files of the masked listing of

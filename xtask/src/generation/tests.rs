@@ -165,7 +165,7 @@ fn x86_feature_sets<'a>(
         let variant = &function.candidates()[index][0];
         let mut build =
             FeatureSetBuild::of_modelled_listings(feature_set, variant, &[listing], cycles);
-        build.multi = multi
+        *build.forms.get_mut(Form::Multi) = multi
             .iter()
             .map(|raw| Built::fake(variant, raw, cycles, false, None))
             .collect();

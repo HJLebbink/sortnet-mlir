@@ -78,7 +78,7 @@ class KernelBuilder {
 public:
   KernelBuilder(OpBuilder &builder, ApplyOp op)
       : builder(builder), loc(op.getLoc()), keyKind(op), direction(op),
-        network(op.getNetwork()), keysPerArray(facets::Array(op).width()),
+        network(op.getNetwork()), keysPerArray(facets::width(op)),
         keysPerThread(keysPerThreadOf(keysPerArray)),
         threadsPerArray(keysPerArray / keysPerThread),
         laneBitCount(llvm::Log2_64(threadsPerArray)) {}

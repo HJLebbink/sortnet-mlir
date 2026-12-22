@@ -1,3 +1,17 @@
+// The program of the build script of every CPU feature set. The script joins the generated
+// listings of `generated/asm/<feature set>/`, in file name order, into one file in `OUT_DIR`,
+// which `src/asm.rs` assembles (design decision D6), and copies the bindings
+// `generated/rust/<feature set>.rs`, which the same module includes.
+//
+// The script itself holds the constants of one row of `xtask/src/generation/feature_sets.rs`:
+//
+// - `FEATURE_SET`: the folder of listings, the bindings file and the name of the unit.
+// - `DELEGATE_SET`: the feature set whose listing a method calls when the form has no listing of
+//   its own (design decision D23), or `None` when the folder holds every form.
+// - `ARCH_EXTENSION`: the directive that turns the feature on for the assembler, because the
+//   crate builds for the baseline CPU of the target.
+// - `ASM_TARGET`: the instruction set, which names the targets that assemble the unit.
+
 use std::path::PathBuf;
 
 fn main() {
@@ -9,36 +23,20 @@ fn main() {
     // (design decision D25).
     let generated = generated_dir(&manifest, None);
     let stamp = generated.join("rust").join(VERSION_TXT);
-    println!("cargo:rerun-if-changed={}", stamp.display());
-    check_version(&stamp);
     let own = generated.join("asm").join(FEATURE_SET);
-    println!("cargo:rerun-if-changed={}", own.display());
-    if let Some(delegate) = DELEGATE_SET {
-        println!(
-            "cargo:rerun-if-changed={}",
-            generated.join("asm").join(delegate).display()
-        );
+    let delegate = DELEGATE_SET.map(|name| (name, generated.join("asm").join(name)));
+    let read = [&stamp, &own, &generated.join("rust").join(&bindings)];
+    for path in read
+        .into_iter()
+        .chain(delegate.as_ref().map(|(_, dir)| dir))
+    {
+        println!("cargo:rerun-if-changed={}", path.display());
     }
-    println!(
-        "cargo:rerun-if-changed={}",
-        generated.join("rust").join(&bindings).display()
-    );
+    check_version(&stamp);
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     copy_generated(&generated, &out, &bindings);
-    if !ASM_TARGET.runs_here() {
-        return;
+    if ASM_TARGET.runs_here() {
+        let stand_in = delegate.as_ref().map(|(name, dir)| (*name, dir.as_path()));
+        write_unit(ARCH_EXTENSION, &out, FEATURE_SET, &own, stand_in);
     }
-    let unit = Unit {
-        extension: ARCH_EXTENSION,
-        coff_section: COFF_SECTION,
-        elf_section: ELF_SECTION,
-        elf_section_tail: ELF_SECTION_TAIL,
-    };
-    let delegate = DELEGATE_SET.map(|name| (name, generated.join("asm").join(name)));
-    unit.join(
-        &out,
-        FEATURE_SET,
-        &own,
-        delegate.as_ref().map(|(name, dir)| (*name, dir.as_path())),
-    );
 }

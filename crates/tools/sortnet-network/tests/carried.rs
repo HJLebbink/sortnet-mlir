@@ -13,6 +13,7 @@ use std::fmt::Debug;
 
 use sortnet_network::{Network, Order, Rng, SelectionNetwork, order_word};
 use sortnet_testkit::data::{count, pair, sorter};
+use sortnet_testkit::key::KeyDomain;
 use sortnet_testkit::timing::SEED;
 use sortnet_testkit::{Element, edge_input};
 
@@ -347,21 +348,6 @@ fn random_input_without_equal_keys_carries_each_index_with_its_own_key() {
     }
 }
 
-/// `sorting_key` returns the integer key that the mapping of design decision D3
-/// gives an `f32`: its bits, with those below the sign flipped when the sign is
-/// set. The keys compare as signed integers in the order of `f32::total_cmp`,
-/// and the mapping is one-to-one, so two keys are equal exactly when the bits
-/// of their values are equal.
-fn sorting_key(value: f32) -> i32 {
-    let bits = value.to_bits();
-    let sign = 1 << 31;
-    if bits & sign == 0 {
-        bits as i32
-    } else {
-        (bits ^ (sign - 1)) as i32
-    }
-}
-
 #[test]
 fn the_edge_values_of_f32_mapped_to_their_sorting_keys_carry_their_own_bits() {
     let networks = data_sorters_up_to(16)
@@ -376,7 +362,7 @@ fn the_edge_values_of_f32_mapped_to_their_sorting_keys_carry_their_own_bits() {
         let length = usize::from(network.inputs());
         for (start, stride) in [(0, 1), (1, 3), (2, 5), (5, 7)] {
             let floats = edge_input::<f32>(length, start, stride);
-            let input: Vec<i32> = floats.iter().map(|&value| sorting_key(value)).collect();
+            let input: Vec<i32> = floats.iter().map(|&value| value.key()).collect();
             for order in ORDERS {
                 let case = format!(
                     "{name}, {}, edges from {start} by {stride}",

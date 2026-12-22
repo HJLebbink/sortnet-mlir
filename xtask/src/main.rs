@@ -41,6 +41,7 @@ mod release;
 mod search;
 mod select;
 mod test_mlir;
+mod threads;
 mod toolchain;
 mod trips;
 

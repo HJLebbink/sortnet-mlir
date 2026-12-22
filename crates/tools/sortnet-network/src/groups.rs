@@ -114,10 +114,7 @@ impl GroupSorter {
                 groups: self.groups.len(),
             });
         }
-        let compares: Vec<(u16, u16)> = round
-            .compares()
-            .map(|pair| (pair.lo(), pair.hi()))
-            .collect();
+        let compares: Vec<Pair> = round.compares().collect();
         let mut merged = Vec::with_capacity(self.groups.len() / 2);
         for pair in self.groups.chunks(2) {
             let (low, high) = (&pair[0], &pair[1]);
@@ -195,22 +192,23 @@ pub(crate) fn is_partition(groups: &[Vec<u16>], size: usize, inputs: usize) -> b
 /// that touches only one of them makes the round depend on values the proof
 /// knows nothing about, so it fails with that compare.
 pub(crate) fn compares_inside_pair(
-    compares: &[(u16, u16)],
+    compares: &[Pair],
     inputs: usize,
     low: &[u16],
     high: &[u16],
-) -> Result<Vec<(u16, u16)>, NetworkError> {
+) -> Result<Vec<Pair>, NetworkError> {
     let mut inside = vec![false; inputs];
     for &position in low.iter().chain(high) {
         inside[usize::from(position)] = true;
     }
     let mut pair = Vec::new();
-    for &(lo, hi) in compares {
+    for &compare in compares {
+        let (lo, hi) = (compare.lo(), compare.hi());
         if inside[usize::from(lo)] != inside[usize::from(hi)] {
             return Err(NetworkError::Unproved(CheckError::OutsideGroups { lo, hi }));
         }
         if inside[usize::from(lo)] {
-            pair.push((lo, hi));
+            pair.push(compare);
         }
     }
     Ok(pair)
@@ -221,7 +219,7 @@ pub(crate) fn compares_inside_pair(
 /// them. It fails when a compare of the round reaches out of the pair, or when
 /// such an input leaves the pair unsorted, and names that input.
 fn prove_pair(
-    compares: &[(u16, u16)],
+    compares: &[Pair],
     inputs: usize,
     low: &[u16],
     high: &[u16],
@@ -262,7 +260,6 @@ pub(crate) fn sorted_run_input(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::network::pairs_of;
     use crate::test_util::{pairs, sorter};
 
     /// The 2-register, 4-lane construction: a 2-input sorter per lane, then
@@ -358,7 +355,7 @@ mod tests {
     #[test]
     fn a_round_that_fails_only_with_ones_in_both_groups_is_not_proved() {
         assert_eq!(
-            prove_pair(&[(0, 2), (1, 3)], 4, &[0, 1], &[2, 3]).unwrap_err(),
+            prove_pair(&pairs(&[(0, 2), (1, 3)]), 4, &[0, 1], &[2, 3]).unwrap_err(),
             NetworkError::Unproved(CheckError::UnsortedZeroOne {
                 input: vec![false, true, false, true],
                 output: vec![false, true, false, true],
@@ -373,15 +370,14 @@ mod tests {
     /// round interleave by position, which is the case the check reads by rank.
     #[test]
     fn the_counter_example_names_the_first_pair_of_counts_that_leaves_the_runs_unsorted() {
-        let compare = (2_u16, 3_u16);
+        let compare = Pair::new(2, 3).expect("a valid pair");
         let low = [0_u16, 2, 4];
         let high = [1_u16, 3, 5];
         let first_failing = (0..=low.len())
             .flat_map(|low_ones| (0..=high.len()).map(move |high_ones| (low_ones, high_ones)))
             .find(|&(low_ones, high_ones)| {
                 let mut values = sorted_run_input(6, &low, &high, low_ones, high_ones);
-                let (lo, hi) = compare;
-                check::exchange_zero_one(&mut values, usize::from(lo), usize::from(hi));
+                check::exchange_zero_one(&mut values, compare);
                 !values.is_sorted()
             })
             .expect("a pair of counts leaves the runs unsorted");
@@ -399,11 +395,9 @@ mod tests {
         let (sorter, registers, lanes) = grid();
         let rounds = crate::matrix::rounds(registers, lanes).expect("the rounds");
         let last = rounds.last().expect("the scale 4 round");
-        let mut compares: Vec<(u16, u16)> =
-            last.compares().map(|pair| (pair.lo(), pair.hi())).collect();
+        let mut compares: Vec<Pair> = last.compares().collect();
         let removed = compares.remove(0);
-        let damaged_pairs = pairs_of(compares).expect("the damaged round holds pairs");
-        let damaged = Network::from_compares((registers * lanes) as u16, damaged_pairs)
+        let damaged = Network::from_compares((registers * lanes) as u16, compares)
             .expect("the damaged round is a network");
         let proved = proved(&sorter, registers, lanes);
         let proved = proved

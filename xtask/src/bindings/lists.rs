@@ -4,6 +4,33 @@
 
 use super::*;
 
+/// `MacroList` is the text of a generated file that calls one macro with a list of lines,
+/// before rustfmt.
+struct MacroList(String);
+
+impl MacroList {
+    /// `open` starts the call of the macro `name`, behind the comment lines of `note`.
+    fn open(name: &str, note: &str) -> MacroList {
+        MacroList(banner(Comment::Line("//"), None) + "\n" + note + name + "! {\n")
+    }
+
+    fn line(&mut self, line: String) {
+        self.0.push_str("    ");
+        self.0.push_str(&line);
+        self.0.push_str(";\n");
+    }
+
+    fn close(self) -> String {
+        self.0 + "}\n"
+    }
+}
+
+/// `feature_set_list` returns the names of the CPU feature sets of `function`, as a line of a
+/// list holds the names.
+fn feature_set_list(function: &Function) -> String {
+    function.feature_set_names().collect::<Vec<_>>().join(", ")
+}
+
 /// `sort_functions_rs` returns one invocation of the macro `sort_functions!`
 /// with one line per function, before rustfmt. A single invocation lets a
 /// file include the list in item position and in a function body alike.
@@ -23,13 +50,13 @@ use super::*;
 /// read-only and answers through an array of its own, so its checks read
 /// [`topk_functions_rs`] (design decision D24).
 pub(crate) fn sort_functions_rs(functions: &[Function]) -> String {
-    let mut text = banner(Comment::Line("//"), None) + "\nsort_functions! {\n";
+    let mut list = MacroList::open("sort_functions", "");
     for function in functions
         .iter()
         .filter(|function| function.family() == Kind::Sort)
     {
         let order = function.order.variant();
-        let feature_sets = function.feature_set_names().collect::<Vec<_>>().join(", ");
+        let feature_sets = feature_set_list(function);
         // The masked listing of the drop-in sort exists at one feature set alone, so a
         // function has it only when that feature set builds the function at all.
         let drop_in = if function
@@ -40,60 +67,14 @@ pub(crate) fn sort_functions_rs(functions: &[Function]) -> String {
         } else {
             "no_drop_in"
         };
-        // Writing to a String cannot fail.
-        let _ = writeln!(
-            text,
-            "    {}, {}, {}, {order}, [{feature_sets}], {drop_in};",
+        list.line(format!(
+            "{}, {}, {}, {order}, [{feature_sets}], {drop_in}",
             function.method,
             function.element().rust_type(),
             function.length()
-        );
+        ));
     }
-    text.push_str("}\n");
-    text
-}
-
-/// `topk_functions_rs` returns one invocation of the macro `topk_functions!`
-/// with one line per function of the top-k family of design decision D24 that
-/// answers with the `k` largest values, before rustfmt. A line names the method,
-/// the element type, the length of the array the function reads, the count of
-/// values it answers with, and the CPU feature sets that build it, which the
-/// execution checks (`crates/sort-functions/sortnet-mlir/tests/topk.rs`) expand into one test per
-/// function, as the other lists do. The two shapes of the parameter check are not
-/// rows of the family table and leave the list alone.
-pub(crate) fn topk_functions_rs(functions: &[Function]) -> String {
-    topk_list(functions, "topk_functions!", Order::Ascending)
-}
-
-/// `topk_smallest_functions_rs` returns one invocation of the macro
-/// `topk_smallest_functions!` with one line per function of the top-k family of
-/// design decision D24 that answers with the `k` smallest values, before rustfmt.
-/// The lines carry the same fields as those of [`topk_functions_rs`], and the
-/// execution checks of the smallest forms include the list.
-pub(crate) fn topk_smallest_functions_rs(functions: &[Function]) -> String {
-    topk_list(functions, "topk_smallest_functions!", Order::Descending)
-}
-
-/// `topk_pointer_functions_rs` returns one invocation of the macro
-/// `topk_pointer_functions!` with one line per function of the top-k family of design
-/// decision D24 that has the pointer form of design decision D21, before rustfmt. A
-/// line names the method of that form, the element type, the largest count of values
-/// the form reads, which is the length of the array of its aligned form, the count of
-/// values the function answers with, and the CPU feature set of its masked listing,
-/// which the execution checks (`crates/sort-functions/sortnet-mlir/tests/topk.rs`) expand into one test
-/// per function, as the other lists do.
-pub(crate) fn topk_pointer_functions_rs(functions: &[Function]) -> String {
-    topk_form_list(functions, "topk_pointer_functions!", Form::Pointer)
-}
-
-/// `topk_multi_functions_rs` returns one invocation of the macro
-/// `topk_multi_functions!` with one line per function of the top-k family of design
-/// decision D24 that has the multi form of design decision D17, before rustfmt. The
-/// line names the three methods of the form and the fields of
-/// [`topk_pointer_functions_rs`] beside them, and the execution checks of the form
-/// name a test after the first of the three.
-pub(crate) fn topk_multi_functions_rs(functions: &[Function]) -> String {
-    topk_form_list(functions, "topk_multi_functions!", Form::Multi)
+    list.close()
 }
 
 /// `topk_form_list` returns one invocation of the macro `macro_name`, before rustfmt,
@@ -106,8 +87,8 @@ pub(crate) fn topk_multi_functions_rs(functions: &[Function]) -> String {
 /// type, the length of the array the aligned form reads, the count of values the
 /// function answers with, the end of the order its answers come from, and the one CPU
 /// feature set of its listing.
-fn topk_form_list(functions: &[Function], macro_name: &str, form: Form) -> String {
-    let mut text = banner(Comment::Line("//"), None) + "\n" + macro_name + " {\n";
+pub(crate) fn topk_form_list(functions: &[Function], macro_name: &str, form: Form) -> String {
+    let mut list = MacroList::open(macro_name, "");
     for function in functions
         .iter()
         .filter(|function| function.family() == Kind::TopK)
@@ -118,29 +99,24 @@ fn topk_form_list(functions: &[Function], macro_name: &str, form: Form) -> Strin
         let methods = match form {
             Form::Parts => unreachable!("no top-k function has parts"),
             Form::Aligned => function.method.clone(),
-            Form::Pointer => function.drop_in_method(),
+            Form::Pointer => function.form_method(Form::Pointer),
             Form::Multi => {
-                let back_to_back = function.multi_method();
-                let aligned = function.multi_method_aligned();
-                let strided = function.multi_method_strided();
+                let [back_to_back, aligned, strided] = function.multi_methods();
                 format!("{back_to_back}, {aligned}, {strided}")
             }
         };
         let order = function.order.variant();
-        // Writing to a String cannot fail.
-        let _ = writeln!(
-            text,
-            "    {methods}, {}, {}, {kept}, {order}, [{}];",
+        list.line(format!(
+            "{methods}, {}, {}, {kept}, {order}, [{}]",
             function.element().rust_type(),
             function.length(),
             // Not the feature sets of the function, which reach down to NEON: the
             // listing of this form stands at the one feature set that has the masked
             // move it is written with, and a line naming another is a mistake.
             drop_in_feature_set().name,
-        );
+        ));
     }
-    text.push_str("}\n");
-    text
+    list.close()
 }
 
 /// `topk_list` returns one invocation of the macro `macro_name`, before rustfmt,
@@ -152,7 +128,7 @@ fn topk_form_list(functions: &[Function], macro_name: &str, form: Form) -> Strin
 /// type, its size and its `k` and nothing else: which listing runs is the token's
 /// business. The line therefore names every feature set that holds a listing of the
 /// shape, in the order of [`FEATURE_SETS`].
-fn topk_list(functions: &[Function], macro_name: &str, order: Order) -> String {
+pub(crate) fn topk_list(functions: &[Function], macro_name: &str, order: Order) -> String {
     // One entry per method: the type, the size, the count of answers, and the CPU
     // feature sets that hold a listing of the shape, in the order of [`FEATURE_SETS`].
     let mut shapes: BTreeMap<&str, (String, u16, u16, Vec<&'static str>)> = BTreeMap::new();
@@ -180,7 +156,7 @@ fn topk_list(functions: &[Function], macro_name: &str, order: Order) -> String {
         );
         shape.3.extend(function.feature_set_names());
     }
-    let mut text = banner(Comment::Line("//"), None) + "\n" + macro_name + " {\n";
+    let mut list = MacroList::open(macro_name, "");
     for (method, (ty, length, kept, mut feature_sets)) in shapes {
         feature_sets.sort_by_key(|name| {
             bound_feature_sets()
@@ -188,22 +164,19 @@ fn topk_list(functions: &[Function], macro_name: &str, order: Order) -> String {
                 .expect("a bindings list names a feature set of no crate")
         });
         feature_sets.dedup();
-        // Writing to a String cannot fail.
-        let _ = writeln!(
-            text,
-            "    {method}, {ty}, {length}, {kept}, [{}];",
+        list.line(format!(
+            "{method}, {ty}, {length}, {kept}, [{}]",
             feature_sets.join(", "),
-        );
+        ));
     }
-    text.push_str("}\n");
-    text
+    list.close()
 }
 
 /// `kv_functions_rs` returns one invocation of the macro `kv_functions!` with one
 /// line per key-value function of design decision D18 that sorts integer keys, which
 /// is the list the execution checks and the benchmark both include.
 pub(crate) fn kv_functions_rs(functions: &[Function], networks: &KeptNetworks) -> String {
-    kv_list(functions, networks, "kv_functions!", |function| {
+    kv_list(functions, networks, "kv_functions", |function| {
         !function.element().is_float()
     })
 }
@@ -214,7 +187,7 @@ pub(crate) fn kv_functions_rs(functions: &[Function], networks: &KeptNetworks) -
 /// builds beside a listing sorts `(key, value)` pairs with Rust, which needs keys
 /// that are `Ord` (design decisions D18 and D3).
 pub(crate) fn kv_float_functions_rs(functions: &[Function], networks: &KeptNetworks) -> String {
-    kv_list(functions, networks, "kv_float_functions!", |function| {
+    kv_list(functions, networks, "kv_float_functions", |function| {
         function.element().is_float()
     })
 }
@@ -230,7 +203,7 @@ pub(crate) fn kv_float_functions_rs(functions: &[Function], networks: &KeptNetwo
 /// sort is forced by the keys and the positions of the array alone, so the checks compare
 /// it with a reference sort and never replay a network (design decision D18).
 pub(crate) fn kvs_functions_rs(functions: &[Function]) -> String {
-    let mut text = banner(Comment::Line("//"), None) + "\nkvs_functions! {\n";
+    let mut list = MacroList::open("kvs_functions", "");
     for function in
         stable_functions(functions).filter(|function| function.order == Order::Ascending)
     {
@@ -251,19 +224,16 @@ pub(crate) fn kvs_functions_rs(functions: &[Function]) -> String {
                     twins.len(),
                 )
             });
-        let feature_sets = function.feature_set_names().collect::<Vec<_>>().join(", ");
+        let feature_sets = feature_set_list(function);
         let (key, carried) = kv_types(function);
-        // Writing to a String cannot fail.
-        let _ = writeln!(
-            text,
-            "    {}, {}, {key}, {carried}, {}, [{feature_sets}];",
+        list.line(format!(
+            "{}, {}, {key}, {carried}, {}, [{feature_sets}]",
             function.method,
             twin.method,
             function.length(),
-        );
+        ));
     }
-    text.push_str("}\n");
-    text
+    list.close()
 }
 
 /// `stable_functions` returns the functions of the stable key-value family of design
@@ -286,7 +256,7 @@ fn stable_functions(functions: &[Function]) -> impl Iterator<Item = &Function> {
 /// its widest arrays (design decisions D17, D18 and D21), so the checks of a line run
 /// that token alone.
 pub(crate) fn kv_form_functions_rs(functions: &[Function]) -> String {
-    let mut text = banner(Comment::Line("//"), None) + "\nkv_form_functions! {\n";
+    let mut list = MacroList::open("kv_form_functions", "");
     for function in functions.iter().filter(|function| {
         if function.family() != Kind::KeyValue {
             return false;
@@ -298,20 +268,15 @@ pub(crate) fn kv_form_functions_rs(functions: &[Function]) -> String {
     }) {
         let (key, carried) = kv_types(function);
         let order = function.order.variant();
-        let ptr = function.drop_in_method();
-        let multi = function.multi_method();
-        let aligned = function.multi_method_aligned();
-        let strided = function.multi_method_strided();
+        let ptr = function.form_method(Form::Pointer);
+        let [multi, aligned, strided] = function.multi_methods();
         let length = function.length();
-        // Writing to a String cannot fail.
-        let _ = writeln!(
-            text,
-            "    {ptr}, {multi}, {aligned}, {strided}, {key}, \
-             {carried}, {length}, {order};",
-        );
+        list.line(format!(
+            "{ptr}, {multi}, {aligned}, {strided}, {key}, \
+             {carried}, {length}, {order}",
+        ));
     }
-    text.push_str("}\n");
-    text
+    list.close()
 }
 
 /// The network each kept listing of a function applies, by the symbol of that
@@ -351,7 +316,7 @@ fn kv_list(
     macro_name: &str,
     wanted: impl Fn(&Function) -> bool,
 ) -> String {
-    let mut text = banner(Comment::Line("//"), None) + "\n" + macro_name + " {\n";
+    let mut list = MacroList::open(macro_name, "");
     for function in functions
         .iter()
         .filter(|function| function.family() == Kind::KeyValue)
@@ -371,42 +336,13 @@ fn kv_list(
             .join(", ");
         let (key, carried) = kv_types(function);
         let order = function.order.variant();
-        // Writing to a String cannot fail.
-        let _ = writeln!(
-            text,
-            "    {}, {key}, {carried}, {}, {order}, [{feature_sets}];",
+        list.line(format!(
+            "{}, {key}, {carried}, {}, {order}, [{feature_sets}]",
             function.method,
             function.length(),
-        );
+        ));
     }
-    text.push_str("}\n");
-    text
-}
-
-/// `topk_kv_functions_rs` returns one invocation of the macro
-/// `topk_kv_functions!` with one line per function of the top-k family that
-/// carries values and answers with the `k` largest keys, before rustfmt. See
-/// [`topk_kv_list`], which writes the lines of both ends of the order.
-pub(crate) fn topk_kv_functions_rs(functions: &[Function], networks: &KeptNetworks) -> String {
-    topk_kv_list(functions, networks, "topk_kv_functions!", Order::Ascending)
-}
-
-/// `topk_kv_smallest_functions_rs` returns one invocation of the macro
-/// `topk_kv_smallest_functions!` with one line per function of the top-k family that
-/// carries values and answers with the `k` smallest keys, before rustfmt. The lines
-/// carry the same fields as those of [`topk_kv_functions_rs`], and the execution
-/// checks of the smallest forms include the list, the way the two forms of the plain
-/// top-k family each hold a list of their own.
-pub(crate) fn topk_kv_smallest_functions_rs(
-    functions: &[Function],
-    networks: &KeptNetworks,
-) -> String {
-    topk_kv_list(
-        functions,
-        networks,
-        "topk_kv_smallest_functions!",
-        Order::Descending,
-    )
+    list.close()
 }
 
 /// `topk_kv_list` returns one invocation of the macro `macro_name`, before rustfmt,
@@ -418,19 +354,19 @@ pub(crate) fn topk_kv_smallest_functions_rs(
 /// other lists do. The network travels because the checks run that same network
 /// over a carried vector of their own, and only the kept candidate says which
 /// network the listing applies (design decisions D22, D24 and D18).
-fn topk_kv_list(
+pub(crate) fn topk_kv_list(
     functions: &[Function],
     networks: &KeptNetworks,
     macro_name: &str,
     order: Order,
 ) -> String {
-    let mut text = banner(Comment::Line("//"), None) + "\n" + macro_name + " {\n";
+    let mut list = MacroList::open(macro_name, "");
     for function in functions
         .iter()
         .filter(|function| function.family() == Kind::TopKKeyValue)
         .filter(|function| function.order == order)
     {
-        let feature_sets = function.feature_set_names().collect::<Vec<_>>().join(", ");
+        let feature_sets = feature_set_list(function);
         // The family stands at the one feature set whose instructions compare its
         // keys, so one feature set names the network of its listing.
         let [feature_set] = function.feature_sets() else {
@@ -444,16 +380,13 @@ fn topk_kv_list(
             .unwrap_or_else(|| panic!("{} has no kept network", function.symbol));
         let (key, value) = kv_types(function);
         let kept = kept_count(function);
-        // Writing to a String cannot fail.
-        let _ = writeln!(
-            text,
-            "    {}, {key}, {value}, {}, {kept}, \"{network}\", [{feature_sets}];",
+        list.line(format!(
+            "{}, {key}, {value}, {}, {kept}, \"{network}\", [{feature_sets}]",
             function.method,
             function.length(),
-        );
+        ));
     }
-    text.push_str("}\n");
-    text
+    list.close()
 }
 
 /// `merge_functions_rs` returns one invocation of the macro `merge_functions!`
@@ -464,7 +397,7 @@ fn topk_kv_list(
 /// function, which the execution checks (`crates/sort-functions/sortnet-mlir/tests/merge.rs`) expand
 /// into one test per function, as the other lists do.
 pub(crate) fn merge_functions_rs(functions: &[Function]) -> String {
-    let mut text = banner(Comment::Line("//"), None) + "\nmerge_functions! {\n";
+    let mut list = MacroList::open("merge_functions", "");
     for function in functions
         .iter()
         .filter(|function| function.family() == Kind::Merge)
@@ -472,17 +405,14 @@ pub(crate) fn merge_functions_rs(functions: &[Function]) -> String {
         // A merge reads two arrays of half its length (`catalog::ListingKind::length`).
         let half = function.length() / 2;
         let order = function.order.variant();
-        let feature_sets = function.feature_set_names().collect::<Vec<_>>().join(", ");
+        let feature_sets = feature_set_list(function);
         let (ty, length) = (function.element().rust_type(), function.length());
-        // Writing to a String cannot fail.
-        let _ = writeln!(
-            text,
-            "    {}, {ty}, {half}, {length}, {order}, [{feature_sets}];",
+        list.line(format!(
+            "{}, {ty}, {half}, {length}, {order}, [{feature_sets}]",
             function.method,
-        );
+        ));
     }
-    text.push_str("}\n");
-    text
+    list.close()
 }
 
 /// `multi_functions_rs` returns one invocation of the macro `multi_functions!`
@@ -495,26 +425,21 @@ pub(crate) fn merge_functions_rs(functions: &[Function]) -> String {
 /// family of design decision D24 holds its multi lines in the list of
 /// [`topk_multi_functions_rs`], whose lines carry the count of answers too.
 pub(crate) fn multi_functions_rs(functions: &[Function]) -> String {
-    let mut text = banner(Comment::Line("//"), None) + "\nmulti_functions! {\n";
+    let mut list = MacroList::open("multi_functions", "");
     for function in functions
         .iter()
         .filter(|function| function.family() == Kind::Sort && function.holds_form(Form::Multi))
     {
         let order = function.order.variant();
-        let method = function.multi_method();
-        let aligned = function.multi_method_aligned();
-        let strided = function.multi_method_strided();
-        let feature_sets = function.feature_set_names().collect::<Vec<_>>().join(", ");
-        // Writing to a String cannot fail.
-        let _ = writeln!(
-            text,
-            "    {method}, {aligned}, {strided}, {}, {}, {order}, [{feature_sets}];",
+        let [method, aligned, strided] = function.multi_methods();
+        let feature_sets = feature_set_list(function);
+        list.line(format!(
+            "{method}, {aligned}, {strided}, {}, {}, {order}, [{feature_sets}]",
             function.element().rust_type(),
             function.length()
-        );
+        ));
     }
-    text.push_str("}\n");
-    text
+    list.close()
 }
 
 /// `drop_in_functions_rs` returns one invocation of the macro
@@ -523,13 +448,13 @@ pub(crate) fn multi_functions_rs(functions: &[Function]) -> String {
 /// only the AVX-512 feature set has a masked listing, so only the elements that feature set
 /// builds appear here (`crates/sort-functions/sortnet-mlir/tests/dropin.rs`, design decision D21).
 pub(crate) fn drop_in_functions_rs(functions: &[Function]) -> String {
-    let mut text = banner(Comment::Line("//"), None)
-        + "\n\
-           // Every function of the drop-in sort: one line per element type, length\n\
-           // and order. The masked listing of the AVX-512 feature set reads and writes\n\
-           // exactly the values of the slice, and it exists for these functions\n\
-           // alone.\n\
-           drop_in_functions! {\n";
+    let mut list = MacroList::open(
+        "drop_in_functions",
+        "// Every function of the drop-in sort: one line per element type, length\n\
+         // and order. The masked listing of the AVX-512 feature set reads and writes\n\
+         // exactly the values of the slice, and it exists for these functions\n\
+         // alone.\n",
+    );
     for function in functions
         .iter()
         // The drop-in sort sorts a slice in place, so its list holds the value sorts
@@ -543,15 +468,12 @@ pub(crate) fn drop_in_functions_rs(functions: &[Function]) -> String {
         })
     {
         let order = function.order.variant();
-        // Writing to a String cannot fail.
-        let _ = writeln!(
-            text,
-            "    {}, {}, {}, {order};",
+        list.line(format!(
+            "{}, {}, {}, {order}",
             function.method,
             function.element().rust_type(),
             function.length()
-        );
+        ));
     }
-    text.push_str("}\n");
-    text
+    list.close()
 }

@@ -286,9 +286,8 @@ pub(crate) fn feature_set_rs(
         let _ = writeln!(text, "use sortnet_mlir_core::{{{}}};", names.join(", "));
     }
     text.push('\n');
-    // An Arm feature set holds no generated feature test: no flag of its row turns on a
-    // feature, so the check its own crate makes of the one feature of its instruction set
-    // is enough (design decision D23).
+    // An Arm feature set holds no generated feature test, because the crate of the feature
+    // set checks the one feature of the instruction set (design decision D23).
     if feature_set.arch == Arch::X86 {
         text.push_str(&feature_check(feature_set));
     }

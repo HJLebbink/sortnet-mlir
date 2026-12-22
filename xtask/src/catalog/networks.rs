@@ -619,11 +619,7 @@ fn second_candidates(root: &Path) -> Result<SecondNetwork, String> {
     let mut candidates = BTreeMap::new();
     for second in SECOND_CANDIDATES {
         let file = second.path();
-        let read = data::read(&root.join(file)).map_err(|e| e.to_string())?;
-        let DataNetwork::Sorting(sorting) = read.network else {
-            return Err(format!("{file} is not a sorting network"));
-        };
-        let network = sorting.network().clone();
+        let network = read_sorter(&root.join(file))?.network().clone();
         let inputs = network.inputs();
         // A proof tests every input of 0s and 1s, which reaches 32 inputs
         // (`sortnet_network::check::MAX_PROOF_INPUTS`). A wider second network
@@ -698,11 +694,13 @@ impl Inputs {
     }
 
     /// `group_sorter` returns the network that sorts one group of `k` lanes, the
-    /// answer of [`topk_sorter`], which the run reads the first time a builder asks
+    /// answer of [`read_sorter`], which the run reads the first time a builder asks
     /// for the group sorter.
     pub(super) fn group_sorter(&mut self, k: u16) -> Result<SortingNetwork, String> {
         let root = &self.root;
-        cached(&mut self.groups, k, || topk_sorter(root, k))
+        cached(&mut self.groups, k, || {
+            read_sorter(&root.join(sorter_file(k)))
+        })
     }
 
     /// `candidate_lists` returns the candidate networks of `length` values of
@@ -843,7 +841,7 @@ fn candidates_at(
             // candidate: a network of 56 half-precision values reaches no machine
             // instruction.
             Second::Layers => {
-                let plain = format!("data/sort-{length:03}.txt");
+                let plain = sorter_file(length);
                 candidates
                     .iter()
                     .any(|variant| variant.path() == Some(plain.as_str()))
@@ -854,6 +852,23 @@ fn candidates_at(
         }
     }
     Ok(candidates)
+}
+
+/// `sorter_file` returns the file of the network that sorts `inputs` values, relative to
+/// the repository root. The top-k families copy that network onto the groups of a selection
+/// network.
+pub(crate) fn sorter_file(inputs: u16) -> String {
+    format!("data/sort-{inputs:03}.txt")
+}
+
+/// `read_sorter` returns the sorting network of the file `path`. A file that promises less
+/// than a sorted array is an error (`docs/design-rules.md` rule 1).
+pub(crate) fn read_sorter(path: &Path) -> Result<SortingNetwork, String> {
+    let file = data::read(path).map_err(|e| e.to_string())?;
+    let DataNetwork::Sorting(sorting) = file.network else {
+        return Err(format!("{} is not a sorting network", path.display()));
+    };
+    Ok(sorting)
 }
 
 /// `sorters` returns the sorting network of each length in `data/`, by input
@@ -876,10 +891,7 @@ pub(super) fn sorters(root: &Path) -> Result<BTreeMap<u16, Sorter>, String> {
     paths.sort();
     let mut sorters = BTreeMap::new();
     for path in paths {
-        let file = data::read(&path).map_err(|e| e.to_string())?;
-        let DataNetwork::Sorting(sorting) = file.network else {
-            return Err(format!("{} is not a sorting network", path.display()));
-        };
+        let sorting = read_sorter(&path)?;
         let name = format!(
             "data/{}",
             path.file_name()

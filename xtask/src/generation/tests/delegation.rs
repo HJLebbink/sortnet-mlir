@@ -77,7 +77,7 @@ fn the_multi_form_follows_a_borrowed_plain_listing() {
         ),
         &select::TimedWinners::new(),
     );
-    let multi = listing_of(&lowered, "avx512", &function.multi_symbol())
+    let multi = listing_of(&lowered, "avx512", &function.form_symbol(Form::Multi))
         .expect("the multi form is written at the AVX-512 feature set");
     assert!(
         multi.contains("ymm"),
@@ -105,15 +105,15 @@ fn a_borrowed_plain_form_leaves_the_drop_in_form_alone() {
         None,
     );
     let masked = Built::fake(
-        feature_sets[0].built[0].variant,
+        feature_sets[0].form(Form::Aligned)[0].variant,
         "sortnet_lower_two_u32_asc_ptr:\n\tvmovdqu32\tzmm0{k1}{z}, [rcx]\n\tvpminud\tzmm0, zmm0, zmm1\n\tret\n",
         Some(110.0),
         false,
         None,
     );
-    feature_sets[0].masked = vec![masked];
+    *feature_sets[0].forms.get_mut(Form::Pointer) = vec![masked];
     let lowered = emit(&function, &feature_sets, &select::TimedWinners::new());
-    let drop_in = listing_of(&lowered, "avx512", &function.drop_in_symbol())
+    let drop_in = listing_of(&lowered, "avx512", &function.form_symbol(Form::Pointer))
         .expect("the drop-in form is written at the AVX-512 feature set");
     assert!(
         drop_in.contains("zmm") && drop_in.contains("vmovdqu32"),
@@ -423,7 +423,7 @@ fn the_multi_form_is_chosen_by_its_own_cycles() {
             0 => (neon_multi, Some(20.0)),
             _ => (sve2_multi, Some(30.0)),
         };
-        build.multi = vec![Built::fake(
+        *build.forms.get_mut(Form::Multi) = vec![Built::fake(
             &function.candidates()[index][0],
             raw,
             cycles,
@@ -434,8 +434,8 @@ fn the_multi_form_is_chosen_by_its_own_cycles() {
     let lowered = emit(&function, &feature_sets, &select::TimedWinners::new());
     assert!(writes(&lowered, "sve2", &function.symbol), "plain");
     assert!(
-        !writes(&lowered, "sve2", &function.multi_symbol()),
+        !writes(&lowered, "sve2", &function.form_symbol(Form::Multi)),
         "the model makes the SVE2 multi form the slower of the pair"
     );
-    assert!(writes(&lowered, "neon", &function.multi_symbol()));
+    assert!(writes(&lowered, "neon", &function.form_symbol(Form::Multi)));
 }

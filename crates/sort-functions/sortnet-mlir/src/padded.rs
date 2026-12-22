@@ -295,7 +295,7 @@ where
 mod tests {
     use sortnet_testkit::guard::{Edge, Pages};
     use sortnet_testkit::timing::SEED;
-    use sortnet_testkit::{Element, Rng, expected};
+    use sortnet_testkit::{Element, Rng};
 
     use super::{First, PaddedLengths, PaddedSort, Second};
     use crate::dropin::Order;
@@ -314,9 +314,6 @@ mod tests {
 
     /// The two orders of every check.
     const ORDERS: [Order; 2] = [Order::Ascending, Order::Descending];
-
-    /// The byte of a room beside the slice of a check.
-    const FILL: u8 = 0xA5;
 
     /// `every_type!` runs one check for the ten element types on the feature set `$cpu`, where
     /// the processor has the feature set.
@@ -362,24 +359,7 @@ mod tests {
             for order in ORDERS {
                 for length in 1..=longest {
                     let input: Vec<T> = (0..length).map(|_| T::random(&mut rng)).collect();
-                    pages.fill(FILL);
-                    let values = pages.slice_at::<T>(length, edge);
-                    values.copy_from_slice(&input);
-                    assert!(sort(values, order), "a size holds {length} values");
-                    let wanted = expected(&input, order);
-                    assert!(
-                        values.iter().zip(&wanted).all(|(&a, &b)| T::same(a, b)),
-                        "{length} values of {} in {order:?}",
-                        std::any::type_name::<T>(),
-                    );
-                    let start = values.as_ptr().addr();
-                    let written = start..start + size_of_val(values);
-                    assert_eq!(
-                        pages.untouched_outside::<u8>(&[written], FILL),
-                        None,
-                        "a byte beside {length} values of {} changed",
-                        std::any::type_name::<T>(),
-                    );
+                    pages.check_sort(edge, &input, order, sort);
                 }
             }
         }

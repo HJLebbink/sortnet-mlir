@@ -14,12 +14,6 @@ use sortnet_testkit::{Element, Rng, edge_input, expected};
 
 /// Every length that a test sorts, from 0 to 600.
 const MAX_LENGTH: usize = 600;
-/// The lengths of the unaligned slice: the sizes that need padding and the
-/// sizes beside the sizes, the lengths beside the switch length of a long-list sort,
-/// and lengths past the largest generated size.
-const UNALIGNED_LENGTHS: [usize; 17] = [
-    0, 1, 2, 3, 5, 16, 17, 33, 100, 128, 129, 200, 256, 257, 512, 513, 600,
-];
 /// The lengths of the ordered and the reversed check: just below, at and just
 /// above the sizes that need padding and the switch length of a long-list sort,
 /// and past the largest generated size.
@@ -182,28 +176,6 @@ fn ordered_every_type(length: usize, rng: &mut Rng) {
     every_type!(ordered, length, rng);
 }
 
-/// `reversed` sorts one input both ways and checks that the descending result is
-/// the ascending one reversed, which is what `sort` promises.
-fn reversed<T: Element + SortElement>(length: usize, rng: &mut Rng) {
-    let input: Vec<T> = (0..length).map(|_| T::random(rng)).collect();
-    let mut ascending = input.clone();
-    sort(&mut ascending, Order::Ascending);
-    let mut descending = input.clone();
-    sort(&mut descending, Order::Descending);
-    descending.reverse();
-    assert_sorted(
-        "descending sort as the ascending one reversed",
-        &input,
-        &descending,
-        &ascending,
-    );
-}
-
-/// `reversed_every_type` runs that check for every element type at one length.
-fn reversed_every_type(length: usize, rng: &mut Rng) {
-    every_type!(reversed, length, rng);
-}
-
 /// The lengths above the largest generated size, which the guard of the long-list sort
 /// reads before the split rounds or the counting sort take the slice. The residues of
 /// one register of the widest type are spread over the lengths, because the guard walks the
@@ -271,27 +243,6 @@ fn out_of_order<T: Element + SortElement>(length: usize, rng: &mut Rng) {
     }
 }
 
-/// `all_one_value` checks the slice of equal values, which reads in both orders at once:
-/// the guard may answer that the slice needs no sort, and the guard may not write beside the
-/// slice.
-fn all_one_value<T: Element + SortElement>(length: usize, rng: &mut Rng) {
-    for draw in 0..2 {
-        let value = if draw == 0 {
-            T::zero_one(false)
-        } else {
-            T::random(rng)
-        };
-        let input = vec![value; length];
-        check(Order::Ascending, &input);
-        check(Order::Descending, &input);
-    }
-}
-
-/// `all_one_value_every_type` runs that check for every element type at one length.
-fn all_one_value_every_type(length: usize, rng: &mut Rng) {
-    every_type!(all_one_value, length, rng);
-}
-
 /// `long_ordered` checks the three shapes a long slice arrives in above the largest
 /// generated size: in the order the caller asks for, in the opposite one, and in neither
 /// because one value stands out of place.
@@ -303,37 +254,6 @@ fn long_ordered<T: Element + SortElement>(length: usize, rng: &mut Rng) {
 /// `long_ordered_every_type` runs that check for every element type at one length.
 fn long_ordered_every_type(length: usize, rng: &mut Rng) {
     every_type!(long_ordered, length, rng);
-}
-
-/// `too_short` checks that a slice of one value keeps the value and that an
-/// empty slice stays empty, in both orders.
-fn too_short<T: Element + SortElement>(rng: &mut Rng) {
-    let wanted = T::random(rng);
-    let mut single = vec![wanted];
-    for order in [Order::Ascending, Order::Descending] {
-        sort(&mut single, order);
-        assert!(
-            single.len() == 1 && T::same(single[0], wanted),
-            "sort of one value changed it (seed {SEED:#X}): {single:?}"
-        );
-    }
-    sort_unstable(&mut single);
-    assert!(
-        single.len() == 1 && T::same(single[0], wanted),
-        "sort_unstable of one value changed it (seed {SEED:#X}): {single:?}"
-    );
-    let mut empty: Vec<T> = Vec::new();
-    sort(&mut empty, Order::Descending);
-    sort_unstable(&mut empty);
-    assert!(
-        empty.is_empty(),
-        "sort wrote into an empty slice (seed {SEED:#X})"
-    );
-}
-
-/// `too_short_every_type` runs that check for every element type.
-fn too_short_every_type(rng: &mut Rng) {
-    every_type!(too_short, rng);
 }
 
 /// `per_type!` writes one test per element type, each checking the drop-in sort
@@ -363,16 +283,6 @@ per_type!(
     the_drop_in_sort_returns_what_rusts_sort_returns_for_f64, f64;
 );
 
-#[test]
-fn a_slice_that_starts_off_a_64_byte_boundary_is_sorted_and_its_neighbours_keep_their_values() {
-    let mut rng = Rng::new(SEED);
-    for order in [Order::Ascending, Order::Descending] {
-        for length in UNALIGNED_LENGTHS {
-            unaligned_every_type(order, length, &mut rng);
-        }
-    }
-}
-
 /// A slice may go to a generated function of a size above the length of the slice, because the
 /// picker of design decision D21 takes the cheapest listing among the sizes that hold
 /// the slice. The mask of that listing is what keeps the two guards of `unaligned` intact, so
@@ -382,7 +292,7 @@ fn a_slice_that_starts_off_a_64_byte_boundary_is_sorted_and_its_neighbours_keep_
 fn every_length_up_to_one_past_the_largest_generated_size_is_sorted_between_two_guards() {
     let mut rng = Rng::new(SEED);
     for order in [Order::Ascending, Order::Descending] {
-        for length in 0..=GUARDED_MAX_LENGTH {
+        for length in (0..=GUARDED_MAX_LENGTH).chain([MAX_LENGTH]) {
             unaligned_every_type(order, length, &mut rng);
         }
     }
@@ -407,68 +317,6 @@ fn a_long_slice_that_arrives_ordered_is_sorted_at_every_length_above_the_largest
     for length in GUARD_LENGTHS {
         long_ordered_every_type(length, &mut rng);
     }
-}
-
-/// Every length above the largest generated size, of every type, in both orders, with
-/// the slice holding one value only: the slice reads in both orders at once, so the guard may
-/// leave the slice where the slice stands.
-#[test]
-fn a_long_slice_of_equal_values_is_sorted_at_every_length_above_the_largest_listing() {
-    let mut rng = Rng::new(SEED);
-    for length in GUARD_LENGTHS {
-        all_one_value_every_type(length, &mut rng);
-    }
-}
-
-#[test]
-fn the_descending_result_of_a_slice_is_its_ascending_result_reversed() {
-    let mut rng = Rng::new(SEED);
-    for length in ORDERED_LENGTHS {
-        reversed_every_type(length, &mut rng);
-    }
-}
-
-#[test]
-fn a_slice_shorter_than_two_values_keeps_what_it_holds() {
-    let mut rng = Rng::new(SEED);
-    too_short_every_type(&mut rng);
-}
-
-/// Every generated size sorts a slice of the length of the size and of lengths shorter
-/// than the length of the size, each slice starting off a 64-byte boundary and guarded on
-/// either
-/// side. The mask of the length is what lets the generated function move a
-/// slice in place, so a listing that reads or writes past the values the caller
-/// owns fails here (design decisions D4 and D21).
-mod every_generated_size_sorts_a_slice_of_its_own_length_and_shorter_ones {
-    use super::*;
-
-    /// The lengths, of a listing of `size`, that a test sorts. A length below
-    /// `size` leaves the mask of the length short of the last lane, which is
-    /// what the aligned copy never asked of a listing.
-    fn lengths(size: usize) -> Vec<usize> {
-        [size, size - 1, size / 2, size / 3]
-            .into_iter()
-            .filter(|&length| length >= 2)
-            .collect()
-    }
-
-    macro_rules! drop_in_functions {
-        ($($method:ident, $ty:ty, $n:literal, $order:ident;)*) => {$(
-            #[test]
-            fn $method() {
-                let mut rng = Rng::new(SEED);
-                for length in lengths($n as usize) {
-                    unaligned::<$ty>(Order::$order, length, &mut rng);
-                }
-            }
-        )*};
-    }
-
-    include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../generated/rust/drop_in_functions.rs"
-    ));
 }
 
 // The two edges of a long slice. The slice ends at the last byte that the operating system

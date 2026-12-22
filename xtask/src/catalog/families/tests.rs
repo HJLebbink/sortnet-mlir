@@ -299,10 +299,7 @@ fn the_top_k_family_holds_the_shapes_whose_network_is_proved() {
             function.symbol
         );
         assert!(
-            banner.contains(&format!(
-                "the selection network of {} over",
-                topk_sorter_file(k)
-            )),
+            banner.contains(&format!("the selection network of {} over", sorter_file(k))),
             "{}: the banner names the sorter of {k} lanes: {banner}",
             function.symbol
         );
@@ -496,7 +493,7 @@ fn the_top_k_family_that_carries_values_takes_two_arrays_and_answers_with_two() 
         assert_eq!(
             variant.source,
             Source::Selection {
-                path: topk_sorter_file(k),
+                path: sorter_file(k),
                 registers,
                 lanes,
             },
@@ -505,7 +502,7 @@ fn the_top_k_family_that_carries_values_takes_two_arrays_and_answers_with_two() 
         );
         assert_eq!(
             variant.spec(),
-            format!("select({},{registers},{lanes})", topk_sorter_file(k)),
+            format!("select({},{registers},{lanes})", sorter_file(k)),
             "{}: the checks rebuild the very network the listing applies",
             function.symbol
         );
@@ -522,7 +519,7 @@ fn the_top_k_family_that_carries_values_takes_two_arrays_and_answers_with_two() 
             "{} has neither the multi nor the drop-in form",
             function.symbol
         );
-        let stage1 = function.stage1(variant, &function.symbol);
+        let stage1 = function.stage1(variant, Form::Aligned);
         let (key, value) = (function.element().memory_type(), carried.memory_type());
         let (n, kept) = (function.length(), k);
         assert!(
@@ -1076,6 +1073,8 @@ fn the_stable_move_follows_the_priced_table() {
         let (key, carried) = pair
             .split_once('+')
             .unwrap_or_else(|| panic!("the row {pair} of the page names no pair"));
+        let named =
+            |name: &str| crate::lower::parse_element(name).unwrap_or_else(|e| panic!("{e}"));
         let keys: u16 = row[2]
             .parse()
             .unwrap_or_else(|_| panic!("the row {pair} of the page counts no keys"));
@@ -1085,7 +1084,7 @@ fn the_stable_move_follows_the_priced_table() {
         let permute: f64 = row[7]
             .parse()
             .unwrap_or_else(|_| panic!("the row {pair} of the page prices no tree"));
-        let lanes = (top_avx512().register_bits / element_named(carried).bits()).min(keys);
+        let lanes = (top_avx512().register_bits / named(carried).bits()).min(keys);
         let registers = keys / lanes;
         let want = if permute < gather {
             tree += 1;
@@ -1095,12 +1094,7 @@ fn the_stable_move_follows_the_priced_table() {
             Move::Gather
         };
         assert_eq!(
-            stable_move(
-                element_named(key),
-                element_named(carried),
-                registers,
-                Order::Ascending
-            ),
+            stable_move(named(key), named(carried), registers, Order::Ascending),
             want,
             "{pair} at {keys} keys of {registers} registers: the page prices the tree at \
              {permute} cycles and the gather at {gather}",
@@ -1140,22 +1134,6 @@ fn the_stable_move_follows_the_priced_table() {
         Move::Gather,
         "the descending twin of the u32 key sorts with the gather too",
     );
-}
-
-/// `element_named` reads the type one half of a pair of the evidence page is worded
-/// with.
-fn element_named(name: &str) -> Element {
-    match name {
-        "u8" => Element::U8,
-        "i8" => Element::I8,
-        "u16" => Element::U16,
-        "i16" => Element::I16,
-        "u32" => Element::U32,
-        "i32" => Element::I32,
-        "f32" => Element::F32,
-        "u64" => Element::U64,
-        other => panic!("the stable key-value family knows no {other} type"),
-    }
 }
 
 /// `packed_counts_same_way` tells whether a word of `packed` ranks the values of

@@ -384,8 +384,10 @@ fn the_network_choice_keeps_the_fewer_trips_of_two_modelled_costs() {
     let fewer = "sortnet_lower_two_u32_asc:\n\tvpminud\tzmm0, zmm0, zmm1\n\tret\n";
     let mut build =
         FeatureSetBuild::of_shared_pair(avx512, variant, (fewer, 848.54), (fewer, 849.66));
-    build.built[0] = Built::fake(variant, fewer, Some(848.54), false, None).with_trips(124);
-    build.built[1] = Built::fake(variant, fewer, Some(849.66), true, None).with_trips(82);
+    build.forms.get_mut(Form::Aligned)[0] =
+        Built::fake(variant, fewer, Some(848.54), false, None).with_trips(124);
+    build.forms.get_mut(Form::Aligned)[1] =
+        Built::fake(variant, fewer, Some(849.66), true, None).with_trips(82);
     assert_eq!(
         build.static_choice(),
         1,
@@ -433,13 +435,7 @@ fn the_stale_timing_choice_keeps_the_plain_masks_of_two_equal_rows() {
     let avx512 = FeatureSet::row(AVX512_SET);
     let shared = Built::fake(variant, TWO_LISTING, Some(40.0), true, None);
     let plain = Built::fake(variant, TWO_LISTING, Some(40.0), false, None);
-    let build = FeatureSetBuild {
-        feature_set: avx512,
-        built: vec![shared, plain],
-        masked: Vec::new(),
-        multi: Vec::new(),
-        parts: Vec::new(),
-    };
+    let build = FeatureSetBuild::new(avx512, [(Form::Aligned, vec![shared, plain])]);
     assert_eq!(
         static_kept_among(&build, Form::Aligned, &[0, Align::ALL.len()]),
         Some(Kept {
@@ -471,13 +467,7 @@ fn the_candidate_list_holds_the_three_asks_of_every_method() {
         })
         .collect();
     let plain = Built::fake(variant, TWO_LISTING, Some(40.0), false, None);
-    let build = FeatureSetBuild {
-        feature_set: avx512,
-        built: vec![all, plain],
-        masked: Vec::new(),
-        multi: Vec::new(),
-        parts: Vec::new(),
-    };
+    let build = FeatureSetBuild::new(avx512, [(Form::Aligned, vec![all, plain])]);
     let rows = build.timed_rows(Form::Aligned);
     let asked: Vec<(usize, Method, &str)> = rows
         .iter()
@@ -528,13 +518,13 @@ fn the_ranking_breaks_a_tie_of_asks_in_favour_of_the_widest() {
     let function = two();
     let variant = &function.candidates()[0][0];
     let avx512 = FeatureSet::row(AVX512_SET);
-    let build = FeatureSetBuild {
-        feature_set: avx512,
-        built: vec![Built::fake(variant, TWO_LISTING, Some(40.0), false, None)],
-        masked: Vec::new(),
-        multi: Vec::new(),
-        parts: Vec::new(),
-    };
+    let build = FeatureSetBuild::new(
+        avx512,
+        [(
+            Form::Aligned,
+            vec![Built::fake(variant, TWO_LISTING, Some(40.0), false, None)],
+        )],
+    );
     let asks: Vec<usize> = (0..Align::ALL.len()).collect();
     assert_eq!(
         static_kept_among(&build, Form::Aligned, &asks),
@@ -562,13 +552,7 @@ fn the_table_shows_the_cycles_of_the_listing_the_row_timed() {
     let avx512 = FeatureSet::row(AVX512_SET);
     let cheap = Built::fake(variant, TWO_LISTING, Some(40.0), false, None);
     let dear = Built::fake(variant, TWO_LISTING, Some(400.0), false, None);
-    let build = FeatureSetBuild {
-        feature_set: avx512,
-        built: vec![cheap, dear],
-        masked: Vec::new(),
-        multi: Vec::new(),
-        parts: Vec::new(),
-    };
+    let build = FeatureSetBuild::new(avx512, [(Form::Aligned, vec![cheap, dear])]);
     let named = |candidate: usize, ns: f64| select::TimedRow {
         candidate,
         method: Method::Plain,

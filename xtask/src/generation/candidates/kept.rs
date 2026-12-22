@@ -4,18 +4,6 @@
 
 use super::*;
 
-/// `kept_of_row` turns the row a search file keeps into the candidate and the listing
-/// of it that the row names. A row of one form and a listing of another are two lists
-/// that never meet: the row came from [`FeatureSetBuild::timed_rows`] of its own form.
-fn kept_of_row(build: &FeatureSetBuild<'_>, form: Form, row: &select::TimedRow) -> Kept {
-    let built = &build.form(form)[row.candidate];
-    Kept {
-        candidate: row.candidate,
-        listing: built.listing_of(row.method),
-        align: row.align,
-    }
-}
-
 /// What the search file of the processor answers for one form of one function at one
 /// CPU feature set (design decision D22).
 #[derive(Clone)]
@@ -84,12 +72,7 @@ pub(crate) fn static_kept_among(
     let costs: Vec<Cost> = among.iter().map(|&at| rows[at].cost).collect();
     let best = cost::pick(&costs)?;
     let row = &rows[among[best]];
-    let candidate = &build.form(form)[row.candidate];
-    Some(Kept {
-        candidate: row.candidate,
-        listing: candidate.listing_of(row.method),
-        align: row.align,
-    })
+    Some(Kept::of(build, form, row.candidate, row.method, row.align))
 }
 
 /// Where the candidate of a form comes from when no search file times the listings of
@@ -167,7 +150,10 @@ pub(super) fn pick_of(
     fallback: Fallback,
 ) -> Kept {
     match timing {
-        Timing::Timed(rows) => return kept_of_row(build, form, &rows.rows[rows.kept]),
+        Timing::Timed(rows) => {
+            let row = &rows.rows[rows.kept];
+            return Kept::of(build, form, row.candidate, row.method, row.align);
+        }
         Timing::Stale(rows) => {
             if let Some(kept) = static_kept_among(build, form, rows) {
                 return kept;
@@ -337,7 +323,7 @@ pub(crate) fn emit(
         let aligned = *picks.get(Form::Aligned);
         let kept = &build.form(Form::Aligned)[aligned.candidate];
         networks.push(kept.variant.spec());
-        if build.built.len() > 1 {
+        if build.form(Form::Aligned).len() > 1 {
             choices.push(choice_row(
                 function,
                 build,
@@ -423,24 +409,16 @@ pub(crate) fn emit(
             }
         }
     }
-    choices.extend(arm.choices(symbol, &function.multi_symbol()));
+    choices.extend(arm.choices(symbol, &function.form_symbol(Form::Multi)));
     if let Some(borrow) = x86.filter(|borrow| !borrow.same_code) {
         // The row compares the two listings a function has across the x86 feature
         // sets and names the function by its symbol, as the row of the two Arm
         // listings does: neither names one listing.
-        choices.push(select::Choice {
-            function: symbol.clone(),
-            feature_set: borrow.delegate.pair_title,
-            candidates: vec![
-                (borrow.delegate.candidates[0].to_string(), borrow.own.cycles),
-                (
-                    borrow.delegate.candidates[1].to_string(),
-                    borrow.plain.1.cycles,
-                ),
-            ],
-            times: None,
-            kept: usize::from(borrow.borrowed),
-        });
+        choices.push(borrow.delegate.choice(
+            symbol,
+            [borrow.own.cycles, borrow.plain.1.cycles],
+            borrow.borrowed,
+        ));
     }
     Lowered {
         outputs,

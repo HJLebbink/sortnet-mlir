@@ -154,6 +154,19 @@ pub(crate) fn merges() -> &'static [Function] {
     &MERGES
 }
 
+/// `cpu_families` returns every family of the catalog with CPU listings.
+pub(crate) fn cpu_families() -> [&'static [Function]; 7] {
+    [
+        sorts(),
+        topks(),
+        topk_checks(),
+        key_values(),
+        stable_key_values(),
+        topk_key_values(),
+        merges(),
+    ]
+}
+
 /// `arms` returns the arms of the picker of the drop-in sort of the type `name` in
 /// `order`, read from `text`, the Rust text of the dispatchers: the first length of
 /// an arm, the last length of the arm, and the size that the arm calls.

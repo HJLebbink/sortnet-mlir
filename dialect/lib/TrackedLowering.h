@@ -137,7 +137,7 @@ struct TrackedLowering {
                   lowering::Workarounds workarounds,
                   const maskpolicy::MaskPolicy &masks)
       : builder(builder), op(op), opLoc(op.getLoc()), lanes(lanes),
-        width(facets::Array(op).width()),
+        width(facets::width(op)),
         registers(planner::registerCount(lanes, width)), keys(op), order(op),
         workarounds(workarounds), masks(masks), payload(op, keys) {}
 
@@ -289,6 +289,32 @@ struct TrackedLowering {
     return arith::SelectOp::create(builder, named(""), maskValue, min, max);
   }
 
+  /// `State` is what the registers hold between two layers.
+  struct State {
+    /// The register lane that holds the value of each position.
+    SmallVector<int64_t> laneOf;
+    /// The value of each key register.
+    SmallVector<Value> keys;
+    /// The value of each carried register, which is null where the apply
+    /// carries nothing.
+    SmallVector<Value> carried;
+  };
+
+  /// `LayerStep` is one layer while `lowerLayer` builds the ops of the layer.
+  struct LayerStep {
+    const planner::LayerPlan &plan;
+    /// The name of the layer, such as `layer3`.
+    StringRef label;
+    /// The side of the compares that the rest of the network reads.
+    facets::OneSided side;
+    /// The state before the layer. The rule of every register reads the state
+    /// `before` alone, so no register reads a partner that another register has
+    /// already replaced.
+    const State &before;
+    /// The state after the layer.
+    State after;
+  };
+
   /// `lower` builds the ops of every layer of `op` before `op` and returns the
   /// value after the last layer, in the natural order, beside the reordered
   /// carried vector.
@@ -296,44 +322,37 @@ struct TrackedLowering {
     NetworkAttr network = op.getNetwork();
     const auto plans = planner::planLayers(network, lanes, width);
 
-    SmallVector<Value> values;
-    SmallVector<Value> carriedValues;
-    loadRegisters(values, carriedValues);
-
-    SmallVector<int64_t> laneOf = planner::naturalTable(lanes, width);
+    State state = loadRegisters();
     for (size_t index : llvm::seq<size_t>(0, plans.size())) {
       SmallString<16> label;
       ("layer" + Twine(index + 1)).toVector(label);
-      lowerLayer(plans[index], network.getLayer(index), label,
-                 facets::OneSided::forLayer(network, uint32_t(index)), laneOf,
-                 values, carriedValues);
+      state = lowerLayer(plans[index], network.getLayer(index), label,
+                         facets::OneSided::forLayer(network, uint32_t(index)),
+                         state);
     }
-    return storeRegisters(network, laneOf, values, carriedValues);
+    return storeRegisters(network, state);
   }
 
-  /// `loadRegisters` extracts the register of each block of positions. Where
-  /// the apply carries a vector, `loadRegisters` extracts the carried register
-  /// beside the key register.
-  void loadRegisters(SmallVectorImpl<Value> &values,
-                     SmallVectorImpl<Value> &carriedValues) {
-    values.assign(registers, {});
-    carriedValues.assign(registers, {});
+  /// `loadRegisters` extracts the register of each block of positions, in the
+  /// natural lane order. Where the apply carries a vector, `loadRegisters`
+  /// extracts the carried register beside the key register.
+  [[nodiscard]] State loadRegisters() {
+    State state{planner::naturalTable(lanes, width),
+                SmallVector<Value>(registers), SmallVector<Value>(registers)};
     for (int64_t r : llvm::seq<int64_t>(0, registers)) {
-      int64_t start = r * lanes;
-      int64_t held = length(r);
-      values[r] = vector::ExtractStridedSliceOp::create(
-                      builder, named("load", r, ""), op.getInput(),
-                      ArrayRef<int64_t>{start}, ArrayRef<int64_t>{held},
-                      ArrayRef<int64_t>{1})
-                      .getResult();
+      const auto extract = [&](Value array, StringRef suffix) -> Value {
+        return vector::ExtractStridedSliceOp::create(
+                   builder, named("load", r, suffix), array,
+                   ArrayRef<int64_t>{r * lanes}, ArrayRef<int64_t>{length(r)},
+                   ArrayRef<int64_t>{1})
+            .getResult();
+      };
+      state.keys[r] = extract(op.getInput(), "");
       if (payload) {
-        carriedValues[r] = vector::ExtractStridedSliceOp::create(
-                               builder, named("load", r, "_carried"),
-                               payload.input(), ArrayRef<int64_t>{start},
-                               ArrayRef<int64_t>{held}, ArrayRef<int64_t>{1})
-                               .getResult();
+        state.carried[r] = extract(payload.input(), "_carried");
       }
     }
+    return state;
   }
 
   /// `storeRegisters` writes the value of each register back into the result
@@ -344,9 +363,8 @@ struct TrackedLowering {
   /// natural order, the register gets the single shuffle that does. A register
   /// the caller does not read has no order to reach, and any value may reach
   /// the lanes of such a register (design decision D26).
-  [[nodiscard]] lowering::Lowered
-  storeRegisters(const NetworkAttr &network, ArrayRef<int64_t> laneOf,
-                 ArrayRef<Value> values, ArrayRef<Value> carriedValues) {
+  [[nodiscard]] lowering::Lowered storeRegisters(const NetworkAttr &network,
+                                                 const State &state) {
     Value result = op.getInput();
     Value carriedResult = payload.input();
     for (int64_t r : llvm::seq<int64_t>(0, registers)) {
@@ -355,67 +373,52 @@ struct TrackedLowering {
       SmallVector<int64_t> mask(held);
       bool natural = true;
       for (int64_t at : llvm::seq<int64_t>(0, held)) {
-        mask[at] = laneOf[start + at];
+        mask[at] = state.laneOf[start + at];
         natural &= mask[at] == at;
       }
       const bool restores =
           !natural && planner::stores(network, r, lanes, width);
-      result = joinRegister(values[r], mask, restores, result, r, start, "");
+      result =
+          joinRegister(state.keys[r], mask, restores, result, r, start, "");
       if (payload) {
-        carriedResult = joinRegister(carriedValues[r], mask, restores,
+        carriedResult = joinRegister(state.carried[r], mask, restores,
                                      carriedResult, r, start, "_carried");
       }
     }
     return {result, carriedResult};
   }
 
-  /// `lowerLayer` builds the ops of one layer: the rule of every register in
-  /// register order. `lowerLayer` only reads the values and the lane table of
-  /// the layer, so a register never reads a partner that another register has
-  /// already replaced. The carried vector of a layer moves with the keys of the
-  /// layer, so the carried registers are read and written like the key
-  /// registers.
-  void lowerLayer(const planner::LayerPlan &plan, ArrayRef<uint16_t> layer,
-                  StringRef label, facets::OneSided side,
-                  SmallVector<int64_t> &laneOf, SmallVector<Value> &values,
-                  SmallVector<Value> &carriedValues) {
+  /// `lowerLayer` builds the ops of one layer, the rule of every register in
+  /// register order, and returns the state after the layer. The carried vector
+  /// of a layer moves with the keys of the layer, so the carried registers are
+  /// read and written like the key registers.
+  [[nodiscard]] State lowerLayer(const planner::LayerPlan &plan,
+                                 ArrayRef<uint16_t> layer, StringRef label,
+                                 facets::OneSided side, const State &before) {
     // The gather rule needs the partner of every position. The other two rules
     // read only the pairs of the group that each rule covers.
     SmallVector<int64_t> partner = planner::partnerTable(layer, width);
 
-    SmallVector<int64_t> nextTable(laneOf.begin(), laneOf.end());
-    SmallVector<Value> nextValues = values;
-    SmallVector<Value> nextCarried = carriedValues;
+    LayerStep step{plan, label, side, before, before};
     for (int64_t r : llvm::seq<int64_t>(0, registers)) {
+      const planner::Group *group = planner::findGroup(plan.groups, r);
       switch (plan.rules[r]) {
       case planner::RegisterRule::Untouched:
         break;
       case planner::RegisterRule::Inside:
-        emitInside(
-            plan,
-            size_t(planner::findGroup(plan.groups, r) - plan.groups.data()), r,
-            label, side, laneOf, values, nextValues, nextTable, carriedValues,
-            nextCarried);
+        emitInside(step, *group);
         break;
       case planner::RegisterRule::Cross:
-        if (const planner::Group *group = planner::findGroup(plan.groups, r);
-            group && group->low == r) {
-          emitCross(plan, size_t(group - plan.groups.data()), label, side,
-                    laneOf, values, nextValues, nextTable, carriedValues,
-                    nextCarried);
+        if (group && group->low == r) {
+          emitCross(step, *group);
         }
         break;
       case planner::RegisterRule::Gather:
-        emitGather(r, partner, label, side, laneOf, values, nextValues,
-                   carriedValues, nextCarried);
+        emitGather(step, r, partner);
         break;
       }
     }
-    // The layer is over, so the lane table and the register values take what
-    // the compares of the layer left behind.
-    values.swap(nextValues);
-    carriedValues.swap(nextCarried);
-    laneOf.swap(nextTable);
+    return std::move(step.after);
   }
 
   /// `emitInside` builds the ops of a group whose pairs all stay inside the
@@ -425,43 +428,47 @@ struct TrackedLowering {
   /// compares only, the shuffle and one compare of that side do the work. A
   /// lane without a pair compares two equal inputs, so the lane keeps the value
   /// of the lane, and both lanes of a pair hold the kept value.
-  void emitInside(const planner::LayerPlan &plan, size_t groupAt, int64_t r,
-                  StringRef label, facets::OneSided side,
-                  ArrayRef<int64_t> laneOf, ArrayRef<Value> values,
-                  MutableArrayRef<Value> nextValues,
-                  MutableArrayRef<int64_t> nextTable,
-                  ArrayRef<Value> carriedValues,
-                  MutableArrayRef<Value> nextCarried) {
-    const planner::Group &group = plan.groups[groupAt];
+  void emitInside(LayerStep &step, const planner::Group &group) {
+    const State &before = step.before;
+    const int64_t r = group.low;
     int64_t held = length(r);
-    const auto named = naming(label, r);
+    const auto named = naming(step.label, r);
     SmallVector<int64_t> mask = llvm::to_vector(llvm::seq<int64_t>(0, held));
     // The shuffle brings each lane the value of the other lane of the pair,
     // and the select keeps the minimum in the lane that reaches the position
     // the order gives to the minimum. `planner::selectLanes` holds the rule
     // for the two lanes, and `recordGroup` writes the pair into the lane table
     // below.
-    const bool swapped = plan.swapsSelect[groupAt];
+    const bool swapped = step.plan.swapsSelect[step.plan.indexOf(group)];
     SmallVector<bool> keepMin(held, false);
     for (const auto &[lo, hi] : group.pairs) {
       auto [lowerLane, upperLane] =
-          planner::selectLanes(lo, hi, swapped, laneOf);
+          planner::selectLanes(lo, hi, swapped, before.laneOf);
       mask[lowerLane] = upperLane;
       mask[upperLane] = lowerLane;
       keepMin[order.minLane(lowerLane, upperLane)] = true;
     }
     const Value partners =
-        shuffle(values[r], values[r], mask, named, "_partner");
-    Value keysAfter =
-        compareExchange(keepMin, /*free=*/{}, values[r], partners, side, named);
-    nextValues[r] = keysAfter;
+        shuffle(before.keys[r], before.keys[r], mask, named, "_partner");
+    step.after.keys[r] = compareExchange(keepMin, /*free=*/{}, before.keys[r],
+                                         partners, step.side, named);
     if (payload) {
-      nextCarried[r] = payload.movedWithinRegister(
-          builder, named, keysAfter, values[r], carriedValues[r],
-          shuffle(carriedValues[r], carriedValues[r], mask, named,
-                  "_carried_partner"));
+      moveCarried(step, r, named,
+                  shuffle(before.carried[r], before.carried[r], mask, named,
+                          "_carried_partner"));
     }
-    planner::recordGroup(group, true, swapped, laneOf, nextTable);
+    planner::recordGroup(group, true, swapped, before.laneOf,
+                         step.after.laneOf);
+  }
+
+  /// `moveCarried` moves the carried values of register `r` with the keys that
+  /// the layer moved inside the register. `partners` holds the carried value of
+  /// the partner of each lane.
+  void moveCarried(LayerStep &step, int64_t r, lowering::NamedLoc named,
+                   Value partners) {
+    step.after.carried[r] =
+        payload.moved(builder, named, step.after.keys[r], step.before.keys[r],
+                      step.before.carried[r], [&] { return partners; });
   }
 
   /// `emitCross` builds the ops of a group that pairs each lane of one register
@@ -473,55 +480,51 @@ struct TrackedLowering {
   /// either have no pair and stay unchanged, or hold a value nothing reads. The
   /// carried registers follow, driven by the compare mask of the pair and two
   /// blends.
-  void emitCross(const planner::LayerPlan &plan, size_t groupAt,
-                 StringRef label, facets::OneSided side,
-                 ArrayRef<int64_t> laneOf, ArrayRef<Value> values,
-                 MutableArrayRef<Value> nextValues,
-                 MutableArrayRef<int64_t> nextTable,
-                 ArrayRef<Value> carriedValues,
-                 MutableArrayRef<Value> nextCarried) {
-    const planner::Group &group = plan.groups[groupAt];
+  void emitCross(LayerStep &step, const planner::Group &group) {
+    const State &before = step.before;
     int64_t held = length(group.low);
-    const bool shufflesLow = plan.shufflesLow[groupAt];
+    const bool shufflesLow = step.plan.shufflesLow[step.plan.indexOf(group)];
     int64_t sourceReg = shufflesLow ? group.low : group.high;
     int64_t otherReg = shufflesLow ? group.high : group.low;
-    const Value source = values[sourceReg];
+    const Value source = before.keys[sourceReg];
     SmallVector<int64_t> mask(held, 0);
     for (const auto &[lo, hi] : group.pairs) {
-      mask[shufflesLow ? laneOf[hi] : laneOf[lo]] =
-          shufflesLow ? laneOf[lo] : laneOf[hi];
+      mask[before.laneOf[shufflesLow ? hi : lo]] =
+          before.laneOf[shufflesLow ? lo : hi];
     }
-    Value partners =
-        shuffle(source, source, mask, naming(label, sourceReg), "_partner");
-    const Value other = values[otherReg];
-    const NameOf low = naming(label, group.low);
+    Value partners = shuffle(source, source, mask,
+                             naming(step.label, sourceReg), "_partner");
+    const Value other = before.keys[otherReg];
+    const NameOf low = naming(step.label, group.low);
     // The register that keeps what reaches the lower position of a pair is the
     // lower one, and the register that keeps what reaches the upper position is
     // the higher one, whichever of the two the shuffle moved.
-    if (!side.readsBoth()) {
+    if (!step.side.readsBoth()) {
       // The layer keeps one position of every pair, in the register that holds
       // that position: the lower register for the lower position, the higher
       // register for the upper position. `OneSided::keepsMaximum` names which
       // extreme the kept position holds, so the kept register asks for the
       // compare of that extreme alone.
-      int64_t kept = side.onlyUpper() ? group.high : group.low;
-      nextValues[kept] = side.keepsMaximum(order)
-                             ? maximum(partners, other, low)
-                             : minimum(partners, other, low);
+      int64_t kept = step.side.onlyUpper() ? group.high : group.low;
+      step.after.keys[kept] = step.side.keepsMaximum(order)
+                                  ? maximum(partners, other, low)
+                                  : minimum(partners, other, low);
     } else {
       const Value min = minimum(partners, other, low);
       const Value max = maximum(partners, other, low);
-      nextValues[group.low] = order.lowerSide(min, max);
-      nextValues[group.high] = order.upperSide(min, max);
+      step.after.keys[group.low] = order.lowerSide(min, max);
+      step.after.keys[group.high] = order.upperSide(min, max);
     }
     if (payload) {
-      blendCarried(group, mask, sourceReg, otherReg, partners, other, side,
-                   label, carriedValues, nextCarried);
+      blendCarried(step, group, mask, sourceReg, otherReg, partners);
     }
-    planner::recordGroup(group, shufflesLow, false, laneOf, nextTable);
+    planner::recordGroup(group, shufflesLow, false, before.laneOf,
+                         step.after.laneOf);
   }
 
-  /// `blendCarried` moves the carried values of a two-register compare.
+  /// `blendCarried` moves the carried values of a two-register compare, whose
+  /// shuffle brought the keys `partners` of register `sourceReg` onto the lanes
+  /// of register `otherReg`.
   ///
   /// The two keys of the group answer once for both positions of every pair.
   /// The register that the shuffle left alone keeps the lanes of that register,
@@ -530,26 +533,27 @@ struct TrackedLowering {
   /// the minimum of the pair came from, and the two blends read the single mask
   /// inversely. The lanes of a pair therefore take opposite sides, so a pair of
   /// equal keys keeps both carried values.
-  void blendCarried(const planner::Group &group, ArrayRef<int64_t> mask,
-                    int64_t sourceReg, int64_t otherReg, Value partners,
-                    Value other, facets::OneSided side, StringRef label,
-                    ArrayRef<Value> carriedValues,
-                    MutableArrayRef<Value> nextCarried) {
+  void blendCarried(LayerStep &step, const planner::Group &group,
+                    ArrayRef<int64_t> mask, int64_t sourceReg, int64_t otherReg,
+                    Value partners) {
+    const Value source = step.before.carried[sourceReg];
+    const Value other = step.before.carried[otherReg];
     Value carriedPartners =
-        shuffle(carriedValues[sourceReg], carriedValues[sourceReg], mask,
-                naming(label, sourceReg), "_carried_partner");
-    const Value sourceWon = arith::CmpIOp::create(
-        builder, named(label, group.low, "_won"),
-        order.lowerPredicate(keys.isSigned()), partners, other);
-    if (side.writesLower()) {
-      nextCarried[group.low] =
-          payload.blended(builder, naming(label, group.low), sourceWon,
-                          carriedPartners, carriedValues[otherReg]);
+        shuffle(source, source, mask, naming(step.label, sourceReg),
+                "_carried_partner");
+    const Value sourceWon =
+        arith::CmpIOp::create(builder, named(step.label, group.low, "_won"),
+                              order.lowerPredicate(keys.isSigned()), partners,
+                              step.before.keys[otherReg]);
+    if (step.side.writesLower()) {
+      step.after.carried[group.low] =
+          payload.blended(builder, naming(step.label, group.low), sourceWon,
+                          carriedPartners, other);
     }
-    if (side.writesUpper()) {
-      nextCarried[group.high] =
-          payload.blended(builder, naming(label, group.high), sourceWon,
-                          carriedValues[otherReg], carriedPartners);
+    if (step.side.writesUpper()) {
+      step.after.carried[group.high] =
+          payload.blended(builder, naming(step.label, group.high), sourceWon,
+                          other, carriedPartners);
     }
   }
 
@@ -636,26 +640,20 @@ struct TrackedLowering {
   /// and a paired lane holds the kept value in both lanes. The carried vector
   /// of the layer follows the gather patterns and the move decision of the
   /// keys.
-  void emitGather(int64_t r, ArrayRef<int64_t> partner, StringRef label,
-                  facets::OneSided side, ArrayRef<int64_t> laneOf,
-                  ArrayRef<Value> values, MutableArrayRef<Value> nextValues,
-                  ArrayRef<Value> carriedValues,
-                  MutableArrayRef<Value> nextCarried) {
-    const auto named = naming(label, r);
+  void emitGather(LayerStep &step, int64_t r, ArrayRef<int64_t> partner) {
+    const State &before = step.before;
+    const auto named = naming(step.label, r);
     planner::GatherSources gathered =
-        planner::gatherSources(r, partner, laneOf, lanes, width, order);
+        planner::gatherSources(r, partner, before.laneOf, lanes, width, order);
     Value partners =
-        buildPartners(r, gathered, values, named, "_partner", "_part");
-    Value keysAfter = compareExchange(gathered.keepMin, gathered.free,
-                                      values[r], partners, side, named);
-    nextValues[r] = keysAfter;
+        buildPartners(r, gathered, before.keys, named, "_partner", "_part");
+    step.after.keys[r] =
+        compareExchange(gathered.keepMin, gathered.free, before.keys[r],
+                        partners, step.side, named);
     if (payload) {
-      Value carriedPartners =
-          buildPartners(r, gathered, carriedValues, named, "_carried_partner",
-                        "_carried_part");
-      nextCarried[r] =
-          payload.movedWithinRegister(builder, named, keysAfter, values[r],
-                                      carriedValues[r], carriedPartners);
+      moveCarried(step, r, named,
+                  buildPartners(r, gathered, before.carried, named,
+                                "_carried_partner", "_carried_part"));
     }
   }
 
