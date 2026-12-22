@@ -451,10 +451,9 @@ void ApplyOp::print(OpAsmPrinter &printer) {
     printer << ", expect = " << stringifyExpect(*expect);
   }
   printer << '}';
-  // The lines above print network, order, signedness and the hint already;
-  // print only the attributes the lines above do not cover.
-  printer.printOptionalAttrDict((*this)->getAttrs(),
-                                {"network", "order", "signedness", "expect"});
+  // The lines above print the attributes of the op already; print only the
+  // attributes the lines above do not cover.
+  printer.printOptionalAttrDict((*this)->getAttrs(), getAttributeNames());
   printer << " : " << getInput().getType();
   if (getPayload()) {
     printer << ", " << getPayload().getType();
@@ -510,8 +509,19 @@ ParseResult ApplyOp::parse(OpAsmParser &parser, OperationState &result) {
     expect = hint;
   }
 
-  if (parser.parseRBrace() || parser.parseOptionalAttrDict(result.attributes)) {
+  if (parser.parseRBrace()) {
     return failure();
+  }
+  // An entry of the second dictionary with the name of an attribute of the op
+  // would replace the value between the braces.
+  const SMLoc second = parser.getCurrentLocation();
+  if (parser.parseOptionalAttrDict(result.attributes)) {
+    return failure();
+  }
+  for (StringRef name : getAttributeNames()) {
+    if (result.attributes.get(name)) {
+      return parser.emitError(second) << "names '" << name << "' a second time";
+    }
   }
 
   // The type list names the operands: the keys, plus the payload when the op

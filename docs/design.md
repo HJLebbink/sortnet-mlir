@@ -128,7 +128,8 @@ instructions.
   caller that knows that the keys often stand in order.
 - **The verifier** checks that every pair `(i, j)` has `i < j`, that every
   position is below the input count, that no position appears twice in a layer,
-  that no layer is empty, and that the input count equals the vector width.
+  that no layer is empty, that the input count equals the vector width, and that
+  a key has 8, 16, 32 or 64 bits.
   Each rule has one message, and `dialect/test/invalid.mlir` tests each rule.
 - **A merge** of two vectors joins the two vectors with `vector.shuffle`,
   applies a merge network with the op, and splits the result. The shuffles are
