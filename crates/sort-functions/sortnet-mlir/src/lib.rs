@@ -112,7 +112,8 @@ copies! {
     target_arch = "aarch64", sortnet_mlir_sve2, "../generated/crates/sve2/lib.rs";
 }
 
-#[cfg(target_arch = "x86_64")]
+// An x86-64 target that assembles no listing, such as an Apple target, has no `drop_in`.
+#[cfg(sortnet_asm_x86)]
 use sortnet_mlir_avx512::drop_in;
 
 // The names of the fixed-size functions: the capability tokens, the aligned array and the two 16-bit

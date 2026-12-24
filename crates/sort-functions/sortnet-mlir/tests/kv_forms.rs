@@ -444,13 +444,12 @@ type Bucket<K, C> = (usize, Box<dyn Fn(&mut [K], &mut [C])>);
 /// `buckets_of` returns the masked listings of one pair and order, shortest first, so
 /// that `sweep` always picks the smallest size that holds a length.
 macro_rules! buckets_of {
-    ($($size:literal : $method:ident),* $(,)?) => {{
-        let token = Avx512::detect().expect("the sweep needs the AVX-512 token");
+    ($token:ident, $($size:literal : $method:ident),* $(,)?) => {{
         let mut out: Vec<Bucket<_, _>> = Vec::new();
         $(
             out.push((
                 $size,
-                Box::new(move |keys, carried| token.$method(keys, carried)),
+                Box::new(move |keys, carried| $token.$method(keys, carried)),
             ));
         )*
         out
@@ -585,11 +584,18 @@ where
 /// are equal.
 #[test]
 fn the_pointer_form_sorts_every_length_from_zero_to_256_pairs() {
+    let token = sortnet_testkit::with_token!(
+        Avx512 as "AVX-512",
+        report "the length sweep of the pointer form stands untested here",
+        otherwise { return },
+        |token| { token }
+    );
     // One pair of each key width: a byte, two bytes, four bytes, eight bytes.
     sweep(
         "u8 key, u8 carried, ascending",
         Order::Ascending,
         &buckets_of!(
+            token,
             16: sort_kv_u8_u8_16_ptr,
             32: sort_kv_u8_u8_32_ptr,
             64: sort_kv_u8_u8_64_ptr,
@@ -601,6 +607,7 @@ fn the_pointer_form_sorts_every_length_from_zero_to_256_pairs() {
         "u16 key, u16 carried, descending",
         Order::Descending,
         &buckets_of!(
+            token,
             16: sort_kv_u16_u16_16_desc_ptr,
             32: sort_kv_u16_u16_32_desc_ptr,
             64: sort_kv_u16_u16_64_desc_ptr,
@@ -612,6 +619,7 @@ fn the_pointer_form_sorts_every_length_from_zero_to_256_pairs() {
         "u32 key, u32 carried, ascending",
         Order::Ascending,
         &buckets_of!(
+            token,
             16: sort_kv_u32_u32_16_ptr,
             32: sort_kv_u32_u32_32_ptr,
             64: sort_kv_u32_u32_64_ptr,
@@ -623,6 +631,7 @@ fn the_pointer_form_sorts_every_length_from_zero_to_256_pairs() {
         "u64 key, u64 carried, descending",
         Order::Descending,
         &buckets_of!(
+            token,
             16: sort_kv_u64_u64_16_desc_ptr,
             32: sort_kv_u64_u64_32_desc_ptr,
             64: sort_kv_u64_u64_64_desc_ptr,
@@ -634,6 +643,7 @@ fn the_pointer_form_sorts_every_length_from_zero_to_256_pairs() {
         "f32 key, u32 carried, ascending",
         Order::Ascending,
         &buckets_of!(
+            token,
             16: sort_kv_f32_u32_16_ptr,
             32: sort_kv_f32_u32_32_ptr,
             64: sort_kv_f32_u32_64_ptr,
@@ -645,6 +655,7 @@ fn the_pointer_form_sorts_every_length_from_zero_to_256_pairs() {
         "f64 key, u64 carried, descending",
         Order::Descending,
         &buckets_of!(
+            token,
             16: sort_kv_f64_u64_16_desc_ptr,
             32: sort_kv_f64_u64_32_desc_ptr,
             64: sort_kv_f64_u64_64_desc_ptr,

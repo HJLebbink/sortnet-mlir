@@ -47,7 +47,7 @@ fn write_unit(
 /// marked weak where that folder marks it global and the linker keeps one of the two.
 fn assembled(listing: &std::path::Path, weak: bool) -> String {
     let system = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    let coff = matches!(system.as_str(), "windows" | "uefi");
+    let coff = matches!(system.as_str(), "windows" | "cygwin" | "uefi");
     let text =
         std::fs::read_to_string(listing).unwrap_or_else(|e| panic!("{}: {e}", listing.display()));
     let stem = listing
