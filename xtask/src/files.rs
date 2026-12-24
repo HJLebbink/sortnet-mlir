@@ -101,6 +101,17 @@ pub(crate) fn remove_dir(dir: &Path) -> Result<(), String> {
     std::fs::remove_dir_all(dir).map_err(|e| failure(dir, &e))
 }
 
+/// `remove_if_there` removes the file or the folder at `path`, and does nothing without one.
+pub(crate) fn remove_if_there(path: &Path) -> Result<(), String> {
+    if path.is_dir() {
+        remove_dir(path)
+    } else if path.exists() {
+        remove_file(path)
+    } else {
+        Ok(())
+    }
+}
+
 /// `file_size` returns the length of the file at `path` in bytes.
 pub(crate) fn file_size(path: &Path) -> Result<u64, String> {
     std::fs::metadata(path)

@@ -5,10 +5,12 @@
 //! and bit `k` of every word belongs to input `k`. A compare-exchange of two
 //! 0/1 values is then an AND (the smaller value) and an OR (the larger one).
 
+use std::ops::{BitAnd, BitOr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use crate::error::CheckError;
+use crate::groups::sorted_run_input;
 use crate::network::{Network, Pair};
 use crate::rng::Rng;
 
@@ -16,24 +18,31 @@ use crate::rng::Rng;
 /// inputs of 0s and 1s, which takes about a second for 32 inputs.
 pub const MAX_PROOF_INPUTS: u16 = 32;
 
-/// Bit `k` of `BIT_PATTERNS[p]` is bit `p` of `k`. Position `p < 6` takes this
-/// word, so the 64 bits of a word cover the 64 values of the six lowest
-/// positions.
-const BIT_PATTERNS: [u64; 6] = [
-    0xAAAA_AAAA_AAAA_AAAA,
-    0xCCCC_CCCC_CCCC_CCCC,
-    0xF0F0_F0F0_F0F0_F0F0,
-    0xFF00_FF00_FF00_FF00,
-    0xFFFF_0000_FFFF_0000,
-    0xFFFF_FFFF_0000_0000,
-];
-
 /// How many words a thread checks between two looks at the stop flag.
 const STOP_CHECK_INTERVAL: u64 = 4096;
 
 /// How many inputs of 0s and 1s one word holds: bit `k` of every word belongs to
 /// input `k`, so one pass over the compares tests this many inputs.
 const INPUTS_PER_WORD: usize = 64;
+
+/// `ones` returns which of the 64 inputs of word `word` hold a 1 at `position`, where input
+/// `x` stands in word `x / 64`, at bit `x % 64`. The six lowest positions repeat inside every
+/// word, and every higher position has one value in a whole word.
+pub fn ones(position: usize, word: u64) -> u64 {
+    const INSIDE: [u64; 6] = [
+        0xAAAA_AAAA_AAAA_AAAA,
+        0xCCCC_CCCC_CCCC_CCCC,
+        0xF0F0_F0F0_F0F0_F0F0,
+        0xFF00_FF00_FF00_FF00,
+        0xFFFF_0000_FFFF_0000,
+        0xFFFF_FFFF_0000_0000,
+    ];
+    match INSIDE.get(position) {
+        Some(&pattern) => pattern,
+        None if word >> (position - INSIDE.len()) & 1 == 1 => u64::MAX,
+        None => 0,
+    }
+}
 
 /// `proof_width` rejects a network whose every input of 0s and 1s cannot be
 /// tested. Every proof of this module starts with it, so the limit is stated
@@ -92,11 +101,7 @@ fn search_words(
             return None;
         }
         for (position, value) in values.iter_mut().enumerate() {
-            *value = match BIT_PATTERNS.get(position) {
-                Some(&pattern) => pattern,
-                None if (word >> (position - 6)) & 1 == 1 => u64::MAX,
-                None => 0,
-            };
+            *value = ones(position, word);
         }
         run_words(compares, values);
         let unsorted = unsorted_bits(values);
@@ -117,107 +122,69 @@ pub(crate) fn every_merge_input(network: &Network, left: u16) -> Result<(), Chec
     let low: Vec<u16> = (0..left).collect();
     let high: Vec<u16> = (left..inputs).collect();
     let compares: Vec<Pair> = network.compares().collect();
-    match first_unsorted_pair(&compares, &low, &high) {
-        Some((low_ones, high_ones)) => Err(unsorted(
-            &compares,
-            crate::groups::sorted_run_input(usize::from(inputs), &low, &high, low_ones, high_ones),
-        )),
-        None => Ok(()),
-    }
+    sorts_two_runs(&compares, usize::from(inputs), &low, &high)
 }
 
-/// `first_unsorted_pair` runs `compares` over every pair of ascending 0/1 runs and
-/// answers with the pair of counts of the first input that leaves the runs unsorted.
-/// A sorted run of 0s and 1s is some 0s followed by some 1s, so the count of 1s
-/// alone describes one run, and runs of `low` and `high` positions need
+/// `sorts_two_runs` runs `compares` over every pair of ascending 0/1 runs on the positions
+/// `low` and `high`, and fails with the first input that the compares leave unsorted. The input
+/// holds 0 at each of the `inputs` positions outside the runs. A sorted run of 0s and 1s is some
+/// 0s followed by some 1s, so the count of 1s alone describes one run, and the two runs need
 /// `(low.len() + 1) * (high.len() + 1)` pairs of counts.
 ///
-/// The words of one block hold [`INPUTS_PER_WORD`] inputs, bit `lane` of a word being
-/// the value of one position in input `lane`, so one pass over `compares` tests 64
-/// pairs of counts. The words of a block are filled again for every pass, because
-/// the compares write to the positions the compares read. The pairs run with the
-/// count of the lower run outside and the count of the upper run inside, and the
-/// lowest set bit names the first failing pair of the block, so the answer is the
-/// failing pair that this order names first.
+/// One pass over the compares tests [`INPUTS_PER_WORD`] pairs of counts: bit `lane` of a word
+/// is the value of one position in input `lane`. The pairs run with the count of the lower run
+/// outside and the count of the upper run inside, and the lowest set bit names the first
+/// failing pair of a pass, so the answer is the failing pair that the order names first.
 ///
 /// Every position of every compare of `compares` lies inside the two runs, which is
 /// what makes the two runs independent of the rest of the network.
-pub(crate) fn first_unsorted_pair(
+pub(crate) fn sorts_two_runs(
     compares: &[Pair],
+    inputs: usize,
     low: &[u16],
     high: &[u16],
-) -> Option<(usize, usize)> {
+) -> Result<(), CheckError> {
     // The proof reads the two runs in ascending order of position, and that order can
-    // interleave the two runs. Rank `r` is the `r`-th position of that order, so one
-    // word stands per rank, and the neighbours that `unsorted_bits` compares are the
-    // neighbours of the order.
-    let mut order: Vec<usize> = low
-        .iter()
-        .chain(high)
-        .map(|&position| usize::from(position))
-        .collect();
+    // interleave the two runs. One word stands per rank in that order, so the neighbours that
+    // `unsorted_bits` compares are the neighbours of the order.
+    let mut order = [low, high].concat();
     order.sort_unstable();
-    let mut rank = vec![0_usize; order.last().copied().unwrap_or(0) + 1];
-    for (position_of_order, &position) in order.iter().enumerate() {
-        rank[position] = position_of_order;
-    }
-    let ranks_of_low: Vec<usize> = low
-        .iter()
-        .map(|&position| rank[usize::from(position)])
-        .collect();
-    let ranks_of_high: Vec<usize> = high
-        .iter()
-        .map(|&position| rank[usize::from(position)])
-        .collect();
-    let rank_of = |position: u16| rank[usize::from(position)] as u16;
+    let rank = |position: u16| {
+        let rank = order.binary_search(&position);
+        rank.expect("a compare stays inside the two runs")
+    };
     let inside: Vec<Pair> = compares
         .iter()
-        .map(|pair| Pair::new(rank_of(pair.lo()), rank_of(pair.hi())))
-        .collect::<Result<_, _>>()
-        .expect("the ranks keep the order of the positions");
+        .map(|pair| pair.placed(|position| rank(position) as u16))
+        .collect();
+    let [low_ranks, high_ranks] =
+        [low, high].map(|run| run.iter().map(|&at| rank(at)).collect::<Vec<usize>>());
 
     let upper_counts = high.len() + 1;
     let pairs = (low.len() + 1) * upper_counts;
+    let counts = |index: usize| (index / upper_counts, index % upper_counts);
     let mut values = vec![0_u64; order.len()];
     for first in (0..pairs).step_by(INPUTS_PER_WORD) {
-        let width = (pairs - first).min(INPUTS_PER_WORD);
+        // The compares write to the words that the compares read.
         values.fill(0);
-        for (offset, &rank_of_position) in ranks_of_low.iter().enumerate() {
-            values[rank_of_position] = run_bits(offset, low.len(), first, width, |index| {
-                index / upper_counts
-            });
-        }
-        for (offset, &rank_of_position) in ranks_of_high.iter().enumerate() {
-            values[rank_of_position] = run_bits(offset, high.len(), first, width, |index| {
-                index % upper_counts
-            });
+        for lane in 0..(pairs - first).min(INPUTS_PER_WORD) {
+            let (low_ones, high_ones) = counts(first + lane);
+            for &rank in low_ranks.iter().rev().take(low_ones) {
+                values[rank] |= 1 << lane;
+            }
+            for &rank in high_ranks.iter().rev().take(high_ones) {
+                values[rank] |= 1 << lane;
+            }
         }
         run_words(&inside, &mut values);
-        let unsorted = unsorted_bits(&values);
-        if unsorted != 0 {
-            let index = first + unsorted.trailing_zeros() as usize;
-            return Some((index / upper_counts, index % upper_counts));
+        let wrong = unsorted_bits(&values);
+        if wrong != 0 {
+            let (low_ones, high_ones) = counts(first + wrong.trailing_zeros() as usize);
+            let input = sorted_run_input(inputs, low, high, low_ones, high_ones);
+            return Err(unsorted(compares, input));
         }
     }
-    None
-}
-
-/// `run_bits` returns the word of the position at `offset` of a run of `size`
-/// positions, over the `width` pairs of counts that start at linear index `first`. A
-/// bit is set where the count of 1s that `ones` answers for that pair reaches past
-/// the position, which is the place a 1 stands in an ascending run.
-fn run_bits(
-    offset: usize,
-    size: usize,
-    first: usize,
-    width: usize,
-    ones: impl Fn(usize) -> usize,
-) -> u64 {
-    let mut bits = 0;
-    for lane in 0..width {
-        bits |= u64::from(offset + ones(first + lane) >= size) << lane;
-    }
-    bits
+    Ok(())
 }
 
 /// `random_zero_one` tests `64 * words` random inputs of 0s and 1s. Unlike a
@@ -277,14 +244,17 @@ pub fn random_integers(network: &Network, rng: &mut Rng, count: u64) -> Result<(
     Ok(())
 }
 
-/// `exchange_zero_one` applies one compare-exchange to two values of 0 or 1:
-/// afterwards the lower position holds the smaller of the two and the higher position
-/// the larger. [`run_words`] is the same rule applied to 64 inputs at once.
-pub(crate) fn exchange_zero_one(values: &mut [bool], compare: Pair) {
+/// `exchange` applies one compare-exchange to two values of 0 or 1, or to two words of 64
+/// such values: afterwards the lower position holds the smaller of the two and the higher
+/// position the larger.
+pub(crate) fn exchange<T>(values: &mut [T], compare: Pair)
+where
+    T: Copy + BitAnd<Output = T> + BitOr<Output = T>,
+{
     let (lo, hi) = (usize::from(compare.lo()), usize::from(compare.hi()));
     let (lower, higher) = (values[lo], values[hi]);
-    values[lo] = lower && higher;
-    values[hi] = lower || higher;
+    values[lo] = lower & higher;
+    values[hi] = lower | higher;
 }
 
 /// `unsorted` returns the error of an `input` that `compares` leave unsorted. The error holds
@@ -292,18 +262,15 @@ pub(crate) fn exchange_zero_one(values: &mut [bool], compare: Pair) {
 pub(crate) fn unsorted(compares: &[Pair], input: Vec<bool>) -> CheckError {
     let mut output = input.clone();
     for &compare in compares {
-        exchange_zero_one(&mut output, compare);
+        exchange(&mut output, compare);
     }
     CheckError::UnsortedZeroOne { input, output }
 }
 
 /// `run_words` runs every compare on 64 inputs of 0s and 1s at once.
 fn run_words(compares: &[Pair], values: &mut [u64]) {
-    for compare in compares {
-        let (lo, hi) = (usize::from(compare.lo()), usize::from(compare.hi()));
-        let (a, b) = (values[lo], values[hi]);
-        values[lo] = a & b;
-        values[hi] = a | b;
+    for &compare in compares {
+        exchange(values, compare);
     }
 }
 

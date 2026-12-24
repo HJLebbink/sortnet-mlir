@@ -10,6 +10,7 @@ use std::fmt::Write as _;
 use crate::generation::{Arch, Comment, FEATURE_SETS, StandsIn, banner, delegation};
 
 /// The instruction counts of one listing.
+#[derive(Default)]
 pub(crate) struct Counts {
     pub(crate) function: String,
     pub(crate) feature_set: &'static str,
@@ -41,13 +42,7 @@ impl Counts {
         let mut counts = Counts {
             function: function.to_string(),
             feature_set,
-            total: 0,
-            min_max: 0,
-            shuffles: 0,
-            blends_masks: 0,
-            stack: 0,
-            mca_cycles: None,
-            stands_in: None,
+            ..Counts::default()
         };
         for line in instruction_lines(listing) {
             let mnemonic = line.split_whitespace().next().unwrap_or_default();
@@ -73,6 +68,26 @@ impl Counts {
     pub(crate) fn with_mca_cycles(mut self, cycles: f64) -> Counts {
         self.mca_cycles = Some(cycles);
         self
+    }
+
+    /// `cells` returns the cells of the row of the counts, in the order of the header of
+    /// [`rows_table`]. `unmodelled` is the cell of the cycles of a feature set that is not
+    /// modelled. The last cell is empty for the listing of the feature set itself.
+    fn cells(&self, unmodelled: &str) -> [String; ROW_CELLS] {
+        let other = self.total - self.min_max - self.shuffles - self.blends_masks;
+        let cycles = self.mca_cycles.map(|cycles| format!("{cycles:.2}"));
+        [
+            self.function.clone(),
+            self.feature_set.to_string(),
+            self.total.to_string(),
+            self.min_max.to_string(),
+            self.shuffles.to_string(),
+            self.blends_masks.to_string(),
+            other.to_string(),
+            self.stack.to_string(),
+            cycles.unwrap_or_else(|| unmodelled.to_string()),
+            self.stands_in.map_or("", mark).to_string(),
+        ]
     }
 
     /// `standing_in` returns these counts with the row marked as one whose listing
@@ -128,13 +143,7 @@ impl ModelledCycles {
     }
 }
 
-/// `listing_words` returns the cell of the "Listing" column: empty for the listing of the
-/// feature set itself, and the mark of the feature set whose listing stands in otherwise.
-fn listing_words(stands_in: Option<StandsIn>) -> &'static str {
-    stands_in.map_or("", mark)
-}
-
-/// `mark` returns the cell that [`listing_words`] writes for the row of the feature
+/// `mark` returns the cell of the "Listing" column for the row of the feature
 /// set that runs another feature set's listing under the policy `policy`. The row of
 /// such a feature set names the listing that stands in for it (design decisions D23
 /// and D27), and `docs/design-rules.md` rule 9 pins the cell. Every feature set that
@@ -299,25 +308,9 @@ pub(crate) fn rows_table(rows: &[Counts]) -> String {
          ----- | ---------------------- | ------- |\n",
     );
     for row in rows {
-        let other = row.total - row.min_max - row.shuffles - row.blends_masks;
-        let cycles = row
-            .mca_cycles
-            .map_or(String::new(), |cycles| format!("{cycles:.2}"));
+        let [function, cells @ ..] = row.cells("");
         // Writing to a String cannot fail.
-        let _ = writeln!(
-            text,
-            "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
-            row.function,
-            row.feature_set,
-            row.total,
-            row.min_max,
-            row.shuffles,
-            row.blends_masks,
-            other,
-            row.stack,
-            cycles,
-            listing_words(row.stands_in),
-        );
+        let _ = writeln!(text, "| `{function}` | {} |", cells.join(" | "));
     }
     text
 }
@@ -343,68 +336,33 @@ pub(crate) fn plain_table(rows: &[Counts]) -> String {
         "cyc/call",
         "Listing",
     ];
-    // The function and the feature set name the row; every other column is a number.
-    let right_align = [
-        false, false, true, true, true, true, true, true, true, false,
-    ];
-
-    // One row of cells per listing, with the function name blanked on a repeat.
-    let mut body: Vec<[String; 10]> = Vec::with_capacity(rows.len());
-    let mut named: Option<&str> = None;
+    let mut lines = vec![headers.map(String::from)];
+    let mut named = "";
     for row in rows {
-        let other = row.total - row.min_max - row.shuffles - row.blends_masks;
-        let cycles = row
-            .mca_cycles
-            .map_or_else(|| "-".to_string(), |cycles| format!("{cycles:.2}"));
-        let function = if named == Some(row.function.as_str()) {
-            String::new()
-        } else {
-            named = Some(&row.function);
-            row.function.clone()
-        };
-        body.push([
-            function,
-            row.feature_set.to_string(),
-            row.total.to_string(),
-            row.min_max.to_string(),
-            row.shuffles.to_string(),
-            row.blends_masks.to_string(),
-            other.to_string(),
-            row.stack.to_string(),
-            cycles,
-            listing_words(row.stands_in).to_string(),
-        ]);
-    }
-
-    // The width of a column is the header or its widest cell.
-    let mut width = headers.map(str::len);
-    for cells in &body {
-        for (column, cell) in cells.iter().enumerate() {
-            width[column] = width[column].max(cell.chars().count());
+        let mut cells = row.cells("-");
+        if named == row.function {
+            cells[0].clear();
         }
+        named = &row.function;
+        lines.push(cells);
     }
-    let line = |cells: &[String; 10]| {
-        cells
-            .iter()
-            .enumerate()
-            .map(|(column, cell)| {
-                let fill = " ".repeat(width[column].saturating_sub(cell.chars().count()));
-                if right_align[column] {
-                    format!("{fill}{cell}")
-                } else {
-                    format!("{cell}{fill}")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("  ")
-    };
-
+    let width: [usize; ROW_CELLS] = std::array::from_fn(|column| {
+        let widths = lines.iter().map(|cells| cells[column].chars().count());
+        widths.max().unwrap_or(0)
+    });
+    lines.insert(1, width.map(|width| "-".repeat(width)));
     let mut text = String::new();
-    let _ = writeln!(text, "{}", line(&headers.map(String::from)));
-    let dashes: [String; 10] = std::array::from_fn(|column| "-".repeat(width[column]));
-    let _ = writeln!(text, "{}", dashes.join("  "));
-    for cells in &body {
-        let _ = writeln!(text, "{}", line(cells));
+    for cells in &lines {
+        let padded = cells.iter().zip(width).enumerate();
+        let padded: Vec<String> = padded
+            .map(|(column, (cell, width))| match column {
+                // The function, the feature set and the listing are words. Every other
+                // column is a number.
+                0 | 1 | 9 => format!("{cell:<width$}"),
+                _ => format!("{cell:>width$}"),
+            })
+            .collect();
+        text += &(padded.join("  ") + "\n");
     }
     text
 }
@@ -421,161 +379,71 @@ mod tests {
                          \tvmovdqa64\tzmm5, zmmword ptr [rcx]\n\
                          \tret\n";
 
-    /// `columns` returns the four counted columns of `listing`, in the order of
-    /// the table: the compares, the shuffles, the blends and masks, and the rest.
-    fn columns(arch: Arch, listing: &str) -> (usize, usize, usize, usize) {
-        let counts = Counts::of("sortnet_sort_u32_16_asc", "SSE4.2", listing, arch);
-        (
-            counts.min_max,
-            counts.shuffles,
-            counts.blends_masks,
-            counts.total - counts.min_max - counts.shuffles - counts.blends_masks,
-        )
+    /// `columns` returns the four counted columns of the Arm listing `listing`, in the order
+    /// of the table: the compares, the shuffles, the blends and masks, and the rest.
+    fn columns(listing: &str) -> [String; 4] {
+        let counts = Counts::of("sortnet_sort_u32_16_asc", "NEON", listing, Arch::Arm);
+        let [_, _, _, min_max, shuffles, blends, other, ..] = counts.cells("");
+        [min_max, shuffles, blends, other]
     }
 
-    /// The min and max of an Arm listing are the compares of the network, at the
-    /// element width of NEON and in the predicated form of SVE2.
+    /// Every instruction of an Arm listing counts in one column: the compares of the network,
+    /// at the element width of NEON and in the predicated form of SVE2; the moves of values
+    /// between positions; the instructions that pick between the minimum and the maximum, or
+    /// build what picks; and the rest, which holds the loads, the stores, the address
+    /// arithmetic and the SVE prefix of a predicated instruction.
     #[test]
-    fn an_arm_compare_counts_as_a_min_or_a_max() {
-        let listing = "\tsmin\tv1.16b, v1.16b, v2.16b\n\
-                       \tsmax\tv3.16b, v1.16b, v2.16b\n\
-                       \tumin\tv4.8h, v4.8h, v5.8h\n\
-                       \tumax\tv5.8h, v4.8h, v5.8h\n\
-                       \tumin\tz0.d, p0/m, z0.d, z1.d\n\
-                       \tumax\tz1.d, p0/m, z0.d, z1.d\n";
-        assert_eq!(columns(Arch::Arm, listing), (6, 0, 0, 0));
+    fn an_arm_instruction_counts_in_the_column_of_its_work() {
+        for (column, mnemonics) in [
+            "smin smax umin umax",
+            "zip1 zip2 uzp1 uzp2 trn1 trn2 ext tbl rev64 dup ins",
+            "bsl bit bif sel cmhi cmgt cmhs cmge cmp ptrue pmove",
+            "ldr add addvl movprfx mov eor ushr ldp stp",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut wanted = [0; 4];
+            wanted[column] = mnemonics.split(' ').count();
+            let lines = mnemonics.split(' ');
+            let listing: String = lines.map(|word| format!("\t{word}\tv0, v1\n")).collect();
+            assert_eq!(columns(&listing), wanted.map(|count| count.to_string()));
+        }
+        // The move of one lane moves a value between positions. The move of a whole register
+        // copies the register, and the brackets of a load hold an address and no lane.
+        let moves = "\tmov\tv0.s[3], v1.s[0]\n\tmov\tv1.16b, v19.16b\n\tldp\tq0, q1, [x0]\n\tret\n";
+        assert_eq!(columns(moves), ["0", "1", "0", "2"]);
     }
 
-    /// The shuffles of an Arm listing move values between positions: the
-    /// interleave, unzip and transpose forms, the byte extract, the table
-    /// lookup, the bit reverse, the broadcast, the lane insert, and the move of
-    /// one lane.
+    /// The table of the listings: the separator line has as many cells as the header, the
+    /// cycles have two decimals, a feature set without a model leaves the cell of the cycles
+    /// empty, and the last cell names the listing that stands in for the row. The picker of
+    /// the drop-in sort reads the cycles back: a row of the named feature set answers with
+    /// the number of the row, and a row without cycles, a row of another feature set and a
+    /// line with fewer cells answer with nothing (`docs/design-rules.md` rule 9).
     #[test]
-    fn an_arm_shuffle_counts_as_a_shuffle() {
-        let listing = "\tzip1\tv0.16b, v1.16b, v2.16b\n\
-                       \tzip2\tv1.16b, v1.16b, v2.16b\n\
-                       \tuzp1\tv2.16b, v3.16b, v4.16b\n\
-                       \tuzp2\tv3.16b, v3.16b, v4.16b\n\
-                       \ttrn1\tv4.8h, v5.8h, v6.8h\n\
-                       \ttrn2\tv5.8h, v5.8h, v6.8h\n\
-                       \text\tv6.16b, v7.16b, v8.16b, #8\n\
-                       \ttbl\tv7.16b, {v8.16b}, v9.16b\n\
-                       \trev64\tv8.16b, v9.16b\n\
-                       \tdup\tv9.2d, x1\n\
-                       \tins\tv0.s[1], v1.s[2]\n\
-                       \tmov\tv0.s[3], v1.s[0]\n";
-        assert_eq!(columns(Arch::Arm, listing), (0, 12, 0, 0));
-    }
-
-    /// The blends and masks of an Arm listing pick between the minimum and the
-    /// maximum, or build what picks with them: the bit select in its three
-    /// operand orders, the predicate select, the compare that writes a predicate,
-    /// and the predicate moves.
-    #[test]
-    fn an_arm_blend_or_mask_counts_as_a_blend_or_a_mask() {
-        let listing = "\tbsl\tv0.16b, v1.16b, v2.16b\n\
-                       \tbit\tv1.16b, v2.16b, v3.16b\n\
-                       \tbif\tv2.16b, v3.16b, v4.16b\n\
-                       \tsel\tz0.d, z1.d, p0/m, z2.d\n\
-                       \tcmhi\tv16.2d, v3.2d, v1.2d\n\
-                       \tcmgt\tv17.2d, v1.2d, v3.2d\n\
-                       \tcmhs\tv18.2d, v2.2d, v0.2d\n\
-                       \tcmge\tv19.2d, v2.2d, v0.2d\n\
-                       \tcmp\tz0.d, p0/m, z1.d, z2.d\n\
-                       \tptrue\tp0.d, #0\n\
-                       \tpmove\tp0.d, p1/m, p2.d\n";
-        assert_eq!(columns(Arch::Arm, listing), (0, 0, 11, 0));
-    }
-
-    /// The rest of an Arm listing is other: the loads and stores, the address
-    /// arithmetic, the copy of a whole register, and the SVE prefix that copies a
-    /// source into the destination of a predicated instruction. A move of a whole
-    /// register copies it and moves no value between positions.
-    #[test]
-    fn the_rest_of_an_arm_listing_counts_as_other() {
-        let listing = "\tldr\tq8, [x8, :lo12:.Lsortnet_sort_u64_16_asc_LCPI0_0]\n\
-                       \tadd\tsp, sp, #16\n\
-                       \taddvl\tsp, sp, #-32\n\
-                       \tmovprfx\tz16, z3\n\
-                       \tmov\tv1.16b, v19.16b\n\
-                       \tmov\tx0, x1\n\
-                       \teor\tv2.16b, v2.16b, v3.16b\n\
-                       \tushr\tv3.2d, v3.2d, #1\n\
-                       \tldp\tq0, q1, [x0]\n";
-        assert_eq!(columns(Arch::Arm, listing), (0, 0, 0, 9));
-    }
-
-    /// An Arm listing puts every instruction of one layer into exactly one of the
-    /// four columns, so the four columns hold the whole count and the last one
-    /// cannot fall below zero.
-    #[test]
-    fn an_arm_listing_puts_every_instruction_in_one_column() {
-        let listing = "\tldp\tq0, q1, [x0]\n\
-                       \tcmhi\tv16.2d, v3.2d, v1.2d\n\
-                       \tbsl\tv16.16b, v1.16b, v3.16b\n\
-                       \tbif\tv1.16b, v3.16b, v17.16b\n\
-                       \tsmin\tv1.16b, v1.16b, v2.16b\n\
-                       \text\tv6.16b, v7.16b, v8.16b, #8\n\
-                       \tstp\tq1, q0, [x0]\n\
-                       \tret\n";
-        assert_eq!(columns(Arch::Arm, listing), (1, 1, 3, 2));
-    }
-
-    /// The three last columns are the memory trips, the cycles and the listing that
-    /// stands in for the row, and the separator line has the same number of cells
-    /// (`docs/design-rules.md` rule 9).
-    #[test]
-    fn the_listing_column_follows_the_cycles_column() {
-        let table = rows_table(&[]);
-        let mut lines = table.lines();
-        let header = lines.next().unwrap();
-        let separator = lines.next().unwrap();
-        assert!(
-            header.ends_with("| Other | Stack | llvm-mca cycles per call | Listing |"),
-            "{header}"
-        );
-        assert_eq!(header.matches('|').count(), 11);
-        assert_eq!(header.matches('|').count(), separator.matches('|').count());
-    }
-
-    /// A row whose SVE2 listing the generator does not write says which listing
-    /// stands in for it; every other row leaves that cell empty
-    /// (`docs/design-rules.md` rule 9).
-    #[test]
-    fn a_row_whose_listing_is_not_written_names_the_listing_that_stands_in() {
-        let own = Counts::of("sortnet_sort_u64_16_asc", "SVE2", LAYER, Arch::Arm);
-        let used = Counts::of("sortnet_sort_u32_16_asc", "SVE2", LAYER, Arch::Arm)
-            .standing_in(StandsIn::Call)
-            .with_mca_cycles(20.5);
-        let table = rows_table(&[own, used]);
-        let rows: Vec<&str> = table.lines().skip(2).collect();
-        assert!(
-            rows[0].ends_with("|  |  |"),
-            "an own listing marks no cell: {}",
-            rows[0]
-        );
-        assert!(
-            rows[1].ends_with("| 20.50 | NEON used |"),
-            "a row whose listing is not written: {}",
-            rows[1]
-        );
-    }
-
-    /// A modelled feature set prints its cycles with two decimals, so two runs that
-    /// model the same number of cycles print the same text.
-    #[test]
-    fn a_modelled_feature_set_prints_two_decimals() {
-        let counts = Counts::of("sortnet_sort_u32_16_asc", "AVX-512", LAYER, Arch::X86)
-            .with_mca_cycles(1387.4504);
-        assert!(rows_table(&[counts]).ends_with("| 4 | 2 | 1 | 0 | 1 | 0 | 1387.45 |  |\n"));
-    }
-
-    /// A feature set that is not modelled leaves the cycles cell empty rather than
-    /// writing a zero that reads as a fast call.
-    #[test]
-    fn an_unmodelled_feature_set_leaves_the_cycles_cell_empty() {
-        let counts = Counts::of("sortnet_sort_u32_16_asc", "AVX2", LAYER, Arch::X86);
-        assert!(rows_table(&[counts]).ends_with("| 4 | 2 | 1 | 0 | 1 | 0 |  |  |\n"));
+    fn the_rows_of_the_table_read_back() {
+        let table = rows_table(&[
+            Counts::of("timed", "AVX-512", LAYER, Arch::X86).with_mca_cycles(1387.4504),
+            Counts::of("plain", "AVX-512", LAYER, Arch::X86),
+            Counts::of("used", "SVE2", LAYER, Arch::Arm)
+                .standing_in(StandsIn::Call)
+                .with_mca_cycles(20.5),
+        ]) + "| `short` | AVX-512 | 3.5 |\n";
+        let lines: Vec<&str> = table.lines().collect();
+        let header = "| Other | Stack | llvm-mca cycles per call | Listing |";
+        assert!(lines[0].ends_with(header), "{table}");
+        let cells = |line: &str| line.matches('|').count();
+        assert_eq!((cells(lines[0]), cells(lines[1])), (11, 11), "{table}");
+        let rows = [
+            "| `timed` | AVX-512 | 4 | 2 | 1 | 0 | 1 | 0 | 1387.45 |  |",
+            "| `plain` | AVX-512 | 4 | 2 | 1 | 0 | 1 | 0 |  |  |",
+            "| `used` | SVE2 | 4 | 2 | 0 | 0 | 2 | 0 | 20.50 | NEON used |",
+        ];
+        assert_eq!(lines[2..5], rows);
+        let cycles = ModelledCycles::of_table(&table, "AVX-512");
+        let read = ["timed", "plain", "used", "short"].map(|name| cycles.of_listing(name));
+        assert_eq!(read, [Some(1387.45), None, None, None]);
     }
 
     /// The terminal table pads every column to its width, so every line is the
@@ -615,38 +483,5 @@ mod tests {
         for row in &body {
             assert_eq!(width, row.chars().count(), "row is not aligned: {row}");
         }
-    }
-
-    /// The picker of the drop-in sort reads the cost of a listing out of the table
-    /// above: a row of the named feature set answers with its number, a row whose
-    /// cycles cell is empty answers with nothing, and the row of another feature set
-    /// never stands in for one (`docs/design-rules.md` rule 9).
-    #[test]
-    fn the_cycles_of_a_row_read_back_from_the_table() {
-        let rows = [
-            Counts::of("sortnet_sort_u32_16_asc_ptr", "AVX-512", LAYER, Arch::X86)
-                .with_mca_cycles(18.46),
-            Counts::of("sortnet_sort_u32_20_asc_ptr", "AVX-512", LAYER, Arch::X86),
-            Counts::of("sortnet_sort_u32_24_asc_ptr", "AVX2", LAYER, Arch::X86)
-                .with_mca_cycles(9.0),
-        ];
-        let cycles = ModelledCycles::of_table(&rows_table(&rows), "AVX-512");
-        assert_eq!(
-            cycles.of_listing("sortnet_sort_u32_16_asc_ptr"),
-            Some(18.46)
-        );
-        assert_eq!(cycles.of_listing("sortnet_sort_u32_20_asc_ptr"), None);
-        assert_eq!(cycles.of_listing("sortnet_sort_u32_24_asc_ptr"), None);
-    }
-
-    /// A line that holds fewer cells than a row holds is read as no row, so a run
-    /// never reads a cost out of a line it did not write as one.
-    #[test]
-    fn a_line_without_the_cells_of_a_row_is_no_row() {
-        let table = "| `sortnet_sort_u32_16_asc_ptr` | AVX-512 | short |\n";
-        assert_eq!(
-            ModelledCycles::of_table(table, "AVX-512").of_listing("sortnet_sort_u32_16_asc_ptr"),
-            None
-        );
     }
 }

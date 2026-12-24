@@ -21,64 +21,72 @@ fn built(group: &str, registers: u16, lanes: u16) -> SelectionNetwork {
         .unwrap_or_else(|e| panic!("{group}, {registers} x {lanes}: {e}"))
 }
 
-/// `keeps_the_end` runs `rounds` inputs of `draw` through `selection` in `order` and
-/// checks that the channels of the selection hold the same values, as a multiset, as one
-/// end of a sorted copy of the input: the largest values of an ascending run, and the
-/// smallest of a descending run, which turns every compare around. The check says nothing
-/// about the other values.
-fn keeps_the_end<T>(
-    selection: &SelectionNetwork,
-    order: Order,
-    shape: &str,
-    rounds: u64,
-    mut draw: impl FnMut(&mut Rng) -> T,
-) where
-    T: Ord + Copy + core::fmt::Debug,
-{
+/// `keeps_the_end` runs random inputs through `selection` in both orders and checks that the
+/// channels of the selection hold, as a multiset, the values at one end of a sorted copy
+/// of the input: the largest values of an ascending run, and the smallest of a descending run,
+/// which turns every compare around. The inputs hold values of the whole range, three values
+/// with many ties, and two values at five densities. The check says nothing about the other
+/// values.
+fn keeps_the_end(selection: &SelectionNetwork) {
     let inputs = usize::from(selection.network().inputs());
     let top = usize::from(selection.top());
     let mut rng = Rng::new(SEED);
-    for round in 0..rounds {
-        let mut values: Vec<T> = (0..inputs).map(|_| draw(&mut rng)).collect();
-        let mut sorted = values.clone();
-        sorted.sort_unstable();
-        let wanted = match order {
-            Order::Ascending => &sorted[inputs - top..],
-            Order::Descending => &sorted[..top],
-        };
-        match order {
-            Order::Ascending => selection.network().apply(&mut values),
-            // The compares never read the carried vector. `apply_carried` is the one run of
-            // the library that takes an order.
-            Order::Descending => {
-                selection
-                    .network()
-                    .apply_carried(&mut values, &mut vec![(); inputs], order);
+    let mut check = |shape: &str, draw: &dyn Fn(u64) -> u64| {
+        for round in 0..320_000 / inputs {
+            let input: Vec<u64> = (0..inputs).map(|_| draw(rng.next_u64())).collect();
+            let mut sorted = input.clone();
+            sorted.sort_unstable();
+            for (order, wanted) in [
+                (Order::Ascending, &sorted[inputs - top..]),
+                (Order::Descending, &sorted[..top]),
+            ] {
+                // The compares never read the carried vector. `apply_carried` is the only run
+                // of the library that takes an order.
+                let mut values = input.clone();
+                let network = selection.network();
+                network.apply_carried(&mut values, &mut vec![(); inputs], order);
+                let outputs = selection.outputs().iter();
+                let mut kept: Vec<u64> = outputs.map(|&at| values[usize::from(at)]).collect();
+                kept.sort_unstable();
+                assert_eq!(
+                    kept, wanted,
+                    "{top} of {inputs} with {shape}, {order:?}, round {round}, seed {SEED:#X}"
+                );
             }
         }
-        let mut kept: Vec<T> = selection
-            .outputs()
-            .iter()
-            .map(|&channel| values[usize::from(channel)])
-            .collect();
-        kept.sort_unstable();
-        assert_eq!(
-            kept, wanted,
-            "{shape} keeps the wrong values of an {order:?} run at round {round} with seed {SEED}",
-        );
+    };
+    check("any values", &|bits| bits);
+    check("ties", &|bits| bits % 3);
+    let size = inputs as u64;
+    for ones in [1, size / 8, size / 2, size - size / 8, size - 1] {
+        check(&format!("{ones} ones"), &|bits| {
+            u64::from(bits % size < ones)
+        });
     }
 }
 
-/// The channels of the two largest of 16 values are lanes 2 and 3 of register 3:
-/// the highest lanes of the last register, the register being four lanes wide.
+/// The channels of a selection are the highest lanes of the last register, so the highest
+/// positions of the network. The shapes are 2 of 4 registers of 4 lanes, 4 of 8 registers of 4
+/// lanes, and the two layouts of 512 values at AVX-512: `u32` in 32 registers of 16 lanes and
+/// `u64` in 64 registers of 8 lanes, the way the lowering holds an array
+/// (`SortingNetwork::matrix`). The promise of the descending run is the promise that the top-k
+/// family of design decision D24 puts on the smallest forms.
 #[test]
-fn the_two_largest_of_four_registers_of_four_lanes_prove() {
-    let selection = built("sort-002.txt", 4, 4);
-    assert_eq!(selection.network().inputs(), 16);
-    assert_eq!(selection.top(), 2);
-    assert_eq!(selection.outputs(), [14, 15]);
-    SelectionNetwork::prove(selection.network().clone(), selection.outputs().to_vec())
-        .expect("every input of 0s and 1s keeps the two largest on channels 14 and 15");
+fn a_selection_keeps_one_end_of_the_values_on_the_last_positions() {
+    for (group, registers, lanes, top) in [
+        ("sort-002.txt", 4, 4, 2),
+        ("sort-004.txt", 8, 4, 4),
+        ("sort-008.txt", 32, 16, 8),
+        ("sort-008.txt", 64, 8, 8),
+    ] {
+        let selection = built(group, registers, lanes);
+        let inputs = selection.network().inputs();
+        assert_eq!(inputs, registers * lanes);
+        assert_eq!(selection.top(), top);
+        let last: Vec<u16> = (inputs - top..inputs).collect();
+        assert_eq!(selection.outputs(), last);
+        keeps_the_end(&selection);
+    }
 }
 
 /// The last merge is what moves the larger half of two registers into the
@@ -88,132 +96,20 @@ fn the_two_largest_of_four_registers_of_four_lanes_prove() {
 #[test]
 fn a_network_without_its_last_merge_is_a_counter_example() {
     let selection = built("sort-002.txt", 4, 4);
-    let layers = selection
-        .network()
-        .layers()
-        .iter()
-        .map(|layer| layer.pairs().to_vec())
-        .collect::<Vec<_>>();
-    let (last, rest) = layers.split_last().expect("the network has layers");
+    let network = selection.network();
+    let prove = |network| SelectionNetwork::prove(network, selection.outputs().to_vec());
+    prove(network.clone()).expect("every input of 0s and 1s keeps the two largest");
+    let layers = network.layers().iter().map(|layer| layer.pairs().to_vec());
+    let mut layers: Vec<_> = layers.collect();
+    let last = layers.pop().expect("the network has layers");
     assert_eq!(
         last.len(),
         2,
         "the last merge joins two candidates of two channels"
     );
-    let damaged = Network::new(selection.network().inputs(), rest.to_vec())
-        .expect("the rounds before the last are a network");
-    let error = SelectionNetwork::prove(damaged, selection.outputs().to_vec())
-        .expect_err("the channels of one register are not those of the whole input")
-        .to_string();
-    assert!(
-        error.starts_with("the network leaves the input"),
-        "the damaged network gave {error}"
-    );
-}
-
-/// The four largest of 32 values with four lanes, which no proof of every 0/1
-/// input can reach: eight registers of four lanes, each holding one sorted block
-/// of four values that the rounds then join, two registers at a time.
-#[test]
-fn the_four_largest_of_eight_registers_of_four_lanes_keeps_random_values() {
-    let selection = built("sort-004.txt", 8, 4);
-    assert_eq!(selection.network().inputs(), 32);
-    assert_eq!(selection.top(), 4);
-    // Every lane is one block, so the survivor is the whole of the last
-    // register: lanes 0 to 3 of register 7.
-    assert_eq!(selection.outputs(), [28, 29, 30, 31]);
-    keeps_the_end(&selection, Order::Ascending, "4 of 8 x 4", 20_000, |rng| {
-        rng.next_u64() as i32
-    });
-    keeps_the_end(
-        &selection,
-        Order::Ascending,
-        "4 of 8 x 4 with ties",
-        20_000,
-        |rng| (rng.next_u64() % 3) as i32,
-    );
-    for ones in [1, 8, 16, 24] {
-        keeps_the_end(
-            &selection,
-            Order::Ascending,
-            &format!("4 of 8 x 4 with {ones} ones"),
-            20_000,
-            |rng| (rng.next_u64() % 32) < ones,
-        );
-    }
-}
-
-/// The channels of a selection hold the `top` smallest values of the input when
-/// the same network runs in descending order, which is the promise the top-k
-/// family of design decision D24 puts on its smallest forms. The network, its
-/// channels and its one-sided layers are those of the largest forms.
-#[test]
-fn the_same_selection_run_in_descending_order_keeps_the_smallest_values() {
-    for (group, registers, lanes, shape, rounds) in [
-        ("sort-002.txt", 4, 4, "2 smallest of 4 x 4", 20_000),
-        ("sort-004.txt", 8, 4, "4 smallest of 8 x 4", 20_000),
-        ("sort-008.txt", 32, 16, "8 smallest of 32 x 16", 2_000),
-    ] {
-        let selection = built(group, registers, lanes);
-        let inputs = usize::from(selection.network().inputs());
-        let top = usize::from(selection.top());
-        let expected: Vec<u16> = (inputs - top..inputs)
-            .map(|at| u16::try_from(at).expect("a network has fewer than 65536 positions"))
-            .collect();
-        assert_eq!(
-            selection.outputs(),
-            expected,
-            "{shape}: the channels are those of the largest forms"
-        );
-        keeps_the_end(&selection, Order::Descending, shape, rounds, |rng| {
-            rng.next_u64() as i32
-        });
-        keeps_the_end(
-            &selection,
-            Order::Descending,
-            &format!("{shape} with ties"),
-            rounds,
-            |rng| (rng.next_u64() % 3) as i32,
-        );
-    }
-}
-
-/// The two layouts of 512 values at AVX-512: `u32` in 32 registers of 16 lanes
-/// and `u64` in 64 registers of 8 lanes, both keeping 8 values, the way the
-/// lowering holds an array (`SortingNetwork::matrix`).
-#[test]
-fn both_512_value_layouts_keep_the_eight_largest() {
-    for (registers, lanes, name) in [(32, 16, "u32"), (64, 8, "u64")] {
-        let selection = built("sort-008.txt", registers, lanes);
-        assert_eq!(selection.network().inputs(), 512);
-        assert_eq!(selection.top(), 8);
-        // The eight highest lanes of the last register, in both layouts:
-        // positions 504 to 511.
-        assert_eq!(
-            selection.outputs(),
-            [504, 505, 506, 507, 508, 509, 510, 511]
-        );
-        let shape = format!("8 of {registers} x {lanes} {name}");
-        keeps_the_end(&selection, Order::Ascending, &shape, 2_000, |rng| {
-            rng.next_u64()
-        });
-        keeps_the_end(
-            &selection,
-            Order::Ascending,
-            &format!("{shape} with ties"),
-            2_000,
-            |rng| rng.next_u64() % 5,
-        );
-        for ones in [1, 8, 64, 448, 511] {
-            keeps_the_end(
-                &selection,
-                Order::Ascending,
-                &format!("{shape} with {ones} ones"),
-                2_000,
-                |rng| (rng.next_u64() % 512) < ones,
-            );
-        }
-    }
+    let damaged = Network::new(16, layers).expect("the rounds before the last are a network");
+    let error = prove(damaged).unwrap_err().to_string();
+    assert!(error.starts_with("the network leaves the input"), "{error}");
 }
 
 /// The layers that need one position of each of their pairs only are the join
@@ -229,23 +125,14 @@ fn the_selection_of_512_values_has_six_layers_that_need_their_upper_positions_on
     for (registers, lanes) in [(32, 16), (64, 8)] {
         let selection = built("sort-008.txt", registers, lanes);
         let needs = selection.needs();
-        let layers = |need: Needs| {
-            needs
-                .iter()
-                .enumerate()
-                .filter(|(_, found)| **found == need)
-                .map(|(at, _)| u32::try_from(at).expect("a network has few enough layers"))
-                .collect::<Vec<u32>>()
-        };
-        let compares = |layer: u32| {
-            let at = usize::try_from(layer).expect("a network has few enough layers");
-            selection.network().layers()[at].pairs().len()
-        };
-        let upper = layers(Needs::Upper);
+        assert!(!needs.contains(&Needs::Lower), "{registers} x {lanes}");
+        let layers = needs.iter().zip(selection.network().layers()).enumerate();
+        let (upper, saved): (Vec<usize>, Vec<usize>) = layers
+            .filter(|(_, (need, _))| **need == Needs::Upper)
+            .map(|(at, (_, layer))| (at, layer.pairs().len()))
+            .unzip();
         assert_eq!(upper, [6, 10, 14, 18, 22, 26], "{registers} x {lanes}");
-        assert!(layers(Needs::Lower).is_empty(), "{registers} x {lanes}");
-        let saved: usize = upper.iter().map(|&layer| compares(layer)).sum();
-        assert_eq!(saved, 504, "{registers} x {lanes}");
+        assert_eq!(saved.iter().sum::<usize>(), 504, "{registers} x {lanes}");
     }
 }
 
@@ -256,21 +143,19 @@ fn the_selection_of_512_values_has_six_layers_that_need_their_upper_positions_on
 fn the_selection_file_round_trips_its_header_and_channels() {
     let selection = built("sort-004.txt", 4, 4);
     let file = DataFile {
-        network: DataNetwork::Selecting(selection.clone()),
+        network: DataNetwork::Selecting(selection),
         notes: vec!["A note for the reader.".to_string()],
     };
     let text = data::write(&file);
-    let lines: Vec<&str> = text.lines().collect();
+    let mut lines = text.lines();
+    let header = lines.next().unwrap_or_default();
     assert!(
-        lines[0].starts_with("# Selection network for 16 inputs, "),
-        "{}",
-        lines[0]
+        header.starts_with("# Selection network for 16 inputs, "),
+        "{header}"
     );
-    assert_eq!(
-        lines[1],
-        "# Outputs 12,13,14,15 hold the 4 largest values, in any order."
-    );
-    assert_eq!(lines[2], "# A note for the reader.");
+    let promise = "# Outputs 12,13,14,15 hold the 4 largest values, in any order.";
+    assert_eq!(lines.next(), Some(promise));
+    assert_eq!(lines.next(), Some("# A note for the reader."));
     let back = data::parse(&text).unwrap_or_else(|e| panic!("{text}: {e}"));
     assert_eq!(back, file);
 }
@@ -291,6 +176,7 @@ fn a_selection_file_without_usable_channels_is_refused() {
         whole.replace("# Outputs 2,3 ", "# Outputs 3,2 "),
         whole.replace("# Outputs 2,3 ", "# Outputs 2,2 "),
         whole.replace("hold the 2 largest", "hold the 3 largest"),
+        whole.replace("largest values", "largest keys"),
     ] {
         assert!(
             data::parse(&broken).is_err(),

@@ -1,59 +1,95 @@
 use super::*;
 
+/// `listings` returns the listings that a run makes of `function` at `feature_set` from
+/// `networks`: each network with both answers of the sharing option where the feature set
+/// charges for a written select mask, and with both answers of the `lowering` option where one
+/// measured limit decides the route, each in the forms of the function (design decisions D17
+/// and D21). The count reads neither [`candidates_to_lower`] nor [`catalog::Function::forms`],
+/// so the two answer independently.
+fn listings(
+    function: &catalog::Function,
+    feature_set: &FeatureSet,
+    networks: &[catalog::Variant],
+) -> usize {
+    let two_routes = |network: &&catalog::Variant| {
+        another_lowering_pays(function.element(), feature_set, network).is_some()
+    };
+    let routes = networks.len() + networks.iter().filter(two_routes).count();
+    let answers = 1 + usize::from(feature_set.shares_masks());
+    let pointer = usize::from(function.extra_forms && feature_set.masked_move);
+    let parts = usize::from(function.front().is_some() && !feature_set.masked_move);
+    let multi = usize::from(function.extra_forms);
+    routes * answers * (1 + pointer + parts + multi)
+}
+
+/// A run of the whole catalog deletes a file below `generated/` that the run did not make, and
+/// keeps the stage files, which the lowering writes before the end of the run. A filtered run
+/// deletes nothing.
+#[test]
+fn a_full_run_deletes_stale_files_alone() {
+    let root = fixtures::temp_folder("sortnet-generation-test", "stale");
+    let output = |name: &str| Output {
+        path: Path::new(files::GENERATED).join(name),
+        text: name.to_string(),
+    };
+    let stage = output("mlir/stage.sortnet.mlir");
+    let stale = output("asm/avx2/stale.s");
+    for early in [&stage, &stale] {
+        crate::files::write_file(&early.text, &root.join(&early.path)).unwrap();
+    }
+    let made = files::Made {
+        outputs: vec![output("asm/avx2/made.s")],
+        written: vec![stage.path],
+        stale: 0,
+    };
+    for full in [false, true] {
+        files::write_outputs(&root, &made, full, false, true).unwrap();
+        for path in [&made.outputs[0].path, &made.written[0]] {
+            assert!(root.join(path).is_file(), "{path:?} is gone, full {full}");
+        }
+        assert_eq!(root.join(&stale.path).is_file(), !full);
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// The progress counter counts one unit per listing the lowering runs: every
 /// candidate of a feature set the model chooses among, and the network of the rule
-/// alone at the other feature sets, each in the forms the function has. The rule
-/// lives in [`candidates_to_lower`] and [`catalog::Function::forms`], which the
-/// lowering reads too, so this pins what a run counts against what it does.
+/// alone at the other feature sets. A search run times every candidate on the machine, so
+/// the run lowers every candidate at every feature set (design decision D22). A run that names
+/// feature sets with `--feature-set` lowers and counts the listings of the named sets alone.
 #[test]
 fn the_progress_counts_one_unit_per_listing_of_a_function() {
     let timed = select::TimedWinners::new();
     for function in fixtures::sorts() {
-        let expected: usize = units_of(function, |feature_set, candidates| {
-            let networks = if feature_set.mca.is_some() {
-                candidates
-            } else {
-                &candidates[..1]
-            };
-            listings_of(function, feature_set, networks)
-        });
-        assert_eq!(
-            listing_units(function, Coverage::Compared, &timed, &[]),
-            expected,
-            "{}: the counter counts another number of listings than the lowering writes",
-            function.symbol
-        );
-    }
-}
-
-/// A run that names feature sets with `--feature-set` lowers only theirs, and the
-/// counter counts only theirs. The AVX-512 feature set and the AVX2 feature set
-/// are the pair this matters for: the model may let one listing stand at both
-/// (design decision D27), so a filtered run must count neither more nor less than
-/// the listings it was asked for.
-#[test]
-fn a_run_that_names_feature_sets_counts_only_their_listings() {
-    let timed = select::TimedWinners::new();
-    for kept in FEATURE_SETS.iter() {
-        let only = [kept];
-        for function in fixtures::sorts() {
-            let expected: usize = units_of(function, |feature_set, candidates| {
-                if feature_set.name != kept.name {
-                    0
+        let units = |coverage, only: &[&'static FeatureSet]| {
+            listing_units(function, coverage, &timed, only)
+        };
+        let count = |all: bool, only: Option<&str>| -> usize {
+            let sets = function.feature_sets().iter().zip(function.candidates());
+            let sets = sets.filter(|(set, _)| only.is_none_or(|name| set.name == name));
+            sets.map(|(set, networks)| {
+                let lowered = if all {
+                    networks.len()
                 } else {
-                    let networks = if feature_set.mca.is_some() {
-                        candidates
-                    } else {
-                        &candidates[..1]
-                    };
-                    listings_of(function, feature_set, networks)
-                }
-            });
+                    compared(set, networks)
+                };
+                listings(function, set, &networks[..lowered])
+            })
+            .sum()
+        };
+        let symbol = &function.symbol;
+        assert_eq!(
+            units(Coverage::Compared, &[]),
+            count(false, None),
+            "{symbol}"
+        );
+        assert_eq!(units(Coverage::All, &[]), count(true, None), "{symbol}");
+        for kept in &FEATURE_SETS {
+            let wanted = count(false, Some(kept.name));
             assert_eq!(
-                listing_units(function, Coverage::Compared, &timed, only.as_slice()),
-                expected,
-                "{}: a run at {} counts another number of listings than it lowers",
-                function.symbol,
+                units(Coverage::Compared, &[kept]),
+                wanted,
+                "{symbol} at {}",
                 kept.name
             );
         }
@@ -85,28 +121,6 @@ fn the_feature_set_flag_takes_a_name_or_a_title() {
         .err()
         .expect("sse4 is no feature set");
     assert!(error.contains("sse42"), "the error lists sse42: {error}");
-}
-
-/// A search run times every candidate on the machine, so it has no
-/// model to trust and lowers every one of them at every feature set
-/// (design decision D22). The counter counts them all, both answers of the sharing
-/// option and the other answer of the `lowering` option included, because a timed
-/// winner can be any of the listings.
-#[test]
-fn a_run_that_times_every_candidate_lowers_every_candidate() {
-    let timed = select::TimedWinners::new();
-    for function in fixtures::sorts() {
-        let expected: usize = units_of(function, |feature_set, candidates| {
-            listings_of(function, feature_set, candidates)
-        });
-        assert_eq!(
-            listing_units(function, Coverage::All, &timed, &[]),
-            expected,
-            "{}: a run that times the candidates lowers another number of listings \
-             than it counts",
-            function.symbol
-        );
-    }
 }
 
 /// Versions that semver treats as compatible give the same link name, and

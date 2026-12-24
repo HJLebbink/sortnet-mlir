@@ -28,12 +28,10 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::bindings::{self, DropInPlan};
+use crate::bindings::DropInPlan;
 use crate::catalog::Function;
 use crate::generation::{
-    self, ASM_DIR, DISPATCH_RS, DISPATCH_STUB_RS, FeatureSet, GENERATED, KV_DISPATCH_RS,
-    KV_DISPATCH_STUB_RS, PADDED_SORTS_RS, RUST_DIR, VERSION, VERSION_TXT, delegate_row,
-    listing_name,
+    self, ASM_DIR, GENERATED, VERSION, VERSION_TXT, delegate_row, listing_name,
 };
 use crate::release::{self, Listings, Scope};
 use crate::toolchain::{run_cargo, run_command};
@@ -75,30 +73,8 @@ fn carried_crates() -> impl Iterator<Item = &'static str> {
 /// of the package may name.
 fn packaged_manifest(text: &str) -> String {
     text.split_inclusive('\n')
-        .filter(|line| !unpublished(line))
+        .filter(|line| !line.trim_start().starts_with(REPOSITORY_CRATE))
         .collect()
-}
-
-/// `unpublished` tells whether `line` is a dependency on a crate of the repository, which no
-/// package carries: the package holds copies of the sources of the sort crates, and no test.
-fn unpublished(line: &str) -> bool {
-    crate_of(line).is_some_and(|name| name.starts_with(REPOSITORY_CRATE))
-}
-
-/// `crate_of` returns the name of the crate that `line` names as a dependency, when `line`
-/// names one. A dependency line names the crate of the dependency as the first word of the
-/// line; a table header, a comment and a blank line name no crate.
-fn crate_of(line: &str) -> Option<&str> {
-    let name = line
-        .trim()
-        .split([' ', '=', '{'])
-        .next()
-        .filter(|name| !name.is_empty() && !name.starts_with(['#', '[']))?;
-    let ident = name.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_')
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
-    ident.then_some(name)
 }
 
 /// The options of `cargo xtask package`. `--publish` publishes the package after the build;
@@ -158,13 +134,35 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let cycles = generation::modelled_cycles_of_last_run()?;
     let plan = DropInPlan::of(&catalog, &cycles)?;
     let (functions, listings) = package_catalog(root, catalog, &plan)?;
-    let target = crate::target_dir(root);
+    let file = crate_file(&crate::target_dir(root));
+    let mut size = 0;
     with_staged(root, &functions, &listings, &plan, || {
-        remove_crate_file(&target)?;
-        cargo(root, "package", &package)?;
-        report(&target)?;
-        publish.map_or(Ok(()), |flags| cargo(root, "publish", &flags))
-    })
+        // No file of an earlier run stays, so the size is the size of a package of the run.
+        crate::files::remove_if_there(&file)?;
+        let run_step = |subcommand: &str, flags: &[String]| cargo(root, subcommand, flags);
+        build_and_publish(&package, publish.as_deref(), run_step, || {
+            size = crate::files::file_size(&file)?;
+            within_limit(size)
+        })
+    })?;
+    // A write to a closed standard output ends the program, so the line stands behind the
+    // restore of the crate folder.
+    println!("{PACKAGE} package: {}", size_text(size));
+    Ok(())
+}
+
+/// `build_and_publish` runs `cargo package` with the flags `package`, then `check`, which reads
+/// the size of the package, and then `cargo publish` when `publish` holds the flags of an upload.
+/// A step that fails is the last step, because crates.io keeps a published version for good.
+fn build_and_publish(
+    package: &[String],
+    publish: Option<&[String]>,
+    cargo: impl Fn(&str, &[String]) -> Result<(), String>,
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    cargo("package", package)?;
+    check()?;
+    publish.map_or(Ok(()), |flags| cargo("publish", flags))
 }
 
 /// `with_staged` runs `work` while the folder of the package holds the copies of [`stage`], and
@@ -192,8 +190,17 @@ fn with_staged(
     let crate_dir = root.join(PACKAGE_DIR);
     with_restored(&[root.join(CARGO_LOCK), crate_dir.join(MANIFEST)], || {
         let built = stage(root, &crate_dir, functions, listings, plan).and_then(|()| work());
-        built.and(unstage(&crate_dir))
+        both(built, unstage(&crate_dir))
     })
+}
+
+/// `both` joins the results of two steps that both ran, so a failed clean-up shows beside the
+/// failure of the work in front of the clean-up.
+fn both(work: Result<(), String>, clean_up: Result<(), String>) -> Result<(), String> {
+    match (work, clean_up) {
+        (Err(work), Err(clean_up)) => Err(format!("{work}\n{clean_up}")),
+        (work, clean_up) => work.and(clean_up),
+    }
 }
 
 /// `with_restored` runs `work` and writes the texts that `files` held before back when `work`
@@ -213,7 +220,7 @@ fn with_restored(
         .zip(&texts)
         .map(|(file, text)| crate::files::write_file(text, file));
     // The fold writes every file back, also behind a file that takes no text.
-    restored.fold(done, Result::and)
+    restored.fold(done, both)
 }
 
 /// Whether the user has pressed Ctrl+C since the call of [`outlive_ctrl_c`].
@@ -275,13 +282,8 @@ fn package_catalog(
         .into_iter()
         .filter(|function| release::holds_any(function, plan))
         .collect::<Vec<Function>>();
-    let functions = match generation::calling_row() {
-        Some(caller) => {
-            let folder = root.join(ASM_DIR).join(caller.name);
-            generation::with_own_listings(&kept, &files(&folder)?)
-        }
-        None => kept,
-    };
+    let folder = root.join(ASM_DIR).join(generation::calling_row().name);
+    let functions = generation::with_own_listings(&kept, &files(&folder)?);
     Ok((functions, listings))
 }
 
@@ -311,7 +313,7 @@ fn clean(root: &Path) -> Result<(), String> {
 /// the listings that the release holds get copied at all (design decision D25). The bindings
 /// name the listings that the folder holds and no others, which is why the packaged crate needs
 /// no `cfg` to leave out a method. `stage` stops on a file whose name no listing of the catalog
-/// has, and on a listing the release keeps whose file a folder does not hold.
+/// has, and on a listing the release keeps that has no file.
 fn stage(
     root: &Path,
     crate_dir: &Path,
@@ -321,22 +323,12 @@ fn stage(
 ) -> Result<(), String> {
     unstage(crate_dir)?;
     copy_sources(root, &crate_dir.join(GENERATED).join(CRATES))?;
-    let mut folders: Vec<Folder> = Vec::new();
-    for feature_set in release::packaged_feature_sets() {
-        let folder = Path::new(ASM_DIR).join(feature_set.name);
-        let from = root.join(&folder);
-        let stems = copy_listings(&from, &crate_dir.join(&folder), listings, plan)?;
-        folders.push(Folder {
-            path: from,
-            feature_set,
-            stems,
-        });
-    }
-    check_held(listings, &folders, plan)?;
+    let stems = copy_listings(root, crate_dir, listings, plan)?;
+    check_held(listings, &stems, plan)?;
     // The formatter of the generated Rust reads every one of the files, so the files go through
     // the cached route a run of `cargo xtask gen` takes, on the formatter threads of the
     // generator.
-    let files: Vec<(PathBuf, String)> = release_rust_files(functions, plan)
+    let files: Vec<(PathBuf, String)> = package_files(functions, plan)
         .into_iter()
         .map(|(file, text)| (crate_dir.join(file), text))
         .collect();
@@ -373,34 +365,16 @@ fn source_folder(root: &Path, name: &str) -> PathBuf {
         .join("src")
 }
 
-/// `release_rust_files` returns every generated Rust file the package carries, below the root of
-/// the repository or of the package, with the text of the file: the bindings of each CPU feature
-/// set of the package, the two dispatchers of the drop-in sort with their two lists, and the
-/// sizes of the padded drop-in sorts. Every text comes from the generators of
-/// `crate::bindings` read at the release scope, so the package declares exactly the listings that
-/// the package carries (design decision D25). `plan` is the answer of the picker of design
-/// decision D21, read from the modelled cycles of the run that wrote the listings that the package
-/// stages. The release rule reads that answer too, for the sizes a dispatcher calls.
-fn release_rust_files(functions: &[Function], plan: &DropInPlan) -> Vec<(PathBuf, String)> {
-    let bindings_of = |feature_set: &'static FeatureSet| {
-        (
-            Path::new(RUST_DIR).join(format!("{}.rs", feature_set.name)),
-            bindings::feature_set_rs(functions, feature_set, Scope::Release(plan)),
-        )
-    };
-    release::packaged_feature_sets()
-        .map(bindings_of)
-        .chain(
-            [
-                (DISPATCH_RS, bindings::dispatch_rs(functions, plan)),
-                (DISPATCH_STUB_RS, bindings::dispatch_stub_rs(functions)),
-                (KV_DISPATCH_RS, bindings::kv_dispatch_rs(functions)),
-                (KV_DISPATCH_STUB_RS, bindings::kv_dispatch_stub_rs()),
-                (PADDED_SORTS_RS, bindings::padded_sorts_rs(functions)),
-            ]
-            .map(|(file, text)| (PathBuf::from(file), text)),
-        )
-        .collect()
+/// `package_files` returns every generated Rust file the package carries, below the root of
+/// the repository or of the package, with the text of the file. `plan` is the answer of the
+/// picker of design decision D21, read from the modelled cycles of the run that wrote the
+/// listings that the package stages.
+fn package_files(functions: &[Function], plan: &DropInPlan) -> Vec<(PathBuf, String)> {
+    generation::crate_files(
+        functions,
+        release::packaged_feature_sets(),
+        Scope::Release(plan),
+    )
 }
 
 /// The workspace lock file, which cargo re-writes during a package build. While the staged
@@ -411,17 +385,9 @@ const CARGO_LOCK: &str = "Cargo.lock";
 
 /// `unstage` removes what `stage` copied, and does nothing when the copies are already gone.
 fn unstage(crate_dir: &Path) -> Result<(), String> {
-    let generated = crate_dir.join(GENERATED);
-    if generated.exists() {
-        crate::files::remove_dir(&generated)?;
-    }
-    for license in LICENSES {
-        let path = crate_dir.join(license);
-        if path.exists() {
-            crate::files::remove_file(&path)?;
-        }
-    }
-    Ok(())
+    std::iter::once(GENERATED)
+        .chain(LICENSES)
+        .try_for_each(|copy| crate::files::remove_if_there(&crate_dir.join(copy)))
 }
 
 /// `cargo` runs `cargo <subcommand> -p sortnet-mlir <args>` in `root` ([`run_cargo`]).
@@ -433,17 +399,12 @@ fn cargo(root: &Path, subcommand: &str, args: &[String]) -> Result<(), String> {
     let args = args.iter().map(String::as_str);
     let args: Vec<&str> = ["-p", PACKAGE].into_iter().chain(args).collect();
     let ran = run_cargo(root, subcommand, &args);
-    go_on(&STOPPED).and(ran)
-}
-
-/// `report` prints the compressed size of the package file cargo wrote, which is what a download
-/// from crates.io costs, and refuses a package above [`MAX_PACKAGE_BYTES`].
-fn report(target: &Path) -> Result<(), String> {
-    let path = crate_file(target);
-    let bytes = crate::files::file_size(&path)?;
-    within_limit(bytes)?;
-    println!("{PACKAGE} package: {}", size_text(bytes));
-    Ok(())
+    // Behind an upload, cargo waits for crates.io and offers Ctrl+C to end the wait.
+    let stopped = go_on(&STOPPED).map_err(|stopped| match subcommand {
+        "publish" => format!("{stopped}. crates.io may hold the version already."),
+        _ => stopped,
+    });
+    stopped.and(ran)
 }
 
 /// `within_limit` refuses a package of more than [`MAX_PACKAGE_BYTES`] compressed bytes, which
@@ -470,16 +431,6 @@ fn crate_file(target: &Path) -> PathBuf {
         .join(format!("{PACKAGE}-{VERSION}.crate"))
 }
 
-/// `remove_crate_file` removes the file of the package that an earlier run left behind, so that
-/// `report` cannot count a package cargo never built.
-fn remove_crate_file(target: &Path) -> Result<(), String> {
-    let path = crate_file(target);
-    if path.exists() {
-        crate::files::remove_file(&path)?;
-    }
-    Ok(())
-}
-
 /// `size_text` renders a compressed byte count the way a reader compares packages: in the unit
 /// that fits the count, with the exact byte count beside the rounded value.
 fn size_text(bytes: u64) -> String {
@@ -491,111 +442,75 @@ fn size_text(bytes: u64) -> String {
     }
 }
 
-/// `copy_listings` writes every listing below `from` that the release holds to the matching
-/// place below `to`, without the assembler comments that `llc` writes, and returns the stem of
-/// every listing file that the folder holds. The release rule answers for the listing that the
-/// name of a file states, read at `plan`, the answer of the drop-in picker (design decision
-/// D25). A file whose name the catalog does not hold is a file that no function of the build
-/// wrote, and the run reports the path of such a file.
+/// `copy_listings` copies every listing that the release holds from `generated/asm/` of the
+/// repository into `crate_dir`, without the assembler comments that `llc` writes, and returns
+/// the stem of every listing file of the feature sets of the package. The release rule answers
+/// for the listing that the name of a file states, read at `plan`, the answer of the drop-in
+/// picker (design decision D25). A file whose name the catalog does not hold is a file that no
+/// function of the build wrote, and the run reports the path of such a file.
 fn copy_listings(
-    from: &Path,
-    to: &Path,
+    root: &Path,
+    crate_dir: &Path,
     listings: &Listings,
     plan: &DropInPlan,
 ) -> Result<BTreeSet<String>, String> {
     let mut stems = BTreeSet::new();
-    for path in files(from)? {
-        let relative = path
-            .strip_prefix(from)
-            .expect("files lists paths below from");
-        let feature_set = feature_set_of(&path)?;
-        let stem = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .ok_or_else(|| format!("{}: it has no file stem", path.display()))?;
-        stems.insert(stem.to_string());
-        let listing = listings.named(stem, feature_set).ok_or_else(|| {
-            format!(
-                "{}: its name states no listing of the {} feature set. Run cargo xtask \
-                 gen first, or remove the file.",
-                path.display(),
-                feature_set.name
-            )
-        })?;
-        if !release::holds(listing, plan) {
-            continue;
+    for feature_set in release::packaged_feature_sets() {
+        for path in files(&root.join(ASM_DIR).join(feature_set.name))? {
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            let listing = listings.named(&stem, feature_set).ok_or_else(|| {
+                format!(
+                    "{}: its name states no listing of the {} feature set. Run cargo xtask \
+                     gen first, or remove the file.",
+                    path.display(),
+                    feature_set.name
+                )
+            })?;
+            if release::holds(listing, plan) {
+                let text = crate::files::read_file(&path)?;
+                let below = path
+                    .strip_prefix(root)
+                    .expect("files lists paths below root");
+                crate::files::write_file(
+                    crate::listing::strip_comments(&text, feature_set.arch),
+                    &crate_dir.join(below),
+                )?;
+            }
+            stems.insert(stem.into_owned());
         }
-        let text = crate::files::read_file(&path)?;
-        crate::files::write_file(
-            crate::listing::strip_comments(&text, feature_set.arch),
-            &to.join(relative),
-        )?;
     }
     Ok(stems)
 }
 
-/// The listing files of one folder of `generated/asm/`, as the walk of the folder found the
-/// files.
-#[derive(Clone)]
-struct Folder {
-    /// The folder the walk read.
-    path: PathBuf,
-    /// The CPU feature set the folder names.
-    feature_set: &'static FeatureSet,
-    /// The stem of every listing file that the folder holds.
-    stems: BTreeSet<String>,
-}
-
-/// `check_held` fails when the release keeps a listing of a feature set of the package and no
-/// staged folder holds the file. The bindings name one method per kept listing and the build
-/// script assembles the files that the folders hold, so a kept listing without a file is a method
-/// that calls a symbol that nothing defines (design decisions D23 and D25).
-fn check_held(listings: &Listings, folders: &[Folder], plan: &DropInPlan) -> Result<(), String> {
-    for folder in folders {
-        let stand_in = delegate_row(folder.feature_set);
-        for listing in listings.held(folder.feature_set, plan) {
-            let stem = listing.stem();
-            if folder.stems.contains(&stem) {
-                continue;
-            }
-            let other = stand_in.filter(|other| {
-                folders.iter().any(|folder| {
-                    std::ptr::eq(folder.feature_set, *other)
-                        && folder
-                            .stems
-                            .contains(&listing_name(&listing.symbol(), other))
-                })
-            });
-            if other.is_some() {
-                continue;
-            }
+/// `check_held` fails when the release keeps a listing of a feature set of the package and
+/// `stems` holds no file for the listing, neither of the feature set nor of the feature set
+/// that stands in. The bindings name one method per kept listing and the build script assembles
+/// the files of the package, so a kept listing without a file is a method that calls a symbol
+/// that nothing defines (design decisions D23 and D25).
+fn check_held(
+    listings: &Listings,
+    stems: &BTreeSet<String>,
+    plan: &DropInPlan,
+) -> Result<(), String> {
+    for feature_set in release::packaged_feature_sets() {
+        let rows = [Some(feature_set), delegate_row(feature_set)];
+        let gone = listings.held(feature_set, plan).find(|listing| {
+            let mut names = rows
+                .iter()
+                .flatten()
+                .map(|row| listing_name(&listing.symbol(), row));
+            !names.any(|name| stems.contains(&name))
+        });
+        if let Some(listing) = gone {
             return Err(format!(
-                "{}: the release keeps this listing of the {} feature set, and the \
-                 package of {PACKAGE} holds no file for it. Run cargo xtask gen first.",
-                folder.path.join(format!("{stem}.s")).display(),
-                folder.feature_set.name
+                "{ASM_DIR}/{}/{}.s: the release keeps this listing, and the package of {PACKAGE} \
+                 holds no file for the listing. Run cargo xtask gen first.",
+                feature_set.name,
+                listing.stem()
             ));
         }
     }
     Ok(())
-}
-
-/// `feature_set_of` returns the CPU feature set of the folder that holds a listing. The folder
-/// names the feature set, and the feature set decides the comment marker of the listings,
-/// together with the forms and the sizes the release holds.
-fn feature_set_of(listing: &Path) -> Result<&'static FeatureSet, String> {
-    let folder = listing
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        .unwrap_or_default();
-    FeatureSet::named(folder).ok_or_else(|| {
-        format!(
-            "{}: its folder names no CPU feature set of this build. Run cargo xtask \
-             gen first, or remove the file.",
-            listing.display()
-        )
-    })
 }
 
 /// `files` returns every file below `dir`.
@@ -605,8 +520,11 @@ fn files(dir: &Path) -> Result<Vec<PathBuf>, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use super::*;
     use crate::catalog::ListingId;
+    use crate::generation::FeatureSet;
 
     /// The target beside the host of the test, whose listings the assembler of the host never
     /// assembles.
@@ -626,6 +544,40 @@ mod tests {
         assert_eq!(cargo_commands(false, &extra), (all, None));
     }
 
+    /// The size check stands between the build and the upload, and a failed step is the last
+    /// step, so a package above the limit never reaches crates.io.
+    #[test]
+    fn a_failed_step_stops_the_upload() {
+        let steps = |publish: bool, failing: &str| {
+            let ran = RefCell::new(Vec::new());
+            let step = |name: &str| {
+                ran.borrow_mut().push(name.to_string());
+                (name != failing).then_some(()).ok_or("failed".to_string())
+            };
+            let flags = publish.then_some(&[][..]);
+            let done = build_and_publish(&[], flags, |name, _| step(name), || step("check"));
+            assert_eq!(done.is_ok(), failing.is_empty());
+            ran.into_inner()
+        };
+        assert_eq!(steps(true, ""), ["package", "check", "publish"]);
+        assert_eq!(steps(false, ""), ["package", "check"]);
+        assert_eq!(steps(true, "check"), ["package", "check"]);
+        assert_eq!(steps(true, "package"), ["package"]);
+    }
+
+    /// A clean-up that fails leaves copies in the crate folder, so the message shows also behind
+    /// a failed build.
+    #[test]
+    fn a_failed_clean_up_shows_beside_the_failure_of_the_work() {
+        let failed = |text: &str| Err(text.to_string());
+        assert_eq!(
+            both(failed("work"), failed("copies")),
+            failed("work\ncopies")
+        );
+        assert_eq!(both(Ok(()), failed("copies")), failed("copies"));
+        assert_eq!(both(failed("work"), Ok(())), failed("work"));
+    }
+
     /// The packaged manifest names no crate of the repository, because crates.io holds only the
     /// package.
     #[test]
@@ -636,6 +588,8 @@ name = \"sortnet-mlir\"
 
 [dependencies]
 sortnet-mlir-core = { workspace = true }
+# sortnet-notes = \"1\"
+  sortnet-network = { path = \"../../tools/sortnet-network\" }
 sortnet-mlir-avx512 = { workspace = true }
 serde = { version = \"1\", features = [\"std\"] }
 
@@ -645,53 +599,19 @@ sortnet-mlir-avx2 = { workspace = true }
 [dev-dependencies]
 sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
 ";
-        let packaged = packaged_manifest(manifest);
-        assert!(
-            !packaged.contains("sortnet-mlir-core"),
-            "the packaged manifest still names the core"
-        );
-        assert!(
-            !packaged.contains("sortnet-mlir-avx512"),
-            "the packaged manifest still names a feature set crate"
-        );
-        assert!(
-            !packaged.contains("sortnet-testkit"),
-            "the packaged manifest still names a test-only crate of the repository"
-        );
-        assert!(
-            packaged.contains("serde") && packaged.contains("[dependencies]"),
-            "the packaged manifest keeps what no crate of the repository names: {packaged}"
-        );
-        assert!(
-            packaged.ends_with('\n'),
-            "the packaged manifest ends the file as the checked-in manifest does"
-        );
-    }
+        let published = "\
+[package]
+name = \"sortnet-mlir\"
 
-    /// `unpublished` answers for a dependency line alone: a table header, a comment, a blank
-    /// line and the keys of a table name no crate, and a dependency of the repository names one.
-    #[test]
-    fn only_a_dependency_line_names_a_crate_of_the_repository() {
-        for line in [
-            "",
-            "   ",
-            "# sortnet-notes = \"1\"",
-            "[dependencies]",
-            "[[package]]",
-            "version = \"0.1.0\"",
-            "serde = { workspace = true }",
-        ] {
-            assert!(
-                !unpublished(line),
-                "{line}: it names no crate of the repository"
-            );
-        }
-        for line in [
-            "sortnet-mlir-core = { workspace = true }",
-            "  sortnet-network = { path = \"../../tools/sortnet-network\" }",
-        ] {
-            assert!(unpublished(line), "{line}: it is a dependency line");
-        }
+[dependencies]
+# sortnet-notes = \"1\"
+serde = { version = \"1\", features = [\"std\"] }
+
+[target.'cfg(target_arch = \"x86_64\")'.dependencies]
+
+[dev-dependencies]
+";
+        assert_eq!(packaged_manifest(manifest), published);
     }
 
     /// The command refuses a package above the size limit and accepts a package of the limit, because
@@ -728,19 +648,6 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// `folder_of` answers for the folder of `feature_set` below `generated/asm/`, with the stems
-    /// that the test hands it standing for the files a run of `cargo xtask gen` wrote.
-    fn folder_of(
-        feature_set: &'static FeatureSet,
-        stems: impl IntoIterator<Item = String>,
-    ) -> Folder {
-        Folder {
-            path: Path::new(ASM_DIR).join(feature_set.name),
-            feature_set,
-            stems: stems.into_iter().collect(),
-        }
-    }
-
     /// The answer of the drop-in picker of the run that wrote `generated/`, which is what the
     /// release rule reads for the sizes a dispatcher calls. `cargo xtask package` reads that plan
     /// too, and the arms of the packaged dispatchers state the answer of the plan.
@@ -752,82 +659,48 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
     /// copies of the package: the bindings name one method per kept listing and the build script
     /// of the package assembles the files that the folder holds, so a kept listing without a
     /// file is a method that calls a symbol that nothing defines.
+    ///
+    /// A form of a CPU feature set whose cheaper listing belongs to a second feature set has no
+    /// separate file: the method of the form calls the listing of the second feature set, and
+    /// the package holds that file (design decision D23).
     #[test]
     fn a_package_holds_a_file_for_every_listing_the_release_keeps() {
         let listings = Listings::built(crate::fixtures::sorts());
-        let feature_set = FeatureSet::row("avx512");
-        let gone = "sortnet_sort_u32_16_asc_ptr_avx512";
-        let complete = folder_of(
-            feature_set,
-            held_files(crate::fixtures::sorts(), feature_set),
-        );
-        assert!(
-            complete.stems.contains(gone),
-            "{gone} is no listing the release keeps at the {} feature set",
-            feature_set.name
-        );
-        check_held(&listings, std::slice::from_ref(&complete), plan())
-            .expect("a folder that holds every kept listing is complete");
-        let mut missing = complete.clone();
-        missing.stems.remove(gone);
-        assert_eq!(missing.stems.len(), complete.stems.len() - 1);
-        let error = check_held(&listings, std::slice::from_ref(&missing), plan())
-            .expect_err("a folder that lost the file of a kept listing is incomplete");
-        assert!(error.contains(gone), "{error} names the listing");
-        assert!(
-            error.contains("cargo xtask gen"),
-            "{error} says what to run"
-        );
-    }
-
-    /// A form of a CPU feature set whose cheaper listing belongs to a second feature set has no
-    /// file of its own. The method of the form calls the listing of the second feature set, and
-    /// the package holds that file in the folder of the second feature set, where the unit of the
-    /// first feature set finds the symbol (design decision D23).
-    #[test]
-    fn a_listing_that_stands_in_for_a_second_feature_set_needs_no_file_of_its_own() {
-        let listings = Listings::built(crate::fixtures::sorts());
         let listed = listed_sorts();
+        let complete: BTreeSet<String> = release::packaged_feature_sets()
+            .flat_map(|feature_set| held_files(&listed, feature_set))
+            .collect();
+        check_held(&listings, &complete, plan()).expect("every kept listing has a file");
         let sve2 = FeatureSet::row("sve2");
         let neon = delegate_row(sve2).expect("sve2 runs a neon listing");
-        let delegated = standing_in_files(&listed, sve2);
-        assert!(
-            !delegated.is_empty(),
-            "no form of the SVE2 feature set stands in for a NEON listing, so the case of \
-             design decision D23 is no longer in the catalog"
-        );
-        let own = folder_of(sve2, held_files(&listed, sve2));
-        let stand_in = folder_of(neon, held_files(&listed, neon));
-        for stem in &delegated {
+        let delegated = listings
+            .held(sve2, plan())
+            .find(|listing| !complete.contains(&listing.stem()))
+            .expect("the catalog holds the case of design decision D23");
+        for (symbol, feature_set) in [
+            ("sortnet_sort_u32_16_asc_ptr", FeatureSet::row("avx512")),
+            (&delegated.symbol(), neon),
+        ] {
+            let mut missing = complete.clone();
             assert!(
-                stand_in.stems.contains(stem),
-                "the {} folder holds no {stem} that the {} folder stands in with",
-                neon.name,
-                sve2.name
+                missing.remove(&listing_name(symbol, feature_set)),
+                "{symbol}"
+            );
+            let error = check_held(&listings, &missing, plan())
+                .expect_err("a package that lost the file of a kept listing is incomplete");
+            assert!(
+                error.contains(symbol) && error.contains("cargo xtask gen"),
+                "{error}"
             );
         }
-        check_held(&listings, &[own.clone(), stand_in.clone()], plan())
-            .expect("the two folders that hold every kept listing are complete");
-        let mut gone = stand_in.clone();
-        let lost = delegated.first().expect("a standing-in listing").clone();
-        gone.stems.remove(&lost);
-        let error = check_held(&listings, &[own, gone], plan())
-            .expect_err("a package that lost the standing-in file is incomplete");
-        // The error names the listing as the folder of the calling feature set would name it,
-        // which is the file the package misses, and not as the standing-in folder names it.
-        let name = lost
-            .strip_suffix(neon.name)
-            .unwrap_or(&lost)
-            .trim_end_matches('_');
-        assert!(error.contains(name), "{error} names no listing of {name}");
     }
 
     /// `listed_sorts` returns the value sorts of the fixtures with the listing files of the
     /// standing-in feature set recorded, which is the state a run of `cargo xtask gen` leaves the
     /// catalog in, and what decides which forms of a feature set have a file of their own.
     fn listed_sorts() -> Vec<Function> {
-        let caller = generation::calling_row().expect("a feature set runs a listing of another");
-        let folder = crate::repository_root().join(ASM_DIR).join(caller.name);
+        let caller = generation::calling_row().name;
+        let folder = crate::repository_root().join(ASM_DIR).join(caller);
         let files = files(&folder).expect("cargo xtask gen wrote the listings of the feature set");
         generation::with_own_listings(crate::fixtures::sorts(), &files)
     }
@@ -836,36 +709,13 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
     /// into the folder of `feature_set`: one file per kept listing whose form the feature set runs
     /// with a listing of its own.
     fn held_files(functions: &[Function], feature_set: &'static FeatureSet) -> Vec<String> {
-        files_of(functions, feature_set, true)
-    }
-
-    /// `standing_in_files` returns the stem of the file of every kept listing of `feature_set`
-    /// that a second feature set provides, whose listing the method runs in place of a listing of
-    /// the first (design decision D23).
-    fn standing_in_files(functions: &[Function], feature_set: &'static FeatureSet) -> Vec<String> {
-        files_of(functions, feature_set, false)
-    }
-
-    /// `files_of` returns the stem of every kept listing of `feature_set` whose listing the row of
-    /// the feature set itself runs, for `want`, or the row of the second feature set runs, for
-    /// `!want`.
-    fn files_of(
-        functions: &[Function],
-        feature_set: &'static FeatureSet,
-        want: bool,
-    ) -> Vec<String> {
         let mut stems = Vec::new();
         for function in functions {
             for form in function.forms(feature_set) {
-                let Some(listing) = ListingId::of_function(function, form, feature_set) else {
-                    continue;
-                };
-                if !release::holds(&listing, plan()) {
-                    continue;
-                }
+                let listing = ListingId::of_form(function, form, feature_set);
                 let row = generation::listing_row(function, form, feature_set);
-                if std::ptr::eq(row, feature_set) == want {
-                    stems.push(listing_name(&listing.symbol(), row));
+                if std::ptr::eq(row, feature_set) && release::holds(&listing, plan()) {
+                    stems.push(listing.stem());
                 }
             }
         }
@@ -886,7 +736,7 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
             "build.rs".to_string(),
         ];
         let listed = listed_sorts();
-        for (file, _) in release_rust_files(&listed, plan()) {
+        for (file, _) in package_files(&listed, plan()) {
             carried.push(crate::shown(&file));
         }
         carried.push(VERSION_TXT.to_string());
@@ -1073,7 +923,7 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
     /// first: a build that is up to date would not read the copies at all. The test builds the
     /// package once per target, so `cargo test` leaves the test out. Run the test after
     /// `cargo xtask gen`, which makes the listings that the test copies:
-    /// `cargo test -p xtask -- --ignored --nocapture`.
+    /// `cargo test -p xtask -- --ignored --nocapture the_packaged_copies`.
     ///
     /// Before anything builds, the test asks cargo for the file list of the package, so a copy
     /// that lies in the crate folder and stays out of the package is a failure that the test

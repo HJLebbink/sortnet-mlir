@@ -27,7 +27,7 @@
 
 use std::collections::BTreeSet;
 
-use sortnet_network::check::MAX_PROOF_INPUTS;
+use sortnet_network::check::{MAX_PROOF_INPUTS, ones};
 use sortnet_network::{Network, Pair, SortingNetwork};
 
 /// The largest input count the search takes. It follows the inputs of 0s and 1s
@@ -214,7 +214,7 @@ impl ZeroOne {
                 _ => left & !((2_u64 << lower) - 1),
             })
             .collect();
-        for (word, &held) in self.bits.iter().enumerate() {
+        for (word, &held) in (0..).zip(&self.bits) {
             for (lower, partners) in free.iter_mut().enumerate() {
                 // An input with a 1 at the lower position and a 0 at the higher one swaps
                 // the pair.
@@ -230,25 +230,6 @@ impl ZeroOne {
             }
         }
         free
-    }
-}
-
-/// `ones` returns which of the 64 inputs of word `word` of [`ZeroOne::bits`] hold a 1 at
-/// `position`. The six lowest positions repeat inside every word, and every higher position
-/// has one value in a whole word.
-fn ones(position: usize, word: usize) -> u64 {
-    const INSIDE: [u64; 6] = [
-        0xAAAA_AAAA_AAAA_AAAA,
-        0xCCCC_CCCC_CCCC_CCCC,
-        0xF0F0_F0F0_F0F0_F0F0,
-        0xFF00_FF00_FF00_FF00,
-        0xFFFF_0000_FFFF_0000,
-        0xFFFF_FFFF_0000_0000,
-    ];
-    match INSIDE.get(position) {
-        Some(&pattern) => pattern,
-        None if word >> (position - INSIDE.len()) & 1 == 1 => u64::MAX,
-        None => 0,
     }
 }
 
@@ -299,7 +280,7 @@ impl Matching {
     /// matching of every lower end it holds exists.
     fn take(&mut self, lower: usize) -> Option<()> {
         self.seen.fill(false);
-        if self.matches(lower) { Some(()) } else { None }
+        self.matches(lower).then_some(())
     }
 
     /// `matches` gives `lower` one of its positions, taking it from whoever holds
@@ -321,16 +302,11 @@ impl Matching {
     /// `pairs` returns the compare of each of `missing` with its partner, or `None`
     /// when the matching left one of them without a partner.
     fn pairs(&self, missing: &[usize]) -> Option<Vec<Pair>> {
-        let mut held_by: Vec<Option<usize>> = vec![None; self.holder.len()];
-        for (higher, holder) in self.holder.iter().enumerate() {
-            if let Some(lower) = holder {
-                held_by[*lower] = Some(higher);
-            }
-        }
         missing
             .iter()
             .map(|&lower| {
-                let higher = held_by[lower]?;
+                let mut holders = self.holder.iter();
+                let higher = holders.position(|&holder| holder == Some(lower))?;
                 Pair::new(
                     u16::try_from(lower).expect("a position fits in 16 bits"),
                     u16::try_from(higher).expect("a position fits in 16 bits"),
@@ -345,13 +321,9 @@ impl Matching {
 /// one mask, each group lowest layer first. `own` are the lower ends of each layer,
 /// `taken` the positions each layer pairs, and `free` the partners that never swap.
 fn fewest_groups(own: &[u64], taken: &[u64], free: &[Vec<u64>]) -> Vec<Vec<usize>> {
-    let layers = own.len();
-    if layers == 0 {
-        return Vec::new();
-    }
-    let sets = 1_usize << layers;
-    // Whether one set of layers shares a mask, and which.
-    let mut shared = vec![Share::Unknown; sets];
+    let sets = 1_usize << own.len();
+    // Whether each set of layers shares a mask, and `None` for a set the search has not tried.
+    let mut shared = vec![None; sets];
     // The fewest groups a set of layers splits into, and the group the search took
     // first. Taking bits away lowers the number, so every part of a set is known
     // before the set that holds it.
@@ -396,37 +368,15 @@ fn reaches(
     own: &[u64],
     taken: &[u64],
     free: &[Vec<u64>],
-    shared: &mut [Share],
+    shared: &mut [Option<bool>],
 ) -> bool {
-    match shared[set] {
-        Share::Yes => true,
-        Share::No => false,
-        Share::Unknown => {
-            let layers: Vec<usize> = bits_of(set as u64).collect();
-            let union = shared_mask(&layers, own);
-            let reached = |&layer: &usize| {
-                shared_pairs(&free[layer], taken[layer], own[layer], union).is_some()
-            };
-            if !layers.iter().all(reached) {
-                shared[set] = Share::No;
-                return false;
-            }
-            shared[set] = Share::Yes;
-            true
-        }
-    }
-}
-
-/// Whether the layers of one set of layers can share one select mask.
-#[derive(Clone, Copy)]
-enum Share {
-    /// The search has not tried that set of layers.
-    Unknown,
-    /// The layers of the set reach no one mask.
-    No,
-    /// The layers of the set share the mask that is the union of their own lower
-    /// ends.
-    Yes,
+    *shared[set].get_or_insert_with(|| {
+        let layers: Vec<usize> = bits_of(set as u64).collect();
+        let union = shared_mask(&layers, own);
+        layers
+            .iter()
+            .all(|&layer| shared_pairs(&free[layer], taken[layer], own[layer], union).is_some())
+    })
 }
 
 /// `bits_of` returns the positions whose bit is set in `set`, lowest first.
@@ -445,9 +395,9 @@ mod tests {
         MAX_INPUTS, bits_of, free_partners, lower_ends, mask_count, share_masks, taken_ends,
     };
     use crate::repository_root;
-    use sortnet_network::check::MAX_PROOF_INPUTS;
     use sortnet_network::data;
     use sortnet_network::{Network, Pair, Rng};
+    use std::collections::BTreeSet;
 
     fn network(name: &str) -> Network {
         let path = repository_root().join("data").join(name);
@@ -568,19 +518,13 @@ mod tests {
         let found = shared.network.network();
         for (depth, layer) in found.layers().iter().enumerate() {
             let pairs = layer.pairs();
-            let (mut lo, mut hi) = (Vec::new(), Vec::new());
-            for pair in pairs {
-                lo.push(pair.lo());
-                hi.push(pair.hi());
-            }
-            let mut seen = vec![false; usize::from(found.inputs())];
-            for position in lo.iter().chain(hi.iter()) {
-                assert!(
-                    !seen[usize::from(*position)],
-                    "layer {depth} pairs position {position} twice"
-                );
-                seen[usize::from(*position)] = true;
-            }
+            let ends = pairs.iter().flat_map(|pair| [pair.lo(), pair.hi()]);
+            let count = ends.collect::<BTreeSet<u16>>().len();
+            assert_eq!(
+                count,
+                2 * pairs.len(),
+                "layer {depth} pairs a position twice"
+            );
             for pair in plain.layers()[depth].pairs() {
                 assert!(
                     pairs.contains(pair),
@@ -609,15 +553,8 @@ mod tests {
     fn the_search_takes_no_width_it_cannot_prove() {
         let widest = network("sort-026.txt");
         assert_eq!(widest.inputs(), MAX_INPUTS);
-        assert!(u64::from(widest.inputs()) <= u64::from(MAX_PROOF_INPUTS));
-        let error = match share_masks(&network("sort-028.txt")) {
-            Ok(found) => panic!(
-                "the search follows {} inputs, not {}",
-                MAX_INPUTS,
-                usize::from(found.network.network().inputs())
-            ),
-            Err(error) => error,
-        };
+        let error = share_masks(&network("sort-028.txt")).err();
+        let error = error.expect("the search takes no network of 28 inputs");
         assert!(error.contains("too wide"), "{error}");
     }
 }

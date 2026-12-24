@@ -1,7 +1,7 @@
 //! Selecting the largest values of a matrix of registers, without ordering
 //! them.
 //!
-//! The construction states what it proves through [`Candidate`], the way
+//! The construction states what the rounds prove through [`Selector`], the way
 //! `SortingNetwork::matrix` does through `GroupSorter`: every merge round is
 //! proved on the two candidates it joins before the network takes it, so the
 //! result carries the promise of a `SelectionNetwork` at any size, with no
@@ -23,11 +23,9 @@ use std::num::NonZeroU16;
 
 use crate::check;
 use crate::error::{CheckError, NetworkError};
-use crate::groups::{
-    GroupSorter, compares_inside_pair, is_partition, set_sorted_run, sorted_run_input,
-};
+use crate::groups::{GroupSorter, compares_inside_pair, set_sorted_run, sorted_run_input};
 use crate::kinds::{Needs, SelectionNetwork, SortingNetwork};
-use crate::network::{Network, Pair};
+use crate::network::{Network, Pair, pairs_of};
 
 impl SortingNetwork {
     /// `selection` returns a network that moves the `top` largest values of
@@ -66,91 +64,54 @@ impl SortingNetwork {
         registers: NonZeroU16,
         lanes: NonZeroU16,
     ) -> Result<SelectionNetwork, NetworkError> {
-        let top = usize::from(self.network().inputs());
+        let top = self.network().inputs();
         if !top.is_power_of_two() {
-            return Err(NetworkError::TopNotPowerOfTwo {
-                top: self.network().inputs(),
-            });
+            return Err(NetworkError::TopNotPowerOfTwo { top });
         }
-        let registers_count = registers.get();
-        if !registers_count.is_power_of_two() {
-            return Err(NetworkError::RegistersNotPowerOfTwo {
-                registers: registers_count,
-            });
+        if !registers.is_power_of_two() {
+            let registers = registers.get();
+            return Err(NetworkError::RegistersNotPowerOfTwo { registers });
         }
-        let lanes_count = lanes.get();
-        if !lanes_count.is_power_of_two() {
-            return Err(NetworkError::LanesNotPowerOfTwo { lanes: lanes_count });
+        if !lanes.is_power_of_two() {
+            let lanes = lanes.get();
+            return Err(NetworkError::LanesNotPowerOfTwo { lanes });
         }
-        if lanes_count < self.network().inputs() {
-            return Err(NetworkError::TopAboveLanes {
-                top: self.network().inputs(),
-                lanes: lanes_count,
-            });
+        if lanes.get() < top {
+            let lanes = lanes.get();
+            return Err(NetworkError::TopAboveLanes { top, lanes });
         }
-        let (registers, lanes) = (usize::from(registers_count), usize::from(lanes_count));
-        // `position` below counts on a total that fits.
-        registers
-            .checked_mul(lanes)
-            .and_then(|total| u16::try_from(total).ok())
-            .ok_or(NetworkError::TooWide)?;
-        let position = |register: usize, lane: usize| {
-            u16::try_from(register * lanes + lane).expect("the caller checked the input count")
-        };
-
-        // The blocks of one register follow each other, so the lower block of
-        // every pair lies wholly below the higher one.
-        let blocks = lanes / top;
-        let groups: Vec<Vec<u16>> = (0..registers)
-            .flat_map(|register| {
-                (0..blocks).map(move |block| {
-                    (0..top)
-                        .map(|slot| position(register, block * top + slot))
-                        .collect()
-                })
-            })
+        let inputs = registers.checked_mul(lanes).ok_or(NetworkError::TooWide)?;
+        // The blocks of the registers follow each other, so the lower block of every two
+        // neighbours lies wholly below the higher one: first two blocks of one register,
+        // then the blocks that two registers kept.
+        let positions: Vec<u16> = (0..inputs.get()).collect();
+        let blocks: Vec<Vec<u16>> = positions
+            .chunks(usize::from(top))
+            .map(<[u16]>::to_vec)
             .collect();
-        let mut selector = Selector::columns(self, groups)?;
-
-        let rounds = blocks.ilog2() + registers.ilog2();
+        let rounds = blocks.len().ilog2();
+        let mut selector = Selector::columns(self, blocks)?;
         for left in (0..rounds).rev() {
-            // The candidates are kept in ascending order of position, so the
-            // neighbouring ones are the two halves of the next merge: the two
-            // blocks of a register, then the two registers.
-            let pairs = (0..selector.candidates.len())
-                .step_by(2)
-                .map(|first| (first, first + 1))
-                .collect();
-            selector.merge(pairs, left > 0)?;
+            selector.merge(left > 0)?;
         }
         selector.into_selection_network()
     }
 }
 
-/// One candidate of the construction: the channels that hold its largest
-/// values, and the positions those values may come from.
+/// A network together with the candidates that the network has built, in ascending order of
+/// position. A candidate is a list of channels, in ascending order of position too.
 ///
-/// Its promise is that, for every input, its channels hold the same multiset of
-/// values as the `top` largest values of its sources, and that they are in
-/// ascending order of position while the construction still needs to merge them.
-#[derive(Debug)]
-struct Candidate {
-    /// The channels, in ascending order of position. While the candidate still
-    /// waits for a merge, channel `0` holds its smallest kept value.
-    channels: Vec<u16>,
-    /// Every position whose value the candidate may have kept.
-    sources: Vec<u16>,
-}
-
-/// A network together with the candidates it has built. A value of it exists
-/// only through `columns`, which copies a proved sorter onto the blocks, or
-/// through `merge`, which appends a round it proved.
+/// The promise of a candidate is that, for every input, the channels hold the largest values
+/// of all the positions that the candidate draws from: the positions of the block of the
+/// candidate, and the positions of every joined candidate. While the candidate waits for a merge,
+/// the values stand in ascending order.
+///
+/// A value of the type exists only through `columns`, which copies a proved sorter onto the
+/// blocks, or through `merge`, which appends a proved round.
 #[derive(Debug)]
 struct Selector {
     network: Network,
-    candidates: Vec<Candidate>,
-    top: usize,
-    inputs: u16,
+    candidates: Vec<Vec<u16>>,
 }
 
 impl Selector {
@@ -159,133 +120,84 @@ impl Selector {
     /// and every position of a block may hold one of its largest values. `columns` fails
     /// where [`GroupSorter::columns`] fails.
     fn columns(sorter: &SortingNetwork, blocks: Vec<Vec<u16>>) -> Result<Selector, NetworkError> {
-        let (network, blocks) = GroupSorter::columns(sorter, blocks)?.into_parts();
-        let candidates = blocks
-            .into_iter()
-            .map(|block| Candidate {
-                channels: block.clone(),
-                sources: block,
-            })
-            .collect();
+        let (network, candidates) = GroupSorter::columns(sorter, blocks)?.into_parts();
         Ok(Selector {
-            inputs: network.inputs(),
             network,
             candidates,
-            top: usize::from(sorter.network().inputs()),
         })
     }
 
-    /// `merge` joins every two candidates named in `pairs` with one round: the
-    /// compare that keeps the larger half, and, when `sort_after` holds, the
-    /// layers that sort it again. The surviving candidate takes the channels of
-    /// the higher one, whose positions all lie above the lower one's, so every
-    /// maximum lands in them.
+    /// `merge` joins every two neighbouring candidates with one round: the layer that keeps
+    /// the larger half, and, when `sort_after` holds, the layers that sort that half again.
     ///
-    /// Each round is proved for one pair at a time. Every compare of it that
-    /// touches the pair must keep both its positions inside the pair, which is
-    /// what makes the pairs independent of each other. Then the higher
-    /// candidate must hold as many 1s as the two sorted runs allow, for every
-    /// input of 0s and 1s whose two runs are ascending.
-    ///
-    /// It fails when a pair does not keep the larger half and names the input
-    /// that shows it, or when a layer of the round breaks a rule of the network
-    /// shape.
-    fn merge(&mut self, pairs: Vec<(usize, usize)>, sort_after: bool) -> Result<(), NetworkError> {
-        let mut layers = vec![self.join(&pairs)?];
-        if sort_after {
-            let mut stride = self.top / 2;
-            while stride >= 1 {
-                let mut layer = Vec::new();
-                for &(_, higher) in &pairs {
-                    let channels = &self.candidates[higher].channels;
-                    for channel in 0..self.top {
-                        if channel & stride == 0 {
-                            layer.push(Pair::new(channels[channel], channels[channel + stride])?);
-                        }
-                    }
-                }
-                layers.push(layer);
-                stride /= 2;
-            }
+    /// The first layer compares channel `top - 1 - i` of the lower candidate, which holds the
+    /// `i`-th largest value there, with channel `i` of the higher one. The maxima then form a
+    /// bitonic sequence in the channels of the higher candidate.
+    fn merge(&mut self, sort_after: bool) -> Result<(), NetworkError> {
+        let (pairs, _) = self.candidates.as_chunks::<2>();
+        let join = pairs
+            .iter()
+            .flat_map(|[low, high]| low.iter().rev().copied().zip(high.iter().copied()));
+        let mut layers = vec![pairs_of(join)?];
+        let top = self.candidates[0].len();
+        let mut stride = if sort_after { top / 2 } else { 0 };
+        while stride > 0 {
+            let layer = pairs.iter().flat_map(|[_, high]| {
+                let lower_ends = (0..top).filter(|channel| channel & stride == 0);
+                lower_ends.map(|channel| (high[channel], high[channel + stride]))
+            });
+            layers.push(pairs_of(layer)?);
+            stride /= 2;
         }
-        self.merge_round(layers, pairs, sort_after)
+        self.merge_round(layers, sort_after)
     }
 
-    /// `merge_round` proves `layers` on every pair and appends them. The
-    /// construction reaches it through `merge`, which builds the layers; a test
-    /// hands it layers of its own to check that the proof rejects them.
+    /// `merge_round` proves `layers` on every two neighbouring candidates and appends `layers`.
+    /// The construction calls `merge_round` through `merge`, which builds the layers. A test hands
+    /// over other layers, to check that the proof rejects such layers. The surviving candidate takes
+    /// the channels of the higher one, whose positions all lie above the lower one's, so every
+    /// maximum lands in the channels.
+    ///
+    /// Every compare of the round that touches a pair of candidates must keep both
+    /// positions inside the pair, which is what makes the pairs independent of each other.
+    /// Then the higher candidate must hold as many 1s as the two sorted runs allow, for every
+    /// input of 0s and 1s whose two runs are ascending.
+    ///
+    /// `merge_round` fails when the count of candidates is odd, when a pair does not keep the larger
+    /// half, with the input that shows the loss, or when a layer breaks a rule of the network shape.
     fn merge_round(
         &mut self,
         layers: Vec<Vec<Pair>>,
-        pairs: Vec<(usize, usize)>,
         sort_after: bool,
     ) -> Result<(), NetworkError> {
-        let compares: Vec<Pair> = layers.iter().flatten().copied().collect();
-        let mut joined = Vec::with_capacity(pairs.len());
-        for &(lower, higher) in &pairs {
-            let (lower, higher) = (&self.candidates[lower], &self.candidates[higher]);
-            prove_round(
-                &compares,
-                usize::from(self.inputs),
-                &lower.channels,
-                &higher.channels,
-                sort_after,
-            )?;
-            let mut sources = lower.sources.clone();
-            sources.extend_from_slice(&higher.sources);
-            joined.push(Candidate {
-                channels: higher.channels.clone(),
-                sources,
+        let (pairs, []) = self.candidates.as_chunks::<2>() else {
+            return Err(NetworkError::OddGroups {
+                groups: self.candidates.len(),
             });
+        };
+        let inputs = self.network.inputs();
+        let round = Network::new(inputs, layers)?;
+        let compares: Vec<Pair> = round.compares().collect();
+        for [low, high] in pairs {
+            prove_round(&compares, usize::from(inputs), low, high, sort_after)?;
         }
-        let round = Network::new(self.inputs, layers)?;
+        let kept = pairs.iter().map(|[_, high]| high.clone()).collect();
         self.network = self.network.serial(&round)?;
-        self.candidates = joined;
+        self.candidates = kept;
         Ok(())
-    }
-
-    /// `join` returns the layer that keeps the larger half of each pair: channel
-    /// `top - 1 - i` of the lower candidate, which holds its `i`-th largest
-    /// value, with channel `i` of the higher one. The maxima then form a bitonic
-    /// sequence in the higher candidate's channels.
-    fn join(&self, pairs: &[(usize, usize)]) -> Result<Vec<Pair>, NetworkError> {
-        let mut layer = Vec::new();
-        for &(lower, higher) in pairs {
-            let (lower, higher) = (
-                &self.candidates[lower].channels,
-                &self.candidates[higher].channels,
-            );
-            for channel in 0..self.top {
-                layer.push(Pair::new(lower[self.top - 1 - channel], higher[channel])?);
-            }
-        }
-        Ok(layer)
     }
 
     /// `into_selection_network` returns the network with its promise, which it
     /// holds once one candidate is left to cover every position. It fails while
     /// candidates are left.
     fn into_selection_network(self) -> Result<SelectionNetwork, NetworkError> {
-        let [only] = self.candidates.as_slice() else {
-            return Err(NetworkError::CandidatesRemain {
-                groups: self.candidates.len(),
-                inputs: self.inputs,
-            });
-        };
-        if !is_partition(
-            std::slice::from_ref(&only.sources),
-            usize::from(self.inputs),
-            usize::from(self.inputs),
-        ) {
-            return Err(NetworkError::GroupsNotPartition {
-                groups: 1,
-                inputs: self.inputs,
-            });
+        match <[Vec<u16>; 1]>::try_from(self.candidates) {
+            Ok([outputs]) => Ok(SelectionNetwork::trusted(self.network, outputs)),
+            Err(candidates) => Err(NetworkError::CandidatesRemain {
+                groups: candidates.len(),
+                inputs: self.network.inputs(),
+            }),
         }
-        Ok(SelectionNetwork::trusted(
-            self.network,
-            only.channels.clone(),
-        ))
     }
 }
 
@@ -316,7 +228,7 @@ fn prove_round(
             set_sorted_run(&mut values, lower, lower_ones);
             set_sorted_run(&mut values, higher, higher_ones);
             for &compare in &pair {
-                check::exchange_zero_one(&mut values, compare);
+                check::exchange(&mut values, compare);
             }
             let found = higher.iter().filter(|&&p| values[usize::from(p)]).count();
             let wanted = top.min(lower_ones + higher_ones);
@@ -329,11 +241,7 @@ fn prove_round(
                     wanted,
                 }));
             }
-            if sort_after
-                && higher.windows(2).any(|neighbours| {
-                    values[usize::from(neighbours[0])] && !values[usize::from(neighbours[1])]
-                })
-            {
+            if sort_after && !higher.iter().map(|&p| values[usize::from(p)]).is_sorted() {
                 return Err(NetworkError::Unproved(check::unsorted(&pair, input())));
             }
         }
@@ -345,17 +253,12 @@ fn prove_round(
 /// positions below `inputs`, in ascending order. It is how the reader of a file
 /// and a proof both validate channels that a caller handed in.
 pub(crate) fn channels(outputs: Vec<u16>, inputs: u16) -> Result<Vec<u16>, CheckError> {
-    let mut last: Option<u16> = None;
-    for &position in &outputs {
-        if position >= inputs || last.is_some_and(|last| position <= last) {
-            return Err(CheckError::Channels { outputs, inputs });
-        }
-        last = Some(position);
+    let ascending = outputs.is_sorted_by(|a, b| a < b);
+    if ascending && outputs.last().is_some_and(|&last| last < inputs) {
+        Ok(outputs)
+    } else {
+        Err(CheckError::Channels { outputs, inputs })
     }
-    if outputs.is_empty() {
-        return Err(CheckError::Channels { outputs, inputs });
-    }
-    Ok(outputs)
 }
 
 /// `needs` returns what the compares of each layer of `network` still have to
@@ -436,7 +339,7 @@ pub(crate) fn every_zero_one(network: &Network, channels: &[u16]) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_util::sorter;
+    use crate::test_util::{pairs, sorter};
     use sortnet_testkit::data::count;
 
     /// The 2-input sorter, whose every group is a pair of lanes of one register.
@@ -457,25 +360,36 @@ mod tests {
 
     #[test]
     fn a_shape_that_is_not_a_power_of_two_fails() {
-        assert_eq!(
-            pair_sorter().selection(count(3), count(4)).unwrap_err(),
-            NetworkError::RegistersNotPowerOfTwo { registers: 3 }
-        );
-        assert_eq!(
-            pair_sorter().selection(count(4), count(1)).unwrap_err(),
-            NetworkError::TopAboveLanes { top: 2, lanes: 1 }
-        );
-        // Six lanes cannot be split into blocks of two that double.
-        assert_eq!(
-            pair_sorter().selection(count(4), count(6)).unwrap_err(),
-            NetworkError::LanesNotPowerOfTwo { lanes: 6 }
-        );
-        assert_eq!(
-            sorter(3, &[&[(0, 1)], &[(1, 2)], &[(0, 1)]])
-                .selection(count(4), count(8))
-                .unwrap_err(),
-            NetworkError::TopNotPowerOfTwo { top: 3 }
-        );
+        let three = sorter(3, &[&[(0, 1)], &[(1, 2)], &[(0, 1)]]);
+        for (sorter, registers, lanes, error) in [
+            (
+                pair_sorter(),
+                3,
+                4,
+                NetworkError::RegistersNotPowerOfTwo { registers: 3 },
+            ),
+            (
+                pair_sorter(),
+                4,
+                1,
+                NetworkError::TopAboveLanes { top: 2, lanes: 1 },
+            ),
+            // Six lanes cannot be split into blocks of two that double.
+            (
+                pair_sorter(),
+                4,
+                6,
+                NetworkError::LanesNotPowerOfTwo { lanes: 6 },
+            ),
+            (three, 4, 8, NetworkError::TopNotPowerOfTwo { top: 3 }),
+        ] {
+            assert_eq!(
+                sorter
+                    .selection(count(registers), count(lanes))
+                    .unwrap_err(),
+                error
+            );
+        }
     }
 
     #[test]
@@ -489,119 +403,91 @@ mod tests {
             .expect("the single block keeps the larger value");
     }
 
+    /// `rejected` returns the error of the round `layers` on `blocks` blocks of two lanes.
+    fn rejected(blocks: u16, layers: &[&[(u16, u16)]], sort_after: bool) -> NetworkError {
+        let blocks = (0..blocks)
+            .map(|block| vec![2 * block, 2 * block + 1])
+            .collect();
+        let mut selector = Selector::columns(&pair_sorter(), blocks).expect("blocks of two lanes");
+        let layers = layers.iter().map(|layer| pairs(layer)).collect();
+        selector.merge_round(layers, sort_after).unwrap_err()
+    }
+
+    /// A round that does not keep the larger half names the first input that shows the loss: the
+    /// input of the round, and not what the compares make of the input.
+    ///
+    /// - The max filter compares channel `i` of one candidate with channel `i` of the other.
+    ///   Each candidate keeps an own value, so the survivor keeps one 1 where two were
+    ///   possible. The survivor is sorted, so a round in front of another round has to count
+    ///   the values too.
+    /// - The single compare (1,2) moves a 1 of the first input that the round fails on.
     #[test]
-    fn a_round_that_keeps_one_channel_from_each_candidate_names_the_input_that_shows_it() {
-        // The max filter, which compares channel i of one candidate with channel
-        // i of the other: each candidate keeps its own value, so the survivor
-        // does not hold the two largest of the four positions.
-        let mut selector = Selector::columns(&pair_sorter(), vec![vec![0, 1], vec![2, 3]])
-            .expect("two blocks of two lanes");
-        let filter = vec![vec![
-            Pair::new(0, 2).expect("(0,2) is a pair"),
-            Pair::new(1, 3).expect("(1,3) is a pair"),
-        ]];
-        let error = selector
-            .merge_round(filter, vec![(0, 1)], true)
-            .unwrap_err();
-        let NetworkError::Unproved(CheckError::MissingZeroOne {
-            input,
-            found,
-            wanted,
-        }) = error
-        else {
-            panic!("the max filter gave {error}");
+    fn a_round_that_loses_a_value_names_the_input_that_shows_it() {
+        for (layer, sort_after, input) in [
+            (&[(0, 2), (1, 3)][..], false, [false, true, false, true]),
+            (&[(0, 2), (1, 3)], true, [false, true, false, true]),
+            (&[(1, 2)], false, [true, true, false, false]),
+        ] {
+            assert_eq!(
+                rejected(2, &[layer], sort_after),
+                NetworkError::Unproved(CheckError::MissingZeroOne {
+                    input: input.to_vec(),
+                    found: 1,
+                    wanted: 2,
+                })
+            );
+        }
+    }
+
+    /// A round without the layers behind the join keeps the larger half in no order, so the next
+    /// round cannot take the survivor as a sorted run.
+    #[test]
+    fn a_join_alone_does_not_sort_the_survivor() {
+        let error = rejected(2, &[&[(1, 2), (0, 3)]], true);
+        let NetworkError::Unproved(CheckError::UnsortedZeroOne { input, .. }) = error else {
+            panic!("the join gave {error}");
         };
-        assert_eq!(input.len(), 4);
-        // Channels 0 and 2 hold a 0 and channels 1 and 3 a 1, so the survivor
-        // keeps one 1 where two were possible.
-        assert_eq!(input, vec![false, true, false, true]);
-        assert_eq!(found, 1);
-        assert_eq!(wanted, 2);
+        assert_eq!(input, [false, true, false, false]);
     }
 
-    /// The counter example of a round is the input of the round and not what the compares
-    /// make of the input. The compare below moves a 1 of the first input that the round
-    /// fails on, so the two differ.
+    /// The first layer is the join of candidates 0 and 1. The last compare reaches from
+    /// channel 0 to channel 4, which belongs to candidate 2, so the round does not merge a
+    /// pair without a value of another pair. A candidate without a partner joins nothing.
     #[test]
-    fn the_counter_example_of_a_round_is_the_input_before_the_compares() {
-        let mut selector = Selector::columns(&pair_sorter(), vec![vec![0, 1], vec![2, 3]])
-            .expect("two blocks of two lanes");
-        let round = vec![vec![Pair::new(1, 2).expect("(1,2) is a pair")]];
+    fn a_round_that_leaves_the_pair_it_merges_fails() {
+        let round = [&[(0, 2), (1, 3)][..], &[(2, 3), (0, 4)]];
         assert_eq!(
-            selector
-                .merge_round(round, vec![(0, 1)], false)
-                .unwrap_err(),
-            NetworkError::Unproved(CheckError::MissingZeroOne {
-                input: vec![true, true, false, false],
-                found: 1,
-                wanted: 2,
-            })
-        );
-    }
-
-    #[test]
-    fn a_round_whose_compare_leaves_the_pair_it_merges_fails() {
-        let mut selector =
-            Selector::columns(&pair_sorter(), vec![vec![0, 1], vec![2, 3], vec![4, 5]])
-                .expect("three blocks of two lanes");
-        // The first layer is the join of candidates 0 and 1. The last compare
-        // reaches from channel 0 to channel 4, which belongs to candidate 2, so
-        // the round does not merge its pair on its own.
-        let round = vec![
-            vec![
-                Pair::new(0, 2).expect("(0,2) is a pair"),
-                Pair::new(1, 3).expect("(1,3) is a pair"),
-            ],
-            vec![
-                Pair::new(2, 3).expect("(2,3) is a pair"),
-                Pair::new(0, 4).expect("(0,4) is a pair"),
-            ],
-        ];
-        assert_eq!(
-            selector.merge_round(round, vec![(0, 1)], true).unwrap_err(),
+            rejected(4, &round, true),
             NetworkError::Unproved(CheckError::OutsideGroups { lo: 0, hi: 4 })
         );
-    }
-
-    #[test]
-    fn blocks_that_are_not_a_partition_of_the_positions_are_an_error() {
-        // Position 1 stands in both blocks, so position 2 is missing.
         assert_eq!(
-            Selector::columns(&pair_sorter(), vec![vec![0, 1], vec![1, 3]]).unwrap_err(),
-            NetworkError::GroupsNotPartition {
-                groups: 2,
-                inputs: 4
-            }
+            rejected(3, &round, true),
+            NetworkError::OddGroups { groups: 3 }
         );
     }
 
+    /// Position 1 stands in both blocks of the first list, so position 2 is missing. The two
+    /// candidates of the second list are no selection before a merge.
     #[test]
-    fn two_candidates_left_are_not_a_selection() {
-        let selector = Selector::columns(&pair_sorter(), vec![vec![0, 1], vec![2, 3]])
-            .expect("two blocks of two lanes");
+    fn candidates_that_do_not_cover_the_positions_are_an_error() {
+        let columns = |second| Selector::columns(&pair_sorter(), vec![vec![0, 1], second]);
+        let (groups, inputs) = (2, 4);
         assert_eq!(
-            selector.into_selection_network().unwrap_err(),
-            NetworkError::CandidatesRemain {
-                groups: 2,
-                inputs: 4
-            }
+            columns(vec![1, 3]).unwrap_err(),
+            NetworkError::GroupsNotPartition { groups, inputs }
+        );
+        let left = columns(vec![2, 3]).unwrap().into_selection_network();
+        assert_eq!(
+            left.unwrap_err(),
+            NetworkError::CandidatesRemain { groups, inputs }
         );
     }
 
     #[test]
     fn channels_must_be_distinct_positions_of_the_network() {
-        for (outputs, inputs) in [
-            (vec![], 4),
-            (vec![0, 0], 4),
-            (vec![1, 0], 4),
-            (vec![0, 4], 4),
-        ] {
-            let message = format!("{outputs:?} is not a set of channels of {inputs} inputs");
-            assert_eq!(
-                channels(outputs.clone(), inputs).unwrap_err(),
-                CheckError::Channels { outputs, inputs },
-                "{message}"
-            );
+        for outputs in [vec![], vec![0, 0], vec![1, 0], vec![0, 4]] {
+            let error = channels(outputs.clone(), 4).unwrap_err();
+            assert_eq!(error, CheckError::Channels { outputs, inputs: 4 });
         }
         assert_eq!(channels(vec![0, 3], 4).expect("two channels"), [0, 3]);
     }
@@ -616,17 +502,8 @@ mod tests {
         let selection = pair_sorter()
             .selection(count(4), count(4))
             .expect("4 registers of 4 lanes with 2 kept values");
-        assert_eq!(
-            selection.needs(),
-            [
-                Needs::Both,
-                Needs::Upper,
-                Needs::Both,
-                Needs::Upper,
-                Needs::Both,
-                Needs::Upper
-            ]
-        );
+        let (both, upper) = (Needs::Both, Needs::Upper);
+        assert_eq!(selection.needs(), [both, upper, both, upper, both, upper]);
     }
 
     /// What a layer that needs only its upper positions promises: overwriting
@@ -641,66 +518,43 @@ mod tests {
             .selection(count(4), count(4))
             .expect("4 registers of 4 lanes with 2 kept values");
         let network = selection.network();
-        let needs = selection.needs();
         let inputs = usize::from(network.inputs());
-        let checked = needs.iter().filter(|need| **need == Needs::Upper).count();
-        assert!(checked > 0, "the test network holds no one-sided layer");
-
-        let count = |values: &[bool], channels: &[u16]| {
+        let kept = |values: &[bool]| -> usize {
+            let channels = selection.outputs().iter();
             channels
-                .iter()
-                .filter(|&&channel| values[usize::from(channel)])
-                .count()
+                .map(|&channel| usize::from(values[usize::from(channel)]))
+                .sum()
         };
-        for (index, need) in needs.iter().enumerate() {
-            if *need != Needs::Upper {
+        let mut checked = 0;
+        for (index, need) in selection.needs().into_iter().enumerate() {
+            if need != Needs::Upper {
                 continue;
             }
-            let lower: Vec<usize> = network.layers()[index]
-                .pairs()
-                .iter()
-                .map(|pair| usize::from(pair.lo()))
-                .collect();
+            checked += 1;
             for bits in 0..(1_u64 << inputs) {
+                let input: Vec<bool> = (0..inputs).map(|at| (bits >> at) & 1 == 1).collect();
+                let mut whole = input.clone();
+                network.apply(&mut whole);
                 for junk in [false, true] {
-                    let input: Vec<bool> = (0..inputs)
-                        .map(|position| (bits >> position) & 1 == 1)
-                        .collect();
                     let mut values = input.clone();
                     for (at, layer) in network.layers().iter().enumerate() {
-                        for pair in layer.pairs() {
-                            let (lo, hi) = (usize::from(pair.lo()), usize::from(pair.hi()));
-                            let (low, high) = (values[lo], values[hi]);
-                            values[lo] = low & high;
-                            values[hi] = low | high;
+                        for &pair in layer.pairs() {
+                            check::exchange(&mut values, pair);
                         }
                         if at == index {
-                            for &position in &lower {
-                                values[position] = junk;
+                            for pair in layer.pairs() {
+                                values[usize::from(pair.lo())] = junk;
                             }
                         }
                     }
                     assert_eq!(
-                        count(&values, selection.outputs()),
-                        count(&network_run(network, &input), selection.outputs()),
-                        "layer {index} with the input {bits:#b} and its lower positions set to {junk}"
+                        kept(&values),
+                        kept(&whole),
+                        "layer {index}, {bits:#b}, {junk}"
                     );
                 }
             }
         }
-    }
-
-    /// `network_run` returns `input` after every layer of `network`.
-    fn network_run(network: &Network, input: &[bool]) -> Vec<bool> {
-        let mut values = input.to_vec();
-        for layer in network.layers() {
-            for pair in layer.pairs() {
-                let (lo, hi) = (usize::from(pair.lo()), usize::from(pair.hi()));
-                let (low, high) = (values[lo], values[hi]);
-                values[lo] = low & high;
-                values[hi] = low | high;
-            }
-        }
-        values
+        assert!(checked > 0, "the test network holds no one-sided layer");
     }
 }

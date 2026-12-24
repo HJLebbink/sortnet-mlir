@@ -38,10 +38,10 @@ const FOLDER: &str = "gen-cache";
 /// worktree has run for that long.
 const STALE_AFTER: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
-/// The stages a run of the toolchain has, the ones whose result this module
-/// keeps. Every stage runs one tool on the text of the stage before it. The four
-/// first belong to every run; the GPU stages run where their tool is there,
-/// because a machine without a CUDA toolkit still generates every CPU listing.
+/// The stages of a run whose results the module keeps. Every stage of a lowering runs one
+/// tool on the text of the stage before. The first four stages belong to every run. The GPU
+/// stages run where the machine holds the tool, because a machine without a CUDA toolkit
+/// still generates every CPU listing.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Stage {
     /// `sortnet-opt` turns the stage 1 into the LLVM dialect.
@@ -60,11 +60,13 @@ pub(crate) enum Stage {
     Ptxas,
     /// `cuobjdump` disassembles the cubin back to SASS.
     Sass,
+    /// `rustfmt` formats the Rust that the run writes. The stage reads no text of a lowering,
+    /// so the entries of the stage need none of the tools of a lowering.
+    Format,
 }
 
 /// Whose program a [`Stage`] runs. The answer decides both the tool a route starts
-/// and the stamp that keys the entries of the stage, so every stage says whose tool
-/// it runs in the one `match` of [`Stage::holder`].
+/// and the stamp that keys the entries of the stage.
 pub(crate) enum Holder {
     /// The `mlir-opt` built with the dialect, whose path only the caller has.
     SortnetOpt,
@@ -72,10 +74,12 @@ pub(crate) enum Holder {
     Toolchain,
     /// A tool of the CUDA toolkit, which a machine that holds none cannot run.
     Cuda,
+    /// The formatter of the Rust release.
+    Rustfmt,
 }
 
-/// Every stage, in the order of the lowering.
-const STAGES: [Stage; 8] = [
+/// Every stage, in the order of the enum, which is the order of [`Cache::tallies`].
+const STAGES: [Stage; 9] = [
     Stage::Opt,
     Stage::Translate,
     Stage::Llc,
@@ -84,61 +88,45 @@ const STAGES: [Stage; 8] = [
     Stage::Nvvm,
     Stage::Ptxas,
     Stage::Sass,
+    Stage::Format,
 ];
 
-/// The name of the entries of the formatter of the generated Rust, which is not a
-/// [`Stage`]: the formatter reads the Rust the run wrote for itself, not a text of
-/// a listing, and the route of a listing has no reason to ask for it. Its entries
-/// are kept the same way as those of a stage, under the bytes of the program and
-/// the flags that ran it, so it has a folder, a tally and a line of its own.
-pub(crate) const FORMATTER: &str = "rustfmt";
-
-/// The stages whose tools every run must be able to see, because every run
+/// The stages whose tools every lowering must be able to see, because every run
 /// lowers the CPU listings with them. The cache stays open without the CUDA
 /// toolkit: only the stages of the GPU route read as no entry then.
 const CORE_STAGES: [Stage; 4] = [Stage::Opt, Stage::Translate, Stage::Llc, Stage::Mca];
 
 impl Stage {
-    /// `name` is the name of the stage, in its folder of the cache and in the
-    /// line the run prints for it.
+    /// `facts` returns the name of the stage, the program that the stage runs, and whose
+    /// program that is.
+    fn facts(self) -> (&'static str, &'static str, Holder) {
+        match self {
+            Stage::Opt => ("opt", "sortnet-opt", Holder::SortnetOpt),
+            Stage::Translate => ("translate", "mlir-translate", Holder::Toolchain),
+            Stage::Llc => ("llc", "llc", Holder::Toolchain),
+            Stage::Mca => ("mca", "llvm-mca", Holder::Toolchain),
+            Stage::Gpu => ("gpu", "sortnet-opt", Holder::SortnetOpt),
+            Stage::Nvvm => ("nvvm", "mlir-opt", Holder::Toolchain),
+            Stage::Ptxas => ("ptxas", "ptxas", Holder::Cuda),
+            Stage::Sass => ("sass", "cuobjdump", Holder::Cuda),
+            Stage::Format => ("rustfmt", "rustfmt", Holder::Rustfmt),
+        }
+    }
+
+    /// `name` is the name of the stage, in the folder of the cache and in the line the run
+    /// prints for the stage.
     fn name(self) -> &'static str {
-        match self {
-            Stage::Opt => "opt",
-            Stage::Translate => "translate",
-            Stage::Llc => "llc",
-            Stage::Mca => "mca",
-            Stage::Gpu => "gpu",
-            Stage::Nvvm => "nvvm",
-            Stage::Ptxas => "ptxas",
-            Stage::Sass => "sass",
-        }
+        self.facts().0
     }
 
-    /// `program` is the name the tool the stage runs goes by on the command line.
-    /// [`Stage::holder`] says whose tool that is: the `sortnet-opt` that
-    /// [`crate::dialect::build`] built and whose path only the caller has, a tool of
-    /// the installed LLVM release, or a tool of the CUDA toolkit that only [`Cuda`]
-    /// has.
+    /// `program` is the name of the tool of the stage on the command line.
     pub(crate) fn program(self) -> &'static str {
-        match self {
-            Stage::Opt | Stage::Gpu => "sortnet-opt",
-            Stage::Translate => "mlir-translate",
-            Stage::Llc => "llc",
-            Stage::Mca => "llvm-mca",
-            Stage::Nvvm => "mlir-opt",
-            Stage::Ptxas => "ptxas",
-            Stage::Sass => "cuobjdump",
-        }
+        self.facts().1
     }
 
-    /// `holder` is whose program the stage runs, which is what both the tool a
-    /// route starts and the stamp of the stage ask about it.
+    /// `holder` is whose program the stage runs.
     pub(crate) fn holder(self) -> Holder {
-        match self {
-            Stage::Opt | Stage::Gpu => Holder::SortnetOpt,
-            Stage::Translate | Stage::Llc | Stage::Mca | Stage::Nvvm => Holder::Toolchain,
-            Stage::Ptxas | Stage::Sass => Holder::Cuda,
-        }
+        self.facts().2
     }
 }
 
@@ -180,32 +168,23 @@ impl Tool {
         }
     }
 
-    /// `known` returns the tool of a stamp the run already holds: the tool a test
-    /// names for itself, and the tool of a stage whose program this machine does
-    /// not hold (`None`).
-    fn known(stamp: Option<&str>) -> Tool {
-        let read = OnceLock::new();
-        read.set(stamp.map(str::to_string))
-            .expect("a tool the run already knows is read once");
+    /// `known` returns the tool of a stamp the run already holds: the formatter, the tool a
+    /// test names, and the tool of a stage whose program the machine does not hold (`None`).
+    fn known(stamp: Option<String>) -> Tool {
         Tool {
             path: None,
-            stamp: read,
+            stamp: OnceLock::from(stamp),
         }
     }
 
-    /// `stamp` returns the hash of the bytes of the program, reading them the first
-    /// time it is asked for.
+    /// `stamp` returns the hash of the bytes of the program, reading the bytes the first
+    /// time a caller asks. A tool the machine does not hold, or whose bytes the run could not
+    /// read, has none and keys no entry.
     fn stamp(&self) -> Option<&str> {
         self.stamp
             .get_or_init(|| self.path.as_deref().and_then(stamp))
             .as_deref()
-    }
-
-    /// `keyable` tells whether an entry of this stage can be keyed on this tool. A
-    /// tool the machine does not hold, or one whose bytes the run could not read,
-    /// keys nothing.
-    fn keyable(&self) -> bool {
-        self.stamp().is_some_and(|stamp| !stamp.is_empty())
+            .filter(|stamp| !stamp.is_empty())
     }
 }
 
@@ -226,8 +205,21 @@ pub(crate) struct CacheOptions {
 }
 
 impl CacheOptions {
-    /// `open` returns the cache the options ask for: [`Cache::off`] for `--no-cache`, and
-    /// [`Cache::open`] otherwise.
+    /// The options of `--no-cache`: the run reads and writes no entry, creates no folder and
+    /// reads no tool. The run still counts the seconds of each tool, because a cached run is
+    /// compared with a run that caches nothing.
+    pub(crate) const OFF: CacheOptions = CacheOptions {
+        no_cache: true,
+        gen_cache: None,
+    };
+
+    /// `open` returns the cache the options ask for. The key of a stage holds what [`stamp`]
+    /// says about the tool of the stage, so a rebuilt `sortnet-opt` rebuilds the entries of
+    /// the stage. A tool of the CPU stages that cannot be read leaves the stages of a
+    /// lowering without entries, because a run must not key an entry on a tool that the run
+    /// cannot see. `cuda` is `None` on a machine without a CUDA toolkit, and the two stages
+    /// of the CUDA tools then hold no entry. `rustfmt` is what the run knows about the
+    /// formatter: the version line of the program and the text of the configuration file.
     pub(crate) fn open(
         &self,
         toolchain: &Toolchain,
@@ -235,17 +227,11 @@ impl CacheOptions {
         cuda: Option<&Cuda>,
         rustfmt: Option<&str>,
     ) -> Cache {
-        if self.no_cache {
-            Cache::off(toolchain, sortnet_opt, cuda)
-        } else {
-            Cache::open(
-                toolchain,
-                sortnet_opt,
-                cuda,
-                rustfmt,
-                self.gen_cache.as_deref(),
-            )
-        }
+        Cache::armed(
+            folder(self.gen_cache.as_deref()),
+            stamps(toolchain, sortnet_opt, cuda, rustfmt),
+            !self.no_cache,
+        )
     }
 }
 
@@ -253,150 +239,102 @@ impl CacheOptions {
 pub(crate) struct Cache {
     /// The folder of the entries.
     root: PathBuf,
-    /// Whether this run reads and writes entries, which a run of `--no-cache` does
-    /// not. A run whose tools of the CPU lowering it cannot read keys no entry
-    /// either, which [`Cache::folder`] decides where it is asked.
+    /// Whether the run reads and writes entries, which a run of `--no-cache` does not.
     on: bool,
     /// What each stage's tool looks like on this machine, which is part of every
     /// key of that stage. Two stages of one program share one [`Tool`], so the run
     /// reads the bytes of that program once.
     tools: BTreeMap<Stage, Arc<Tool>>,
-    /// What the formatter of the generated Rust is on this machine: its version
-    /// line and the configuration file it reads. `None` is a run that cannot
-    /// describe the formatter, which holds no entry of it.
-    formatter: Option<String>,
-    tallies: Vec<Tally>,
-    /// What the run did with the entries of the formatter, beside the stages.
-    fmt: Tally,
+    tallies: [Tally; STAGES.len()],
     /// Counts the temporary entry files of the run, so that two threads writing
     /// the same entry never share one file.
     writes: AtomicUsize,
-    /// The labels whose stale stamp folders the run has deleted, so that each
-    /// label is cleaned once per run.
-    pruned: Mutex<BTreeSet<&'static str>>,
+    /// The stages whose stale stamp folders the run has deleted, so that each
+    /// stage is cleaned once per run.
+    pruned: Mutex<BTreeSet<Stage>>,
 }
 
 impl Cache {
-    /// `open` returns the cache of a run that caches. The folder is what [`folder`]
-    /// makes of the `--gen-cache` option and the dialect build folder, and the key
-    /// of a stage holds what [`stamp`] says about that stage's tool, so a rebuilt
-    /// `sortnet-opt` rebuilds the entries of its own stage. The bytes
-    /// of a tool are read when a lowering first asks about its stage, so a run
-    /// reads each program once, on the threads that need it, and reads none of a
-    /// tool no lowering of the run asks for. A folder that cannot hold the entries,
-    /// or a tool of the CPU stages that cannot be read, leaves the cache off: the
-    /// run must not fail over its cache, and must not key an entry on a tool it
-    /// cannot see. A run with no CUDA toolkit keeps its cache and holds no entry
-    /// for the two stages of the CUDA tools, which [`Cache::get`] and [`Cache::put`]
-    /// read as no entry. `rustfmt` is what the run knows about the formatter of its
-    /// Rust: the version line it prints for itself and the configuration file it
-    /// reads, which is part of every key of an entry of [`FORMATTER`]; a run that
-    /// knows nothing about it holds no such entry.
-    pub(crate) fn open(
-        toolchain: &Toolchain,
-        sortnet_opt: &Path,
-        cuda: Option<&Cuda>,
-        rustfmt: Option<&str>,
-        gen_cache: Option<&Path>,
-    ) -> Cache {
-        Cache::armed(
-            folder(gen_cache),
-            stamps(toolchain, sortnet_opt, cuda),
-            rustfmt.map(str::to_string),
-            true,
-        )
-    }
-
-    /// `formatter_only` returns the cache of a run that asks nothing but the entries of
-    /// the formatter of the generated Rust: no lowering of the run reads a stage, so no
-    /// tool of one is read either, and the entries of the stages stay unread and unwritten.
-    /// See [`Cache::open`] for what `rustfmt` holds.
+    /// `formatter_only` returns the cache of a run that formats Rust and lowers nothing. See
+    /// [`CacheOptions::open`] for what `rustfmt` holds.
     pub(crate) fn formatter_only(rustfmt: Option<&str>) -> Cache {
-        Cache::armed(
-            folder(None),
-            BTreeMap::new(),
-            rustfmt.map(str::to_string),
-            true,
-        )
+        let tool = Arc::new(Tool::known(rustfmt.map(digest)));
+        Cache::armed(folder(None), BTreeMap::from([(Stage::Format, tool)]), true)
     }
 
-    /// `off` returns the cache of a `--no-cache` run: nothing is read and
-    /// nothing is written, so every stage runs its tool. The seconds each tool
-    /// ran are still counted, because the run that caches nothing is the one a
-    /// cached run is compared with. A run that writes no entry creates no folder
-    /// either, and reads no tool.
-    pub(crate) fn off(toolchain: &Toolchain, sortnet_opt: &Path, cuda: Option<&Cuda>) -> Cache {
-        Cache::armed(
-            folder(None),
-            stamps(toolchain, sortnet_opt, cuda),
-            None,
-            false,
-        )
-    }
-
-    /// `armed` returns a cache over `root` whose keys hold `tools`, what each
-    /// stage's tool looks like on this machine, and `formatter`, what the formatter
-    /// of the generated Rust looks like on it. `caching` says whether this run
-    /// reads and writes entries. A stage with no tool of its own holds one whose
-    /// bytes answer nothing, which [`Cache::keyed`] reads as no entry for that
-    /// stage. This touches no folder: the entries of a run appear under its first
-    /// entry, and a run that caches nothing therefore leaves no folder behind.
-    fn armed(
-        root: PathBuf,
-        tools: BTreeMap<Stage, Arc<Tool>>,
-        formatter: Option<String>,
-        caching: bool,
-    ) -> Cache {
+    /// `armed` returns a cache over `root` whose keys hold `tools`, what the tool of each
+    /// stage looks like on the machine. `caching` says whether the run reads and writes
+    /// entries. The call touches no folder: the first entry of a run creates the folder.
+    fn armed(root: PathBuf, tools: BTreeMap<Stage, Arc<Tool>>, caching: bool) -> Cache {
         Cache {
             root,
             on: caching,
             tools,
-            formatter,
-            tallies: STAGES.iter().map(|_| Tally::default()).collect(),
-            fmt: Tally::default(),
+            tallies: Default::default(),
             writes: AtomicUsize::new(0),
             pruned: Mutex::new(BTreeSet::new()),
         }
     }
 
-    /// `keyed` tells whether `stage` has a tool this run can key an entry on,
-    /// reading the bytes of that tool the first time it is asked. A stage whose
-    /// tool the machine does not hold, or whose tool the run could not read, has
-    /// none, and no entry of it is ever read or written.
-    fn keyed(&self, stage: Stage) -> bool {
-        self.tools.get(&stage).is_some_and(|tool| tool.keyable())
-    }
-
-    /// `stamp_of` returns what the tool of `stage` looks like on this machine, which
-    /// every key of that stage holds. A stage that is [`Cache::keyed`] has a tool
-    /// whose bytes the run has read, so this names nothing only for a stage that
-    /// keys no entry at all.
-    fn stamp_of(&self, stage: Stage) -> &str {
-        self.tools
-            .get(&stage)
-            .and_then(|tool| tool.stamp())
-            .unwrap_or("")
+    /// `stamp_of` returns what the tool of `stage` looks like on the machine, which every key
+    /// of the stage holds. The first call for a stage reads the bytes of the tool. `None` is a
+    /// stage without a tool that the run can read, and no entry of such a stage is read or
+    /// written.
+    fn stamp_of(&self, stage: Stage) -> Option<&str> {
+        self.tools.get(&stage)?.stamp()
     }
 
     /// `name_of` returns the name of the entry of `stage` for `inputs`, which are
     /// the flags of the stage and the text the tool reads. `None` is a stage this
     /// run holds no entry for, or a run that caches nothing.
     fn name_of(&self, stage: Stage, inputs: &[&str]) -> Option<String> {
-        if self.stage_folder().is_none() || !self.keyed(stage) {
-            return None;
+        if stage == Stage::Format {
+            self.folder()?;
+        } else {
+            self.stage_folder()?;
         }
-        Some(key(stage.name(), self.stamp_of(stage), inputs))
+        Some(key(stage.name(), self.stamp_of(stage)?, inputs))
     }
 
-    /// `held` returns the text an earlier run kept in the entry `name` of `stage`.
+    /// `held` returns the text an earlier run kept in the entry `name` of `stage`, and counts
+    /// the outcome.
     fn held(&self, stage: Stage, name: &str) -> Option<String> {
-        self.read(stage.name(), self.stamp_of(stage), name, self.tally(stage))
+        let read = std::fs::read(self.entries_of(stage)?.join(format!("{name}.txt")));
+        let text = read.as_ref().ok().and_then(|read| entry_text(read, name));
+        let tally = self.tally(stage);
+        if text.is_some() {
+            tally.hits.fetch_add(1, Ordering::Relaxed);
+        } else {
+            tally.misses.fetch_add(1, Ordering::Relaxed);
+            tally
+                .damaged
+                .fetch_add(usize::from(read.is_ok()), Ordering::Relaxed);
+        }
+        text
     }
 
     /// `keep` stores `text` in the entry `name` of `stage`. Pass the name
-    /// [`Cache::name_of`] made for the very inputs whose answer `text` is.
+    /// [`Cache::name_of`] made for the very inputs whose answer `text` is. A write that fails
+    /// stays unreported: the run holds the text already, and a later run runs the tool again.
     fn keep(&self, stage: Stage, name: &str, text: &str) {
-        self.write_entry(stage.name(), self.stamp_of(stage), name, text);
+        let Some(dir) = self.entries_of(stage) else {
+            return;
+        };
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        // The entry goes into a separate file first and is moved into place
+        // whole, so a run that stops halfway leaves nothing that reads as an
+        // entry. Two threads that lower the same text share one entry name but
+        // never one file.
+        let write = self.writes.fetch_add(1, Ordering::Relaxed);
+        let temp = dir.join(staged_file(name, std::process::id(), write));
+        let entry = dir.join(format!("{name}.txt"));
+        let staged = std::fs::write(&temp, format!("{}\n{text}", entry_head(name, text)))
+            .and_then(|()| std::fs::rename(&temp, entry));
+        if staged.is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
     }
 
     /// `get` returns the text that the tool of `stage` wrote for `inputs`. `None`
@@ -406,160 +344,50 @@ impl Cache {
         self.held(stage, &name)
     }
 
-    /// `formatted` returns the text the formatter of the generated Rust wrote for
-    /// `inputs`: the flags it ran with and the text it read. `None` means that the
-    /// run has no entry to trust and has to run the formatter.
-    pub(crate) fn formatted(&self, inputs: &[&str]) -> Option<String> {
-        let name = self.formatter_name(inputs)?;
-        self.read(FORMATTER, &self.formatter_stamp(), &name, &self.fmt)
-    }
-
-    /// `put_formatted` stores `text` as what the formatter of the generated Rust
-    /// writes for `inputs`: the flags it ran with and the text it read.
-    pub(crate) fn put_formatted(&self, inputs: &[&str], text: &str) {
-        let Some(name) = self.formatter_name(inputs) else {
-            return;
-        };
-        self.write_entry(FORMATTER, &self.formatter_stamp(), &name, text);
-    }
-
-    /// `formatter_stamp` returns the name of the stamp folder of the formatter:
-    /// the hash of what the run knows about the formatter.
-    fn formatter_stamp(&self) -> String {
-        digest(self.formatter.as_deref().unwrap_or(""))
-    }
-
-    /// `formatter_name` returns the name of the entry of the formatter of the
-    /// generated Rust for `inputs`, and `None` for a run that cannot describe the
-    /// program it ran.
-    fn formatter_name(&self, inputs: &[&str]) -> Option<String> {
-        let tool = self.formatter.as_deref().filter(|tool| !tool.is_empty())?;
-        self.folder()?;
-        Some(key(FORMATTER, tool, inputs))
-    }
-
-    /// `put` stores `text` as what the tool of `stage` writes for `inputs`. A
-    /// write that fails stays unreported: the run holds the text already, and a
-    /// later run misses and runs the tool again.
+    /// `put` stores `text` as what the tool of `stage` writes for `inputs`.
     pub(crate) fn put(&self, stage: Stage, inputs: &[&str], text: &str) {
-        let Some(name) = self.name_of(stage, inputs) else {
-            return;
-        };
-        self.keep(stage, &name, text);
+        if let Some(name) = self.name_of(stage, inputs) {
+            self.keep(stage, &name, text);
+        }
     }
 
-    /// `entries_of` returns the folder of the entries of `label` under the tool
-    /// `stamp`. The first call of a run for `label` deletes what [`prune`] finds
-    /// stale beside that folder.
-    fn entries_of(&self, label: &'static str, stamp: &str) -> Option<PathBuf> {
-        let tool_dir = self.folder()?.join(label);
-        let first = self
-            .pruned
-            .lock()
-            .map(|mut pruned| pruned.insert(label))
-            .unwrap_or(false);
-        if first {
+    /// `entries_of` returns the folder of the entries of `stage` under the stamp of the tool.
+    /// The first call of a run for `stage` deletes what [`prune`] finds stale beside that
+    /// folder.
+    fn entries_of(&self, stage: Stage) -> Option<PathBuf> {
+        let tool_dir = self.folder()?.join(stage.name());
+        let stamp = self.stamp_of(stage)?;
+        if self.pruned.lock().is_ok_and(|mut done| done.insert(stage)) {
             prune(&tool_dir, stamp, STALE_AFTER);
         }
         Some(tool_dir.join(stamp))
-    }
-
-    /// `read` returns the text an earlier run kept in the entry `name` among the
-    /// entries of `label` under the tool `stamp`, and counts the outcome in
-    /// `tally`.
-    fn read(&self, label: &'static str, stamp: &str, name: &str, tally: &Tally) -> Option<String> {
-        let path = self.entries_of(label, stamp)?.join(format!("{name}.txt"));
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                tally.misses.fetch_add(1, Ordering::Relaxed);
-                return None;
-            }
-        };
-        match entry_text(&bytes, name) {
-            Some(text) => {
-                tally.hits.fetch_add(1, Ordering::Relaxed);
-                Some(text)
-            }
-            None => {
-                tally.damaged.fetch_add(1, Ordering::Relaxed);
-                tally.misses.fetch_add(1, Ordering::Relaxed);
-                None
-            }
-        }
-    }
-
-    /// `write_entry` stores `text` as the entry `name` among the entries of `label`
-    /// under the tool `stamp`, in the folder of the entries.
-    fn write_entry(&self, label: &'static str, stamp: &str, name: &str, text: &str) {
-        let Some(dir) = self.entries_of(label, stamp) else {
-            return;
-        };
-        if std::fs::create_dir_all(&dir).is_err() {
-            return;
-        }
-        let body = format!("{ENTRY} {name} {}\n{text}", digest(text));
-        // The entry goes into a file of its own first and is moved into place
-        // whole, so a run that stops halfway leaves nothing that reads as an
-        // entry. Two threads that lower the same text share one entry name but
-        // never one file.
-        let temp = dir.join(staged_file(
-            name,
-            std::process::id(),
-            self.writes.fetch_add(1, Ordering::Relaxed),
-        ));
-        let entry = dir.join(format!("{name}.txt"));
-        let staged = std::fs::write(&temp, body).and_then(|()| std::fs::rename(&temp, entry));
-        if staged.is_err() {
-            let _ = std::fs::remove_file(&temp);
-        }
     }
 
     /// `ran` adds the seconds that one call of the tool of `stage` took. Call it
     /// after the tool ran, so the total says what the run spent on the work the
     /// cache did not save it.
     pub(crate) fn ran(&self, stage: Stage, secs: f64) {
-        self.add_secs(self.tally(stage), secs);
-    }
-
-    /// `ran_formatted` adds the seconds that one call of the formatter of the
-    /// generated Rust took.
-    pub(crate) fn ran_formatted(&self, secs: f64) {
-        self.add_secs(&self.fmt, secs);
-    }
-
-    /// `add_secs` adds the seconds one tool ran to the work `tally` counts.
-    fn add_secs(&self, tally: &Tally, secs: f64) {
         let micros = (secs * 1_000_000.0).round().max(0.0) as u64;
-        tally.micros.fetch_add(micros, Ordering::Relaxed);
+        self.tally(stage)
+            .micros
+            .fetch_add(micros, Ordering::Relaxed);
     }
 
     /// `summary` returns the lines that tell what the cache did in the run: the
     /// entries it read back, the entries it missed, and the seconds its tools
     /// ran. A run of `--no-cache` prints that it cached nothing.
     pub(crate) fn summary(&self) -> String {
-        let mut lines = Vec::with_capacity(STAGES.len() + 2);
-        match self.stage_folder() {
-            Some(folder) => lines.push(format!("cache {}", crate::shown(folder))),
-            None => lines.push("cache: off".to_string()),
-        }
-        let mut counted: Vec<(&str, &Tally)> = STAGES
-            .iter()
-            .map(|stage| (stage.name(), self.tally(*stage)))
-            .collect();
-        counted.push((FORMATTER, &self.fmt));
-        for (label, tally) in counted {
-            let (hits, misses, damaged) = (
+        let mut lines = vec![match self.stage_folder() {
+            Some(folder) => format!("cache {}", crate::shown(folder)),
+            None => "cache: off".to_string(),
+        }];
+        for (stage, tally) in STAGES.iter().zip(&self.tallies) {
+            lines.push(format!(
+                "  {:<10} {:>7} hits, {:>7} misses, {:>6} damaged, {:>8.1} s of tools",
+                stage.name(),
                 tally.hits.load(Ordering::Relaxed),
                 tally.misses.load(Ordering::Relaxed),
                 tally.damaged.load(Ordering::Relaxed),
-            );
-            lines.push(format!(
-                "  {:<10} {:>7} hits, {:>7} misses, {:>6} damaged, {:>8.1} s of tools",
-                label,
-                hits,
-                misses,
-                damaged,
                 tally.micros.load(Ordering::Relaxed) as f64 / 1_000_000.0,
             ));
         }
@@ -573,16 +401,19 @@ impl Cache {
     }
 
     /// `stage_folder` returns the folder of the entries for a lowering. A run that cannot
-    /// read a tool of the CPU lowering keeps no stage, because no entry may be keyed on a
-    /// tool that the run cannot see. The entries of [`FORMATTER`] need none of those tools.
+    /// read a tool of the CPU lowering keeps no stage of a lowering, because no entry may be
+    /// keyed on a tool that the run cannot see.
     fn stage_folder(&self) -> Option<&Path> {
-        self.folder()
-            .filter(|_| CORE_STAGES.iter().all(|stage| self.keyed(*stage)))
+        self.folder().filter(|_| {
+            CORE_STAGES
+                .iter()
+                .all(|stage| self.stamp_of(*stage).is_some())
+        })
     }
 
     /// `tally` returns what the run did for `stage`.
     fn tally(&self, stage: Stage) -> &Tally {
-        &self.tallies[STAGES.iter().position(|&s| s == stage).unwrap_or(0)]
+        &self.tallies[stage as usize]
     }
 }
 
@@ -594,15 +425,12 @@ impl Cache {
 /// entry, read, run and record, live here alone. The name of the entry is hashed from
 /// the inputs once: a run that misses writes, under the name it just looked for, the
 /// answer it had to make.
-pub(crate) fn cached<F>(
+pub(crate) fn cached(
     cache: &Cache,
     stage: Stage,
     inputs: &[&str],
-    tool: F,
-) -> Result<String, String>
-where
-    F: FnOnce() -> Result<String, String>,
-{
+    tool: impl FnOnce() -> Result<String, String>,
+) -> Result<String, String> {
     let name = cache.name_of(stage, inputs);
     if let Some(text) = name.as_deref().and_then(|name| cache.held(stage, name)) {
         return Ok(text);
@@ -626,16 +454,13 @@ where
 /// places. The seconds of that one call count as the time the cache did not save,
 /// and every text `tool` answers is kept for the next run. A text that stands twice
 /// in `texts` is looked up once and answered once.
-pub(crate) fn cached_many<F>(
+pub(crate) fn cached_many(
     cache: &Cache,
     stage: Stage,
     flags: &[&str],
     texts: &[&str],
-    tool: F,
-) -> Vec<Result<String, String>>
-where
-    F: FnOnce(&[usize]) -> Vec<Result<String, String>>,
-{
+    tool: impl FnOnce(&[usize]) -> Vec<Result<String, String>>,
+) -> Vec<Result<String, String>> {
     // The place of the first text equal to each text: the place that is looked up.
     let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
     let first: Vec<usize> = texts
@@ -646,11 +471,8 @@ where
     let mut names: Vec<Option<String>> = vec![None; texts.len()];
     let mut answers: Vec<Option<Result<String, String>>> = vec![None; texts.len()];
     let mut missing = Vec::new();
-    for (at, text) in texts.iter().enumerate() {
-        if first[at] != at {
-            continue;
-        }
-        let inputs: Vec<&str> = flags.iter().copied().chain([*text]).collect();
+    for at in seen.into_values() {
+        let inputs = [flags, &[texts[at]]].concat();
         names[at] = cache.name_of(stage, &inputs);
         let held = names[at]
             .as_deref()
@@ -661,6 +483,7 @@ where
         }
     }
     if !missing.is_empty() {
+        missing.sort_unstable();
         let began = Instant::now();
         let made = tool(&missing);
         assert_eq!(
@@ -680,14 +503,13 @@ where
     // equal text copies the answer of the first place, which stands earlier.
     let mut made: Vec<Result<String, String>> = Vec::with_capacity(texts.len());
     for (at, &from) in first.iter().enumerate() {
-        let answer = if from == at {
+        made.push(if from == at {
             answers[at]
                 .take()
                 .expect("every distinct text has an entry or an answer of the tool")
         } else {
             made[from].clone()
-        };
-        made.push(answer);
+        });
     }
     made
 }
@@ -854,46 +676,36 @@ fn folder_in(cache: Option<&Path>, build_dir: &Path) -> PathBuf {
 }
 
 /// `stamps` returns what each stage's tool is on this machine, which is part of
-/// every key of that stage. Every [`Holder`] answers for its own stages: the built
-/// `sortnet-opt`, the tools of [`Cuda`], which a machine without CUDA has not, or the
-/// tools of the installed toolchain. No bytes are read here: a stage is answered with
-/// the program it runs, and the hash of that program is taken when a lowering first
-/// asks about the stage. Two stages of one program are answered with one [`Tool`], so
-/// the bytes of `sortnet-opt`, which the two stages of the dialect share, are read
-/// once. The stages of a tool this machine does not hold are answered with a tool that
+/// every key of that stage. Every [`Holder`] answers for a set of stages. No bytes are read
+/// here: a stage is answered with the program of the stage, and the hash of the program is taken
+/// when a lowering first asks about the stage. Two stages of one program are answered with
+/// one [`Tool`], so the bytes of `sortnet-opt`, which the two stages of the dialect share, are
+/// read once. The stages of a tool the machine does not hold are answered with a tool that
 /// keys no entry.
 fn stamps(
     toolchain: &Toolchain,
     sortnet_opt: &Path,
     cuda: Option<&Cuda>,
+    rustfmt: Option<&str>,
 ) -> BTreeMap<Stage, Arc<Tool>> {
-    let mut programs: Vec<(PathBuf, Arc<Tool>)> = Vec::new();
+    let mut programs: BTreeMap<PathBuf, Arc<Tool>> = BTreeMap::new();
+    let mut tool_at = |path: PathBuf| {
+        let tool = programs.entry(path.clone());
+        tool.or_insert_with(|| Arc::new(Tool::at(path))).clone()
+    };
     STAGES
         .iter()
         .map(|stage| {
-            let tool = match stage.holder() {
-                Holder::SortnetOpt => shared(&mut programs, sortnet_opt),
-                Holder::Cuda => match cuda {
-                    Some(cuda) => shared(&mut programs, &cuda.path(stage.program())),
-                    None => Arc::new(Tool::known(None)),
-                },
-                Holder::Toolchain => shared(&mut programs, &toolchain.path(stage.program())),
+            let tool = match (stage.holder(), cuda) {
+                (Holder::SortnetOpt, _) => tool_at(sortnet_opt.to_path_buf()),
+                (Holder::Toolchain, _) => tool_at(toolchain.path(stage.program())),
+                (Holder::Cuda, Some(cuda)) => tool_at(cuda.path(stage.program())),
+                (Holder::Cuda, None) => Arc::new(Tool::known(None)),
+                (Holder::Rustfmt, _) => Arc::new(Tool::known(rustfmt.map(digest))),
             };
             (*stage, tool)
         })
         .collect()
-}
-
-/// `shared` returns the tool of the program `path`, and makes it only when no
-/// earlier stage asked for that program, so that the stages of one program share
-/// one hash of its bytes.
-fn shared(programs: &mut Vec<(PathBuf, Arc<Tool>)>, path: &Path) -> Arc<Tool> {
-    if let Some((_, tool)) = programs.iter().find(|(made, _)| made == path) {
-        return tool.clone();
-    }
-    let tool = Arc::new(Tool::at(path.to_path_buf()));
-    programs.push((path.to_path_buf(), tool.clone()));
-    tool
 }
 
 /// `stamp` returns what decides the result of a stage about its tool: a hash of
@@ -905,32 +717,22 @@ fn shared(programs: &mut Vec<(PathBuf, Arc<Tool>)>, path: &Path) -> Arc<Tool> {
 /// which turns the cache off for the run.
 fn stamp(program: &Path) -> Option<String> {
     let mut file = std::fs::File::open(program).ok()?;
-    // The bytes are hashed a block at a time, in a buffer of the heap: the tools of
-    // a run together are hundreds of megabytes, a thread that hashes one of them
-    // should not hold a copy of the whole program in its memory while the rest of
-    // the run waits, and the block does not belong on a stack either, because a
-    // route that stamps a tool can be the main thread of the run.
+    // The bytes are hashed a block at a time: the tools of a run together are hundreds of
+    // megabytes, and a thread that hashes one tool should not hold a copy of the whole
+    // program while the rest of the run waits.
     let mut hash = Hash::new();
-    let mut length = 0_usize;
-    let mut block = vec![0_u8; STAMP_BLOCK];
-    loop {
-        // A read can return fewer bytes than the block holds before the end of the
-        // file. The block is filled first, so that the hash of a program never
-        // depends on where a read happened to stop.
-        let mut filled = 0;
-        while filled < block.len() {
-            match file.read(&mut block[filled..]) {
-                Ok(0) => break,
-                Ok(read) => filled += read,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
-                Err(_) => return None,
-            }
-        }
-        if filled == 0 {
-            break;
-        }
-        length += filled;
-        hash.bytes(&block[..filled]);
+    let mut length = 0;
+    let mut block = Vec::with_capacity(STAMP_BLOCK as usize);
+    while file
+        .by_ref()
+        .take(STAMP_BLOCK)
+        .read_to_end(&mut block)
+        .ok()?
+        > 0
+    {
+        length += block.len();
+        hash.bytes(&block);
+        block.clear();
     }
     Some(format!("{}-{length}", hash.finish()))
 }
@@ -938,26 +740,20 @@ fn stamp(program: &Path) -> Option<String> {
 /// The bytes of a tool that [`stamp`] reads at a time. A multiple of eight keeps
 /// every block whole, so the hash of a program does not depend on where a block
 /// ended.
-const STAMP_BLOCK: usize = 1 << 20;
+const STAMP_BLOCK: u64 = 1 << 20;
+
+/// `entry_head` returns the first line of the entry `name` that holds `text`.
+fn entry_head(name: &str, text: &str) -> String {
+    format!("{ENTRY} {name} {}", digest(text))
+}
 
 /// `entry_text` returns the tool output an entry holds, or `None` when the entry
 /// does not name `key`, or when its bytes are not the text that the hash in the
 /// entry promises. A run reads that as no entry, so a damaged entry costs one
 /// more run of the tool.
 fn entry_text(bytes: &[u8], key: &str) -> Option<String> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let (head, body) = text.split_once('\n')?;
-    let mut fields = head.split(' ');
-    if fields.next() != Some(ENTRY) {
-        return None;
-    }
-    if fields.next() != Some(key) {
-        return None;
-    }
-    if fields.next() != Some(digest(body).as_str()) {
-        return None;
-    }
-    Some(body.to_string())
+    let (head, body) = std::str::from_utf8(bytes).ok()?.split_once('\n')?;
+    (head == entry_head(key, body)).then(|| body.to_string())
 }
 
 #[cfg(test)]
@@ -974,41 +770,30 @@ mod tests {
     /// The start of the name of the temporary folder of each test below.
     const TEST_FOLDER: &str = "sortnet-gen-cache-test";
 
-    /// `tools_of` returns the stamp of every stage as `tool`, which is what a run
-    /// that caches holds about its tools. An empty `tool` is a tool the run could
-    /// not read.
-    fn tools_of(tool: &str) -> BTreeMap<Stage, Arc<Tool>> {
-        STAGES
-            .iter()
-            .map(|stage| (*stage, Arc::new(Tool::known(Some(tool)))))
-            .collect()
+    /// `tools_of` returns the tools of a run, where `stamp` names the stamp of the tool of each
+    /// stage. An empty stamp is a tool the run could not read, and `None` a missing tool.
+    fn tools_of<'a>(stamp: impl Fn(Stage) -> Option<&'a str>) -> BTreeMap<Stage, Arc<Tool>> {
+        let tool = |stage| Arc::new(Tool::known(stamp(stage).map(str::to_string)));
+        STAGES.map(|stage| (stage, tool(stage))).into()
     }
 
     /// `cache_in` returns a cache that reads and writes `folder` and holds every
     /// tool of the run as `tool`, for tests, which need no LLVM to key an entry.
     fn cache_in(folder: &Path, tool: &str) -> Cache {
-        Cache::armed(
-            folder.to_path_buf(),
-            tools_of(tool),
-            Some(tool.to_string()),
-            true,
-        )
+        Cache::armed(folder.to_path_buf(), tools_of(|_| Some(tool)), true)
     }
 
     /// `off_in` returns the cache of a run over `folder` that caches nothing, as
-    /// [`Cache::off`] builds it, with no tool that needs reading.
+    /// [`CacheOptions::OFF`] opens the cache.
     fn off_in(folder: &Path, tool: &str) -> Cache {
-        Cache::armed(
-            folder.to_path_buf(),
-            tools_of(tool),
-            Some(tool.to_string()),
-            false,
-        )
+        Cache::armed(folder.to_path_buf(), tools_of(|_| Some(tool)), false)
     }
 
     /// The entry file of `inputs` at `stage`, where [`Cache::put`] wrote it.
     fn entry_of(cache: &Cache, stage: Stage, inputs: &[&str]) -> PathBuf {
-        let tool = cache.stamp_of(stage);
+        let tool = cache
+            .stamp_of(stage)
+            .expect("the test cache holds the tool");
         cache
             .folder()
             .expect("the test cache is on")
@@ -1109,7 +894,7 @@ mod tests {
             .iter()
             .map(|stage| (*stage, tool(stage.name())))
             .collect();
-        let cache = Cache::armed(folder.clone(), tools, Some("1-100".to_string()), true);
+        let cache = Cache::armed(folder.clone(), tools, true);
         assert_eq!(
             cache.get(Stage::Llc, &INPUTS),
             None,
@@ -1181,66 +966,38 @@ mod tests {
         );
     }
 
-    /// The formatter of the generated Rust is keyed the same way as a stage, and
-    /// its entries stand apart from those of every stage: the flags it ran with,
-    /// the text it read, and what the program itself is on this machine each decide
-    /// another entry, and a run that cannot describe the program holds none.
+    /// The entries of the formatter need no tool of a lowering, and the stamp of the formatter
+    /// decides which entries a run reads.
     #[test]
-    fn the_formatted_rust_is_read_back_only_by_the_inputs_that_decided_it() {
+    fn the_formatted_rust_is_read_back_without_a_tool_of_the_lowering() {
         let folder = temp_folder(TEST_FOLDER, "formatter");
         let cache = cache_in(&folder, "1-100");
-        let code = ["--edition", "2024", "fn main() {}"];
-        let styled = "fn main() {}\n";
-        cache.put_formatted(&code, styled);
-        assert_eq!(cache.formatted(&code).as_deref(), Some(styled));
+        cache.put(Stage::Format, &INPUTS, OUTPUT);
         assert_eq!(
-            cache.formatted(&["--edition", "2021", code[2]]),
+            cache.get(Stage::Llc, &INPUTS),
             None,
-            "the flags changed"
+            "the entry of the formatter is not the entry of another stage",
+        );
+        let with_formatter = |stamp: Option<&'static str>| {
+            let tools = tools_of(|stage| stamp.filter(|_| stage == Stage::Format));
+            Cache::armed(folder.clone(), tools, true)
+        };
+        assert_eq!(
+            with_formatter(Some("1-100"))
+                .get(Stage::Format, &INPUTS)
+                .as_deref(),
+            Some(OUTPUT),
+            "a package run reads no tool of the lowering and still reads the entry",
         );
         assert_eq!(
-            cache.formatted(&["--edition", "2024", "fn other() {}"]),
+            with_formatter(Some("2-100")).get(Stage::Format, &INPUTS),
             None,
-            "the text changed"
+            "the formatter was rebuilt, so the stamp changed",
         );
         assert_eq!(
-            cache.get(Stage::Llc, &code),
-            None,
-            "the entry of the formatter is not the entry of a stage",
-        );
-        cache.put(Stage::Llc, &code, styled);
-        assert_eq!(
-            cache.get(Stage::Llc, &code).as_deref(),
-            Some(styled),
-            "the same text and flags at a stage of their own, which the formatter never reads",
-        );
-        let rebuilt = Cache::armed(
-            folder.clone(),
-            tools_of("1-100"),
-            Some("2-100".to_string()),
-            true,
-        );
-        assert_eq!(
-            rebuilt.formatted(&code),
-            None,
-            "the formatter was rebuilt, so its bytes changed",
-        );
-        let blind = Cache::armed(folder.clone(), tools_of("1-100"), None, true);
-        assert_eq!(
-            blind.formatted(&code),
+            with_formatter(None).get(Stage::Format, &INPUTS),
             None,
             "the run knows nothing about the formatter",
-        );
-        let formatter_alone = Cache::armed(
-            folder.clone(),
-            BTreeMap::new(),
-            Some("1-100".to_string()),
-            true,
-        );
-        assert_eq!(
-            formatter_alone.formatted(&code).as_deref(),
-            Some(styled),
-            "a package run reads no tool of the lowering and still reads the entry",
         );
         let _ = std::fs::remove_dir_all(&folder);
     }
@@ -1252,26 +1009,9 @@ mod tests {
     #[test]
     fn the_gpu_stages_hold_no_entry_where_the_machine_holds_no_cuda() {
         let folder = temp_folder(TEST_FOLDER, "cuda-less");
-        let cache = Cache::armed(
-            folder.clone(),
-            STAGES
-                .iter()
-                .map(|stage| {
-                    let stamp = match stage {
-                        Stage::Ptxas | Stage::Sass => None,
-                        Stage::Opt
-                        | Stage::Translate
-                        | Stage::Llc
-                        | Stage::Mca
-                        | Stage::Gpu
-                        | Stage::Nvvm => Some("1-100"),
-                    };
-                    (*stage, Arc::new(Tool::known(stamp)))
-                })
-                .collect(),
-            Some("1-100".to_string()),
-            true,
-        );
+        let tools =
+            tools_of(|stage| (!matches!(stage, Stage::Ptxas | Stage::Sass)).then_some("1-100"));
+        let cache = Cache::armed(folder.clone(), tools, true);
         cache.put(Stage::Llc, &INPUTS, OUTPUT);
         cache.put(Stage::Ptxas, &INPUTS, OUTPUT);
         cache.put(Stage::Sass, &INPUTS, OUTPUT);
@@ -1454,7 +1194,7 @@ mod tests {
         let cache = cache_in(&folder, "1-100");
         let pasted: [&str; 2] = ["a\0", "b"];
         let shifted: [&str; 2] = ["a", "\0b"];
-        let tool = cache.stamp_of(Stage::Llc);
+        let tool = cache.stamp_of(Stage::Llc).expect("a tool of the test");
         assert_ne!(
             key(Stage::Llc.name(), tool, &pasted),
             key(Stage::Llc.name(), tool, &shifted),

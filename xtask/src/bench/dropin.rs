@@ -19,43 +19,27 @@ use super::{
     Alignment, Layouts, RESULTS_DIR, RUST_SORT, VQSORT, XSS_SORT, markdown_table, measured_table,
 };
 
-/// One row of a table: the element type, the count of values, and the shape of the input,
-/// in the words of the options of `longsort`.
-struct Row {
-    element: &'static str,
-    size: u32,
-    shape: &'static str,
-}
-
-/// The rows of the tables, in the order of the tables: random input of the two
+/// The rows of the tables, in the order of the tables, each as the element type, the count
+/// of values, and the shape of the input, in the words of the options of `longsort`: random input of the two
 /// integer widths from a short slice to a long one, two sizes of a float type, and the
 /// sorted and the nearly sorted input of short slices, where a sort that reads the order
 /// of the input first gains or loses most. Rust's sort reads 16 sorted values faster than
 /// the drop-in sort, and the row of that input stands in the tables too.
-const ROWS: [Row; 13] = [
-    row("u32", 16, "random"),
-    row("u32", 128, "random"),
-    row("u32", 1_000, "random"),
-    row("u32", 1_000_000, "random"),
-    row("u64", 16, "random"),
-    row("u64", 128, "random"),
-    row("u64", 1_000, "random"),
-    row("u64", 1_000_000, "random"),
-    row("f64", 128, "random"),
-    row("f64", 1_000_000, "random"),
-    row("u32", 16, "sorted"),
-    row("u32", 128, "sorted"),
-    row("u32", 128, "nearly-sorted"),
+const ROWS: [(&str, u32, &str); 13] = [
+    ("u32", 16, "random"),
+    ("u32", 128, "random"),
+    ("u32", 1_000, "random"),
+    ("u32", 1_000_000, "random"),
+    ("u64", 16, "random"),
+    ("u64", 128, "random"),
+    ("u64", 1_000, "random"),
+    ("u64", 1_000_000, "random"),
+    ("f64", 128, "random"),
+    ("f64", 1_000_000, "random"),
+    ("u32", 16, "sorted"),
+    ("u32", 128, "sorted"),
+    ("u32", 128, "nearly-sorted"),
 ];
-
-/// `row` returns the row of `size` values of `element` in `shape`.
-const fn row(element: &'static str, size: u32, shape: &'static str) -> Row {
-    Row {
-        element,
-        size,
-        shape,
-    }
-}
 
 /// The implementation `longsort` names the drop-in sort with.
 const DROP_IN: &str = "dropin";
@@ -117,9 +101,9 @@ pub(super) fn run(root: &Path, repetitions: u32, facts: &Facts) -> Result<String
     let target = crate::target_dir(root);
     let light = ["--no-default-features"];
     let layouts = Layouts::build(root, &target, "sortnet-bench", "longsort", &light)?;
-    let processes = super::in_turns(layouts.programs(), |program, turn| {
+    let processes = super::in_turns(&layouts.programs, |program, turn| {
         let mut printed = Vec::new();
-        for row in &ROWS {
+        for row in ROWS {
             let options = options(row, repetitions, turn);
             let text = super::run_pinned(root, program, &options, None)?;
             printed.extend(printed_rows(&text, &STORED[..PRINTED])?);
@@ -148,11 +132,12 @@ pub(super) fn run(root: &Path, repetitions: u32, facts: &Facts) -> Result<String
 }
 
 /// `options` returns the command line of `longsort` that times `row` in the process `turn`.
-fn options(row: &Row, repetitions: u32, turn: super::Turn) -> Vec<String> {
+fn options(row: (&str, u32, &str), repetitions: u32, turn: super::Turn) -> Vec<String> {
+    let (element, size, shape) = row;
     [
-        ("--types", row.element.to_string()),
-        ("--sizes", row.size.to_string()),
-        ("--shapes", row.shape.to_string()),
+        ("--types", element.to_string()),
+        ("--sizes", size.to_string()),
+        ("--shapes", shape.to_string()),
         ("--orders", "ascending".to_string()),
         ("--repetitions", repetitions.to_string()),
         ("--seed", turn.seed.to_string()),
@@ -222,12 +207,12 @@ fn readme_table(
     let mut cpus = BTreeSet::new();
     let mut commits = BTreeSet::new();
     let mut lines = Vec::new();
-    for row in &ROWS {
+    for (element, size, shape) in ROWS {
         let times = [DROP_IN, library, RUST_SORT].map(|implementation| {
             let key = [
-                row.element,
-                &row.size.to_string(),
-                row.shape,
+                element,
+                &size.to_string(),
+                shape,
                 implementation,
                 "ascending",
             ]
@@ -241,9 +226,9 @@ fn readme_table(
             Some((mean, sd))
         });
         let mut cells = vec![
-            format!("`{}`", row.element),
-            grouped(row.size),
-            row.shape.replace('-', " "),
+            format!("`{element}`"),
+            grouped(size),
+            shape.replace('-', " "),
         ];
         cells.extend(in_one_unit(times));
         lines.push(cells);
@@ -357,7 +342,7 @@ mod tests {
     fn a_process_gets_the_seed_and_the_stack_of_the_turn() {
         let turn = super::super::Turn { seed: 7, stack: 64 };
         assert_eq!(
-            options(&row("u32", 16, "random"), 5, turn).join(" "),
+            options(("u32", 16, "random"), 5, turn).join(" "),
             "--types u32 --sizes 16 --shapes random --orders ascending --repetitions 5 \
              --seed 7 --stack-offset 64"
         );

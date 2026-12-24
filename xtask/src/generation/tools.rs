@@ -54,44 +54,6 @@ pub(crate) fn keeps(feature_set: &FeatureSet, only: &[&'static FeatureSet]) -> b
 /// not to the lowering of a network (design decision D8).
 pub(crate) const PIPELINE: &str = "--sortnet-lower-cpu";
 
-/// Who puts the operations of a listing in their order, which is the answer a run
-/// gives to the `ordering` option of [`PIPELINE`] (design decision D5).
-pub(crate) enum Ordering {
-    /// No order pass: the machine scheduler of `llc` puts the operations in an order
-    /// of its own, which takes no account of the memory trips.
-    Machine,
-    /// The order pass of the dialect, whose search keeps the order with the fewest
-    /// memory trips.
-    Trips,
-    /// The order pass with the `overlap` answer of its own tie break: two independent
-    /// chains of compares take turns while the registers hold a value.
-    Overlap,
-}
-
-impl Ordering {
-    /// `word` is the answer this ordering gives to the `ordering` option of
-    /// [`PIPELINE`].
-    fn word(self) -> &'static str {
-        match self {
-            Ordering::Machine => "machine",
-            Ordering::Trips => "trips",
-            Ordering::Overlap => "overlap",
-        }
-    }
-
-    /// `of_method` returns the ordering that the listing of `method` asks for.
-    /// [`Method::Pinned`] asks for the order pass of [`Method::Ordered`] and holds the
-    /// machine scheduler of `llc` off by an `llc` flag of its own ([`KEEP_ORDER`]), so
-    /// the two methods share one run of the pipeline.
-    fn of_method(method: Method) -> Self {
-        match method {
-            Method::Plain => Ordering::Machine,
-            Method::Ordered | Method::Pinned => Ordering::Trips,
-            Method::Overlap => Ordering::Overlap,
-        }
-    }
-}
-
 /// The `llc` flags of every feature set, of every instruction set. The target flags
 /// come from [`Arch`] and from the feature set.
 pub(crate) const LLC_COMMON: [&str; 1] = ["-O3"];
@@ -109,8 +71,8 @@ pub(crate) fn llc_flags(feature_set: &FeatureSet) -> Vec<&'static str> {
 /// `pipeline_run` returns the run of [`PIPELINE`] that lowers one listing of
 /// `feature_set` to the LLVM dialect. The run names the feature set, whose row in the
 /// table of the dialect holds the register width, the register counts and the LLVM
-/// workarounds of the lowering; who orders the operations; and the two answers that the
-/// candidate whose listing it is gives. The pass reads the loop of the multi form off the
+/// workarounds of the lowering; the ordering that `method` asks for; and the two answers that
+/// the candidate of the listing gives. The pass reads the loop of the multi form off the
 /// module, so the run names no form.
 /// The run holds no pass name and no register count of its own, so the order of the
 /// passes and their options live in the dialect (design decision D14), and the
@@ -118,13 +80,24 @@ pub(crate) fn llc_flags(feature_set: &FeatureSet) -> Vec<&'static str> {
 /// (design decision D22) cannot name two different widths for one listing.
 pub(crate) fn pipeline_run(
     feature_set: &FeatureSet,
-    ordering: Ordering,
+    method: Method,
     shares: bool,
     forcing: Option<ForcedLowering>,
 ) -> String {
+    // `machine` leaves the order to the machine scheduler of `llc`, which takes no account of
+    // the memory trips. `trips` runs the order pass of the dialect, whose search keeps the
+    // order with the fewest memory trips. `overlap` runs the order pass with a separate tie
+    // break: two independent chains of compares take turns while the registers hold a value
+    // (design decision D5). The pinned method differs from the ordered method in an `llc` flag
+    // alone ([`KEEP_ORDER`]), so the two methods share one run of the pipeline.
+    let ordering = match method {
+        Method::Plain => "machine",
+        Method::Ordered | Method::Pinned => "trips",
+        Method::Overlap => "overlap",
+    };
     let mut options = vec![
         format!("feature-set={}", feature_set.name),
-        format!("ordering={}", ordering.word()),
+        format!("ordering={ordering}"),
     ];
     if shares {
         options.push(SHARE_SELECT_MASKS.to_string());
@@ -136,19 +109,13 @@ pub(crate) fn pipeline_run(
 }
 
 /// `pipeline_flags` returns the run of [`PIPELINE`] that lowers the listing of
-/// `candidate`, which is [`pipeline_run`] with the two answers of `candidate` and the
-/// ordering that `method` asks for.
+/// `candidate` with `method`: [`pipeline_run`] with the two answers of `candidate`.
 pub(crate) fn pipeline_flags(
     feature_set: &FeatureSet,
     method: Method,
     candidate: &Candidate,
 ) -> String {
-    pipeline_run(
-        feature_set,
-        Ordering::of_method(method),
-        candidate.shares,
-        candidate.forcing,
-    )
+    pipeline_run(feature_set, method, candidate.shares, candidate.forcing)
 }
 
 /// The `llc` flag that keeps the order of the operations that the order pass chose:
@@ -528,9 +495,9 @@ impl Tools<'_> {
         match stage.holder() {
             Holder::SortnetOpt => run_command(self.sortnet_opt, args, stdin.as_bytes(), None),
             Holder::Toolchain => self.toolchain.run(stage.program(), args, stdin.as_bytes()),
-            Holder::Cuda => unreachable!(
-                "the stage of a CUDA tool runs in the GPU route's own measure step, over a \
-                 cubin file rather than over a text"
+            Holder::Cuda | Holder::Rustfmt => unreachable!(
+                "the GPU route runs the CUDA tools over a cubin file, and the generator formats \
+                 the Rust files"
             ),
         }
     }
@@ -555,59 +522,34 @@ pub(crate) fn rustfmt_stamp(root: &Path) -> Option<String> {
     Some(format!("{version}\n{config}"))
 }
 
-/// The formatter of the Rust the run writes: the program, the folder it runs in,
-/// and the cache the run keeps of what it wrote.
-pub(crate) struct Rustfmt<'a> {
-    /// The results an earlier run left, or `None` for a run that caches nothing.
-    cache: &'a Cache,
-    /// The repository, which holds the configuration file the program reads.
-    root: &'a Path,
-}
-
-impl<'a> Rustfmt<'a> {
-    /// `of` returns the formatter of a run over `root`, reading and writing entries
-    /// of `cache` when the run has one.
-    pub(crate) fn of(root: &'a Path, cache: &'a Cache) -> Rustfmt<'a> {
-        Rustfmt { cache, root }
-    }
-
-    /// `all` returns every file of `files` as the formatter writes it, in the order
-    /// of `files`. The files are independent, so the threads pull them off one
-    /// shared counter; only a few run at a time, because each of them holds a file
-    /// of several megabytes in the memory of the program.
-    pub(crate) fn all(&self, files: &[(PathBuf, String)]) -> Result<Vec<Output>, String> {
-        let made = threads::in_order(threads::at_most(FORMATTERS), files.len(), |at| {
-            let (path, text) = &files[at];
-            let text = self.text(text)?;
-            Ok(Output {
-                path: path.clone(),
-                text,
-            })
-        });
-        made.into_iter().collect()
-    }
-
-    /// `text` returns `text` as the formatter writes it: the text an earlier run
-    /// kept for that text under the same flags, the same release of the program and
-    /// the same configuration file, and the program's own answer otherwise.
-    fn text(&self, text: &str) -> Result<String, String> {
-        let inputs: Vec<&str> = RUSTFMT_FLAGS.iter().copied().chain([text]).collect();
-        if let Some(formatted) = self.cache.formatted(&inputs) {
-            return Ok(formatted);
-        }
-        let began = Instant::now();
-        let formatted = toolchain::rustfmt(self.root, text)?;
-        self.cache.ran_formatted(began.elapsed().as_secs_f64());
-        self.cache.put_formatted(&inputs, &formatted);
-        Ok(formatted)
-    }
-}
-
-/// `formatted` returns `text` as the formatter of the generated Rust writes it, the way
-/// [`Rustfmt::text`] does, for a caller that holds the cache of a run and one text of its
-/// own.
+/// `formatted` returns `text` as the formatter of the generated Rust writes the text: the
+/// answer an earlier run left in `cache` for the text under equal flags, an equal release of
+/// the formatter and an equal configuration file, and a new answer of the formatter
+/// otherwise. The formatter runs in `root`, which holds the configuration file.
 pub(crate) fn formatted(root: &Path, cache: &Cache, text: &str) -> Result<String, String> {
-    Rustfmt::of(root, cache).text(text)
+    let inputs: Vec<&str> = RUSTFMT_FLAGS.iter().copied().chain([text]).collect();
+    cached(cache, Stage::Format, &inputs, || {
+        toolchain::rustfmt(root, text)
+    })
+}
+
+/// `formatted_files` returns every `(path, text)` of `files` as [`formatted`] writes the
+/// text, in the order of `files`. The files are independent, so the threads pull the files
+/// off one shared counter; only [`FORMATTERS`] run at a time, because each thread holds a
+/// file of several megabytes in the memory of the program.
+pub(crate) fn formatted_files(
+    root: &Path,
+    cache: &Cache,
+    files: &[(PathBuf, String)],
+) -> Result<Vec<Output>, String> {
+    let made = threads::in_order(threads::at_most(FORMATTERS), files.len(), |at| {
+        let (path, text) = &files[at];
+        Ok(Output {
+            path: path.clone(),
+            text: formatted(root, cache, text)?,
+        })
+    });
+    made.into_iter().collect()
 }
 
 /// `format_package_files` formats the Rust text of every `(path, text)` of `files` and
@@ -616,7 +558,7 @@ pub(crate) fn formatted(root: &Path, cache: &Cache, text: &str) -> Result<String
 /// the files of one package go out on the threads of [`FORMATTERS`].
 pub(crate) fn format_package_files(root: &Path, files: &[(PathBuf, String)]) -> Result<(), String> {
     let cache = Cache::formatter_only(rustfmt_stamp(root).as_deref());
-    for output in Rustfmt::of(root, &cache).all(files)? {
+    for output in formatted_files(root, &cache, files)? {
         crate::files::write_file(&output.text, &output.path)?;
     }
     Ok(())
@@ -823,16 +765,12 @@ fn listed<'a>(
             }
         }
         let earlier = earlier_of_network(&work.candidates);
-        let drops = drops_shared(
-            &work.candidates,
-            &earlier,
-            &Form::ALL.map(|form| lists.get(form).as_slice()),
-        );
+        let drops = drops_shared(&earlier, &Form::ALL.map(|form| lists.get(form).as_slice()));
         for form in Form::ALL {
-            let mut index = 0..;
+            let mut dropped = drops.iter();
             lists
                 .get_mut(form)
-                .retain(|_| index.next().is_some_and(|index: usize| !drops[index]));
+                .retain(|_| dropped.next() == Some(&false));
         }
         feature_sets.push(FeatureSetBuild {
             feature_set: work.feature_set,
@@ -850,21 +788,13 @@ fn listed<'a>(
 /// unmeasured, because one listing has one cost, and the SVE2 copy of it goes
 /// unwritten either way.
 fn model_arm_multi(tools: &Tools, feature_sets: &mut [FeatureSetBuild]) -> Result<(), String> {
-    let Some(sve2_at) = feature_sets
-        .iter()
-        .position(|build| build.feature_set.name == SVE2_SET)
-    else {
-        return Ok(());
-    };
-    let (before, from_sve2) = feature_sets.split_at_mut(sve2_at);
-    let Some(neon) = before
+    // The table of the feature sets holds the NEON row in front of the SVE2 row.
+    let mut arm = feature_sets
         .iter_mut()
-        .find(|build| build.feature_set.name == NEON_SET)
-    else {
+        .filter(|build| [NEON_SET, SVE2_SET].contains(&build.feature_set.name));
+    let (Some(neon), Some(sve2)) = (arm.next(), arm.next()) else {
         return Ok(());
     };
-    let sve2 = &mut from_sve2[0];
-    let (neon_feature_set, sve2_feature_set) = (neon.feature_set, sve2.feature_set);
     for (neon_built, sve2_built) in neon
         .forms
         .get_mut(Form::Multi)
@@ -875,8 +805,8 @@ fn model_arm_multi(tools: &Tools, feature_sets: &mut [FeatureSetBuild]) -> Resul
             continue;
         }
         for (built, feature_set) in [
-            (neon_built, neon_feature_set),
-            (sve2_built, sve2_feature_set),
+            (neon_built, neon.feature_set),
+            (sve2_built, sve2.feature_set),
         ] {
             let Some(model) = feature_set.mca else {
                 continue;
@@ -1009,40 +939,28 @@ fn shared(code: PassOutput, earlier: &[&Arc<PassOutput>]) -> Arc<PassOutput> {
 /// the module stands for the others. [`earlier_of_network`] names the earlier
 /// candidates of a network.
 fn repeats_of(units: &[Unit<'_>], unordered: &[Result<PassOutput, String>]) -> Vec<Option<usize>> {
-    let mut repeats = vec![None; units.len()];
-    let mut from = 0;
-    while let Some(first) = units.get(from) {
-        // The candidates of one form of one feature set of one function.
-        let count = units[from..]
-            .iter()
-            .take_while(|unit| {
-                unit.function == first.function
-                    && unit.work == first.work
-                    && unit.source.form == first.source.form
-            })
-            .count();
-        let candidates: Vec<Candidate<'_>> = units[from..from + count]
-            .iter()
-            .map(|unit| unit.source.candidate)
-            .collect();
+    let mut repeats = Vec::with_capacity(units.len());
+    // The candidates of one form of one feature set of one function.
+    let one_form = |a: &Unit<'_>, b: &Unit<'_>| {
+        (a.function, a.work, a.source.form) == (b.function, b.work, b.source.form)
+    };
+    for group in units.chunk_by(one_form) {
+        let codes = &unordered[repeats.len()..];
+        let module = |at: usize| codes[at].as_ref().ok().map(|code| &code.llvm_mlir);
+        let candidates: Vec<Candidate<'_>> =
+            group.iter().map(|unit| unit.source.candidate).collect();
         for (index, earlier) in earlier_of_network(&candidates).into_iter().enumerate() {
-            let Ok(code) = &unordered[from + index] else {
-                continue;
-            };
-            repeats[from + index] = earlier.into_iter().find(|&at| {
-                unordered[from + at]
-                    .as_ref()
-                    .is_ok_and(|other| other.llvm_mlir == code.llvm_mlir)
-            });
+            let own = module(index);
+            let gave = |&at: &usize| own.is_some() && module(at) == own;
+            repeats.push(earlier.into_iter().find(gave));
         }
-        from += count;
     }
     repeats
 }
 
 /// `lowered_many` runs [`PIPELINE`] with the ordering of `method` on the stage 1 of
 /// each unit that `wanted` names by the place in `units`, and translates each result
-/// to LLVM IR. The answer holds one code per place, in the order of `wanted`. One run
+/// to LLVM IR. The places of `wanted` ascend, and the answer holds one code per place. One run
 /// of a tool takes one set of flags, so the units that ask for one run of the pipeline
 /// share the batches of [`Tools::run_many`], and one call translates the results of
 /// every run.
@@ -1053,48 +971,30 @@ fn lowered_many(
     method: Method,
 ) -> Vec<Result<PassOutput, String>> {
     let mut runs: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (at, &unit) in wanted.iter().enumerate() {
-        let unit = &units[unit];
+    for &at in wanted {
+        let unit = &units[at];
         let pipeline = pipeline_flags(unit.feature_set, method, &unit.source.candidate);
         runs.entry(pipeline).or_default().push(at);
     }
-    let mut llvm_mlir: Vec<Option<Result<String, String>>> = vec![None; wanted.len()];
-    for (pipeline, members) in &runs {
-        let inputs: Vec<Input<'_>> = members
-            .iter()
-            .map(|&at| {
-                let source = &units[wanted[at]].source;
-                Input {
-                    text: &source.stage1,
-                    symbol: &source.name,
-                }
-            })
-            .collect();
-        let made = tools.run_many(Stage::Opt, &[pipeline.as_str()], &inputs);
-        for (&at, made) in members.iter().zip(made) {
-            llvm_mlir[at] = Some(made);
-        }
-    }
-    let llvm_mlir: Vec<Result<String, String>> = llvm_mlir
-        .into_iter()
-        .map(|made| made.expect("every wanted unit stands in one run of the pipeline"))
-        .collect();
-    let ll = {
-        let inputs: Vec<Input<'_>> = llvm_mlir
-            .iter()
-            .zip(wanted)
-            .filter_map(|(made, &unit)| {
-                made.as_ref().ok().map(|text| Input {
-                    text,
-                    symbol: &units[unit].source.name,
-                })
-            })
-            .collect();
-        tools.run_many(Stage::Translate, &[TO_LLVM_IR], &inputs)
+    let input = |at: usize, text| Input {
+        text,
+        symbol: &units[at].source.name,
     };
+    let mut llvm_mlir: BTreeMap<usize, Result<String, String>> = BTreeMap::new();
+    for (pipeline, members) in runs {
+        let stage1 = |&at: &usize| input(at, &units[at].source.stage1);
+        let inputs: Vec<Input<'_>> = members.iter().map(stage1).collect();
+        let made = tools.run_many(Stage::Opt, &[pipeline.as_str()], &inputs);
+        llvm_mlir.extend(members.into_iter().zip(made));
+    }
+    let inputs: Vec<Input<'_>> = llvm_mlir
+        .iter()
+        .filter_map(|(&at, made)| Some(input(at, made.as_ref().ok()?)))
+        .collect();
+    let ll = tools.run_many(Stage::Translate, &[TO_LLVM_IR], &inputs);
     let mut ll = ll.into_iter();
     llvm_mlir
-        .into_iter()
+        .into_values()
         .map(|llvm_mlir| {
             let llvm_mlir = llvm_mlir?;
             let ll = ll.next().expect("every lowered unit has a translation")?;
@@ -1116,32 +1016,30 @@ fn built<'a>(
     code: Code,
     own_form: &[Built<'a>],
 ) -> Result<Built<'a>, String> {
-    let Source {
-        candidate,
-        name,
-        stage1,
-        form,
-    } = source;
-    let Candidate {
-        variant,
-        shares,
-        forcing,
-    } = candidate;
-    let Code { unordered, orders } = code;
-    let listings = match orders {
+    let listings = match code.orders {
         Orders::Repeats(earlier) => own_form[earlier].listings.clone(),
         Orders::Own {
             ordered,
             overlapped,
-        } => listings_of(tools, feature_set, form, &unordered, &ordered, &overlapped)?,
+        } => {
+            let unordered = &code.unordered;
+            listings_of(
+                tools,
+                feature_set,
+                source.form,
+                unordered,
+                &ordered,
+                &overlapped,
+            )?
+        }
     };
     Ok(Built {
-        variant,
-        name,
-        stage1,
+        variant: source.candidate.variant,
+        name: source.name,
+        stage1: source.stage1,
         listings,
-        shares,
-        forcing,
+        shares: source.candidate.shares,
+        forcing: source.candidate.forcing,
     })
 }
 

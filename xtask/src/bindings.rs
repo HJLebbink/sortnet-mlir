@@ -141,11 +141,11 @@ pub(crate) fn drop_in_feature_set() -> &'static FeatureSet {
         .expect("a CPU feature set holds the masked move the drop-in form needs")
 }
 
-/// `bound_feature_sets` returns the CPU feature sets that have a crate and a bindings file:
-/// every feature set, because `sortnet-mlir` depends on the crates of the x86 feature sets on
-/// x86-64 and on the crates of the Arm feature sets on AArch64 Linux.
-pub(crate) fn bound_feature_sets() -> impl Iterator<Item = &'static FeatureSet> {
-    FEATURE_SETS.iter()
+/// `has_drop_in` tells whether `function` is a plain sort with a masked listing, which the
+/// drop-in sort of design decision D21 calls.
+fn has_drop_in(function: &Function) -> bool {
+    let forms = function.forms(drop_in_feature_set());
+    function.family() == Kind::Sort && forms.contains(&Form::Pointer)
 }
 
 /// The `cfg` that compiles the declarations of a feature set only where its listings run. The
@@ -179,13 +179,9 @@ fn feature_check(feature_set: &FeatureSet) -> String {
         .into_iter()
         .map(|name| format!("std::arch::is_x86_feature_detected!(\"{name}\")"))
         .collect();
-    let mut text = String::new();
-    text.push_str(cfg_of(feature_set));
-    // Writing to a String cannot fail.
-    let _ = write!(
-        text,
+    format!(
         "\
-/// `{FEATURE_CHECK}` returns whether the processor has every feature that the listings
+{}/// `{FEATURE_CHECK}` returns whether the processor has every feature that the listings
 /// of this feature set may use. `cargo xtask gen` writes these checks from the `llc`
 /// flags of the feature set.
 pub(super) fn {FEATURE_CHECK}() -> bool {{
@@ -193,9 +189,9 @@ pub(super) fn {FEATURE_CHECK}() -> bool {{
 }}
 
 ",
+        cfg_of(feature_set),
         checks.join("\n    && ")
-    );
-    text
+    )
 }
 
 /// `extern_header` returns the comment and the opening line of the extern block of
@@ -255,7 +251,6 @@ pub(crate) fn feature_set_rs(
         .iter()
         .map(|function| emitters(function, feature_set, scope))
         .collect();
-    let mut names: Vec<&str> = Vec::new();
     // The method of the aligned form takes an `Aligned` array, and a multi form has a
     // method that takes a slice of them. The methods of the pointer form take plain
     // slices.
@@ -263,21 +258,23 @@ pub(crate) fn feature_set_rs(
         Form::Aligned | Form::Multi => true,
         Form::Pointer | Form::Parts => false,
     };
-    if built.iter().any(|function| {
-        kept_forms(function, feature_set, scope)
+    let aligned = |function: &&Function| {
+        let forms = kept_forms(function, feature_set, scope);
+        forms.iter().any(takes_aligned)
+    };
+    let sorts = |ty: &str| {
+        built
             .iter()
-            .any(takes_aligned)
-    }) {
-        names.push("Aligned");
-    }
-    for newtype in ["BF16", "F16"] {
-        if built
-            .iter()
-            .any(|function| function.element().rust_type() == newtype)
-        {
-            names.push(newtype);
-        }
-    }
+            .any(|function| function.element().rust_type() == ty)
+    };
+    let names: Vec<&str> = [
+        ("Aligned", built.iter().any(aligned)),
+        ("BF16", sorts("BF16")),
+        ("F16", sorts("F16")),
+    ]
+    .into_iter()
+    .filter_map(|(name, used)| used.then_some(name))
+    .collect();
     let mut text = banner(Comment::Line("//"), None);
     // Writing to a String cannot fail.
     let _ = writeln!(text, "\nuse crate::{};", feature_set.token);

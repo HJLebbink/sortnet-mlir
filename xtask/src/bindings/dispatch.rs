@@ -33,33 +33,18 @@ pub(crate) fn padded_sorts_rs(functions: &[Function]) -> String {
            // descending order, and per size the ascending and the descending method of a\n\
            // capability token.\n\
            padded_sorts! {\n";
-    for element in Element::ALL {
+    for element in dispatched_elements(functions) {
         let longest = longest_padded_sort(element.bits());
-        let mut sizes: BTreeMap<u16, [String; 2]> = BTreeMap::new();
-        for function in functions
-            .iter()
-            .filter(|function| function.element() == element && function.family() == Kind::Sort)
-            .filter(|function| function.length() <= longest)
-            .filter(|function| {
-                function
-                    .forms(drop_in_feature_set())
-                    .contains(&Form::Pointer)
-            })
-        {
-            let method = match catalog::padded_form(element, function.length()) {
-                Some(Form::Parts) => function.form_method(Form::Parts),
-                Some(_) => function.method.clone(),
-                None => continue,
-            };
-            sizes.entry(function.length()).or_default()[end_of(function.order)] = method;
-        }
-        if sizes.is_empty() {
-            continue;
-        }
-        let [last, first] = Order::ALL.map(|order| {
-            let bits = element.last_bits(order) as u64 & (u64::MAX >> (64 - element.bits()));
-            format!("{bits:#X}")
-        });
+        let sizes = methods_by_size(
+            functions
+                .iter()
+                .filter(|function| function.element() == element && has_drop_in(function))
+                .filter(|function| function.length() <= longest)
+                .filter_map(|function| {
+                    Some((function, catalog::padded_form(element, function.length())?))
+                }),
+        );
+        let [last, first] = Order::ALL.map(|order| format!("{:#X}", last_bits(element, order)));
         // Writing to a String cannot fail.
         let _ = writeln!(text, "    {}, {last}, {first} {{", element.rust_type());
         for (&size, [ascending, descending]) in &sizes {
@@ -96,48 +81,25 @@ impl DropInPlan {
     /// run, which names the listing, because a picker that guessed would choose a size
     /// nobody measured.
     pub(crate) fn of(functions: &[Function], cycles: &ModelledCycles) -> Result<Self, String> {
-        let feature_set = drop_in_feature_set();
-        let masked = |function: &Function| {
-            function.family() == Kind::Sort && function.forms(feature_set).contains(&Form::Pointer)
-        };
         let mut taken = BTreeMap::new();
-        for element in Element::ALL {
-            // The cycles one call costs in the model, by size, one map per end of the
-            // order. The picker reads them, so every masked listing of the type has to
-            // hold a row.
-            let mut modelled: [BTreeMap<u16, f64>; 2] = [BTreeMap::new(), BTreeMap::new()];
+        for element in dispatched_elements(functions) {
+            // The cycles one call costs in the model, by size, one map per end of the order.
+            let mut modelled = [BTreeMap::new(), BTreeMap::new()];
             for function in functions
                 .iter()
-                .filter(|function| function.element() == element && masked(function))
+                .filter(|function| function.element() == element && has_drop_in(function))
             {
                 let listing = drop_in_row(function);
-                let Some(cost) = cycles.of_listing(&listing) else {
-                    return Err(format!(
+                let cost = cycles.of_listing(&listing).ok_or_else(|| {
+                    format!(
                         "{listing}: the {} feature set has no llvm-mca row, so the drop-in \
                          picker has no cost to compare it with",
-                        feature_set.title
-                    ));
-                };
+                        drop_in_feature_set().title
+                    )
+                })?;
                 modelled[end_of(function.order)].insert(function.length(), cost);
             }
-            // The longest slice the dispatchers of the type sort. A longer one has no
-            // size to go to, which leaves it to the caller, whose sort is Rust's own.
-            let Some(&largest) = modelled
-                .iter()
-                .filter_map(|end| end.keys().next_back())
-                .max()
-            else {
-                continue;
-            };
-            let mut ends = [BTreeMap::new(), BTreeMap::new()];
-            for order in Order::ALL {
-                let end = end_of(order);
-                for length in 2..=largest {
-                    if let Some(size) = cheapest(&modelled[end], length) {
-                        ends[end].insert(length, size);
-                    }
-                }
-            }
+            let ends = modelled.map(|costs| by_length(|length| cheapest(&costs, length)));
             taken.insert(element.name(), ends);
         }
         Ok(DropInPlan { taken })
@@ -146,9 +108,11 @@ impl DropInPlan {
     /// `calls` tells whether at least one dispatcher calls the masked listing of `element`
     /// at `size`, in either end of the order.
     pub(crate) fn calls(&self, element: Element, size: u16) -> bool {
-        self.taken.get(element.name()).is_some_and(|ends| {
+        let ends = self.taken.get(element.name());
+        ends.is_some_and(|ends| {
             ends.iter()
-                .any(|end| end.values().any(|&called| called == size))
+                .flat_map(BTreeMap::values)
+                .any(|&called| called == size)
         })
     }
 
@@ -197,7 +161,6 @@ pub(crate) fn dispatch_rs(functions: &[Function], plan: &DropInPlan) -> String {
         "use crate::dropin::Order;\n\
          use crate::{{drop_in, Avx512}};\n",
     );
-    let feature_set = drop_in_feature_set();
     for element in dispatched_elements(functions) {
         // Only the sizes a picker calls need a function of their own, which are the sizes
         // whose masked listing the run writes: the file declares none whose arm no length
@@ -208,7 +171,8 @@ pub(crate) fn dispatch_rs(functions: &[Function], plan: &DropInPlan) -> String {
             functions
                 .iter()
                 .filter(|function| function.element() == element)
-                .filter(|function| drop_in_kept(function, feature_set, Scope::All(plan))),
+                .filter(|function| drop_in_kept(function, Scope::All(plan)))
+                .map(|function| (function, Form::Pointer)),
         );
         for (size, [ascending, descending]) in &sizes {
             // rustfmt joins the lines of each signature again, so the template
@@ -244,15 +208,8 @@ pub(crate) fn dispatch_rs(functions: &[Function], plan: &DropInPlan) -> String {
              \x20    match (order, values.len()) {{",
         );
         for order in Order::ALL {
-            // The lengths that go to one size share one arm.
-            for (first, last, size) in plan.arms(element, order) {
-                let pattern = arm_pattern(first, last);
-                let _ = writeln!(
-                    text,
-                    "        (Order::{}, {pattern}) => sort_{name}_{size}(cpu, values, order),",
-                    order.variant()
-                );
-            }
+            let arms = plan.arms(element, order);
+            push_arms(&mut text, order, &arms, &format!("sort_{name}"), "values");
         }
         let _ = write!(text, "        _ => false,\n    }}\n}}\n");
     }
@@ -273,28 +230,43 @@ fn dispatch_header(uses: &str) -> String {
         + uses
 }
 
-/// `methods_by_size` returns the drop-in methods of `functions` by size, in size order:
+/// `methods_by_size` returns the methods of the forms of `functions` by size, in size order:
 /// the ascending method first and the descending method behind it. A method stays an
 /// empty string where `functions` holds no function of its order, which is how a scope
 /// that leaves the listing of that order out reaches a dispatcher.
 fn methods_by_size<'a>(
-    functions: impl Iterator<Item = &'a Function>,
+    functions: impl Iterator<Item = (&'a Function, Form)>,
 ) -> BTreeMap<u16, [String; 2]> {
     let mut sizes: BTreeMap<u16, [String; 2]> = BTreeMap::new();
-    for function in functions {
+    for (function, form) in functions {
         sizes.entry(function.length()).or_default()[end_of(function.order)] =
-            function.form_method(Form::Pointer);
+            function.form_method(form);
     }
     sizes
 }
 
-/// `arm_pattern` returns the pattern of an arm of a picker that takes the lengths `first`
-/// to `last`: the one length where the two are equal, and the range of them otherwise.
-fn arm_pattern(first: u16, last: u16) -> String {
-    if first == last {
-        first.to_string()
-    } else {
-        format!("{first}..={last}")
+/// `push_arms` writes the arms of a picker in `order` to `text`: one arm per group of
+/// lengths that go to one size, which calls the function `name` of the size with
+/// `arguments`.
+fn push_arms(
+    text: &mut String,
+    order: Order,
+    arms: &[(u16, u16, u16)],
+    name: &str,
+    arguments: &str,
+) {
+    for &(first, last, size) in arms {
+        let lengths = if first == last {
+            first.to_string()
+        } else {
+            format!("{first}..={last}")
+        };
+        // Writing to a String cannot fail.
+        let _ = writeln!(
+            text,
+            "        (Order::{}, {lengths}) => {name}_{size}(cpu, {arguments}, order),",
+            order.variant()
+        );
     }
 }
 
@@ -326,6 +298,14 @@ pub(super) fn drop_in_row(function: &Function) -> String {
     catalog::ListingId::of_form(function, Form::Pointer, drop_in_feature_set()).symbol()
 }
 
+/// `by_length` returns the size that each length goes to, from two values up to the longest
+/// length that `size_of` names a size for. Below two values there is nothing to sort.
+fn by_length(size_of: impl Fn(u16) -> Option<u16>) -> BTreeMap<u16, u16> {
+    (2..)
+        .map_while(|length| Some((length, size_of(length)?)))
+        .collect()
+}
+
 /// `runs` returns the groups of consecutive lengths that go to one size: the first
 /// length of a group, its last length, and the size they go to.
 fn runs(taken: &BTreeMap<u16, u16>) -> Vec<(u16, u16, u16)> {
@@ -347,16 +327,11 @@ fn runs(taken: &BTreeMap<u16, u16>) -> Vec<(u16, u16, u16)> {
 /// feature sets, so the drop-in sort leaves their slices to Rust's sort (design
 /// decisions D3 and D21).
 pub(super) fn dispatched_elements(functions: &[Function]) -> Vec<Element> {
-    let feature_set = drop_in_feature_set();
-    let kept = |function: &Function| {
-        function.family() == Kind::Sort && function.forms(feature_set).contains(&Form::Pointer)
-    };
     Element::ALL
         .into_iter()
         .filter(|element| {
-            functions
-                .iter()
-                .any(|function| function.element() == *element && kept(function))
+            let mut kept = functions.iter().filter(|function| has_drop_in(function));
+            kept.any(|function| function.element() == *element)
         })
         .collect()
 }
@@ -459,20 +434,19 @@ pub(crate) fn kv_dispatch_rs(functions: &[Function]) -> String {
          /// [`LARGEST_KV_GENERATED`] holds.\n\
          pub(crate) const SECOND_LARGEST_KV_GENERATED: usize = {second_largest};\n"
     );
-    let feature_set = drop_in_feature_set();
     for (element, carried) in KV_DROP_IN_PAIRS {
         let kept = |function: &Function| {
             function.family() == Kind::KeyValue
                 && function.element() == element
                 && function.carried() == Some(carried)
-                && function.forms(feature_set).contains(&Form::Pointer)
+                && function
+                    .forms(drop_in_feature_set())
+                    .contains(&Form::Pointer)
         };
         let (key, value) = (element.rust_type(), carried.rust_type());
         let name = pair_name(element, carried);
-        let sizes = methods_by_size(functions.iter().filter(|function| kept(function)));
-        // The longest pair a dispatcher of this pair of types sorts, which is also the
-        // count of values its buffer of carried values holds.
-        let longest = sizes.keys().next_back().copied().unwrap_or(0);
+        let kept = functions.iter().filter(|function| kept(function));
+        let sizes = methods_by_size(kept.map(|function| (function, Form::Pointer)));
         let _ = writeln!(
             text,
             "\n/// `sort_kv_{name}` sorts `keys` in `order` and moves the value of `values`\n\
@@ -484,24 +458,17 @@ pub(crate) fn kv_dispatch_rs(functions: &[Function]) -> String {
              \x20    match (order, keys.len()) {{",
         );
         // The size each length goes to: the smallest size that holds the length, which is
-        // the same size in both orders. Below two pairs there is nothing to sort.
-        let mut taken: BTreeMap<u16, u16> = BTreeMap::new();
-        for length in 2..=longest {
-            if let Some(&size) = sizes.keys().find(|&&size| size >= length) {
-                taken.insert(length, size);
-            }
-        }
-        // The lengths that go to one size share one arm.
-        let arms = runs(&taken);
+        // the same size in both orders.
+        let smallest = |length| sizes.range(length..).next().map(|(&size, _)| size);
+        let arms = runs(&by_length(smallest));
         for order in Order::ALL {
-            for &(first, last, size) in &arms {
-                let pattern = arm_pattern(first, last);
-                let _ = writeln!(
-                    text,
-                    "        (Order::{}, {pattern}) => sort_kv_{name}_{size}(cpu, keys, values, order),",
-                    order.variant()
-                );
-            }
+            push_arms(
+                &mut text,
+                order,
+                &arms,
+                &format!("sort_kv_{name}"),
+                "keys, values",
+            );
         }
         let _ = write!(text, "        _ => false,\n    }}\n}}\n");
         // Every size is the smallest one that holds its own length, so an arm calls each
@@ -584,6 +551,12 @@ fn key_compare(element: Element) -> String {
     format!("|a: &{ty}, b: &{ty}| a.cmp(b)")
 }
 
+/// `last_bits` returns the bits of [`Element::last_bits`], which answers with a signed number
+/// of 128 bits, as the bits of one value of the type.
+fn last_bits(element: Element, order: Order) -> u64 {
+    element.last_bits(order) as u64 & (u64::MAX >> (64 - element.bits()))
+}
+
 /// `last_key` returns the literal of the key that sorts last in `order` for `element`, which
 /// is the key a masked read puts into every lane behind the count of pairs (design decision
 /// D21). For an integer that is its greatest key ascending and its least one descending. For
@@ -601,11 +574,8 @@ fn last_key(element: Element, order: Order) -> String {
         };
         return format!("{ty}::{end}");
     }
-    let width = element.bits() as usize;
-    // `last_bits` answers with a signed number of 128 bits, so the mask keeps the bits
-    // of one value of the type.
-    let bits = element.last_bits(order) as u64 & (u64::MAX >> (64 - width));
-    let digits = format!("{bits:0digits$X}", digits = width / 4);
+    let width = usize::from(element.bits() / 4);
+    let digits = format!("{:0width$X}", last_bits(element, order));
     let grouped = digits
         .as_bytes()
         .chunks(4)

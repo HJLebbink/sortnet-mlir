@@ -2,44 +2,32 @@ use super::*;
 use crate::fixtures;
 use sortnet_network::Pair;
 
-/// A function of 3 values with a network of 4 pads the keys of the function to 4,
-/// sorts the padded keys, and stores only the 3 values of the function.
-fn padded_function(element: Element) -> (Function, Variant) {
-    let pairs = |list: &[(u16, u16)]| -> Vec<Pair> {
-        list.iter()
-            .map(|&(lo, hi)| Pair::new(lo, hi).unwrap())
-            .collect()
+/// `padded_sort` returns the stage-1 function of `form` of a sort of 3 values with a network of
+/// 4: the function pads the keys to 4, sorts the padded keys, and stores the 3 values alone.
+fn padded_sort(element: Element, form: Form) -> String {
+    let layers = [&[(0, 2), (1, 3)][..], &[(0, 1), (2, 3)], &[(1, 2)]];
+    let pairs = |layer: &[(u16, u16)]| -> Vec<Pair> {
+        let pairs = layer.iter().map(|&(lo, hi)| Pair::new(lo, hi).unwrap());
+        pairs.collect()
     };
-    let network = Network::new(
-        4,
-        vec![
-            pairs(&[(0, 2), (1, 3)]),
-            pairs(&[(0, 1), (2, 3)]),
-            pairs(&[(1, 2)]),
-        ],
-    )
-    .unwrap();
-    let variant = Variant {
-        network,
-        source: Source::Matrix {
-            columns: Columns::File {
-                path: "data/sort-002.txt".to_string(),
-            },
+    let columns = Columns::File {
+        path: "data/sort-002.txt".to_string(),
+    };
+    let variant = Variant::new(
+        Network::new(4, layers.map(pairs).to_vec()).unwrap(),
+        Source::Matrix {
+            columns,
             registers: 2,
             lanes: 2,
         },
-        selection: None,
-    };
-    let feature_sets = feature_sets_of(element);
-    let count = feature_sets.len();
-    let function = Function::base(
-        ListingKind::Sort { element, length: 3 },
-        Order::Ascending,
-        true,
-        feature_sets,
-        Function::single_candidate(variant.clone(), count),
     );
-    (function, variant)
+    let feature_sets = feature_sets_of(element);
+    let candidates = Function::single_candidate(variant.clone(), feature_sets.len());
+    let kind = ListingKind::Sort { element, length: 3 };
+    let function = Function::base(kind, Order::Ascending, true, feature_sets, candidates);
+    let text = function.stage1(&variant, form);
+    let at = text.find("func.func").expect("the text holds a function");
+    text[at..].trim_end().to_string() + "\n"
 }
 
 /// The drop-in form pads a masked read in the bits domain, where the read
@@ -62,186 +50,142 @@ fn the_padding_bits_of_a_masked_read_map_to_the_key_that_sorts_last() {
     }
 }
 
+/// The aligned form reads and stores exactly the values of the array at the 64-byte boundary
+/// of design decision D6, and the filler holds the key that sorts last.
+#[test]
+fn a_padded_sort_stores_only_its_own_values() {
+    assert_eq!(
+        padded_sort(Element::I32, Form::Aligned),
+        r#"func.func @sortnet_sort_i32_3_asc(%values: memref<3xi32>) {
+  %c0 = arith.constant 0 : index
+  %filler = arith.constant dense<2147483647> : vector<4xi32>
+  %input = vector.load %values[%c0] {alignment = 64} : memref<3xi32>, vector<3xi32>
+  %padded = vector.insert_strided_slice %input, %filler {offsets = [0], strides = [1]} : vector<3xi32> into vector<4xi32>
+  %sorted_padded = sortnet.apply %padded {network = #network4, order = ascending, signedness = signed} : vector<4xi32>
+  %sorted = vector.extract_strided_slice %sorted_padded {offsets = [0], sizes = [3], strides = [1]} : vector<4xi32> to vector<3xi32>
+  vector.store %sorted, %values[%c0] {alignment = 64} : memref<3xi32>, vector<3xi32>
+  return
+}
+"#
+    );
+}
+
 /// The drop-in form of a padded function reads and writes at the width of the
 /// slice, under a mask of the length, and pads the read values up to the width of
 /// the network, so the network never sees a lane the caller does not own (design
-/// decisions D4 and D21).
+/// decisions D4 and D21). The form of a float reads and writes the bits of the values, which
+/// the key map of design decision D3 takes, so the form holds no bitcast.
 #[test]
 fn the_drop_in_form_moves_only_the_values_of_the_slice() {
-    let (function, variant) = padded_function(Element::U32);
-    let text = function.stage1(&variant, Form::Pointer);
-    assert!(text.contains(
-        "func.func @sortnet_sort_u32_3_asc_ptr(%values: memref<3xi32>, %length: index) {"
-    ));
-    assert!(text.contains("  %mask = vector.create_mask %length : vector<3xi1>\n"));
-    assert!(text.contains("  %pad = arith.constant -1 : i32\n"));
-    assert!(text.contains("  %input = vector.transfer_read %values[%c0], %pad, %mask {in_bounds = [true]} : memref<3xi32>, vector<3xi32>\n"));
-    assert!(text.contains("  %padded = vector.insert_strided_slice %input, %filler {offsets = [0], strides = [1]} : vector<3xi32> into vector<4xi32>\n"));
-    assert!(text.contains("  %sorted_padded = sortnet.apply %padded {network = #network4, order = ascending, signedness = unsigned} : vector<4xi32>\n"));
-    assert!(text.contains("  %sorted = vector.extract_strided_slice %sorted_padded {offsets = [0], sizes = [3], strides = [1]} : vector<4xi32> to vector<3xi32>\n"));
-    assert!(text.contains("  vector.transfer_write %sorted, %values[%c0], %mask {in_bounds = [true]} : vector<3xi32>, memref<3xi32>\n"));
+    for (element, expected) in [
+        (
+            Element::U32,
+            r#"func.func @sortnet_sort_u32_3_asc_ptr(%values: memref<3xi32>, %length: index) {
+  %c0 = arith.constant 0 : index
+  %filler = arith.constant dense<-1> : vector<4xi32>
+  %pad = arith.constant -1 : i32
+  %mask = vector.create_mask %length : vector<3xi1>
+  %input = vector.transfer_read %values[%c0], %pad, %mask {in_bounds = [true]} : memref<3xi32>, vector<3xi32>
+  %padded = vector.insert_strided_slice %input, %filler {offsets = [0], strides = [1]} : vector<3xi32> into vector<4xi32>
+  %sorted_padded = sortnet.apply %padded {network = #network4, order = ascending, signedness = unsigned} : vector<4xi32>
+  %sorted = vector.extract_strided_slice %sorted_padded {offsets = [0], sizes = [3], strides = [1]} : vector<4xi32> to vector<3xi32>
+  vector.transfer_write %sorted, %values[%c0], %mask {in_bounds = [true]} : vector<3xi32>, memref<3xi32>
+  return
 }
-
-/// The drop-in form of a float reads the bits of the values of the float, which
-/// is what the key map of design decision D3 maps, so the form needs no bitcast at
-/// either end.
-#[test]
-fn the_drop_in_form_of_a_float_sorts_the_bits_it_reads() {
-    let (function, variant) = padded_function(Element::F32);
-    let text = function.stage1(&variant, Form::Pointer);
-    assert!(text.contains("  %input_bits = vector.transfer_read %values[%c0], %pad, %mask {in_bounds = [true]} : memref<3xi32>, vector<3xi32>\n"));
-    assert!(text.contains("  %pad = arith.constant 2147483647 : i32\n"));
-    assert!(text.contains("  %padded_keys = vector.insert_strided_slice %keys, %filler {offsets = [0], strides = [1]} : vector<3xi32> into vector<4xi32>\n"));
-    assert!(text.contains(
-        "  %sorted_keys = vector.extract_strided_slice %sorted_padded_keys {offsets = [0], \
-         sizes = [3], strides = [1]} : vector<4xi32> to vector<3xi32>\n"
-    ));
-    assert!(text.contains("  vector.transfer_write %sorted_bits, %values[%c0], %mask {in_bounds = [true]} : vector<3xi32>, memref<3xi32>\n"));
-    assert!(
-        !text.contains("arith.bitcast"),
-        "the drop-in form reads the bits of a float, so nothing bitcasts\n{text}"
-    );
+"#,
+        ),
+        (
+            Element::F32,
+            r#"func.func @sortnet_sort_f32_3_asc_ptr(%values: memref<3xi32>, %length: index) {
+  %c0 = arith.constant 0 : index
+  %sign_shift = arith.constant dense<31> : vector<3xi32>
+  %one = arith.constant dense<1> : vector<3xi32>
+  %filler = arith.constant dense<2147483647> : vector<4xi32>
+  %pad = arith.constant 2147483647 : i32
+  %mask = vector.create_mask %length : vector<3xi1>
+  %input_bits = vector.transfer_read %values[%c0], %pad, %mask {in_bounds = [true]} : memref<3xi32>, vector<3xi32>
+  %input_sign = arith.shrsi %input_bits, %sign_shift : vector<3xi32>
+  %input_flip = arith.shrui %input_sign, %one : vector<3xi32>
+  %keys = arith.xori %input_bits, %input_flip : vector<3xi32>
+  %padded_keys = vector.insert_strided_slice %keys, %filler {offsets = [0], strides = [1]} : vector<3xi32> into vector<4xi32>
+  %sorted_padded_keys = sortnet.apply %padded_keys {network = #network4, order = ascending, signedness = signed} : vector<4xi32>
+  %sorted_keys = vector.extract_strided_slice %sorted_padded_keys {offsets = [0], sizes = [3], strides = [1]} : vector<4xi32> to vector<3xi32>
+  %sorted_sign = arith.shrsi %sorted_keys, %sign_shift : vector<3xi32>
+  %sorted_flip = arith.shrui %sorted_sign, %one : vector<3xi32>
+  %sorted_bits = arith.xori %sorted_keys, %sorted_flip : vector<3xi32>
+  vector.transfer_write %sorted_bits, %values[%c0], %mask {in_bounds = [true]} : vector<3xi32>, memref<3xi32>
+  return
 }
-
-/// The multi form of design decision D17 sorts every array inside the body of
-/// one loop. The pointer arrives as the static memref of the first array,
-/// because the bare-pointer calling convention passes a pointer and nothing
-/// else, and the cast widens the memref to the `count * stride` values the multi
-/// spans. Each array is read and written unaligned at the offset of the array,
-/// always exactly the `n` values the array owns (design decision D4).
-#[test]
-fn the_multi_form_sorts_every_array_of_its_loop() {
-    let (function, variant) = padded_function(Element::U32);
-    let text = function.stage1(&variant, Form::Multi);
-    assert!(
-        text.contains(
-            "func.func @sortnet_sort_u32_3_asc_multi(%first: memref<3xi32>, %count: index, \
-             %stride: index) {\n"
+"#,
         ),
-        "{text}"
-    );
-    assert!(
-        text.contains("  %span = arith.muli %count, %stride : index\n"),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "  %values = memref.reinterpret_cast %first to offset: [0], sizes: [%span], \
-             strides: [1] : memref<3xi32> to memref<?xi32>\n"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "  scf.for %array = %c0 to %count step %c1 {\n    \
-             %offset = arith.muli %array, %stride : index\n"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains("    %input = vector.load %values[%offset] : memref<?xi32>, vector<3xi32>\n"),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "    %padded = vector.insert_strided_slice %input, %filler {offsets = [0], \
-             strides = [1]} : vector<3xi32> into vector<4xi32>\n"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "    %sorted = vector.extract_strided_slice %sorted_padded {offsets = [0], \
-             sizes = [3], strides = [1]} : vector<4xi32> to vector<3xi32>\n"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "    vector.store %sorted, %values[%offset] : memref<?xi32>, vector<3xi32>\n  \
-             }\n  return\n}\n"
-        ),
-        "{text}"
-    );
-}
-
-/// What the loop moves stays outside the loop: the constants of the network are
-/// loop invariants, so the loop holds the load, the network, and the store
-/// of one array and nothing else that the aligned form does not hold too.
-#[test]
-fn the_multi_form_keeps_the_constants_out_of_its_loop() {
-    let (function, variant) = padded_function(Element::U32);
-    let text = function.stage1(&variant, Form::Multi);
-    let (_, loop_body) = text
-        .split_once("scf.for %array")
-        .expect("the multi form holds a loop");
-    let body = loop_body
-        .split_once('{')
-        .unwrap()
-        .1
-        .split_once('}')
-        .unwrap()
-        .0;
-    for invariant in ["%c0 = ", "%c1 = ", "%filler = ", "#network4 = "] {
-        assert!(
-            !body.contains(invariant),
-            "the loop of the multi form recomputes {invariant}:\n{text}"
-        );
+    ] {
+        assert_eq!(padded_sort(element, Form::Pointer), expected);
     }
 }
 
-/// The multi form reads the values of an array and bitcasts the values to the
-/// paired keys, the way the aligned form does: unlike the drop-in form, the multi
-/// form moves exactly the values of one array rather than a masked register of
-/// bits.
+/// The multi form of design decision D17 sorts every array inside the body of
+/// one loop, and the constants of the network stay outside the loop. The pointer arrives as
+/// the static memref of the first array, because the bare-pointer calling convention passes a
+/// pointer and nothing else, and the cast widens the memref to the `count * stride` values
+/// that the arrays span. Each array is read and written unaligned at the offset of the array,
+/// always exactly the values the array owns (design decision D4). The form of a float moves
+/// floats and bitcasts, because no mask selects the lanes of the move.
 #[test]
-fn the_multi_form_of_a_float_bitcasts_the_values_it_reads() {
-    let (function, variant) = padded_function(Element::F32);
-    let text = function.stage1(&variant, Form::Multi);
-    assert!(
-        text.contains(
-            "    %input = vector.load %values[%offset] : memref<?xf32>, vector<3xf32>\n    \
-             %input_bits = arith.bitcast %input : vector<3xf32> to vector<3xi32>\n"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains(
-            "    %sorted = arith.bitcast %sorted_bits : vector<3xi32> to vector<3xf32>\n    \
-             vector.store %sorted, %values[%offset] : memref<?xf32>, vector<3xf32>\n"
-        ),
-        "{text}"
-    );
+fn the_multi_form_sorts_every_array_of_its_loop() {
+    for (element, expected) in [
+        (
+            Element::U32,
+            r#"func.func @sortnet_sort_u32_3_asc_multi(%first: memref<3xi32>, %count: index, %stride: index) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %filler = arith.constant dense<-1> : vector<4xi32>
+  %span = arith.muli %count, %stride : index
+  %values = memref.reinterpret_cast %first to offset: [0], sizes: [%span], strides: [1] : memref<3xi32> to memref<?xi32>
+  scf.for %array = %c0 to %count step %c1 {
+    %offset = arith.muli %array, %stride : index
+    %input = vector.load %values[%offset] : memref<?xi32>, vector<3xi32>
+    %padded = vector.insert_strided_slice %input, %filler {offsets = [0], strides = [1]} : vector<3xi32> into vector<4xi32>
+    %sorted_padded = sortnet.apply %padded {network = #network4, order = ascending, signedness = unsigned} : vector<4xi32>
+    %sorted = vector.extract_strided_slice %sorted_padded {offsets = [0], sizes = [3], strides = [1]} : vector<4xi32> to vector<3xi32>
+    vector.store %sorted, %values[%offset] : memref<?xi32>, vector<3xi32>
+  }
+  return
 }
-
-#[test]
-fn a_padded_integer_sort_stores_only_its_own_values() {
-    let (function, variant) = padded_function(Element::I32);
-    let text = function.stage1(&variant, Form::Aligned);
-    assert!(text.contains("  %filler = arith.constant dense<2147483647> : vector<4xi32>\n"));
-    assert!(text.contains(
-        "  %padded = vector.insert_strided_slice %input, %filler {offsets = [0], strides = [1]} : vector<3xi32> into vector<4xi32>\n"
-    ));
-    assert!(text.contains("  %sorted_padded = sortnet.apply %padded {network = #network4, order = ascending, signedness = signed} : vector<4xi32>\n"));
-    assert!(text.contains(
-        "  %sorted = vector.extract_strided_slice %sorted_padded {offsets = [0], sizes = [3], strides = [1]} : vector<4xi32> to vector<3xi32>\n"
-    ));
-    assert!(text.contains(
-        "vector.store %sorted, %values[%c0] {alignment = 64} : memref<3xi32>, vector<3xi32>"
-    ));
+"#,
+        ),
+        (
+            Element::F32,
+            r#"func.func @sortnet_sort_f32_3_asc_multi(%first: memref<3xf32>, %count: index, %stride: index) {
+  %c0 = arith.constant 0 : index
+  %c1 = arith.constant 1 : index
+  %sign_shift = arith.constant dense<31> : vector<3xi32>
+  %one = arith.constant dense<1> : vector<3xi32>
+  %filler = arith.constant dense<2147483647> : vector<4xi32>
+  %span = arith.muli %count, %stride : index
+  %values = memref.reinterpret_cast %first to offset: [0], sizes: [%span], strides: [1] : memref<3xf32> to memref<?xf32>
+  scf.for %array = %c0 to %count step %c1 {
+    %offset = arith.muli %array, %stride : index
+    %input = vector.load %values[%offset] : memref<?xf32>, vector<3xf32>
+    %input_bits = arith.bitcast %input : vector<3xf32> to vector<3xi32>
+    %input_sign = arith.shrsi %input_bits, %sign_shift : vector<3xi32>
+    %input_flip = arith.shrui %input_sign, %one : vector<3xi32>
+    %keys = arith.xori %input_bits, %input_flip : vector<3xi32>
+    %padded_keys = vector.insert_strided_slice %keys, %filler {offsets = [0], strides = [1]} : vector<3xi32> into vector<4xi32>
+    %sorted_padded_keys = sortnet.apply %padded_keys {network = #network4, order = ascending, signedness = signed} : vector<4xi32>
+    %sorted_keys = vector.extract_strided_slice %sorted_padded_keys {offsets = [0], sizes = [3], strides = [1]} : vector<4xi32> to vector<3xi32>
+    %sorted_sign = arith.shrsi %sorted_keys, %sign_shift : vector<3xi32>
+    %sorted_flip = arith.shrui %sorted_sign, %one : vector<3xi32>
+    %sorted_bits = arith.xori %sorted_keys, %sorted_flip : vector<3xi32>
+    %sorted = arith.bitcast %sorted_bits : vector<3xi32> to vector<3xf32>
+    vector.store %sorted, %values[%offset] : memref<?xf32>, vector<3xf32>
+  }
+  return
 }
-
-#[test]
-fn a_padded_float_sort_pads_its_keys() {
-    let (function, variant) = padded_function(Element::F32);
-    let text = function.stage1(&variant, Form::Aligned);
-    assert!(text.contains(
-        "  %padded_keys = vector.insert_strided_slice %keys, %filler {offsets = [0], strides = [1]} : vector<3xi32> into vector<4xi32>\n"
-    ));
-    assert!(text.contains("  %sorted_keys = vector.extract_strided_slice %sorted_padded_keys"));
-    assert!(
-        text.contains("  %sorted = arith.bitcast %sorted_bits : vector<3xi32> to vector<3xf32>\n")
-    );
+"#,
+        ),
+    ] {
+        assert_eq!(padded_sort(element, Form::Multi), expected);
+    }
 }
 
 /// The three lists of a selection are permission for the pass to leave a
@@ -271,25 +215,22 @@ fn the_lists_of_a_selection_travel_with_the_store_of_its_kept_values() {
     };
     let whole = text(DataNetwork::Plain(selection.network().clone()));
     assert!(!whole.contains("keeps="), "{whole}");
-    assert!(
-        whole.contains(
-            "  vector.store %sorted, %values[%c0] {alignment = 64} : memref<16xi32>, vector<16xi32>\n"
-        ),
-        "{whole}"
-    );
     let kept = text(DataNetwork::Selecting(selection));
-    assert!(
-        kept.contains("keeps=[12,13,14,15], upper_only=[3,6]>"),
-        "{kept}"
-    );
-    assert!(
-        kept.contains(
-            "  %answer = vector.extract_strided_slice %sorted {offsets = [12], sizes = [4], strides = [1]} : vector<16xi32> to vector<4xi32>\n"
+    for (text, part) in [
+        (
+            &whole,
+            "  vector.store %sorted, %values[%c0] {alignment = 64} : memref<16xi32>, vector<16xi32>\n",
         ),
-        "{kept}"
-    );
-    assert!(
-        kept.contains("  vector.store %answer, %values[%c12] : memref<16xi32>, vector<4xi32>\n"),
-        "{kept}"
-    );
+        (&kept, "keeps=[12,13,14,15], upper_only=[3,6]>"),
+        (
+            &kept,
+            "  %answer = vector.extract_strided_slice %sorted {offsets = [12], sizes = [4], strides = [1]} : vector<16xi32> to vector<4xi32>\n",
+        ),
+        (
+            &kept,
+            "  vector.store %answer, %values[%c12] : memref<16xi32>, vector<4xi32>\n",
+        ),
+    ] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
 }

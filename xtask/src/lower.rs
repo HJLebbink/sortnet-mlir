@@ -61,36 +61,26 @@ fn parse_direction(text: &str) -> Result<Order, String> {
 
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let input = crate::input_path(args.file.clone());
-    let element = args.element;
-    let order = args.direction;
     let out = args
         .out
         .clone()
         .unwrap_or_else(|| crate::target_dir(root).join("lower"));
 
-    let piped = input.as_os_str() == crate::STDIN_NAME;
     let text = crate::read_input(&input)?;
     let file = data::parse(&text).map_err(|e| format!("{}: {e}", input.display()))?;
-    let stem = if piped {
-        "stdin".to_string()
+    let (stem, source) = if input.as_os_str() == crate::STDIN_NAME {
+        ("stdin".into(), "standard input".to_string())
     } else {
-        input.file_stem().map_or_else(
-            || "network".to_string(),
-            |stem| stem.to_string_lossy().into_owned(),
-        )
+        let stem = input.file_stem().unwrap_or_default();
+        (stem.to_string_lossy(), crate::shown(&input))
     };
-    let source = if piped {
-        "standard input".to_string()
-    } else {
-        crate::shown(&input)
-    };
-    let function = Function::experiment(file.network, element, order, &stem, source);
+    let function = Function::experiment(file.network, args.element, args.direction, &stem, source);
 
     let (toolchain, sortnet_opt) = crate::generation::tools(root, args.llvm.llvm_root.as_deref())?;
     // The command prints the network that the command lowers and keeps no cache
     // entry that a later run would look for. The command lowers every feature set
     // of the function: no `--feature-set`.
-    let cache = crate::cache::Cache::off(&toolchain, &sortnet_opt, None);
+    let cache = crate::cache::CacheOptions::OFF.open(&toolchain, &sortnet_opt, None, None);
     let lowered = crate::generation::lower(&toolchain, &sortnet_opt, &function, &cache, &[])?;
     for output in &lowered.outputs {
         let name = output

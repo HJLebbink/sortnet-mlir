@@ -87,7 +87,6 @@ impl Function {
         let name = self.element().name();
         let order = self.order.word();
         let phrase = variant.phrase();
-        let all_arrays = boundary_words("All three arrays start", "design decision D6");
         comment(&format!(
             "Merges the two sorted arrays of {half} values of type {name} each that the \
              function reads into the {n} values of the array its caller hands for them, in \
@@ -98,23 +97,19 @@ impl Function {
              array holds exactly the {n} merged values: a value stands in the answer as \
              often as it stands in the two inputs. The move is not stable, so two equal \
              values may leave in either order.\n\
-             {all_arrays}: the two it reads and the answer it writes."
+             All three arrays start at a 64-byte boundary (design decision D6): the two it reads \
+             and the answer it writes."
         ))
     }
 
     /// `topk_kv_banner` returns the comments that open the stage-1 file of a top-k
     /// function that carries a value of type `carried` beside every key.
     fn topk_kv_banner(&self, variant: &Variant, carried: Element) -> String {
-        let selection = variant
-            .selection
-            .as_ref()
-            .expect("a top-k key-value function names the positions its network keeps");
-        let kept = selection.keeps.len();
+        let kept = variant.kept();
         let name = self.element().name();
         let which = self.order.topk_word();
         let carried = carried.name();
         let phrase = variant.phrase();
-        let both_inputs = boundary_words("Both input arrays start", "design decisions D18 and D6");
         comment(&format!(
             "Moves the {kept} {which} values of type {name} out of the array the function \
              reads and into the array its caller hands for them, in any order, beside the \
@@ -124,7 +119,7 @@ impl Function {
              The network is {phrase}.\n\
              The function writes the answers and nothing else: both arrays it reads keep \
              every value their caller left there.\n\
-             {both_inputs}. \
+             Both input arrays start at a 64-byte boundary (design decisions D18 and D6). \
              Neither answer array needs one: the listing writes each of them with one \
              unaligned move."
         ))
@@ -136,11 +131,7 @@ impl Function {
     /// function. That decision also decides the network attribute
     /// (design decision D26).
     fn topk_banner(&self, variant: &Variant, form: Form) -> String {
-        let selection = variant
-            .selection
-            .as_ref()
-            .expect("a top-k function names the positions its network keeps");
-        let kept = selection.keeps.len();
+        let kept = variant.kept();
         let name = self.element().name();
         let phrase = variant.phrase();
         let which = self.order.topk_word();
@@ -165,23 +156,20 @@ impl Function {
                  {answers} answers with one unaligned move. The network is {phrase}."
             )),
             // The multi form of design decision D17 over the selection network.
-            Form::Multi => {
-                let none_assumed =
-                    boundary_words("no array can be assumed to start", "design decision D17");
-                comment(&format!(
-                    "Moves the {kept} {which} values of type {name} out of each of \
+            Form::Multi => comment(&format!(
+                "Moves the {kept} {which} values of type {name} out of each of \
                      the `count` arrays the function reads and into the array its \
                      caller hands for their answers, in any order. The first array \
                      starts at the input pointer and each next one starts `stride` \
                      values further; the first answer starts at the output pointer \
-                     and each next one starts `out_stride` values further, so {none_assumed}. \
+                     and each next one starts `out_stride` values further, so no array can be \
+                     assumed to start at a \
+                     64-byte boundary (design decision D17). \
                      An array holds a whole number of the \
                      64-byte blocks of one register of the feature set, so the \
                      listing reads no byte beside it. The network is {phrase}."
-                ))
-            }
+            )),
             Form::Aligned => {
-                let values_array = boundary_words("The values array starts", "design decision D6");
                 format!(
                     "// Moves the {kept} {which} values of type {name} out of the array the \
                      function\n\
@@ -190,7 +178,7 @@ impl Function {
                      // The function writes the {kept} answers and nothing else: the array it \
                      reads\n\
                      // keeps every value its caller left there.\n\
-                     // {values_array}. The\n\
+                     // The values array starts at a 64-byte boundary (design decision D6). The\n\
                      // answer array needs none: the listing writes its {answers} values with \
                      one\n\
                      // unaligned move.\n",
@@ -205,11 +193,7 @@ impl Function {
     /// function reads, the shape a `cargo xtask lower` run applies.
     fn in_array_banner(&self, variant: &Variant, form: Form) -> String {
         let n = self.length();
-        let selection = variant
-            .selection
-            .as_ref()
-            .expect("a selection function names the positions its network keeps");
-        let kept = selection.keeps.len();
+        let kept = variant.kept();
         let name = self.element().name();
         let order = self.order.word();
         // The network that keeps the positions inside the read array is the network
@@ -229,13 +213,12 @@ impl Function {
                      // them as the compares left them.\n"
                 .to_string(),
         };
-        let array_boundary = boundary_words("The array starts", "design decision D6");
         format!(
             "// Moves the {kept} {which} values of type {name} onto the last {kept}\n\
              // positions of the array, in {order} order, with the selection network\n\
              // of {file}.\n\
              // {promise}\
-             // {array_boundary}.\n",
+             // The array starts at a 64-byte boundary (design decision D6).\n",
         )
     }
 
@@ -273,13 +256,13 @@ impl Function {
         let name = self.element().name();
         let order = self.order.word();
         let phrase = variant.phrase();
-        let both_arrays = boundary_words("Both arrays start", "design decisions D18 and D6");
         let mut text = match form {
             Form::Aligned => format!(
                 "Sorts {n} keys of type {name} in place, in {order} order, with {phrase}, \
                  and moves the {n} values of type {carried} that the second array holds: a \
                  value leaves beside the key that entered beside it. The sort is not stable, \
-                 so the values of two equal keys may leave in either order. {both_arrays}."
+                 so the values of two equal keys may leave in either order. Both arrays start at a \
+                 64-byte boundary (design decisions D18 and D6)."
             ),
             Form::Pointer => format!(
                 "Sorts the first `length` of at most {n} keys of type {name} in place, in \
@@ -289,17 +272,15 @@ impl Function {
                  of slices needs no copy into an aligned array (design decisions D4 and D21)."
             ),
             Form::Multi => {
-                let none_assumed = boundary_words(
-                    "No array of either kind but the first can be assumed to start",
-                    "design decisions D17 and D18",
-                );
                 format!(
                     "Sorts `count` arrays of {n} keys of type {name} in place, one after \
                      another, in {order} order, with {phrase}, and moves the {n} values of type \
                      {carried} that stood beside the keys of each array. The first array of keys \
                      starts at the first pointer and each next one starts `stride` keys further; \
                      the carried arrays follow their own `carried_stride`, because a carried \
-                     value and a key need not be the same width. {none_assumed}."
+                     value and a key need not be the same width. No array of either kind but the \
+                     first can be assumed to start at a \
+                     64-byte boundary (design decisions D17 and D18)."
                 )
             }
             Form::Parts => format!(
@@ -349,15 +330,10 @@ impl Function {
         let name = self.element().name();
         let order = self.order.word();
         let phrase = variant.phrase();
-        let aligned_array = boundary_words("The array starts", "design decision D6");
-        let none_assumed = boundary_words(
-            "so no array but the first can be assumed to start",
-            "design decision D17",
-        );
         let mut text = match form {
             Form::Aligned => format!(
                 "Sorts {n} values of type {name} in place, in {order} order, with {phrase}. \
-                 {aligned_array}."
+                 The array starts at a 64-byte boundary (design decision D6)."
             ),
             Form::Pointer => format!(
                 "Sorts the values of a slice of at most {n} of type {name} in place, in {order} \
@@ -368,7 +344,9 @@ impl Function {
             Form::Multi => format!(
                 "Sorts `count` arrays of {n} values of type {name} in place, one after another, \
                  in {order} order, with {phrase}. The first array starts at the pointer, and \
-                 each next one starts `stride` values further, {none_assumed}."
+                 each next one starts `stride` values further, so no array but the first can be \
+                 assumed to start at a \
+                 64-byte boundary (design decision D17)."
             ),
             Form::Parts => format!(
                 "Sorts {n} values of type {name} in place, in {order} order, with {phrase}. The \
@@ -397,14 +375,6 @@ impl Function {
         }
         comment(&text)
     }
-}
-
-/// The words a banner uses about where an array stands in memory. `subject` names
-/// the arrays and what the arrays do in memory, and `decisions` names the design
-/// decisions that ask for the boundary, which a reader can look up. A banner that
-/// denies the boundary puts the denial into `subject`.
-fn boundary_words(subject: &str, decisions: &str) -> String {
-    format!("{subject} at a 64-byte boundary ({decisions})")
 }
 
 /// `comment` returns `text` as assembler comments, one line of at most 80

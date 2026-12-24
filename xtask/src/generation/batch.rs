@@ -50,22 +50,17 @@ pub(crate) struct Input<'a> {
 /// `one` runs the tool over one input. A batch whose run fails one of the checks of the
 /// module runs every input of the batch through `one`, whose answer is the answer of
 /// the input, an error included. A batch of one input runs through `one` at once.
-pub(crate) fn run<M, O>(inputs: &[Input<'_>], many: M, one: O) -> Vec<Result<String, String>>
-where
-    M: Fn(&str) -> Result<String, String>,
-    O: Fn(&str) -> Result<String, String>,
-{
+pub(crate) fn run(
+    inputs: &[Input<'_>],
+    many: impl Fn(&str) -> Result<String, String>,
+    one: impl Fn(&str) -> Result<String, String>,
+) -> Vec<Result<String, String>> {
     let mut made = Vec::with_capacity(inputs.len());
     for batch in batches(inputs) {
         let members = &inputs[batch];
-        let trusted = if members.len() > 1 {
-            many(&joined(members))
-                .ok()
-                .and_then(|text| outputs_of(&text, members))
-        } else {
-            None
-        };
-        match trusted {
+        let whole = (members.len() > 1).then(|| many(&joined(members)));
+        let whole = whole.and_then(Result::ok);
+        match whole.and_then(|text| outputs_of(&text, members)) {
             Some(outputs) => made.extend(outputs.into_iter().map(Ok)),
             None => made.extend(members.iter().map(|input| one(input.text))),
         }
@@ -96,17 +91,8 @@ fn batches(inputs: &[Input<'_>]) -> Vec<Range<usize>> {
 /// `joined` returns the text of the batch of `inputs`: the texts of the inputs with
 /// one line of [`MARKER`] between two texts.
 fn joined(inputs: &[Input<'_>]) -> String {
-    let bytes: usize = inputs.iter().map(|input| input.text.len()).sum();
-    let mut text = String::with_capacity(bytes + inputs.len() * (MARKER.len() + 2));
-    for (at, input) in inputs.iter().enumerate() {
-        if at > 0 {
-            text.push('\n');
-            text.push_str(MARKER);
-            text.push('\n');
-        }
-        text.push_str(input.text);
-    }
-    text
+    let texts: Vec<&str> = inputs.iter().map(|input| input.text).collect();
+    texts.join(&format!("\n{MARKER}\n"))
 }
 
 /// `outputs_of` returns the outputs that `text`, the output of a batch, holds for
@@ -115,15 +101,11 @@ fn joined(inputs: &[Input<'_>]) -> String {
 /// that does not name the function of the input at the place of the output.
 fn outputs_of(text: &str, inputs: &[Input<'_>]) -> Option<Vec<String>> {
     let divider = format!("{MARKER}\n");
-    let outputs: Vec<&str> = text.split(divider.as_str()).collect();
-    if outputs.len() != inputs.len() {
-        return None;
-    }
-    let named = outputs
-        .iter()
-        .zip(inputs)
-        .all(|(output, input)| output.contains(&format!("@{}", input.symbol)));
-    named.then(|| outputs.into_iter().map(str::to_string).collect())
+    let outputs: Vec<String> = text.split(&divider).map(str::to_string).collect();
+    let named =
+        |(output, input): (&String, &Input<'_>)| output.contains(&format!("@{}", input.symbol));
+    let sound = outputs.len() == inputs.len() && outputs.iter().zip(inputs).all(named);
+    sound.then_some(outputs)
 }
 
 #[cfg(test)]
@@ -165,101 +147,66 @@ mod tests {
         assert!(FLAGS.contains(&format!("--output-split-marker={MARKER}").as_str()));
     }
 
-    #[test]
-    fn a_batch_gives_each_input_the_output_of_a_single_run() {
-        let texts = texts(5);
-        let alone = Cell::new(0);
-        let made = run(&inputs(&texts), tool, |text| {
-            alone.set(alone.get() + 1);
+    /// `check` runs `count` inputs, and the batches of the inputs through `many`. Every input
+    /// has the output of a single run, and `alone` inputs ran alone.
+    fn check(count: usize, many: impl Fn(&str) -> Result<String, String>, alone: usize) {
+        let texts = texts(count);
+        let ran = Cell::new(0);
+        let made = run(&inputs(&texts), many, |text| {
+            ran.set(ran.get() + 1);
             Ok(lowered(text))
         });
-        let wanted: Vec<Result<String, String>> =
-            texts.iter().map(|(text, _)| Ok(lowered(text))).collect();
+        let wanted: Vec<_> = texts.iter().map(|(text, _)| Ok(lowered(text))).collect();
         assert_eq!(made, wanted);
-        assert_eq!(
-            alone.get(),
-            0,
-            "a batch that passes every check runs no input alone"
-        );
+        assert_eq!(ran.get(), alone);
     }
 
     #[test]
-    fn one_input_runs_alone() {
-        let texts = texts(1);
-        let made = run(
-            &inputs(&texts),
-            |_| panic!("one input is no batch"),
-            |text| Ok(lowered(text)),
-        );
-        assert_eq!(made, vec![Ok(lowered(&texts[0].0))]);
+    fn a_batch_gives_each_input_the_output_of_a_single_run() {
+        check(5, tool, 0);
     }
 
+    /// One input is no batch, and a batch is not trusted when the tool fails, when an output
+    /// is missing, and when an output names the function of another input.
     #[test]
-    fn a_batch_that_fails_runs_every_input_alone() {
+    fn a_batch_without_sound_outputs_runs_every_input_alone() {
+        let marker = format!("{MARKER}\n");
+        check(1, |_| panic!("one input is no batch"), 1);
+        check(3, |_| Err("the tool failed".to_string()), 3);
+        check(
+            3,
+            |batch| Ok(tool(batch)?.rsplit_once(&marker).unwrap().0.to_string()),
+            3,
+        );
+        check(
+            2,
+            |batch| {
+                let whole = tool(batch)?;
+                let (first, second) = whole.split_once(&marker).unwrap();
+                Ok(format!("{second}{marker}{first}"))
+            },
+            2,
+        );
+        // An input that fails alone leaves the other inputs of the batch their outputs.
         let texts = texts(3);
-        let made = run(
+        let failed = run(
             &inputs(&texts),
             |_| Err("the tool failed".to_string()),
             |text| {
-                if text.contains("@f1_end") {
-                    Err("f1 does not lower".to_string())
-                } else {
-                    Ok(lowered(text))
-                }
+                (text != texts[1].0)
+                    .then(|| lowered(text))
+                    .ok_or("no".to_string())
             },
         );
-        assert_eq!(
-            made,
-            vec![
-                Ok(lowered(&texts[0].0)),
-                Err("f1 does not lower".to_string()),
-                Ok(lowered(&texts[2].0)),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_batch_with_a_missing_output_is_not_trusted() {
-        let texts = texts(3);
-        let alone = Cell::new(0);
-        let made = run(
-            &inputs(&texts),
-            |batch| {
-                let whole = tool(batch)?;
-                let cut = whole.rfind(MARKER).expect("three outputs hold a marker");
-                Ok(whole[..cut].to_string())
-            },
-            |text| {
-                alone.set(alone.get() + 1);
-                Ok(lowered(text))
-            },
-        );
-        assert_eq!(alone.get(), 3);
-        assert_eq!(made.len(), 3);
-        assert!(made.iter().all(Result::is_ok));
-    }
-
-    #[test]
-    fn an_output_that_names_another_function_is_not_trusted() {
-        let texts = texts(2);
-        let alone = Cell::new(0);
-        let made = run(
-            &inputs(&texts),
-            |batch| {
-                let whole = tool(batch)?;
-                let outputs: Vec<&str> = whole.split(&format!("{MARKER}\n")).collect();
-                Ok(format!("{}{MARKER}\n{}", outputs[1], outputs[0]))
-            },
-            |text| {
-                alone.set(alone.get() + 1);
-                Ok(lowered(text))
-            },
-        );
-        assert_eq!(alone.get(), 2);
-        assert_eq!(
-            made,
-            vec![Ok(lowered(&texts[0].0)), Ok(lowered(&texts[1].0))]
-        );
+        let [first, _, last] = &texts[..] else {
+            unreachable!("three texts");
+        };
+        let wanted = [
+            Ok(lowered(&first.0)),
+            Err("no".to_string()),
+            Ok(lowered(&last.0)),
+        ];
+        assert_eq!(failed, wanted);
     }
 
     #[test]
@@ -275,8 +222,8 @@ mod tests {
             ]
         );
         let long = "x".repeat(MOST_BYTES / 2 + 1);
-        let longs: Vec<(String, String)> =
-            (0..3).map(|at| (long.clone(), format!("f{at}"))).collect();
+        // The first text alone is longer than the limit.
+        let longs = [3, 1, 1].map(|times| (long.repeat(times), "f".to_string()));
         assert_eq!(batches(&inputs(&longs)), vec![0..1, 1..2, 2..3]);
         assert!(batches(&[]).is_empty());
     }

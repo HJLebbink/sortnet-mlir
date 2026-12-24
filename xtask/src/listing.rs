@@ -14,6 +14,8 @@
 
 mod short;
 
+use std::borrow::Cow;
+
 use crate::generation::Arch;
 
 /// The start that the bytes of one listing function are asked to stand at. The ask is a
@@ -102,9 +104,22 @@ pub(crate) fn clean_for(
     // to the lines of the listing, so the loop reads the strings once instead of
     // building the strings per line.
     let constants = comdat_names(renamed);
-    let functions = Functions::of(raw, symbol, renamed);
-    let mut text = Line::default();
-    for (at, line) in raw.lines().enumerate() {
+    let lines: Vec<&str> = raw.lines().collect();
+    let declared: Vec<(usize, &str)> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(at, line)| Some((at, global_symbol(line)?)))
+        .collect();
+    // The bytes below a line belong to the function that the next global directive declares,
+    // else to the last declared function, and in a listing without a directive to the listing.
+    let owner = |at: usize| {
+        let next = declared.iter().find(|(line, _)| *line >= at);
+        match next.or(declared.last()) {
+            Some((_, name)) if *name != symbol => name,
+            _ => renamed,
+        }
+    };
+    for (at, &line) in lines.iter().enumerate() {
         let directive = line.trim_start();
         if is_coff_only(directive) || is_unneeded(directive) {
             continue;
@@ -113,7 +128,7 @@ pub(crate) fn clean_for(
         // of that one function, so the ask of `align` replaces it. An alignment
         // directive of a constant or of a loop body stays, and stays a line of the
         // listing that the steps below read like any other line.
-        if is_align(directive) && functions.drops_align(at) {
+        if is_align(directive) && aligns_function(&lines[at + 1..]) {
             continue;
         }
         let opens_function = is_function_label(line);
@@ -148,56 +163,65 @@ pub(crate) fn clean_for(
         // section names a section of the target, which the assembler of the target
         // reads unchanged, so an ELF listing keeps the constant section and the
         // constants stay mergeable with the constants of any other listing. The line
-        // holds no symbol to rename, so the line goes straight into the output and
-        // not through the buffer, whose text comes from a line of the raw listing.
+        // holds no symbol to rename, so the line goes straight into the output.
         if is_text(directive) || (arch == Arch::X86 && is_coff_rdata(directive)) {
-            out.push_str(&section_line(functions.owner(at), arch));
+            out.push_str(&section_line(owner(at), arch));
             out.push('\n');
             continue;
         }
-        text.begin(line);
-        // A renaming of a line that holds none of the needles of the renaming leaves
-        // the line unchanged, so the loop skips the step and the line keeps the text
-        // of the line.
-        if text.holds(symbol) {
-            text.rewrite(|line, buffer| replace_word_into(line, symbol, renamed, buffer));
+        let mut text = Cow::Borrowed(line);
+        if text.contains(symbol) {
+            text = replace_word(&text, symbol, renamed).into();
         }
-        if text.holds(LOCAL_PREFIX) {
-            text.rewrite(|line, buffer| prefix_local_labels_into(line, renamed, buffer));
+        if text.contains(LOCAL_PREFIX) {
+            text = prefix_local_labels(&text, renamed).into();
         }
-        if text.holds(COMDAT_PREFIX) {
+        if text.contains(COMDAT_PREFIX) {
             for (needle, replacement) in &constants {
-                if text.holds(needle) {
-                    text.rewrite(|line, buffer| {
-                        replace_all_into(line, needle, replacement, buffer)
-                    });
+                if text.contains(needle) {
+                    text = text.replace(needle, replacement).into();
                 }
             }
         }
-        let line = text.text();
-        // A COFF constant is global so that the linker can fold copies. A local
-        // label cannot be global, so the run drops the directive of such a label.
-        let global_local = line
-            .trim_start()
-            .strip_prefix(".globl")
-            .is_some_and(|rest| rest.trim_start().starts_with(".L"));
-        if !global_local {
-            out.push_str(line);
+        // A local label cannot be global. The prefix of the listing makes the label unique, so
+        // no caller needs the label.
+        let name = operand_of(text.trim_start(), ".globl");
+        if !name.is_some_and(|name| name.starts_with(LOCAL_PREFIX)) {
+            out.push_str(&text);
             out.push('\n');
         }
     }
     out
 }
 
+/// `operand_of` returns the text behind the directive `name`, or `None` for a line of another
+/// directive.
+fn operand_of<'a>(directive: &'a str, name: &str) -> Option<&'a str> {
+    let rest = directive.strip_prefix(name)?;
+    rest.starts_with([' ', '\t']).then(|| rest.trim_start())
+}
+
+/// `aligns_function` tells whether an alignment directive above the lines `below` is the
+/// alignment of a function: the next line that [`clean_for`] keeps is the label of a function,
+/// and not a constant or a loop body.
+fn aligns_function(below: &[&str]) -> bool {
+    let is_dropped = |line: &str| {
+        let directive = line.trim_start();
+        directive.is_empty() || is_coff_only(directive) || is_unneeded(directive)
+    };
+    below
+        .iter()
+        .find(|line| !is_dropped(line))
+        .is_some_and(|line| is_function_label(line))
+}
+
 /// `is_align` is true for the directive that aligns the bytes below it. `llc` writes
 /// the `.p2align` form, and the assembler of an ELF target knows the two other
 /// spellings of the same ask.
 fn is_align(directive: &str) -> bool {
-    [".p2align", ".align", ".balign"].iter().any(|name| {
-        directive
-            .strip_prefix(*name)
-            .is_some_and(|rest| rest.starts_with([' ', '\t']))
-    })
+    [".p2align", ".align", ".balign"]
+        .iter()
+        .any(|name| operand_of(directive, name).is_some())
 }
 
 /// `is_function_label` is true for the line that opens a function: a label in
@@ -229,23 +253,15 @@ fn all_ones_reads_own_destination(line: &str) -> Option<u8> {
     if mnemonic != "vpternlogd" {
         return None;
     }
-    let mut operands = operands.split(',').map(str::trim);
-    let (Some(first), Some(second), Some(third), Some(fourth), None) = (
-        operands.next(),
-        operands.next(),
-        operands.next(),
-        operands.next(),
-        operands.next(),
-    ) else {
+    let operands: Vec<&str> = operands.split(',').map(str::trim).collect();
+    let [first, second, third, "255"] = operands[..] else {
         return None;
     };
-    if first != second || second != third || fourth != "255" {
-        return None;
+    if first.starts_with("zmm") && first == second && second == third {
+        register(first)
+    } else {
+        None
     }
-    first
-        .strip_prefix("zmm")
-        .and_then(|number| number.parse::<u8>().ok())
-        .filter(|number| *number < 32)
 }
 
 /// `written_register` returns the number of the vector register that an
@@ -256,12 +272,15 @@ fn all_ones_reads_own_destination(line: &str) -> Option<u8> {
 fn written_register(line: &str) -> Option<u8> {
     let (_, operands) = split_instruction(line)?;
     let first = operands.split(',').next()?.trim();
-    let first = first.split([' ', '\t', '{']).next()?;
-    ["zmm", "ymm", "xmm"]
+    register(first.split([' ', '\t', '{']).next()?)
+}
+
+/// `register` returns the number of the vector register that `operand` names at any width.
+fn register(operand: &str) -> Option<u8> {
+    let number = ["zmm", "ymm", "xmm"]
         .iter()
-        .find_map(|width| first.strip_prefix(*width))
-        .and_then(|number| number.parse::<u8>().ok())
-        .filter(|number| *number < 32)
+        .find_map(|width| operand.strip_prefix(width))?;
+    number.parse().ok().filter(|number| *number < 32)
 }
 
 /// `split_instruction` splits an assembly line into the mnemonic of the
@@ -318,11 +337,9 @@ fn is_coff_only(directive: &str) -> bool {
     const WHOLE: [&str; 4] = [".file", ".intel_syntax", ".endef", ".ident"];
     const WITH_OPERAND: [&str; 3] = [".def", ".scl", ".type"];
     WHOLE.iter().any(|name| directive.starts_with(name))
-        || WITH_OPERAND.iter().any(|name| {
-            directive
-                .strip_prefix(name)
-                .is_some_and(|rest| rest.starts_with([' ', '\t']))
-        })
+        || WITH_OPERAND
+            .iter()
+            .any(|name| operand_of(directive, name).is_some())
         || directive.contains("@feat.00")
 }
 
@@ -339,10 +356,8 @@ fn is_text(directive: &str) -> bool {
 /// `is_coff_rdata` is true for a COFF constant section line, such as
 /// `.section .rdata,"dr",discard,__ymm@...` or `.section .rdata,"dr"`.
 fn is_coff_rdata(directive: &str) -> bool {
-    directive
-        .strip_prefix(".section")
-        .filter(|rest| rest.starts_with([' ', '\t']))
-        .and_then(|rest| rest.trim_start().strip_prefix(".rdata"))
+    operand_of(directive, ".section")
+        .and_then(|rest| rest.strip_prefix(".rdata"))
         .is_some_and(|rest| rest.trim_start().starts_with(','))
 }
 
@@ -404,23 +419,11 @@ pub(crate) fn strip_comments(listing: &str, arch: Arch) -> String {
     let marker = arch.comment().marker();
     let mut text = String::with_capacity(listing.len());
     for (number, line) in listing.lines().enumerate() {
-        let comment = if number == 0 {
-            None
-        } else {
-            comment_at(line, marker)
-        };
-        match comment {
-            Some(at) => {
-                let kept = line[..at].trim_end_matches([' ', '\t']);
-                if !kept.is_empty() {
-                    text.push_str(kept);
-                    text.push('\n');
-                }
-            }
-            None => {
-                text.push_str(line);
-                text.push('\n');
-            }
+        let comment = comment_at(line, marker).filter(|_| number > 0);
+        let kept = comment.map_or(line, |at| line[..at].trim_end_matches([' ', '\t']));
+        if comment.is_none() || !kept.is_empty() {
+            text.push_str(kept);
+            text.push('\n');
         }
     }
     text
@@ -448,209 +451,54 @@ fn comment_at(line: &str, marker: &str) -> Option<usize> {
     None
 }
 
-/// The functions of a listing whose names the sections of the listing carry.
-struct Functions {
-    /// The line number of each global directive of the listing, with the symbol that
-    /// the directive declares as [`clean_for`] writes the symbol.
-    declared: Vec<(usize, String)>,
-    /// The line number of each alignment directive that stands in front of a function
-    /// label, ascending. The ask of [`Align`] replaces the ask of such a line.
-    above_label: Vec<usize>,
-    /// The name of the function of the listing, used for a listing that declares no
-    /// symbol.
-    listing: String,
+/// `global_symbol` returns the symbol of a global directive. Only a global symbol names a
+/// function that a program can reach, and the linker takes a global symbol as the root of a
+/// section, so a section of a listing is named after a global symbol. The directive of a COFF
+/// constant names no function, and [`clean_for`] drops such a directive. The name ends where a
+/// word character ends the name, because `llc` writes the comment that names a function behind
+/// the first directive of that function, and a comment of a name is no name.
+fn global_symbol(line: &str) -> Option<&str> {
+    let name = operand_of(line.trim_start(), ".globl")?
+        .split(|c: char| !is_identifier_char(c))
+        .next()?;
+    let constant = name.starts_with(LOCAL_PREFIX) || name.starts_with(COMDAT_PREFIX);
+    (!name.is_empty() && !constant).then_some(name)
 }
 
-impl Functions {
-    /// `of` reads the global directives of the listing as `llc` wrote the listing.
-    /// Only a global symbol names a function that a program can reach, and the linker
-    /// takes a global symbol as the root of the section that the linker discards, so a
-    /// section of a listing is named after a global symbol.
-    fn of(raw: &str, symbol: &str, renamed: &str) -> Self {
-        let lines: Vec<&str> = raw.lines().collect();
-        Self {
-            declared: lines
-                .iter()
-                .enumerate()
-                .filter_map(|(at, line)| global_symbol(line, at, symbol, renamed))
-                .collect(),
-            above_label: alignment_of_functions(&lines),
-            listing: renamed.to_string(),
-        }
-    }
-
-    /// `drops_align` tells whether [`clean_for`] replaces the alignment directive of
-    /// line `at` with the ask of [`Align`].
-    fn drops_align(&self, at: usize) -> bool {
-        self.above_label.binary_search(&at).is_ok()
-    }
-
-    /// `owner` returns the function that the bytes below line `at` belong to: the
-    /// function that the global directive at or after line `at` declares, the last
-    /// declared function of the listing when no later directive follows, and the
-    /// name of the listing when the listing declares no directive.
-    fn owner(&self, at: usize) -> &str {
-        self.declared
-            .iter()
-            .find(|(line, _)| *line >= at)
-            .or_else(|| self.declared.last())
-            .map_or(self.listing.as_str(), |(_, name)| name)
-    }
-}
-
-/// `alignment_of_functions` returns the line number of each alignment directive that
-/// stands in front of a function label, ascending and without repeats. The lines
-/// between the directive and the label are the lines [`clean_for`] drops anyway, so
-/// the directive is the alignment of that function rather than of a constant above
-/// it. A label that no directive aligns is absent, and [`clean_for`] aligns that
-/// function too.
-fn alignment_of_functions(lines: &[&str]) -> Vec<usize> {
-    let mut lines_above: Vec<usize> = Vec::new();
-    for (label, line) in lines.iter().enumerate() {
-        if !is_function_label(line) {
-            continue;
-        }
-        for back in (0..label).rev() {
-            let above = lines[back].trim_start();
-            if is_align(above) {
-                if lines_above.last() != Some(&back) {
-                    lines_above.push(back);
-                }
-                break;
-            }
-            if !is_coff_only(above) && !is_unneeded(above) && !above.is_empty() {
-                break;
-            }
-        }
-    }
-    lines_above
-}
-
-/// `global_symbol` returns the line `at` and the symbol of a global directive,
-/// renamed as [`clean_for`] renames the symbol. The directive of a COFF constant
-/// names no function, and [`clean_for`] drops such a directive, because a constant
-/// cannot be global once the constant carries the prefix that keeps the labels of
-/// many listings apart. The name ends where a word character ends the name, because
-/// `llc` writes the comment that names a function behind the first directive of
-/// that function, and a comment of a name is no name.
-fn global_symbol(line: &str, at: usize, symbol: &str, renamed: &str) -> Option<(usize, String)> {
-    let rest = line
-        .trim_start()
-        .strip_prefix(".globl")
-        .filter(|rest| rest.starts_with([' ', '\t']))?
-        .trim_start();
-    let name = rest
-        .find(|c: char| !is_identifier_char(c))
-        .map_or(rest, |end| &rest[..end]);
-    if name.is_empty() || name.starts_with(LOCAL_PREFIX) || name.starts_with(COMDAT_PREFIX) {
-        return None;
-    }
-    let name = if name == symbol { renamed } else { name };
-    Some((at, name.to_string()))
-}
-
-/// The text of one line while the renamings of the line are applied. Each step
-/// writes into the buffer that does not hold the current text, so the lines of one
-/// listing share the two allocations that the steps need.
-#[derive(Default)]
-struct Line<'a> {
-    /// The text as the last step left the text, and the text as the step before the
-    /// last step left the text.
-    buffers: [String; 2],
-    /// Which of `buffers` holds the current text, or `None` while the line stands for
-    /// the text that the caller passed to [`Line::begin`].
-    at: Option<usize>,
-    /// The text the caller passed to [`Line::begin`].
-    source: &'a str,
-}
-
-impl<'a> Line<'a> {
-    /// `begin` makes `text` the current line without copying the text.
-    fn begin(&mut self, text: &'a str) {
-        self.source = text;
-        self.at = None;
-    }
-
-    /// `text` is the current text of the line.
-    fn text(&self) -> &str {
-        match self.at {
-            None => self.source,
-            Some(0) => &self.buffers[0],
-            Some(_) => &self.buffers[1],
-        }
-    }
-
-    /// `holds` tells whether the current text holds `needle`.
-    fn holds(&self, needle: &str) -> bool {
-        self.text().contains(needle)
-    }
-
-    /// `rewrite` lets `step` write the new text of the line into the buffer that
-    /// does not hold the current one, and makes that buffer the current text.
-    fn rewrite(&mut self, step: impl FnOnce(&str, &mut String)) {
-        let source = self.source;
-        let [first, second] = &mut self.buffers;
-        let (line, buffer, at) = match self.at {
-            None => (source, first, 0),
-            Some(0) => (&first[..], second, 1),
-            Some(_) => (&second[..], first, 0),
-        };
-        buffer.clear();
-        step(line, buffer);
-        self.at = Some(at);
-    }
-}
-
-/// `replace_word_into` writes `line` with every occurrence of `word` that is not
-/// part of a longer identifier replaced by `replacement`.
-fn replace_word_into(line: &str, word: &str, replacement: &str, out: &mut String) {
-    out.reserve(line.len());
+/// `replace_word` returns `line` with every occurrence of `word` that is not
+/// part of a longer name replaced by `replacement`.
+fn replace_word(line: &str, word: &str, replacement: &str) -> String {
+    let mut out = String::with_capacity(line.len() + replacement.len());
     let mut rest = line;
     while let Some(at) = rest.find(word) {
         let before = rest[..at].chars().next_back();
         let after = rest[at + word.len()..].chars().next();
+        let part = before.is_some_and(is_identifier_char) || after.is_some_and(is_identifier_char);
         out.push_str(&rest[..at]);
-        if before.is_some_and(is_identifier_char) || after.is_some_and(is_identifier_char) {
-            out.push_str(word);
-        } else {
-            out.push_str(replacement);
-        }
+        out.push_str(if part { word } else { replacement });
         rest = &rest[at + word.len()..];
     }
-    out.push_str(rest);
+    out + rest
 }
 
-/// `prefix_local_labels_into` writes `line` with every local label `.Lxyz` turned
+/// `prefix_local_labels` returns `line` with every local label `.Lxyz` turned
 /// into `.L<function>_xyz`.
-fn prefix_local_labels_into(line: &str, function: &str, out: &mut String) {
-    out.reserve(line.len());
+fn prefix_local_labels(line: &str, function: &str) -> String {
+    let mut out = String::with_capacity(line.len() + function.len());
     let mut rest = line;
-    while let Some(at) = rest.find(".L") {
+    while let Some(at) = rest.find(LOCAL_PREFIX) {
         let before = rest[..at].chars().next_back();
         let after = rest[at + 2..].chars().next();
         out.push_str(&rest[..at + 2]);
-        let starts_label = !before.is_some_and(is_identifier_char)
-            && after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
-        if starts_label {
+        if !before.is_some_and(is_identifier_char)
+            && after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
             out.push_str(function);
             out.push('_');
         }
         rest = &rest[at + 2..];
     }
-    out.push_str(rest);
-}
-
-/// `replace_all_into` writes `line` with every occurrence of `needle` replaced by
-/// `replacement`.
-fn replace_all_into(line: &str, needle: &str, replacement: &str, out: &mut String) {
-    out.reserve(line.len());
-    let mut rest = line;
-    while let Some(at) = rest.find(needle) {
-        out.push_str(&rest[..at]);
-        out.push_str(replacement);
-        rest = &rest[at + needle.len()..];
-    }
-    out.push_str(rest);
+    out + rest
 }
 
 #[cfg(test)]
@@ -658,12 +506,24 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-
-    /// `clean` returns [`clean_for`] of a listing of x86.
-    fn clean(raw: &str, symbol: &str, renamed: &str, align: Align) -> String {
-        clean_for(raw, symbol, renamed, Arch::X86, align)
-    }
     use crate::generation::FEATURE_SETS;
+
+    /// `x86` returns the cleaned AVX-512 listing of `raw`, which defines `symbol`.
+    fn x86(raw: &str, symbol: &str) -> String {
+        let renamed = format!("{symbol}_avx512_v0_1");
+        clean_for(raw, symbol, &renamed, Arch::X86, Align::WIDE)
+    }
+
+    /// `arm` returns the cleaned listing of [`ARM_FUNCTION`].
+    fn arm() -> String {
+        let symbol = "sortnet_sort_u64_16_asc";
+        clean_for(ARM_FUNCTION, symbol, RENAMED, Arch::Arm, Align::WIDE)
+    }
+
+    /// `coff_sections` returns the functions that the section lines of `clean` name.
+    fn coff_sections(clean: &str) -> Vec<&str> {
+        clean.lines().filter_map(coff_section_of).collect()
+    }
 
     /// The name one listing defines, which holds the part of the crate version that
     /// tells two listings of one function apart.
@@ -698,13 +558,7 @@ mod tests {
     /// the unwind lines, because `global_asm!` on AArch64 Linux needs each part.
     #[test]
     fn an_arm_listing_keeps_its_code_its_constants_and_its_symbol() {
-        let clean = clean_for(
-            ARM_FUNCTION,
-            "sortnet_sort_u64_16_asc",
-            RENAMED,
-            Arch::Arm,
-            Align::WIDE,
-        );
+        let clean = arm();
         assert!(clean.contains("\t.section\t.rodata.cst16,\"aM\",@progbits,16\n"));
         assert!(clean.contains("\t.xword\t-1\n"));
         assert!(clean.contains("\tldr\tq8, [x8, :lo12:"));
@@ -721,13 +575,7 @@ mod tests {
     /// define the function name.
     #[test]
     fn an_arm_listing_loses_the_object_directives_and_the_old_name() {
-        let clean = clean_for(
-            ARM_FUNCTION,
-            "sortnet_sort_u64_16_asc",
-            RENAMED,
-            Arch::Arm,
-            Align::WIDE,
-        );
+        let clean = arm();
         assert!(!clean.contains(".note.GNU-stack"), "{clean}");
         assert!(!clean.contains(".prefalign"), "{clean}");
         assert!(!clean.contains(".type"), "{clean}");
@@ -745,26 +593,14 @@ mod tests {
     /// program that links the listing.
     #[test]
     fn every_listing_function_starts_at_the_alignment_of_the_run() {
-        let arm = clean_for(
-            ARM_FUNCTION,
-            "sortnet_sort_u64_16_asc",
-            RENAMED,
-            Arch::Arm,
-            Align::WIDE,
-        );
+        let arm = arm();
         assert_eq!(
             line_above_label(&arm, RENAMED),
             Some(Align::WIDE.directive())
         );
 
         const MULTI: &str = "sortnet_sort_u64_20_asc_multi_avx512_v0_1";
-        let x86 = clean_for(
-            TWO_FUNCTIONS,
-            "sortnet_sort_u64_20_asc_multi",
-            MULTI,
-            Arch::X86,
-            Align::WIDE,
-        );
+        let x86 = x86(TWO_FUNCTIONS, "sortnet_sort_u64_20_asc_multi");
         assert_eq!(line_above_label(&x86, MULTI), Some(Align::WIDE.directive()));
         assert_eq!(
             line_above_label(&x86, "sortnet_sort_u64_20_asc_ptr"),
@@ -814,13 +650,7 @@ mod tests {
     /// of the function, so both stay in the listing as `llc` wrote them.
     #[test]
     fn the_alignment_of_a_constant_or_a_loop_body_stays_as_llc_wrote_it() {
-        let arm = clean_for(
-            ARM_FUNCTION,
-            "sortnet_sort_u64_16_asc",
-            RENAMED,
-            Arch::Arm,
-            Align::WIDE,
-        );
+        let arm = arm();
         assert!(
             arm.contains(
                 "\t.p2align\t4, 0x0\n\
@@ -853,12 +683,7 @@ mod tests {
     /// alignment the run asks for.
     #[test]
     fn a_function_that_llc_leaves_unaligned_still_gets_the_alignment() {
-        let clean = clean(
-            WRITTEN_BEFORE,
-            "sortnet_sort_u64_20_asc",
-            "sortnet_sort_u64_20_asc_avx512_v0_1",
-            Align::WIDE,
-        );
+        let clean = x86(WRITTEN_BEFORE, "sortnet_sort_u64_20_asc");
         assert!(
             clean
                 .contains("\t.globl\tsortnet_sort_u64_20_asc_avx512_v0_1\n\t.p2align\t6\nsortnet_sort_u64_20_asc_avx512_v0_1:\n"),
@@ -894,13 +719,7 @@ mod tests {
     /// would not assemble.
     #[test]
     fn every_local_label_of_an_arm_listing_carries_its_name() {
-        let clean = clean_for(
-            ARM_FUNCTION,
-            "sortnet_sort_u64_16_asc",
-            RENAMED,
-            Arch::Arm,
-            Align::WIDE,
-        );
+        let clean = arm();
         let prefixed = clean
             .match_indices(".L")
             .all(|(at, _)| clean[at + 2..].starts_with(RENAMED));
@@ -916,18 +735,13 @@ mod tests {
     #[test]
     fn a_coff_listing_opens_a_section_of_its_own_above_its_constants() {
         let raw = "\t.section\t.rdata,\"dr\"\n\t__ymm@0f0f0f0f0f0f0f0f:\n\t.text\n";
-        let coff = clean(
-            raw,
-            "sortnet_sort_u32_16_asc",
-            "sortnet_sort_u32_16_asc_avx2_v0_1",
-            Align::WIDE,
-        );
-        let section = "\t.section .text$sortnet_sort_u32_16_asc_avx2_v0_1,\
-                       \"xr\",discard,sortnet_sort_u32_16_asc_avx2_v0_1\n";
+        let coff = x86(raw, "sortnet_sort_u32_16_asc");
+        let section = "\t.section .text$sortnet_sort_u32_16_asc_avx512_v0_1,\
+                       \"xr\",discard,sortnet_sort_u32_16_asc_avx512_v0_1\n";
         assert_eq!(
             coff,
             format!(
-                "{section}\t.Lsortnet_sort_u32_16_asc_avx2_v0_1_ymm_0f0f0f0f0f0f0f0f:\n{section}"
+                "{section}\t.Lsortnet_sort_u32_16_asc_avx512_v0_1_ymm_0f0f0f0f0f0f0f0f:\n{section}"
             ),
             "the constant and the code of a listing stand in its own section, and no \
              line leaves them in the text of the whole unit"
@@ -962,17 +776,9 @@ mod tests {
     /// bytes below the last function go with the section of the last function.
     #[test]
     fn a_listing_gives_every_function_a_section_of_its_own() {
-        let clean = clean(
-            TWO_FUNCTIONS,
-            "sortnet_sort_u64_20_asc_multi",
-            "sortnet_sort_u64_20_asc_multi_avx512_v0_1",
-            Align::WIDE,
-        );
+        let clean = x86(TWO_FUNCTIONS, "sortnet_sort_u64_20_asc_multi");
         assert_eq!(
-            clean
-                .lines()
-                .filter_map(coff_section_of)
-                .collect::<Vec<_>>(),
+            coff_sections(&clean),
             [
                 "sortnet_sort_u64_20_asc_multi_avx512_v0_1",
                 "sortnet_sort_u64_20_asc_multi_avx512_v0_1",
@@ -991,13 +797,7 @@ mod tests {
     /// the constant sections of every other listing that needs equal bytes.
     #[test]
     fn an_arm_listing_names_its_section_after_its_function() {
-        let clean = clean_for(
-            ARM_FUNCTION,
-            "sortnet_sort_u64_16_asc",
-            RENAMED,
-            Arch::Arm,
-            Align::WIDE,
-        );
+        let clean = arm();
         assert!(
             clean.contains(&format!("\t.section .text.{RENAMED},\"ax\",@progbits\n")),
             "{clean}"
@@ -1027,12 +827,9 @@ mod tests {
                    __real@7ff0000000000000:\n\
                    \t.quad\t0x7ff0000000000000\n\
                    \t.text\n";
-        let clean = clean(raw, "sortnet_sort_f64_8_asc", FUNCTION, Align::WIDE);
+        let clean = x86(raw, "sortnet_sort_f64_8_asc");
         assert_eq!(
-            clean
-                .lines()
-                .filter_map(coff_section_of)
-                .collect::<Vec<_>>(),
+            coff_sections(&clean),
             [FUNCTION],
             "the section of a listing whose only global symbol is a constant: {clean}"
         );
@@ -1051,12 +848,9 @@ mod tests {
                    \t.p2align\t4\n\
                    sortnet_sort_f32_2_asc:                 # @sortnet_sort_f32_2_asc\n\
                    \tvpxor\txmm0, xmm0, xmm0\n";
-        let clean = clean(raw, "sortnet_sort_f32_2_asc", COFF, Align::WIDE);
+        let clean = x86(raw, "sortnet_sort_f32_2_asc");
         assert_eq!(
-            clean
-                .lines()
-                .filter_map(coff_section_of)
-                .collect::<Vec<_>>(),
+            coff_sections(&clean),
             [COFF],
             "the section of a listing whose global directive carries a comment: {clean}"
         );
@@ -1099,13 +893,6 @@ mod tests {
         (!function.is_empty()).then_some(function)
     }
 
-    /// The symbol one global directive of a cleaned listing declares, as
-    /// [`global_symbol`] reads the symbol. The listing carries the renamed symbols
-    /// already, so no name changes here.
-    fn global_of(line: &str) -> Option<String> {
-        global_symbol(line, 0, "", "").map(|(_, name)| name)
-    }
-
     /// The start of an ascending sort that pads the spare lanes of the sort: the
     /// all-ones instruction reads `zmm3`, and no earlier instruction of the function
     /// writes that register.
@@ -1126,12 +913,7 @@ mod tests {
     /// the previous call.
     #[test]
     fn an_avx512_listing_zeroes_the_register_its_all_ones_instruction_reads() {
-        let clean = clean(
-            PADDING_FIRST,
-            "sortnet_sort_u64_20_asc",
-            "sortnet_sort_u64_20_asc_avx512_v0_1",
-            Align::WIDE,
-        );
+        let clean = x86(PADDING_FIRST, "sortnet_sort_u64_20_asc");
         assert!(
             clean.contains("\tvpxor\txmm3, xmm3, xmm3\n\tvpternlogd\tzmm3, zmm3, zmm3, 255"),
             "{clean}"
@@ -1157,12 +939,7 @@ mod tests {
     /// the register the all-ones instruction reads.
     #[test]
     fn a_listing_needs_no_zeroing_when_an_earlier_instruction_wrote_the_register() {
-        let clean = clean(
-            WRITTEN_BEFORE,
-            "sortnet_sort_u64_20_asc",
-            "sortnet_sort_u64_20_asc_avx512_v0_1",
-            Align::WIDE,
-        );
+        let clean = x86(WRITTEN_BEFORE, "sortnet_sort_u64_20_asc");
         assert!(!clean.contains("vpxor"), "{clean}");
         assert_eq!(clean.matches("vpternlogd").count(), 1, "{clean}");
     }
@@ -1186,12 +963,7 @@ mod tests {
     /// wrote the register.
     #[test]
     fn the_zeroing_judges_each_function_of_a_pointer_or_multi_listing_on_its_own() {
-        let clean = clean(
-            MULTI_AND_POINTER,
-            "sortnet_sort_u64_20_asc_multi",
-            "sortnet_sort_u64_20_asc_multi_avx512_v0_1",
-            Align::WIDE,
-        );
+        let clean = x86(MULTI_AND_POINTER, "sortnet_sort_u64_20_asc_multi");
         assert_eq!(clean.matches("vpternlogd").count(), 2, "{clean}");
         assert_eq!(
             clean.matches("\tvpxor\txmm2, xmm2, xmm2\n").count(),
@@ -1365,7 +1137,7 @@ mod tests {
                 "{name} still lands in the section of the whole unit"
             );
             let opened: Vec<&str> = text.lines().filter_map(section_of).collect();
-            let declared: Vec<String> = text.lines().filter_map(global_of).collect();
+            let declared: Vec<&str> = text.lines().filter_map(global_symbol).collect();
             assert!(!opened.is_empty(), "{name} opens no section of its own");
             for opened in &opened {
                 assert!(
@@ -1379,7 +1151,7 @@ mod tests {
             }
             for declared in &declared {
                 assert!(
-                    opened.contains(&declared.as_str()),
+                    opened.contains(declared),
                     "{name} declares {declared} in no section of its own"
                 );
             }
@@ -1504,12 +1276,7 @@ mod tests {
                    \tvpternlogd\tzmm30, zmm30, zmm30, 255   # zmm30 = -1\n\
                    \tvshufi64x2\tzmm5, zmm5, zmm30, 228\n\
                    \tret\n";
-        let clean = clean(
-            raw,
-            "sortnet_sort_f32_256_desc_ptr",
-            "sortnet_sort_f32_256_desc_ptr_avx512_v0_1",
-            Align::WIDE,
-        );
+        let clean = x86(raw, "sortnet_sort_f32_256_desc_ptr");
         assert!(
             clean.contains("\tvmovdqu64\tzmm30, zmmword ptr [rsp]\n\tvpternlogd\tzmm30"),
             "{clean}"

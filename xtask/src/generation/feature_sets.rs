@@ -317,8 +317,8 @@ pub(crate) static FEATURE_SETS: [FeatureSet; 7] = [
         // The pass lowers an array wider than one register one register at a
         // time, which keeps the shuffles of the cross-register compares down to
         // one per pair (design decision D5). Where `llvm-mca` models that split
-        // slower, the pass lowers the whole vector at once instead; the limits
-        // of the split and their numbers sit in `lowerApply` there.
+        // slower, the pass lowers the whole vector at once instead; `trackLimits`
+        // of `dialect/lib/Targets.h` holds the limits of the split.
         register_bits: 256,
         llc: &["-mcpu=x86-64-v3"],
         // Alder Lake stands for Intel's client cores, which run this feature set, and
@@ -342,8 +342,8 @@ pub(crate) static FEATURE_SETS: [FeatureSet; 7] = [
         // The pass lowers an array wider than one register one register at a time,
         // which keeps the shuffles of the cross-register compares down to one per
         // pair (design decision D5). Where `llvm-mca` models that split slower, the
-        // pass lowers the whole vector at once instead; the limit of the split and
-        // its numbers sit in `lowerApply` there.
+        // pass lowers the whole vector at once instead; `trackLimits` of
+        // `dialect/lib/Targets.h` holds the limits of the split.
         register_bits: 128,
         llc: &["-mcpu=x86-64-v2"],
         mca: None,
@@ -424,19 +424,18 @@ pub(crate) fn delegation(feature_set: &FeatureSet, policy: StandsIn) -> Option<D
 /// of the rows, which is what a consumer that reads a folder of `generated/` or names a
 /// listing needs beside the answer.
 pub(crate) fn delegate_row(feature_set: &FeatureSet) -> Option<&'static FeatureSet> {
-    delegation(feature_set, StandsIn::Call).map(|delegate| {
-        FeatureSet::named(delegate.to).expect("a delegation names a CPU feature set of the table")
-    })
+    delegation(feature_set, StandsIn::Call).map(|delegate| FeatureSet::row(delegate.to))
 }
 
 /// `calling_row` returns the one CPU feature set that runs the listing of another
 /// feature set in place of its own (design decision D23): the row whose delegation was
-/// made under [`StandsIn::Call`]. The folder of `generated/asm/` that carries its name
+/// made under [`StandsIn::Call`]. The folder of `generated/asm/` with the name of the row
 /// holds the listings it wrote for itself, which is what [`with_own_listings`] reads.
-pub(crate) fn calling_row() -> Option<&'static FeatureSet> {
+pub(crate) fn calling_row() -> &'static FeatureSet {
     FEATURE_SETS
         .iter()
         .find(|feature_set| delegation(feature_set, StandsIn::Call).is_some())
+        .expect("a CPU feature set runs the listings of another")
 }
 
 /// `listing_row` returns the CPU feature set whose listing the method of `feature_set`
@@ -477,9 +476,7 @@ pub(crate) fn with_own_listings(
     functions: &[catalog::Function],
     files: &[PathBuf],
 ) -> Vec<catalog::Function> {
-    let Some(caller) = calling_row() else {
-        return functions.to_vec();
-    };
+    let caller = calling_row();
     let stems: BTreeSet<&str> = files
         .iter()
         .filter(|file| file.extension().is_some_and(|ext| ext == "s"))
@@ -506,28 +503,16 @@ pub(crate) fn with_own_listings(
 }
 
 impl FeatureSet {
-    /// `named` returns the CPU feature set whose [`FeatureSet::name`] is `name`, or
-    /// `None` when no feature set carries that name. A caller that cannot work
-    /// without the feature set it asked for decides what its own missing answer
-    /// means, which is why this answers `Option` and not a panic.
-    pub(crate) fn named(name: &str) -> Option<&'static FeatureSet> {
-        FEATURE_SETS
-            .iter()
-            .find(|feature_set| feature_set.name == name)
-    }
-
     /// `row` returns the row of [`FEATURE_SETS`] whose [`FeatureSet::name`] is `name`
     /// and stops the run when none carries it. A table that describes a feature set
     /// names it with this rather than counting rows, so inserting or moving a row of
     /// [`FEATURE_SETS`] cannot lend the listings of another feature set to an entry
     /// that says which one it describes.
     pub(crate) fn row(name: &str) -> &'static FeatureSet {
-        Self::named(name).unwrap_or_else(|| {
-            panic!(
-                "FEATURE_SETS holds no {name} feature set, so an entry that names it \
-                 names no row of the table"
-            )
-        })
+        FEATURE_SETS
+            .iter()
+            .find(|feature_set| feature_set.name == name)
+            .unwrap_or_else(|| panic!("FEATURE_SETS holds no {name} feature set"))
     }
 
     /// `builds` says whether the feature set generates functions for `element`.
@@ -545,7 +530,10 @@ impl FeatureSet {
     pub(crate) fn builds(&self, element: Element) -> bool {
         match element.hardware() {
             Some(hardware) => self.turns_on(hardware.feature),
-            None => !self.turns_on_any_hardware_minmax(),
+            None => !Element::ALL
+                .iter()
+                .filter_map(|element| element.hardware())
+                .any(|hardware| self.turns_on(hardware.feature)),
         }
     }
 
@@ -582,15 +570,5 @@ impl FeatureSet {
     fn turns_on(&self, feature: &str) -> bool {
         self.mattr_entries()
             .any(|entry| entry.strip_prefix('+') == Some(feature))
-    }
-
-    /// `turns_on_any_hardware_minmax` tells whether the feature set adds the feature of
-    /// any element type that has a hardware minimum and maximum. Such a feature set
-    /// exists for that instruction, and builds only the types that need it.
-    fn turns_on_any_hardware_minmax(&self) -> bool {
-        Element::ALL
-            .iter()
-            .filter_map(|element| element.hardware())
-            .any(|hardware| self.turns_on(hardware.feature))
     }
 }

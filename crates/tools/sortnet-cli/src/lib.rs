@@ -17,15 +17,11 @@ use regex::{Regex, RegexBuilder};
 #[derive(Clone, Debug)]
 pub struct Filter(Regex);
 
-/// `FilterError` names why the text of a `--filter` option is not a usable regular
-/// expression.
+/// `FilterError` says that the text of a `--filter` option is not a regular expression. The
+/// words of the expression compiler say which part of the text the compiler rejected.
 #[derive(Debug, thiserror::Error)]
-pub enum FilterError {
-    /// The text of the option is not a regular expression. The words of the
-    /// expression compiler say which part of the text it rejected.
-    #[error("--filter is not a valid regular expression: {0}")]
-    Pattern(#[from] regex::Error),
-}
+#[error("--filter is not a valid regular expression: {0}")]
+pub struct FilterError(#[from] regex::Error);
 
 impl Filter {
     /// `new` compiles the `--filter` argument `text`, and returns the words that say

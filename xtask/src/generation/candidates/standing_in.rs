@@ -192,22 +192,16 @@ impl<'a> BorrowedListing<'a> {
     }
 }
 
-/// `fewer_trips_then_cycles` tells whether the listing of `trips` memory trips and
-/// `cycles` modelled cycles is the better of two listings, beside the listing of
-/// `other_trips` and `other_cycles` (design decision D5): fewer memory trips first,
+/// `fewer_trips_then_cycles` tells whether the listing `a` is the better of two listings,
+/// beside the listing `b` (design decision D5): fewer memory trips first,
 /// and fewer modelled cycles where both listings make as many trips. The model of
 /// `llvm-mca` underrates the cost of a trip, so the model does not rank listings that
 /// differ in trips. Two listings of which the model measured neither, or only one,
 /// cost the same to this rule, because no model ranked them.
-pub(super) fn fewer_trips_then_cycles(
-    trips: usize,
-    cycles: Option<f64>,
-    other_trips: usize,
-    other_cycles: Option<f64>,
-) -> bool {
-    let cycles = match (cycles, other_cycles) {
+pub(super) fn fewer_trips_then_cycles(a: &Listing, b: &Listing) -> bool {
+    let cycles = match (a.cycles, b.cycles) {
         (Some(cost), Some(other_cost)) => cost.total_cmp(&other_cost),
         _ => std::cmp::Ordering::Equal,
     };
-    trips.cmp(&other_trips).then(cycles) == std::cmp::Ordering::Less
+    a.trips.cmp(&b.trips).then(cycles) == std::cmp::Ordering::Less
 }

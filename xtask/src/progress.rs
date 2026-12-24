@@ -38,11 +38,12 @@ impl Progress {
     /// A quiet run counts nothing to show, and a phase with no units has nothing
     /// to show, so a quiet run and an empty phase both write nothing at all.
     pub(crate) fn new(label: &'static str, total: usize, quiet: bool) -> Self {
-        let sink = match (quiet, total, stderr().is_terminal()) {
-            (true, ..) => Sink::Off,
-            (false, 0, _) => Sink::Off,
-            (false, _, true) => Sink::Terminal,
-            (false, _, false) => Sink::Log,
+        let sink = if quiet || total == 0 {
+            Sink::Off
+        } else if stderr().is_terminal() {
+            Sink::Terminal
+        } else {
+            Sink::Log
         };
         Self {
             label,
@@ -65,10 +66,9 @@ impl Progress {
     /// Call `finish` whether or not the phase came to an end: a run that fails
     /// midway has an open line too.
     pub(crate) fn finish(&self) {
-        if self.sink != Sink::Terminal || self.done.load(Ordering::Relaxed) == 0 {
-            return;
+        if self.sink == Sink::Terminal && self.done.load(Ordering::Relaxed) > 0 {
+            self.write("\n".to_string());
         }
-        self.write("\n".to_string());
     }
 
     /// `write` puts `line` on standard error. A counter that cannot write is not

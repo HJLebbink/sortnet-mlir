@@ -171,9 +171,7 @@ macro_rules! row {
         if ::sortnet_mlir::$token::detect().is_some() {
             crate::timed::time_values::<$ty, $n, $count>(
                 $rng,
-                stringify!($function),
-                stringify!($set),
-                $form,
+                concat!(stringify!($function), ",", stringify!($set), ",", $form),
                 ::sortnet_testkit::Order::$order,
                 &[$(
                     // SAFETY: `detect` found the feature set of the listing, and the arrays hold
@@ -196,9 +194,7 @@ macro_rules! row {
         if ::sortnet_mlir::$token::detect().is_some() {
             crate::timed::time_pairs::<$ty, $carried, $n, $count>(
                 $rng,
-                stringify!($function),
-                stringify!($set),
-                $form,
+                concat!(stringify!($function), ",", stringify!($set), ",", $form),
                 ::sortnet_testkit::Order::$order,
                 &[$(
                     // SAFETY: `detect` found the feature set of the listing, and the arrays hold

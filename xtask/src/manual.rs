@@ -17,7 +17,7 @@
 //! names the file and one function of it instead:
 //!
 //! ```text
-//! <!-- code: dialect/lib/Facets.h ElementKind::minimum -->
+//! <!-- code: dialect/lib/Sortnet.cpp NetworkAttr::verify -->
 //! ```
 //!
 //! The manual may also name a file in prose, in backticks. Every such name is a
@@ -27,9 +27,10 @@
 //! of either folder is absent until that command has run, and the check of the
 //! named paths skips both.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path};
+
+use crate::repository_root;
 
 /// The manual, below the repository root.
 const MANUAL: &str = "docs/mlir-manual.md";
@@ -40,105 +41,56 @@ const TEST_MARK: &str = "<!-- test: ";
 /// The comment that marks the excerpt of a C++ or TableGen entry.
 const CODE_MARK: &str = "<!-- code: ";
 
-/// One MLIR block of the manual, beside the test file whose lines it holds.
-#[derive(Debug)]
-struct Block {
-    /// The 1-based line of the comment that marks the block.
-    marker: usize,
-    /// The 0-based line of the block's first text line, so that a test can
-    /// change one character of the block and of nothing else.
-    first: usize,
-    /// The test file, written with `/` between its parts.
-    test: String,
-    /// The block's own lines, each with the blanks about it removed.
-    lines: Vec<String>,
-}
-
-/// One C++ or TableGen entry of the manual.
-#[derive(Debug)]
-struct Entry {
-    /// The 1-based line of the comment that marks the entry.
-    marker: usize,
-    /// The file the comment names, with `/` between its parts.
-    file: String,
-    /// The function the comment names, as that file writes it.
-    symbol: String,
-}
-
-/// What the manual holds: the marked blocks, the marked entries, and every path
-/// it names in prose.
-#[derive(Debug, Default)]
-struct Manual {
-    blocks: Vec<Block>,
-    entries: Vec<Entry>,
-    paths: BTreeSet<String>,
-}
-
-/// `read` returns the text of the manual, with the line endings of the checkout
-/// turned into newlines so that the comparison of a block does not depend on how
-/// git laid the two files out.
-fn read(root: &Path) -> Result<String, String> {
-    let path = root.join(MANUAL);
-    fs::read_to_string(&path)
-        .map(|text| text.replace("\r\n", "\n"))
-        .map_err(|e| format!("{}: {e}", path.display()))
-}
-
-/// `lines` splits manual text into the lines the checks read.
-fn lines(text: &str) -> Vec<String> {
-    text.replace("\r\n", "\n")
-        .split('\n')
-        .map(String::from)
-        .collect()
-}
-
-/// `parse` walks the manual outside its fenced blocks and collects the marked
-/// blocks, the marked entries and the paths the manual names in backticks.
-/// Nothing inside a fence is a mark: the manual shows the shape of a comment
+/// `check` walks the manual `text` outside the fenced blocks and returns what is wrong with
+/// the marked blocks, the marked entries and the paths in backticks, each behind the line of
+/// the manual. Nothing inside a fence is a mark: the manual shows the shape of a comment
 /// there, and the text of a block never names a file.
-fn parse(text: &str) -> Manual {
-    let lines = lines(text);
-    let mut manual = Manual::default();
+fn check(text: &str) -> Vec<String> {
+    let root = repository_root();
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let fence = |from: usize, word: &str| {
+        let mut rest = lines.iter().skip(from);
+        rest.position(|line| line.starts_with(word))
+            .map_or(lines.len(), |at| from + at)
+    };
+    let (mut blocks, mut entries, mut problems) = (0, 0, Vec::new());
     let mut at = 0;
     while at < lines.len() {
-        let line = lines[at].trim_end();
-        let stripped = line.trim_start();
-        if stripped.starts_with("```") {
-            at = fence_end(&lines, at) + 1;
-            continue;
-        }
-        if let Some(inner) = marked(stripped, TEST_MARK) {
-            let (first, end) = block_of(&lines, at);
-            manual.blocks.push(Block {
-                marker: at + 1,
-                first,
-                test: inner.to_string(),
-                lines: lines[first..end]
-                    .iter()
-                    .map(|line| line.trim().to_string())
-                    .collect(),
-            });
-            at = end + 1;
-            continue;
-        }
-        if let Some(inner) = marked(stripped, CODE_MARK) {
-            let mut parts = inner.split_whitespace();
-            manual.entries.push(Entry {
-                marker: at + 1,
-                file: parts.next().unwrap_or_default().to_string(),
-                symbol: parts.next().unwrap_or_default().to_string(),
-            });
-            at += 1;
-            continue;
-        }
-        for token in quoted(line) {
-            if is_path(token) {
-                manual.paths.insert(token.to_string());
-            }
-        }
+        let line = lines[at];
+        let marker = at + 1;
         at += 1;
+        let found: Vec<Result<(), String>> = if let Some(file) = marked(line, TEST_MARK) {
+            // The fenced block of MLIR that follows the mark, behind blank lines alone.
+            blocks += 1;
+            let open = fence(at, "```mlir");
+            let mut block: &[&str] = &[];
+            if lines[at..open].iter().all(|line| line.is_empty()) && open < lines.len() {
+                let end = fence(open + 1, "```");
+                block = &lines[open + 1..end];
+                at = end + 1;
+            }
+            vec![check_block(&root, file, block)]
+        } else if let Some(mark) = marked(line, CODE_MARK) {
+            entries += 1;
+            vec![check_entry(&root, mark)]
+        } else if line.starts_with("```") {
+            at = fence(at, "```") + 1;
+            Vec::new()
+        } else {
+            // Every second piece of a line stands between two backticks.
+            let quoted = line.split('`').skip(1).step_by(2);
+            let paths = quoted.filter(|name| is_path(name));
+            paths.map(|name| check_path(&root, name)).collect()
+        };
+        let wrong = found.into_iter().filter_map(Result::err);
+        problems.extend(wrong.map(|problem| format!("{MANUAL}:{marker}: {problem}")));
     }
-    manual
+    for (count, mark) in [(blocks, TEST_MARK), (entries, CODE_MARK)] {
+        if count == 0 {
+            problems.push(format!("{MANUAL}: no line starts with {mark}"));
+        }
+    }
+    problems
 }
 
 /// `marked` returns what a comment holds between `mark` and its end, or nothing
@@ -147,386 +99,153 @@ fn marked<'a>(line: &'a str, mark: &str) -> Option<&'a str> {
     line.strip_prefix(mark)?.strip_suffix(" -->")
 }
 
-/// `block_of` returns the half-open line range of the block a mark at `marker`
-/// introduces: the block is the fenced block of MLIR that follows it, ignoring
-/// the blanks between the two. A mark with no such block introduces an empty
-/// one, which the check reports.
-fn block_of(lines: &[String], marker: usize) -> (usize, usize) {
-    let mut open = marker + 1;
-    while open < lines.len() && lines[open].trim().is_empty() {
-        open += 1;
-    }
-    if !lines
-        .get(open)
-        .is_some_and(|line| line.trim_start().starts_with("```mlir"))
-    {
-        return (marker + 1, marker + 1);
-    }
-    (open + 1, fence_end(lines, open))
-}
-
-/// `fence_end` returns the line of the fence that closes the one at `open`, or
-/// the line past the last one when no fence closes it.
-fn fence_end(lines: &[String], open: usize) -> usize {
-    (open + 1..lines.len())
-        .find(|&at| lines[at].trim_start().starts_with("```"))
-        .unwrap_or(lines.len())
-}
-
-/// `quoted` returns the text of every backticked span of a line. A span with a
-/// blank in it is a command or an expression, never a name of a file.
-fn quoted(line: &str) -> Vec<&str> {
-    let mut spans = Vec::new();
-    let mut start: Option<usize> = None;
-    for (at, byte) in line.bytes().enumerate() {
-        if byte != b'`' {
-            continue;
-        }
-        match start {
-            None => start = Some(at + 1),
-            Some(from) => {
-                let span = &line[from..at];
-                if !span.is_empty() && !span.contains(' ') {
-                    spans.push(span);
-                }
-                start = None;
-            }
-        }
-    }
-    spans
-}
-
 /// `is_path` tells whether a name is a file or a folder of this repository:
 /// something with a folder in it, or a document at the root. A name below a
 /// folder a command writes is not the manual's to keep true: `cargo xtask
 /// lower` fills `target/`, and `cargo xtask gen` fills `generated/`.
 fn is_path(name: &str) -> bool {
-    if name.is_empty()
-        || name.starts_with("target/")
-        || name.starts_with("generated/")
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | '+'))
-    {
-        return false;
-    }
-    name.contains('/') || name.ends_with(".md")
+    let of_a_path = |c: char| c.is_ascii_alphanumeric() || "._-/+".contains(c);
+    name.chars().all(of_a_path)
+        && (name.contains('/') || name.ends_with(".md"))
+        && !name.starts_with("target/")
+        && !name.starts_with("generated/")
 }
 
-/// `inside_repository` tells whether a name stays below the repository root: it
-/// has no root, no drive and no `..` part. The checks join a name to the root
-/// only after it passes. The manual then cannot make a check read a file outside
-/// the repository, which another machine may not have.
-fn inside_repository(name: &str) -> bool {
-    Path::new(name)
-        .components()
-        .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+/// `check_path` fails for a name that leaves the repository or names nothing below `root`. A
+/// name with a root, a drive or a `..` part leaves the repository. The checks join a name to
+/// the root only behind the test of the parts, so the manual cannot make a check read a file
+/// that another machine may not have.
+fn check_path(root: &Path, name: &str) -> Result<(), String> {
+    let mut parts = Path::new(name).components();
+    if !parts.all(|part| matches!(part, Component::Normal(_) | Component::CurDir)) {
+        Err(format!("{name} leaves the repository"))
+    } else if root.join(name).exists() {
+        Ok(())
+    } else {
+        Err(format!("{name} is nothing"))
+    }
 }
 
-/// `check_blocks` compares every block with the test file its mark names, and
-/// returns what is wrong. A block must hold a line, name a file, and hold lines
-/// that sit together in that file.
-fn check_blocks(root: &Path, manual: &Manual) -> Vec<String> {
-    let mut problems = Vec::new();
-    if manual.blocks.is_empty() {
-        problems.push(format!("{MANUAL}: holds no block marked with {TEST_MARK}"));
-    }
-    for block in &manual.blocks {
-        if block.test.is_empty() {
-            problems.push(format!("{MANUAL}:{}: marks no test file", block.marker));
-            continue;
-        }
-        if block.lines.is_empty() {
-            problems.push(format!(
-                "{MANUAL}:{}: the block marked with {} holds no line",
-                block.marker, block.test
-            ));
-            continue;
-        }
-        if !inside_repository(&block.test) {
-            problems.push(format!(
-                "{MANUAL}:{}: {} leaves the repository",
-                block.marker, block.test
-            ));
-            continue;
-        }
-        let path = root.join(&block.test);
-        if !path.is_file() {
-            problems.push(format!(
-                "{MANUAL}:{}: {} is no file",
-                block.marker, block.test
-            ));
-            continue;
-        }
-        let Ok(raw) = fs::read_to_string(&path) else {
-            problems.push(format!("{}: cannot be read", block.test));
-            continue;
-        };
-        let text = raw.replace("\r\n", "\n");
-        let held: Vec<&str> = text.split('\n').map(str::trim).collect();
-        let found = held.windows(block.lines.len()).any(|window| {
-            window
-                .iter()
-                .zip(&block.lines)
-                .all(|(held, want)| *held == want.as_str())
-        });
-        if !found {
-            problems.push(format!(
-                "{MANUAL}:{}: the block of {} lines is not the text of {}",
-                block.marker,
-                block.lines.len(),
-                block.test
-            ));
-        }
-    }
-    problems
+/// `file_text` returns the text of the file `name` below `root`.
+fn file_text(root: &Path, name: &str) -> Result<String, String> {
+    check_path(root, name)?;
+    fs::read_to_string(root.join(name)).map_err(|_| format!("{name} is no file"))
 }
 
-/// `check_names` walks the files and functions the manual marks and the paths it
-/// names, and returns what is wrong beside the list it read.
-fn check_names(root: &Path, manual: &Manual) -> (Vec<String>, Vec<String>) {
-    let mut problems = Vec::new();
-    let mut listed = Vec::new();
-    if manual.entries.is_empty() {
-        problems.push(format!("{MANUAL}: holds no entry marked with {CODE_MARK}"));
+/// `check_block` fails when the lines of `block` do not stand together, in one order, in the
+/// test file `file`. The blanks around a line are no part of the comparison.
+fn check_block(root: &Path, file: &str, block: &[&str]) -> Result<(), String> {
+    let text = file_text(root, file)?;
+    let held: Vec<&str> = text.lines().map(str::trim).collect();
+    if !block.is_empty() && held.windows(block.len()).any(|window| window == block) {
+        Ok(())
+    } else {
+        let count = block.len();
+        Err(format!(
+            "the block of {count} lines is not the text of {file}"
+        ))
     }
-    for entry in &manual.entries {
-        if !inside_repository(&entry.file) {
-            problems.push(format!(
-                "{MANUAL}:{}: {} leaves the repository",
-                entry.marker, entry.file
-            ));
-            continue;
-        }
-        let path = root.join(&entry.file);
-        if !path.is_file() {
-            problems.push(format!(
-                "{MANUAL}:{}: {} is no file",
-                entry.marker, entry.file
-            ));
-            continue;
-        }
-        if entry.symbol.is_empty() {
-            problems.push(format!(
-                "{MANUAL}:{}: {} names no function",
-                entry.marker, entry.file
-            ));
-            continue;
-        }
-        match fs::read_to_string(&path) {
-            Ok(text) if text.contains(entry.symbol.as_str()) => {
-                listed.push(format!("{}: {}", entry.file, entry.symbol));
-            }
-            Ok(_) => problems.push(format!(
-                "{MANUAL}:{}: {} holds no {}",
-                entry.marker, entry.file, entry.symbol
-            )),
-            Err(_) => problems.push(format!("{}: cannot be read", entry.file)),
-        }
-    }
-    for name in &manual.paths {
-        if !inside_repository(name) {
-            problems.push(format!("{MANUAL}: {name} leaves the repository"));
-        } else if root.join(name).exists() {
-            listed.push(name.clone());
-        } else {
-            problems.push(format!("{MANUAL}: {name} is nothing"));
-        }
-    }
-    (problems, listed)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{CODE_MARK, MANUAL, TEST_MARK, check_blocks, check_names, lines, parse, read};
-    use crate::repository_root;
-
-    /// Every block of the manual is the text of the test file that marks it, so
-    /// that a toolchain move which changes how `mlir-opt` prints an op fails
-    /// here rather than leaving the manual to teach syntax that no longer builds.
-    #[test]
-    fn the_manual_quotes_the_mlir_of_the_test_file_each_block_names() {
-        let root = repository_root();
-        let text = read(&root).unwrap_or_else(|e| panic!("{e}"));
-        let problems = check_blocks(&root, &parse(&text));
-        assert!(
-            problems.is_empty(),
-            "{MANUAL} holds blocks that are not their test files:\n{}",
-            problems.join("\n")
-        );
+/// `check_entry` fails when the file that `mark` names does not hold the function that
+/// `mark` names behind the file.
+fn check_entry(root: &Path, mark: &str) -> Result<(), String> {
+    let (file, symbol) = mark.split_once(' ').unwrap_or((mark, ""));
+    if !symbol.is_empty() && file_text(root, file)?.contains(symbol) {
+        Ok(())
+    } else {
+        check_path(root, file)?;
+        Err(format!("{file} holds no function \"{symbol}\""))
     }
+}
 
-    /// One character of a block, and a mark that names a file the repository
-    /// does not hold, are the two ways a block goes stale. Each must fail the
-    /// check, or the check guards nothing.
-    #[test]
-    fn a_manual_block_that_does_not_match_its_named_test_file_fails_the_check() {
-        let root = repository_root();
-        let text = read(&root).unwrap_or_else(|e| panic!("{e}"));
-        let manual = parse(&text);
-        let block = manual
-            .blocks
+/// `manual` returns the text of the manual.
+fn manual() -> String {
+    file_text(&repository_root(), MANUAL).unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Every block of the manual is the text of the test file that marks the block, so a move of
+/// the toolchain that changes how `mlir-opt` prints an op fails here rather than leaving the
+/// manual to teach syntax that no longer builds. Every file and function that the manual
+/// marks, and every path that the manual names in prose, is in the repository.
+#[test]
+fn the_manual_quotes_the_test_files_and_names_what_exists() {
+    let problems = check(&manual());
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// One character of the last line of a block, and a mark that names a file the repository
+/// does not hold, are the two ways a block goes stale. Each must fail the
+/// check, or the check guards nothing.
+#[test]
+fn a_manual_block_that_does_not_match_its_named_test_file_fails_the_check() {
+    let text = manual();
+    let lines: Vec<&str> = text.lines().collect();
+    let mark = lines.iter().rposition(|line| line.starts_with(TEST_MARK));
+    let mark = mark.expect("the manual marks a block");
+    let next_fence = |from: usize| {
+        let fence = lines[from..]
             .iter()
-            .find(|block| block.lines.len() >= 3)
-            .expect("the manual holds a block of three lines or more");
-        let changed_line = block.first + 1;
-
-        let mut changed = lines(&text);
-        let before = changed[changed_line].clone();
-        changed[changed_line].pop();
-        assert_ne!(
-            changed[changed_line], before,
-            "the copy of the manual changed nothing, so the copy proves nothing"
-        );
-        let problems = check_blocks(&root, &parse(&changed.join("\n")));
-        assert!(
-            problems.iter().any(|p| p.contains(&block.test)),
-            "a block changed by one character still passed:\n{}",
-            problems.join("\n")
-        );
-
-        let mut moved = lines(&text);
-        moved[block.marker - 1] =
-            moved[block.marker - 1].replace(&block.test, "dialect/test/no-such-test-file.mlir");
-        let problems = check_blocks(&root, &parse(&moved.join("\n")));
-        assert!(
-            problems
-                .iter()
-                .any(|p| p.contains("dialect/test/no-such-test-file.mlir")),
-            "a mark that names no file still passed:\n{}",
-            problems.join("\n")
-        );
+            .position(|line| line.starts_with("```"));
+        from + fence.expect("a fence stands below the mark")
+    };
+    let last = next_fence(next_fence(mark) + 1) - 1;
+    let shortened = &lines[last][..lines[last].len() - 1];
+    let moved = format!("{TEST_MARK}dialect/test/no-such-test-file.mlir -->");
+    for (at, line, problem) in [
+        (last, shortened, "is not the text of"),
+        (mark, moved.as_str(), "no-such-test-file.mlir is nothing"),
+    ] {
+        let mut changed = lines.clone();
+        changed[at] = line;
+        let problems = check(&changed.join("\n"));
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains(problem), "{problems:?}");
     }
+}
 
-    /// Every file and function the manual marks, and every path it names in
-    /// prose, is in the repository. The list it read prints for the reader who
-    /// asks for it: `cargo test -p xtask -- --nocapture`.
-    #[test]
-    fn the_files_and_functions_the_manual_names_all_exist() {
-        let root = repository_root();
-        let text = read(&root).unwrap_or_else(|e| panic!("{e}"));
-        let manual = parse(&text);
-        let (problems, listed) = check_names(&root, &manual);
-        println!(
-            "{MANUAL}: {} blocks, {} entries, {} names",
-            manual.blocks.len(),
-            manual.entries.len(),
-            manual.paths.len()
-        );
-        for name in &listed {
-            println!("  {name}");
-        }
-        assert!(
-            problems.is_empty(),
-            "{MANUAL} names things that are not there:\n{}",
-            problems.join("\n")
-        );
-    }
-
-    /// The two comments the manual shows its reader are shape and not mark: a
-    /// fence keeps them out of both checks, so that the manual can print a mark
-    /// without the checks reading it as one.
-    #[test]
-    fn a_mark_inside_a_fence_is_shape_and_not_a_name() {
-        let shape = format!(
-            "```text\n{TEST_MARK}dialect/test/whatever.mlir -->\n```\n\
-             ```text\n{CODE_MARK}dialect/lib/Nope.h nothing -->\n```\n\
-             `docs/no-such-file.md`\n"
-        );
-        let manual = parse(&shape);
-        assert!(manual.blocks.is_empty());
-        assert!(manual.entries.is_empty());
-        assert!(manual.paths.contains("docs/no-such-file.md"));
-    }
-
-    /// A file of a folder a command writes is absent until that command has
-    /// run, so the manual may name one and no reader may be asked to keep it
-    /// there. Every other named path must exist, or the check says so.
-    #[test]
-    fn a_path_of_a_folder_the_build_writes_passes_and_a_path_of_nothing_fails() {
-        let root = repository_root();
-        let text = String::from(
-            "<!-- code: dialect/lib/Facets.h ElementKind::minimum -->\n\
-             Decide with `generated/selection.md`, then read `target/lower/out.s`.\n\
-             The rule is in `docs/a-document-the-repository-does-not-hold.md`.\n",
-        );
-        let manual = parse(&text);
-        assert!(
-            manual
-                .paths
-                .contains("docs/a-document-the-repository-does-not-hold.md"),
-            "a name the check must walk was not walked: {:?}",
-            manual.paths
-        );
-        let (problems, listed) = check_names(&root, &manual);
-        assert!(
-            !problems
-                .iter()
-                .any(|problem| problem.contains("generated/") || problem.contains("target/")),
-            "a path a command writes was reported as missing:\n{}",
-            problems.join("\n")
-        );
-        assert!(
-            listed.iter().all(|name| !name.starts_with("generated/")),
-            "a path below generated/ was walked as a name of the manual: {listed:?}"
-        );
-        assert!(
-            problems
-                .iter()
-                .any(|problem| problem.contains("a-document-the-repository-does-not-hold")),
-            "a named path that is nothing passed the check:\n{}",
-            problems.join("\n")
-        );
-    }
-
-    /// A name with a root or a `..` part points outside the repository, and no
-    /// check may join it to the root. The probe name leads out of the repository
-    /// and back into a file that exists, so a check that joined it would find the
-    /// file and pass. Each of the three places that join a name must report it.
-    #[test]
-    fn a_name_that_leaves_the_repository_fails_every_check() {
-        let root = repository_root();
-        let folder = root
-            .file_name()
-            .and_then(|name| name.to_str())
-            .expect("the repository root has a name");
-        let probe = format!("../{folder}/Cargo.toml");
-        assert!(
-            root.join(&probe).is_file(),
-            "the probe names no file, so it proves nothing"
-        );
-        let text = format!(
-            "<!-- code: {probe} anything -->\n\
-             Read `{probe}` and `/Cargo.toml`.\n\
-             <!-- test: {probe} -->\n\
-             ```mlir\n\
-             func.func @probe()\n\
-             ```\n"
-        );
-        let manual = parse(&text);
-        let (named, listed) = check_names(&root, &manual);
-        let blocks = check_blocks(&root, &manual);
-        let leaving = |problems: &[String]| {
-            problems
-                .iter()
-                .filter(|problem| problem.contains("leaves the repository"))
-                .count()
-        };
-        assert_eq!(
-            leaving(&named),
-            3,
-            "the code mark and the two prose names must each be reported:\n{}",
-            named.join("\n")
-        );
-        assert_eq!(
-            leaving(&blocks),
-            1,
-            "the test mark must be reported:\n{}",
-            blocks.join("\n")
-        );
-        assert!(
-            listed.is_empty(),
-            "a name outside the repository was walked: {listed:?}"
-        );
-    }
+/// A fence keeps the two comments that the manual shows to the reader out of the checks. A
+/// file of a folder a command writes is absent until the command has run, so the manual may
+/// name such a file. Every other path has to exist, and a mark has to name a file and a
+/// function. A name that leads out of the repository fails all three checks, even where the
+/// name leads back to a file that exists.
+#[test]
+fn a_wrong_name_fails_and_a_name_inside_a_fence_does_not() {
+    let root = repository_root();
+    let folder = root.file_name().expect("the repository root has a name");
+    let outside = format!("../{}/Cargo.toml", folder.display());
+    assert!(root.join(&outside).is_file(), "{outside} proves nothing");
+    let text = format!(
+        "```text\n{TEST_MARK}dialect/test/whatever.mlir -->\n{CODE_MARK}dialect/Nope.h f -->\n```\n\
+         Decide with `generated/no-such-file.md`, then read `target/lower/out.s`.\n\
+         `docs/no-such-file.md` and `{outside}` and `/Cargo.toml`\n\
+         {CODE_MARK}{outside} anything -->\n\
+         {CODE_MARK}Cargo.toml -->\n\
+         {CODE_MARK}Cargo.toml no-such-text -->\n\
+         {TEST_MARK}{outside} -->\n```mlir\nfunc.func @probe()\n```\n\
+         {TEST_MARK}Cargo.toml -->\nno block\n\
+         {TEST_MARK}Cargo.toml -->\n```mlir\n[workspace]\nno second line\n```\n"
+    );
+    let wanted = [
+        (6, "docs/no-such-file.md is nothing".to_string()),
+        (6, format!("{outside} leaves the repository")),
+        (6, "/Cargo.toml leaves the repository".to_string()),
+        (7, format!("{outside} leaves the repository")),
+        (8, "Cargo.toml holds no function \"\"".to_string()),
+        (
+            9,
+            "Cargo.toml holds no function \"no-such-text\"".to_string(),
+        ),
+        (10, format!("{outside} leaves the repository")),
+        (
+            14,
+            "the block of 0 lines is not the text of Cargo.toml".to_string(),
+        ),
+        (
+            16,
+            "the block of 2 lines is not the text of Cargo.toml".to_string(),
+        ),
+    ];
+    let wanted = wanted.map(|(line, problem)| format!("{MANUAL}:{line}: {problem}"));
+    assert_eq!(check(&text), wanted);
 }

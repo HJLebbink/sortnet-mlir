@@ -7,10 +7,11 @@
 //! A test that changes a catalog keeps a copy of the catalog: the test calls the
 //! builder of [`crate::catalog`] directly, as the tests of a hand-made function do.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use crate::catalog::{self, Function, Order, Variant};
+use crate::catalog::{self, Element, Function, Order, Variant};
 use crate::generation::FeatureSet;
 
 /// `root` returns the repository root, which holds the `data/` folder that the
@@ -78,6 +79,16 @@ pub(crate) fn find<'a>(functions: &'a [Function], symbol: &str) -> &'a Function 
         .iter()
         .find(|function| function.symbol == symbol)
         .unwrap_or_else(|| panic!("the catalog has no function {symbol}"))
+}
+
+/// `descending_twin` returns the descending function of `functions` that sorts the types and
+/// the count of values of the ascending `function`.
+pub(crate) fn descending_twin<'a>(functions: &'a [Function], function: &Function) -> &'a Function {
+    let facts = |function: &Function| (function.element(), function.carried(), function.length());
+    functions
+        .iter()
+        .find(|other| other.order == Order::Descending && facts(other) == facts(function))
+        .unwrap_or_else(|| panic!("{} has no descending twin", function.symbol))
 }
 
 /// `first_at` returns the first candidate network of `function` at the CPU feature
@@ -199,6 +210,16 @@ pub(crate) fn arms(text: &str, name: &str, order: Order) -> Vec<(u16, u16, u16)>
         arms.push((first, last, size));
     }
     arms
+}
+
+/// `called_sizes` returns the sizes that the arms of the dispatcher `text` call for `element`,
+/// in both orders.
+pub(crate) fn called_sizes(text: &str, element: Element) -> BTreeSet<u16> {
+    Order::ALL
+        .into_iter()
+        .flat_map(|order| arms(text, element.name(), order))
+        .map(|(_, _, size)| size)
+        .collect()
 }
 
 /// `temp_folder` returns a folder of the system's temporary folder for one test,

@@ -41,7 +41,7 @@ use crate::catalog::{self, Element, Order};
 use crate::cli::LlvmRoot;
 use crate::generation::batch::{self, Input};
 use crate::generation::{
-    FEATURE_SETS, FeatureSet, ForcedLowering, Ordering, TO_LLVM_IR, limits_track, llc_flags,
+    FEATURE_SETS, FeatureSet, ForcedLowering, Method, TO_LLVM_IR, limits_track, llc_flags,
     pipeline_run,
 };
 use crate::threads;
@@ -126,19 +126,12 @@ type RouteCase<'a> = (
 fn route_cases(functions: &[catalog::Function]) -> Vec<RouteCase<'_>> {
     let mut cases = Vec::new();
     for name in ROUTE_FEATURE_SETS {
-        let feature_set = FeatureSet::row(name);
-        for function in functions {
-            let Some(at) = function
-                .feature_sets()
-                .iter()
-                .position(|candidate| std::ptr::eq(*candidate, feature_set))
-            else {
-                continue;
-            };
-            if function.order != Order::Ascending || !ROUTE_ELEMENTS.contains(&function.element()) {
-                continue;
-            }
-            cases.push((function, feature_set, &function.candidates()[at][0]));
+        for function in functions.iter().filter(|function| {
+            function.order == Order::Ascending && ROUTE_ELEMENTS.contains(&function.element())
+        }) {
+            let lists = function.feature_sets().iter().zip(function.candidates());
+            let lists = lists.filter(|(feature_set, _)| feature_set.name == name);
+            cases.extend(lists.map(|(feature_set, list)| (function, *feature_set, &list[0])));
         }
     }
     cases
@@ -210,7 +203,7 @@ fn check_batches(
                 )
             })
             .collect();
-        let pipeline = pipeline_run(feature_set, Ordering::Trips, false, None);
+        let pipeline = pipeline_run(feature_set, Method::Ordered, false, None);
         let stage1: Vec<Input<'_>> = sources
             .iter()
             .map(|(text, symbol)| Input { text, symbol })
@@ -285,7 +278,7 @@ fn route_differs(
 ) -> Result<Route, String> {
     let stage1 = function.stage1(variant, catalog::Form::Aligned);
     let lowered = |forcing: Option<ForcedLowering>| {
-        let pipeline = pipeline_run(feature_set, Ordering::Machine, false, forcing);
+        let pipeline = pipeline_run(feature_set, Method::Plain, false, forcing);
         run_command(sortnet_opt, &[pipeline.as_str()], stage1.as_bytes(), None)
     };
     let limits = lowered(None)?;
@@ -294,32 +287,23 @@ fn route_differs(
     if tracked == whole {
         return Ok(Route::Untold);
     }
-    let pass_tracks = if limits == tracked {
-        true
-    } else if limits == whole {
-        false
+    let (named, text, other) = if limits_track(function.element(), feature_set, variant) {
+        ("tracked", tracked, whole)
     } else {
-        return Ok(Route::Differs(format!(
-            "{} at {}: the route of the limits writes a text of neither forced route",
-            function.symbol, feature_set.name
-        )));
+        ("whole-vector", whole, tracked)
     };
-    let copy_tracks = limits_track(function.element(), feature_set, variant);
-    if pass_tracks == copy_tracks {
+    if limits == text {
         return Ok(Route::Agrees);
     }
-    Ok(Route::Differs({
-        format!(
-            "{} at {}: the pass takes the {} route",
-            function.symbol,
-            feature_set.name,
-            if pass_tracks {
-                "tracked"
-            } else {
-                "whole-vector"
-            }
-        )
-    }))
+    let written = if limits == other {
+        "takes the other route"
+    } else {
+        "writes a text of neither forced route"
+    };
+    Ok(Route::Differs(format!(
+        "{} at {}: the generator names the {named} route, and the pass {written}",
+        function.symbol, feature_set.name
+    )))
 }
 
 /// `substitutions` returns the text that stands for each `%` name of a RUN line, apart from
@@ -329,7 +313,7 @@ fn route_differs(
 fn substitutions() -> BTreeMap<String, String> {
     let of_row = |row: &FeatureSet| {
         let llc = format!("llc {}", llc_flags(row).join(" "));
-        let lower = pipeline_run(row, Ordering::Machine, false, None);
+        let lower = pipeline_run(row, Method::Plain, false, None);
         [
             (format!("llc-{}", row.name), llc),
             (format!("lower-cpu-{}", row.name), lower),
@@ -410,14 +394,9 @@ fn run_test(
                 .split_first()
                 .ok_or("an empty command in a RUN line")?;
             let built = crate::toolchain::exe_path(dialect_bin, program);
-            let tool = toolchain.path(program);
-            let program = if built.is_file() {
-                built
-            } else if tool.is_file() {
-                tool
-            } else {
-                PathBuf::from(program)
-            };
+            let tools = [built, toolchain.path(program)];
+            let tool = tools.into_iter().find(|tool| tool.is_file());
+            let program = tool.unwrap_or_else(|| PathBuf::from(program));
             input = run_command(&program, args, input.as_bytes(), None)?;
         }
         count += 1;
@@ -440,16 +419,9 @@ fn words(command: &str) -> Vec<&str> {
     let mut list = Vec::new();
     let mut rest = command.trim_start();
     while !rest.is_empty() {
-        let (word, tail) = if let Some(quoted) = rest.strip_prefix('"') {
-            match quoted.find('"') {
-                Some(end) => (&quoted[..end], &quoted[end + 1..]),
-                None => (quoted, ""),
-            }
-        } else {
-            match rest.find(char::is_whitespace) {
-                Some(end) => (&rest[..end], &rest[end..]),
-                None => (rest, ""),
-            }
+        let (word, tail) = match rest.strip_prefix('"') {
+            Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
+            None => rest.split_once(char::is_whitespace).unwrap_or((rest, "")),
         };
         list.push(word);
         rest = tail.trim_start();

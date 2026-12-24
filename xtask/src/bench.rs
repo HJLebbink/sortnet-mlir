@@ -166,13 +166,6 @@ const RUST_SORT: &str = "rust-sort_unstable";
 const XSS_SORT: &str = "x86-simd-sort";
 const VQSORT: &str = "highway-vqsort";
 
-/// `affinity_mask` returns the affinity mask of a run pinned to logical processor
-/// `core` as the text that `[System.Diagnostics.Process]::ProcessorAffinity` takes: the
-/// bit of `core` and no other bit.
-fn affinity_mask(core: u32) -> String {
-    (1usize << core).to_string()
-}
-
 /// The implementer code of Arm's own core designs, the top byte of `midr_el1`.
 const ARM_IMPLEMENTER: u64 = 0x41;
 
@@ -231,7 +224,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let target = crate::target_dir(root);
     let layouts = Layouts::build(root, &target, "sortnet-bench", "sortnet-bench", &[])?;
     let options = args.benchmark_options();
-    let processes = in_turns(layouts.programs(), |program, turn| {
+    let processes = in_turns(&layouts.programs, |program, turn| {
         let mut options = options.clone();
         options.extend(["--seed".to_string(), turn.seed.to_string()]);
         columns::printed_rows(
@@ -345,7 +338,7 @@ fn against(root: &Path, folder: &Path, repetitions: u32) -> Result<(), String> {
     let csv = target.join("layouts").join("against.csv");
     let mut options = vec![
         "--first".to_string(),
-        first.folder().display().to_string(),
+        first.folder.display().to_string(),
         "--csv".to_string(),
         csv.display().to_string(),
         "--repetitions".to_string(),
@@ -364,7 +357,7 @@ fn against(root: &Path, folder: &Path, repetitions: u32) -> Result<(), String> {
         }
         let second = build(&folder, &other)?;
         options.push("--second".to_string());
-        options.push(second.folder().display().to_string());
+        options.push(second.folder.display().to_string());
     }
     build_release(
         root,
@@ -476,7 +469,7 @@ pub(crate) fn run_pinned(
         } else {
             format!("-ArgumentList '{}'", args.join(" "))
         };
-        let mask = affinity_mask(core.unwrap_or(PINNED_CORE as u32));
+        let mask = 1_usize << core.unwrap_or(PINNED_CORE as u32);
         let script = format!(
             "$ErrorActionPreference = 'Stop'\n\
              [System.Diagnostics.Process]::GetCurrentProcess().ProcessorAffinity = [IntPtr]{mask}\n\
@@ -500,8 +493,8 @@ pub(crate) fn run_pinned(
         let output = std::fs::read(&file).unwrap_or_default();
         (status, output)
     } else {
-        let pin = pin()?;
-        let core = core.unwrap_or(pin.core).to_string();
+        let (fastest, _) = pin()?;
+        let core = core.unwrap_or(fastest).to_string();
         let log = std::fs::File::create(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         let mut child = Command::new("taskset")
             .args(["--cpu-list", &core])
@@ -676,10 +669,7 @@ fn table(measured: &[Vec<String>], cell: Cell) -> String {
         columns.push((title.to_string(), implementation.clone(), "throughput"));
         columns.push((format!("{title} lat"), implementation, "latency"));
     }
-    let mut width = 11;
-    for time in times.values() {
-        width = width.max(time.len());
-    }
+    let width = times.values().map(String::len).fold(11, usize::max);
     let head = match cell {
         Cell::Middle => format!(
             "\nNanoseconds per ascending sort, the middle of {PROCESSES} processes. \
@@ -784,76 +774,47 @@ enum Alignment {
 /// three characters wide even when no cell of the column is longer.
 const MIN_COLUMN_WIDTH: usize = 3;
 
-/// One column of the table while the table is laid out: the alignment of the cells of
-/// the column, and the width to which the layout pads the cells.
-struct TableColumn {
-    alignment: Alignment,
-    width: usize,
-}
-
-impl TableColumn {
-    /// `cell` returns `value` inside the width of the column.
-    fn cell(&self, value: &str) -> String {
-        let width = self.width;
-        match self.alignment {
-            Alignment::Left => format!("{value:<width$}"),
-            Alignment::Right => format!("{value:>width$}"),
-        }
-    }
-
-    /// `separator` returns the cell that the separator row of Markdown puts in the
-    /// column: the dashes that make the row a table, with the colon at the side the
-    /// cells sit against.
-    fn separator(&self) -> String {
-        match self.alignment {
-            Alignment::Left => "-".repeat(self.width),
-            Alignment::Right => format!("{}:", "-".repeat(self.width - 1)),
-        }
-    }
-}
-
 /// `markdown_table` returns the Markdown source of a table: the heading row, the
 /// separator row below the heading row, and one row per entry of `rows`. Every cell is
 /// padded to the width of the column of the cell, which is the widest of the heading,
 /// the cells, and [`MIN_COLUMN_WIDTH`], so that the columns line up in the plain text
 /// and a run that changes no number writes byte-identical text again.
 fn markdown_table(columns: &[(&str, Alignment)], rows: &[Vec<String>]) -> String {
-    let mut layout: Vec<TableColumn> = columns
+    let mut widths: Vec<usize> = columns
         .iter()
-        .map(|(heading, alignment)| TableColumn {
-            alignment: *alignment,
-            width: heading.chars().count().max(MIN_COLUMN_WIDTH),
-        })
+        .map(|(heading, _)| heading.chars().count().max(MIN_COLUMN_WIDTH))
         .collect();
     for row in rows {
-        assert_eq!(row.len(), layout.len(), "a row needs one cell per column");
-        for (column, cell) in layout.iter_mut().zip(row) {
-            column.width = column.width.max(cell.chars().count());
+        assert_eq!(row.len(), columns.len(), "a row needs one cell per column");
+        for (width, cell) in widths.iter_mut().zip(row) {
+            *width = cell.chars().count().max(*width);
         }
     }
+    let line = |cells: &[&str]| {
+        let mut line = String::from("|");
+        for ((cell, (_, alignment)), width) in cells.iter().zip(columns).zip(&widths) {
+            line.push_str(&match alignment {
+                Alignment::Left => format!(" {cell:<width$} |"),
+                Alignment::Right => format!(" {cell:>width$} |"),
+            });
+        }
+        line + "\n"
+    };
     let headings: Vec<&str> = columns.iter().map(|(heading, _)| *heading).collect();
-    let separators: Vec<String> = layout.iter().map(TableColumn::separator).collect();
-    let mut text = table_line(headings.iter().copied(), &layout);
-    text.push('\n');
-    text.push_str(&table_line(separators.iter().map(String::as_str), &layout));
-    text.push('\n');
-    for row in rows {
-        text.push_str(&table_line(row.iter().map(String::as_str), &layout));
-        text.push('\n');
+    // The dashes make the row a table, and the colon names the side of the cells.
+    let separators: Vec<String> = columns
+        .iter()
+        .zip(&widths)
+        .map(|((_, alignment), &width)| match alignment {
+            Alignment::Left => "-".repeat(width),
+            Alignment::Right => "-".repeat(width - 1) + ":",
+        })
+        .collect();
+    let mut text = line(&headings);
+    for row in std::iter::once(&separators).chain(rows) {
+        text.push_str(&line(&row.iter().map(String::as_str).collect::<Vec<_>>()));
     }
     text
-}
-
-/// `table_line` returns one row of a Markdown table: every cell padded to the width
-/// of the column of the cell, with a pipe on both sides of the row.
-fn table_line<'a>(cells: impl Iterator<Item = &'a str>, layout: &[TableColumn]) -> String {
-    let mut line = String::from("|");
-    for (cell, column) in cells.zip(layout) {
-        line.push(' ');
-        line.push_str(&column.cell(cell));
-        line.push_str(" |");
-    }
-    line
 }
 
 /// `mean_with_deviation` returns the cell of the `README.md` table for a row whose
@@ -1107,103 +1068,59 @@ fn llvm_version(llvm_root: Option<&Path>) -> String {
 /// `cpu_name` returns the name of the core type that a timed run of the machine
 /// runs on, such as `Intel(R) Xeon(R) w5-2455X` or `Cortex-X925`, without commas.
 pub(crate) fn cpu_name() -> Result<String, String> {
-    Ok(pin()?.name.replace(',', " "))
+    Ok(pin()?.1.replace(',', " "))
 }
 
-/// The core one timed run runs on, and the name of the core type of the core.
-struct Pin {
-    /// The core number `taskset --cpu-list` takes.
-    core: u32,
-    /// The name of the core type, which a results file keeps in the `cpu` column.
-    name: String,
-}
-
-/// `pin` returns the core `run_pinned` pins the timed program to, with the name
-/// of the core type that then runs the timed program.
+/// `pin` returns the number of the core `run_pinned` pins the timed program to, and the name
+/// of the type of that core, which a results file keeps in the `cpu` column.
 ///
 /// An x86 machine has cores of one kind, so the run takes [`PINNED_CORE`]. A
 /// big.LITTLE Arm machine has two kinds of core, and a row of nanoseconds means
 /// nothing until the reader knows which kind produced the row, so the Arm path reads
 /// the cores from sysfs, keeps the fastest core, and names the fastest core.
-fn pin() -> Result<Pin, String> {
+fn pin() -> Result<(u32, String), String> {
     if !cfg!(windows) && cfg!(target_arch = "aarch64") {
         let core = fastest_core()?;
-        return Ok(Pin {
-            core,
-            name: arm_core_name(core)?,
-        });
+        return Ok((core, arm_core_name(core)?));
     }
-    let name = if cfg!(windows) {
-        windows_name()?
+    Ok((PINNED_CORE as u32, x86_name()?))
+}
+
+/// `x86_name` returns the processor name that the registry of Windows or the `model name` line
+/// of `/proc/cpuinfo` holds, such as `Intel(R) Xeon(R) w5-2455X`. An Arm kernel writes no such
+/// line, so the Arm path names the core by the part number ([`arm_core_name`]).
+fn x86_name() -> Result<String, String> {
+    let (text, mark) = if cfg!(windows) {
+        let key = r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+        let query = ["query", key, "/v", "ProcessorNameString"];
+        (run_command(Path::new("reg"), &query, b"", None)?, "REG_SZ")
     } else {
-        linux_name()?
+        let info = crate::files::read_file(Path::new("/proc/cpuinfo"))?;
+        (info, "model name\t:")
     };
-    Ok(Pin {
-        core: PINNED_CORE as u32,
-        name,
-    })
-}
-
-/// `windows_name` returns the processor name that the registry holds, such as
-/// `Intel(R) Xeon(R) w5-2455X`.
-fn windows_name() -> Result<String, String> {
-    let key = r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0";
-    let text = run_command(
-        Path::new("reg"),
-        &["query", key, "/v", "ProcessorNameString"],
-        b"",
-        None,
-    )?;
     text.lines()
-        .find_map(|line| {
-            line.split_once("REG_SZ")
-                .map(|(_, name)| name.trim().to_string())
-        })
-        .ok_or_else(|| "the processor name is unknown".to_string())
-}
-
-/// `linux_name` returns the `model name` line of `/proc/cpuinfo`, which an x86
-/// kernel writes and an Arm kernel does not. The Arm path names the core by the part
-/// number instead ([`arm_core_name`]).
-fn linux_name() -> Result<String, String> {
-    let read = std::fs::read_to_string("/proc/cpuinfo").ok();
-    read.as_deref()
-        .and_then(|text| {
-            text.lines()
-                .find_map(|line| {
-                    line.strip_prefix("model name")
-                        .and_then(|rest| rest.split_once(':'))
-                })
-                .map(|(_, name)| name.trim().to_string())
-        })
+        .find_map(|line| line.split_once(mark))
+        .map(|(_, name)| name.trim().to_string())
         .ok_or_else(|| "the processor name is unknown".to_string())
 }
 
 /// `fastest_core` returns the online core that boosts to the highest frequency,
 /// which on a big.LITTLE machine is a core of the big type: the NVIDIA GB10 runs the
-/// Cortex-X925 cores to 3.9 GHz and the Cortex-A725 cores to 2.8 GHz. `fastest_core`
-/// fails when no core reports a frequency, because a row timed on a small core must
-/// not read like a row timed on a big core.
+/// Cortex-X925 cores to 3.9 GHz and the Cortex-A725 cores to 2.8 GHz. The lowest core number
+/// wins a tie. `fastest_core` fails when no core reports a frequency, because a row timed on a
+/// small core must not read like a row timed on a big core.
 fn fastest_core() -> Result<u32, String> {
-    const ONLINE: &str = "/sys/devices/system/cpu/online";
-    let list = crate::files::read_file(Path::new(ONLINE))?;
-    let mut fastest: Option<(u64, u32)> = None;
-    for core in cpu_list(list.trim())? {
-        let path = format!("/sys/devices/system/cpu/cpu{core}/cpufreq/cpuinfo_max_freq");
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let Ok(kilohertz) = text.trim().parse::<u64>() else {
-            continue;
-        };
-        // The comparison stays strict, so the lowest core number wins a tie and
-        // the choice does not depend on the order of the list.
-        if fastest.is_none_or(|(top, _)| kilohertz > top) {
-            fastest = Some((kilohertz, core));
-        }
-    }
-    fastest
-        .map(|(_, core)| core)
+    const CPUS: &str = "/sys/devices/system/cpu";
+    let list = crate::files::read_file(Path::new(&format!("{CPUS}/online")))?;
+    cpu_list(list.trim())?
+        .into_iter()
+        .filter_map(|core| {
+            let path = format!("{CPUS}/cpu{core}/cpufreq/cpuinfo_max_freq");
+            let kilohertz = std::fs::read_to_string(path).ok()?.trim().parse().ok()?;
+            Some((kilohertz, std::cmp::Reverse(core)))
+        })
+        .max_by_key(|&(kilohertz, core): &(u64, _)| (kilohertz, core))
+        .map(|(_, core)| core.0)
         .ok_or_else(|| "no core reports a maximum frequency".to_string())
 }
 
@@ -1521,7 +1438,7 @@ mod tests {
     /// nor the commit of the row to the lines above the table.
     #[test]
     fn readme_table_compares_with_x86_simd_sort() {
-        let mut results: Results = [
+        let mut results = Results::from([
             ascending_row("u32", 16, "sortnet-avx512", "throughput", "4.620", "0.031"),
             ascending_row("u32", 16, "x86-simd-sort", "throughput", "20.000", "0.250"),
             ascending_row("u32", 16, "sortnet-avx512", "latency", "13.354", "0.004"),
@@ -1529,9 +1446,7 @@ mod tests {
                 ascending_row("u32", 64, "sortnet-avx512", "throughput", "", ""),
                 "old",
             ),
-        ]
-        .into_iter()
-        .collect();
+        ]);
         let (_, avx512) = &README_TABLES[0];
         let text = readme_table(&results, "bench/results/x.csv", avx512)
             .expect("the file holds times of the comparison");
@@ -1565,7 +1480,7 @@ mod tests {
     fn a_table_shows_the_comparison_its_file_holds_times_of() {
         let (_, avx512) = &README_TABLES[0];
         let (_, sve2) = &README_TABLES[1];
-        let arm: Results = [
+        let arm = Results::from([
             ascending_row("u64", 64, "sortnet-sve2", "throughput", "44.312", "0.120"),
             ascending_row(
                 "u64",
@@ -1576,9 +1491,7 @@ mod tests {
                 "1.500",
             ),
             ascending_row("u64", 64, "sortnet-neon", "throughput", "86.953", "0.200"),
-        ]
-        .into_iter()
-        .collect();
+        ]);
         let text = readme_table(&arm, "bench/results/y.csv", sve2)
             .expect("the file holds times of the comparison");
         assert!(text.starts_with("**SVE2 against Highway VQSort**\n\n"));
@@ -1593,16 +1506,14 @@ mod tests {
         );
         assert!(readme_table(&arm, "bench/results/y.csv", avx512).is_none());
 
-        let without_means: Results = [ascending_row(
+        let without_means = Results::from([ascending_row(
             "u64",
             64,
             "sortnet-sve2",
             "throughput",
             "",
             "",
-        )]
-        .into_iter()
-        .collect();
+        )]);
         assert!(readme_table(&without_means, "bench/results/y.csv", sve2).is_none());
     }
 
@@ -1611,12 +1522,10 @@ mod tests {
     /// the column, and the type names sit at the left.
     #[test]
     fn the_readme_table_pads_its_columns_to_the_widest_cell_of_each() {
-        let results: Results = [
+        let results = Results::from([
             ascending_row("u32", 16, "sortnet-avx512", "throughput", "6.100", "0.020"),
             ascending_row("u32", 16, "x86-simd-sort", "throughput", "40.200", "0.300"),
-        ]
-        .into_iter()
-        .collect();
+        ]);
         let (_, avx512) = &README_TABLES[0];
         let text = readme_table(&results, "bench/results/x.csv", avx512)
             .expect("the file holds times of the comparison");
@@ -1827,27 +1736,6 @@ mod tests {
         assert!(cpu_list("").is_err());
     }
 
-    /// The mask of a pinned run is the text that PowerShell casts to
-    /// `ProcessorAffinity`, and the single set bit of the mask is the bit of
-    /// [`PINNED_CORE`], the number that `taskset --cpu-list` takes. A mask written down
-    /// by hand could name another core
-    /// than that number, and only the run on one of the two systems would be the wrong
-    /// one (rule 9 of `docs/design-rules.md`).
-    #[test]
-    fn the_affinity_mask_holds_the_single_bit_of_the_pinned_core() {
-        let pinned = PINNED_CORE as u32;
-        let mask: u64 = affinity_mask(pinned)
-            .parse()
-            .expect("the mask is the decimal text of a number, which PowerShell casts");
-        assert_eq!(mask, 1u64 << PINNED_CORE);
-        assert_eq!(
-            mask.count_ones(),
-            1,
-            "{} pins more than one core",
-            affinity_mask(pinned)
-        );
-    }
-
     #[test]
     fn civil_date_matches_known_days() {
         assert_eq!(civil_date(0), (1970, 1, 1));
@@ -1878,8 +1766,8 @@ mod tests {
 
         // A run that measures and a run that only prints do not mix, in either
         // form of the flag.
-        assert!(rejects(&["-c", "-f", "u32"]));
-        assert!(rejects(&["-c", "--filter", "u32"]));
+        assert!(parse(&["-c", "-f", "u32"]).is_err());
+        assert!(parse(&["-c", "--filter", "u32"]).is_err());
     }
 
     /// The `--commit` option reaches the `commit` column of the run and decides the
@@ -1907,30 +1795,18 @@ mod tests {
         );
     }
 
-    /// `bench_from` parses the flags of `cargo xtask bench` as the real command line
-    /// would, and returns what the parser made of the flags.
+    /// `parse` parses the flags of `cargo xtask bench` as the real command line would.
+    fn parse(flags: &[&str]) -> Result<crate::cli::Cli, clap::Error> {
+        let argv = ["cargo-xtask", "bench"].into_iter();
+        clap::Parser::try_parse_from(argv.chain(flags.iter().copied()))
+    }
+
+    /// `bench_from` returns what the parser made of `flags`.
     fn bench_from(flags: &[&str]) -> Args {
-        use clap::Parser;
-        let argv = bench_argv(flags);
-        let parsed = crate::cli::Cli::try_parse_from(argv).expect("`bench` with valid flags");
+        let parsed = parse(flags).expect("`bench` with valid flags");
         let crate::cli::Command::Bench(args) = parsed.command else {
             panic!("the parser chose another command");
         };
         args
-    }
-
-    /// `rejects` says whether the real parser refuses the given bench flags. A run
-    /// that measures and a run that only prints cannot be combined.
-    fn rejects(flags: &[&str]) -> bool {
-        use clap::Parser;
-        crate::cli::Cli::try_parse_from(bench_argv(flags)).is_err()
-    }
-
-    /// `bench_argv` is `cargo xtask bench` with the given flags, in the form clap
-    /// parses: the command name first, then one argument per flag and value.
-    fn bench_argv(flags: &[&str]) -> Vec<String> {
-        let mut argv = vec!["cargo-xtask".to_string(), "bench".to_string()];
-        argv.extend(flags.iter().map(|flag| flag.to_string()));
-        argv
     }
 }

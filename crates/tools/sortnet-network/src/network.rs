@@ -66,11 +66,10 @@ impl Pair {
         self.hi
     }
 
-    fn shifted(self, offset: u16) -> Pair {
-        Pair {
-            lo: self.lo + offset,
-            hi: self.hi + offset,
-        }
+    /// `placed` returns the pair of the positions that `place` gives for the two positions.
+    /// The function panics when `place` does not keep the order of the positions.
+    pub(crate) fn placed(self, place: impl Fn(u16) -> u16) -> Pair {
+        Pair::new(place(self.lo), place(self.hi)).expect("`place` keeps the order of a pair")
     }
 }
 
@@ -214,7 +213,7 @@ impl Network {
                 let right = other.layers.get(k).map_or(&[][..], Layer::pairs);
                 left.iter()
                     .copied()
-                    .chain(right.iter().map(|pair| pair.shifted(self.inputs)))
+                    .chain(right.iter().map(|pair| pair.placed(|at| at + self.inputs)))
                     .collect()
             })
             .collect();
@@ -245,10 +244,8 @@ impl Network {
             .map(|layer| {
                 (0..copies)
                     .flat_map(|copy| {
-                        layer.pairs.iter().map(move |pair| Pair {
-                            lo: place(copy, pair.lo),
-                            hi: place(copy, pair.hi),
-                        })
+                        let pairs = layer.pairs.iter();
+                        pairs.map(move |pair| pair.placed(|at| place(copy, at)))
                     })
                     .collect()
             })
@@ -298,7 +295,7 @@ impl Network {
         // Position p of the merge lies in the left part below `block` and in
         // the right part from `block` on. Both parts keep their order, and
         // every position of block i lies below every position of block j,
-        // so every pair keeps its first position below its second. The subtraction comes
+        // so every pair keeps the first position below the second. The subtraction comes
         // before the sum, because the sum with the whole `position` can pass 16 bits.
         let place = |pair: Pair, position: u16| {
             if position < block {
@@ -315,10 +312,8 @@ impl Network {
                         .pairs
                         .iter()
                         .flat_map(|&compare| {
-                            merge_layer.pairs.iter().map(move |pair| Pair {
-                                lo: place(compare, pair.lo),
-                                hi: place(compare, pair.hi),
-                            })
+                            let pairs = merge_layer.pairs.iter();
+                            pairs.map(move |pair| pair.placed(|at| place(compare, at)))
                         })
                         .collect(),
                 );

@@ -289,6 +289,22 @@ impl Columns {
 }
 
 impl Variant {
+    /// `new` returns the variant of a network of `source` that promises every position.
+    pub(super) fn new(network: Network, source: Source) -> Variant {
+        Variant {
+            network,
+            source,
+            selection: None,
+        }
+    }
+
+    /// `kept` returns the count of the positions that a selection network keeps.
+    pub(super) fn kept(&self) -> usize {
+        let selection = self.selection.as_ref();
+        let selection = selection.expect("a selection function names the kept positions");
+        selection.keeps.len()
+    }
+
     /// `path` returns the file of `data/` the network comes from, and nothing for
     /// a network the network library builds in code, such as a merge.
     pub(crate) fn path(&self) -> Option<&str> {
@@ -445,87 +461,6 @@ where
     Ok(value)
 }
 
-/// `column_sorter` returns the network that sorts the columns of a matrix of
-/// `registers` registers, with the phrase that names the origin of the network.
-/// The network of `data/` for that many inputs sorts the columns while `data/`
-/// holds such a network. Above that reach the column sorter is a matrix network
-/// that `SortingNetwork::matrix` builds, and `SortingNetwork::matrix` proves every
-/// merge round that the builder appends (`docs/design-rules.md` rule 1).
-///
-/// The widest network `data/` holds is the base of that matrix, because the column
-/// sort copies the network of the base once per lane, so a wide base means fewer
-/// compares overall. For 256 columns the matrix needs 3,894 compares, where the
-/// 16-input network over 16 lanes needs 4,304, and the sort of 512 values above
-/// the 256-column matrix spends 7% fewer instructions (`cargo xtask lower`).
-/// `built` keeps each column sorter built so far, so that the builder builds each
-/// column sorter once.
-fn column_sorter(
-    length: u16,
-    element: Element,
-    feature_set: &FeatureSet,
-    registers: u16,
-    sorters: &BTreeMap<u16, Sorter>,
-    built: &mut BTreeMap<u16, Sorter>,
-) -> Result<Sorter, String> {
-    // The column sorter of one value is a network of one input and no compare,
-    // so nothing is left of the matrix construction but the bitonic merges.
-    // `data/` holds no network of one input, and the bitonic sorter needs none, so
-    // the check of one register comes before the lookups below.
-    if registers == 1 {
-        return cached(built, registers, || {
-            Ok((one_value_sorter(), Columns::Bitonic))
-        });
-    }
-    if let Some(sorter) = sorters.get(&registers) {
-        return Ok(sorter.clone());
-    }
-    // The widest network of `data/` whose input count divides the columns. A count of
-    // registers above the networks of `data/` is a power of two ([`registers_for`]), so the
-    // lanes come out a power of two, which the matrix construction needs.
-    cached(built, registers, || {
-        let widest = sorters
-            .iter()
-            .rev()
-            .find(|&(inputs, _)| inputs.is_power_of_two() && registers.is_multiple_of(*inputs));
-        let Some((inputs, (columns, file))) = widest else {
-            return Err(format!(
-                "{length} values of {} at {} need {registers} registers, and data/ holds no \
-                 sorting network to build a column sorter from",
-                element.name(),
-                feature_set.title
-            ));
-        };
-        let lanes = registers / *inputs;
-        let lane_count = NonZeroU16::new(lanes).expect("the column sorter has a lane to sort");
-        let network = columns
-            .matrix(lane_count)
-            .map_err(|e| format!("the column sorter of {registers} inputs: {e}"))?;
-        let file = file.path().ok_or_else(|| {
-            format!(
-                "the widest network of data/ that divides {registers} registers builds its \
-                 columns by a construction, which names no file to copy"
-            )
-        })?;
-        Ok((
-            network,
-            Columns::Copied {
-                path: file.to_string(),
-                lanes,
-            },
-        ))
-    })
-}
-
-/// `one_value_sorter` returns the sorting network of one input and no layers. The
-/// network of one input is the column sorter of a matrix of one register: one
-/// column of one value is sorted already, so the bitonic merges are all that is
-/// left of the construction. `SortingNetwork::prove` is what makes the network of
-/// one input a sorter (`docs/design-rules.md` rule 1).
-fn one_value_sorter() -> SortingNetwork {
-    let network = Network::new(1, Vec::new()).expect("a network of one input names no position");
-    SortingNetwork::prove(network).expect("a network without a compare sorts every input")
-}
-
 /// `matrix_network` returns the matrix network of `registers` registers of
 /// `lanes` values whose columns `columns` sorts, and keeps the network in
 /// `matrices` so that the builder builds each matrix once. The `lanes` of a sort
@@ -563,7 +498,10 @@ pub(super) fn matrix_network(
 /// of the list joins the candidates of a function under the rule of the file, which
 /// [`candidates_at`] holds, and a file with no rule there is an error rather than a
 /// network offered everywhere.
-const SECOND_CANDIDATES: [Second; 2] = [Second::Masks, Second::Layers];
+const SECOND_CANDIDATES: [(Second, &str); 2] = [
+    (Second::Masks, "data/sort-006-masks.txt"),
+    (Second::Layers, "data/sort-056-layers.txt"),
+];
 
 /// The second network that a function may be handed beside the network of the
 /// length of the function: one file of `data/` each, with the rule that decides
@@ -589,24 +527,6 @@ enum Second {
     Layers,
 }
 
-impl Second {
-    /// `path` returns the file of `data/` that holds the network.
-    fn path(self) -> &'static str {
-        match self {
-            Second::Masks => MASK_CANDIDATE,
-            Second::Layers => LAYERS_CANDIDATE,
-        }
-    }
-}
-
-/// The second network of 6 inputs, which has more compares and fewer select
-/// masks than `data/sort-006.txt`.
-const MASK_CANDIDATE: &str = "data/sort-006-masks.txt";
-
-/// The second network of 56 inputs, which has fewer layers and more compares
-/// than the network of `data/sort-056.txt`.
-const LAYERS_CANDIDATE: &str = "data/sort-056-layers.txt";
-
 /// A second candidate network of one length, with the [`Second`] that says which
 /// file the network came from, as [`Sorter`] holds the single network of a length.
 type SecondNetwork = BTreeMap<u16, (Second, Variant)>;
@@ -617,8 +537,7 @@ type SecondNetwork = BTreeMap<u16, (Second, Variant)>;
 /// sort with the second network (`docs/design-rules.md` rule 1).
 fn second_candidates(root: &Path) -> Result<SecondNetwork, String> {
     let mut candidates = BTreeMap::new();
-    for second in SECOND_CANDIDATES {
-        let file = second.path();
+    for (second, file) in SECOND_CANDIDATES {
         let network = read_sorter(&root.join(file))?.network().clone();
         let inputs = network.inputs();
         // A proof tests every input of 0s and 1s, which reaches 32 inputs
@@ -631,19 +550,10 @@ fn second_candidates(root: &Path) -> Result<SecondNetwork, String> {
             SortingNetwork::prove(network.clone())
                 .map_err(|e| format!("{file} does not sort every input: {e}"))?;
         }
-        let previous = candidates.insert(
-            inputs,
-            (
-                second,
-                Variant {
-                    network,
-                    source: Source::File {
-                        path: file.to_string(),
-                    },
-                    selection: None,
-                },
-            ),
-        );
+        let source = Source::File {
+            path: file.to_string(),
+        };
+        let previous = candidates.insert(inputs, (second, Variant::new(network, source)));
         if previous.is_some() {
             return Err(format!("{file} is a second network of {inputs} inputs"));
         }
@@ -717,141 +627,169 @@ impl Inputs {
         element: Element,
         feature_sets: &[&'static FeatureSet],
     ) -> Result<Vec<Arc<[Variant]>>, String> {
-        let (sorters, second, columns, matrices) = (
-            &self.sorters,
-            &self.second,
-            &mut self.columns,
-            &mut self.matrices,
-        );
         feature_sets
             .iter()
-            .map(|&feature_set| {
-                candidates_at(
-                    length,
-                    element,
-                    feature_set,
-                    sorters,
-                    second,
-                    columns,
-                    matrices,
-                )
-                .map(Arc::from)
+            .map(|feature_set| {
+                self.candidates_at(length, element, feature_set)
+                    .map(Arc::from)
             })
             .collect()
     }
-}
 
-/// `candidates_at` returns the networks that a sort of `length` values of
-/// `element` at `feature_set` may use, the network of the rule first. Each
-/// candidate is the matrix construction of design decision D1 over the registers of
-/// [`registers_for`], padded to the width of the
-/// network of the candidate. At one register the construction leaves the bitonic
-/// sorter, whose layers stay inside 128-bit blocks, where `llvm-mca` models
-/// one-cycle shuffles and whose select masks repeat. When `data/` holds a network
-/// for `length` too, the network of `data/` is a candidate as well, because just
-/// above one register the padding of the matrix can cost more than the matrix
-/// saves. A network of [`SECOND_CANDIDATES`] of the length joins the candidates
-/// last, so that the network of the rule gives way only to a modelled gain. The
-/// model of the feature set keeps one of the candidates (design decision D22).
-/// `matrices` keeps each matrix network built so far, by registers and lanes, so
-/// that the builder builds each matrix once.
-fn candidates_at(
-    length: u16,
-    element: Element,
-    feature_set: &FeatureSet,
-    sorters: &BTreeMap<u16, Sorter>,
-    second: &SecondNetwork,
-    built: &mut BTreeMap<u16, Sorter>,
-    matrices: &mut BTreeMap<(u16, u16), Network>,
-) -> Result<Vec<Variant>, String> {
-    let element_bits = element.bits();
-    let lanes = feature_set.register_bits / element_bits;
-    let own = sorters
-        .get(&length)
-        // The network of `length` inputs sorts at `length` lanes. The two floats
-        // the hardware compares reach no instruction at a width that is not a
-        // power of two (see [`Element::needs_power_of_two_lanes`]), so for the two
-        // floats only the padded network below, of the next power of two, is a
-        // candidate, and the network of `data/` is not.
-        .filter(|_| length.is_power_of_two() || !element.needs_power_of_two_lanes())
-        .map(|(sorter, columns)| -> Result<Variant, String> {
-            // The single network of a length is the file of `data/` that holds the
-            // network, which is what the table of choices names the network by
-            // (design decision D22).
-            let path = columns.path().ok_or(format!(
-                "the network of {length} inputs names no file of data/ to offer it by"
-            ))?;
-            Ok(Variant {
-                network: sorter.network().clone(),
-                source: Source::File {
-                    path: path.to_string(),
-                },
-                selection: None,
-            })
+    /// `column_sorter` returns the network that sorts the columns of a matrix of
+    /// `registers` registers, with the phrase that names the origin of the network.
+    /// The network of `data/` for that many inputs sorts the columns while `data/`
+    /// holds such a network. Above that reach the column sorter is a matrix network
+    /// that `SortingNetwork::matrix` builds, and `SortingNetwork::matrix` proves every
+    /// merge round that the builder appends (`docs/design-rules.md` rule 1).
+    ///
+    /// The widest network `data/` holds is the base of that matrix, because the column
+    /// sort copies the network of the base once per lane, so a wide base means fewer
+    /// compares overall. For 256 columns the matrix needs 3,894 compares, where the
+    /// 16-input network over 16 lanes needs 4,304, and the sort of 512 values above
+    /// the 256-column matrix spends 7% fewer instructions (`cargo xtask lower`).
+    fn column_sorter(&mut self, registers: u16) -> Result<Sorter, String> {
+        // One column of one value is sorted already, so the column sorter of one register
+        // is a network of one input and no compare, and nothing is left of the matrix
+        // construction but the bitonic merges. `data/` holds no network of one input.
+        if registers == 1 {
+            let network = Network::new(1, Vec::new()).expect("one input names no position");
+            let sorter = SortingNetwork::prove(network).expect("one value is sorted already");
+            return Ok((sorter, Columns::Bitonic));
+        }
+        let sorters = &self.sorters;
+        if let Some(sorter) = sorters.get(&registers) {
+            return Ok(sorter.clone());
+        }
+        // The widest network of `data/` whose input count divides the columns. A count of
+        // registers above the networks of `data/` is a power of two ([`registers_for`]), so
+        // the lanes come out a power of two, which the matrix construction needs.
+        cached(&mut self.columns, registers, || {
+            let (inputs, (columns, file)) = sorters
+                .iter()
+                .rev()
+                .find(|&(inputs, _)| inputs.is_power_of_two() && registers.is_multiple_of(*inputs))
+                .ok_or_else(|| {
+                    format!(
+                        "data/ holds no network to build the sorter of {registers} columns from"
+                    )
+                })?;
+            let lanes = registers / *inputs;
+            let lane_count = NonZeroU16::new(lanes).expect("the column sorter has a lane to sort");
+            let network = columns
+                .matrix(lane_count)
+                .map_err(|e| format!("the column sorter of {registers} inputs: {e}"))?;
+            let path = file.phrase();
+            Ok((network, Columns::Copied { path, lanes }))
         })
-        .transpose()?;
-    let registers = registers_for(length, lanes, element, sorters);
-    // The lanes of the network: a sort that does not fill one register pads to the
-    // next power of two of the length of the sort, which is the width that the sort
-    // sorts, and a sort of whole registers uses the register of the feature set.
-    let width = if registers == 1 {
-        length.next_power_of_two()
-    } else {
-        lanes
-    };
-    let (columns, base) = column_sorter(length, element, feature_set, registers, sorters, built)?;
-    let network = matrix_network(registers, width, &columns, &base.phrase(), matrices)?;
-    let matrix = Variant {
-        network,
-        source: Source::Matrix {
+    }
+
+    /// `candidates_at` returns the networks that a sort of `length` values of
+    /// `element` at `feature_set` may use, the network of the rule first. Each
+    /// candidate is the matrix construction of design decision D1 over the registers of
+    /// [`registers_for`], padded to the width of the
+    /// network of the candidate. At one register the construction leaves the bitonic
+    /// sorter, whose layers stay inside 128-bit blocks, where `llvm-mca` models
+    /// one-cycle shuffles and whose select masks repeat. When `data/` holds a network
+    /// for `length` too, the network of `data/` is a candidate as well, because just
+    /// above one register the padding of the matrix can cost more than the matrix
+    /// saves. A network of [`SECOND_CANDIDATES`] of the length joins the candidates
+    /// last, so that the network of the rule gives way only to a modelled gain. The
+    /// model of the feature set keeps one of the candidates (design decision D22).
+    /// `matrices` keeps each matrix network built so far, by registers and lanes, so
+    /// that the builder builds each matrix once.
+    fn candidates_at(
+        &mut self,
+        length: u16,
+        element: Element,
+        feature_set: &FeatureSet,
+    ) -> Result<Vec<Variant>, String> {
+        let lanes = feature_set.register_bits / element.bits();
+        let own = self
+            .sorters
+            .get(&length)
+            // The network of `length` inputs sorts at `length` lanes. The two floats
+            // the hardware compares reach no instruction at a width that is not a
+            // power of two (see [`Element::needs_power_of_two_lanes`]), so for the two
+            // floats only the padded network below, of the next power of two, is a
+            // candidate, and the network of `data/` is not.
+            .filter(|_| length.is_power_of_two() || !element.needs_power_of_two_lanes())
+            .map(|(sorter, columns)| {
+                // The single network of a length is the file of `data/` that holds the
+                // network, which is what the table of choices names the network by
+                // (design decision D22).
+                let path = columns.phrase();
+                Variant::new(sorter.network().clone(), Source::File { path })
+            });
+        let registers = registers_for(length, lanes, element, &self.sorters);
+        // The lanes of the network: a sort that does not fill one register pads to the
+        // next power of two of the length of the sort, which is the width that the sort
+        // sorts, and a sort of whole registers uses the register of the feature set.
+        let width = if registers == 1 {
+            length.next_power_of_two()
+        } else {
+            lanes
+        };
+        let (columns, base) = self.column_sorter(registers).map_err(|problem| {
+            let (element, feature_set) = (element.name(), feature_set.title);
+            format!("{length} values of {element} at {feature_set}: {problem}")
+        })?;
+        let network = matrix_network(
+            registers,
+            width,
+            &columns,
+            &base.phrase(),
+            &mut self.matrices,
+        )?;
+        let source = Source::Matrix {
             columns: base,
             registers,
             lanes: width,
-        },
-        selection: None,
-    };
-    // The first candidate is the network of the rule of design decision D1: the
-    // file in `data/` for values that fit in one register, the matrix network
-    // for more.
-    let mut candidates = match own {
-        Some(own) if registers == 1 => vec![own, matrix],
-        own => std::iter::once(matrix).chain(own).collect(),
-    };
-    // Each second network joins under the rule of the arm of the second network,
-    // so that a new arm of [`SECOND_CANDIDATES`] is a decision here rather than a
-    // network offered at every function of the length of the arm
-    // (`docs/design-rules.md` rule 5).
-    if let Some((second, network)) = second.get(&length) {
-        let joins = match second {
-            // The masks network joins a sort of 64-bit values at a 512-bit register
-            // alone. At that shape the port that runs the vector work receives 19
-            // operations for a call of six values, and two operations of the 19 are
-            // writes to a mask register. Five layers that share two masks give both mask
-            // writes away: `llvm-mca` models 17.38 cycles against 19.34 for
-            // six `u64`, and 17.45 against 19.41 for six `f64`. Six `u32` write five
-            // mask registers whichever of the two networks the call holds, and a
-            // 64-bit compare at one of the 128-bit feature sets is a blend and two
-            // `xor`s rather than a minimum and a maximum, so the rule offers the
-            // masks network only where the two mask writes are.
-            Second::Masks => element.bits() == 64 && feature_set.mask_registers(),
-            // The network of fewer layers competes at every sort of 56 values that
-            // holds the network of the file, so that the two networks meet at one
-            // function and the model keeps the cheaper of the two (design decision
-            // D22). The two 16-bit floats are the only types of 56 values without the
-            // candidate: a network of 56 half-precision values reaches no machine
-            // instruction.
-            Second::Layers => {
-                let plain = sorter_file(length);
-                candidates
-                    .iter()
-                    .any(|variant| variant.path() == Some(plain.as_str()))
-            }
         };
-        if joins {
-            candidates.push(network.clone());
+        let matrix = Variant::new(network, source);
+        // The first candidate is the network of the rule of design decision D1: the
+        // file in `data/` for values that fit in one register, the matrix network
+        // for more.
+        let mut candidates = match own {
+            Some(own) if registers == 1 => vec![own, matrix],
+            own => std::iter::once(matrix).chain(own).collect(),
+        };
+        // Each second network joins under the rule of the arm of the second network,
+        // so that a new arm of [`SECOND_CANDIDATES`] is a decision here rather than a
+        // network offered at every function of the length of the arm
+        // (`docs/design-rules.md` rule 5).
+        if let Some((second, network)) = self.second.get(&length) {
+            let joins = match second {
+                // The masks network joins a sort of 64-bit values at a 512-bit register
+                // alone. At that shape the port that runs the vector work receives 19
+                // operations for a call of six values, and two operations of the 19 are
+                // writes to a mask register. Five layers that share two masks give both mask
+                // writes away: `llvm-mca` models 17.38 cycles against 19.34 for
+                // six `u64`, and 17.45 against 19.41 for six `f64`. Six `u32` write five
+                // mask registers whichever of the two networks the call holds, and a
+                // 64-bit compare at one of the 128-bit feature sets is a blend and two
+                // `xor`s rather than a minimum and a maximum, so the rule offers the
+                // masks network only where the two mask writes are.
+                Second::Masks => element.bits() == 64 && feature_set.mask_registers(),
+                // The network of fewer layers competes at every sort of 56 values that
+                // holds the network of the file, so that the two networks meet at one
+                // function and the model keeps the cheaper of the two (design decision
+                // D22). The two 16-bit floats are the only types of 56 values without the
+                // candidate: a network of 56 half-precision values reaches no machine
+                // instruction.
+                Second::Layers => {
+                    let plain = sorter_file(length);
+                    candidates
+                        .iter()
+                        .any(|variant| variant.path() == Some(plain.as_str()))
+                }
+            };
+            if joins {
+                candidates.push(network.clone());
+            }
         }
+        Ok(candidates)
     }
-    Ok(candidates)
 }
 
 /// `sorter_file` returns the file of the network that sorts `inputs` values, relative to
@@ -876,32 +814,19 @@ pub(crate) fn read_sorter(path: &Path) -> Result<SortingNetwork, String> {
 /// the length of the file is a second network of the length
 /// ([`SECOND_CANDIDATES`]) and is not read here.
 pub(super) fn sorters(root: &Path) -> Result<BTreeMap<u16, Sorter>, String> {
-    let dir = root.join("data");
-    let mut paths: Vec<_> = crate::files::entries(&dir)?
-        .into_iter()
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .and_then(|name| name.strip_prefix("sort-")?.strip_suffix(".txt"))
-                .is_some_and(|digits| {
-                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-                })
-        })
-        .collect();
-    paths.sort();
     let mut sorters = BTreeMap::new();
-    for path in paths {
-        let sorting = read_sorter(&path)?;
-        let name = format!(
-            "data/{}",
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("")
-        );
-        sorters.insert(
-            sorting.network().inputs(),
-            (sorting, Columns::File { path: name }),
-        );
+    for name in crate::files::names_below(&root.join("data"))? {
+        let digits = name
+            .strip_prefix("sort-")
+            .and_then(|name| name.strip_suffix(".txt"));
+        if digits.is_some_and(|digits| digits.parse::<u16>().is_ok()) {
+            let path = format!("data/{name}");
+            let sorting = read_sorter(&root.join(&path))?;
+            sorters.insert(
+                sorting.network().inputs(),
+                (sorting, Columns::File { path }),
+            );
+        }
     }
     Ok(sorters)
 }

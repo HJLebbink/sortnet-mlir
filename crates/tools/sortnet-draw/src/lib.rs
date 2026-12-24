@@ -153,15 +153,13 @@ pub fn draw_layers(layers: &[Vec<Pair>], wires: Wires) -> Result<String, DrawErr
             );
             column.push((compare, x));
         }
-        let right = column
-            .iter()
-            .fold(column_start, |widest, &(_, x)| widest.max(x));
+        let right = column.iter().map(|&(_, x)| x).max().unwrap_or(column_start);
         columns.push((column_start, right));
     }
 
     // The picture spans the wire of every input, from input 0 to the highest
     // one a compare uses, then a row for the layer numbers and an empty row.
-    // Its width ends one column distance after the start of the last column, or behind the
+    // The picture ends one column distance after the start of the last column, or behind the
     // last compare of that column when the compares step aside further than that.
     let last_compare = columns.last().map_or(column_start, |&(_, right)| right);
     let width = (column_start + X_SCALE).max(last_compare + X_SCALE_THIN);
@@ -245,15 +243,9 @@ pub fn draw_layers(layers: &[Vec<Pair>], wires: Wires) -> Result<String, DrawErr
 }
 
 /// `reported` returns a length as the image states it: the user units divided
-/// by [`REDUCE`], printed with a fraction, so a whole number keeps a trailing
-/// `.0`.
+/// by [`REDUCE`], printed with a fraction, so a whole number ends in `.0`.
 fn reported(length: u32) -> String {
-    let text = format!("{}", f64::from(length) / f64::from(REDUCE));
-    if text.contains('.') {
-        text
-    } else {
-        format!("{text}.0")
-    }
+    format!("{:?}", f64::from(length) / f64::from(REDUCE))
 }
 
 /// `order_within_layer` orders the compares of one layer, whose members share
@@ -268,20 +260,18 @@ fn order_within_layer(layer: &[Pair]) -> Vec<Pair> {
             .count()
     };
     let mut order = layer.to_vec();
-    order.sort_by_cached_key(|&compare| (crossings(compare), Reverse(span(compare)), compare.lo()));
+    order.sort_by_cached_key(|&compare| {
+        (
+            crossings(compare),
+            Reverse(compare.hi() - compare.lo()),
+            compare.lo(),
+        )
+    });
     order
 }
 
-/// `span` returns how far apart the two positions of a compare are.
-fn span(compare: Pair) -> u16 {
-    compare.hi() - compare.lo()
-}
-
-/// `crosses` is true when a position of one compare lies strictly between the
-/// two positions of the other, so the two lines would run over each other
-/// without sharing a wire. Two compares that share a position do not cross.
+/// `crosses` is true when the lines of two compares overlap, so the two lines would run over
+/// each other. A compare crosses itself, which adds one to the count of every compare.
 fn crosses(first: Pair, second: Pair) -> bool {
-    let (a, b) = (u32::from(first.lo()), u32::from(first.hi()));
-    let (c, d) = (u32::from(second.lo()), u32::from(second.hi()));
-    (a < c && c < b) || (a < d && d < b) || (c < a && a < d) || (c < b && b < d)
+    first.lo() < second.hi() && second.lo() < first.hi()
 }

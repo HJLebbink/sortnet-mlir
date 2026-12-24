@@ -71,41 +71,24 @@ pub fn run() {
 #[cfg(test)]
 mod line {
     use clap::Parser;
-    use sortnet_testkit::timing::SEED;
 
-    use super::Line;
+    use super::{Line, SEED};
 
-    /// `parse` reads `words`, the command line after the program name, as the run reads
-    /// its seed, or returns the message of `clap` for a line it refuses.
-    fn parse(words: &[&str]) -> Result<u64, String> {
-        Line::try_parse_from(std::iter::once("sortnet-select").chain(words.iter().copied()))
-            .map(|line| line.seed)
-            .map_err(|error| error.to_string())
-    }
-
-    /// A run that names no seed option draws from [`SEED`], so two runs of one command
-    /// draw an identical input (rule 12 of `docs/design-rules.md`).
+    /// A run that names no seed draws from [`SEED`], so two runs of one command draw an
+    /// identical input (rule 12 of `docs/design-rules.md`). The option reads a decimal number
+    /// and a hexadecimal one behind `0x`, which is how a failing run is typed back into the
+    /// program. Another word stops the run with a message that names the option.
     #[test]
-    fn a_run_without_the_seed_option_draws_from_the_fixed_seed() {
-        assert_eq!(parse(&[]).unwrap(), SEED);
-    }
-
-    /// `--seed` reads a decimal number and a hexadecimal one behind `0x`, which is how a
-    /// failing run is typed back into the program.
-    #[test]
-    fn the_seed_option_reads_a_decimal_and_a_hexadecimal_number() {
-        assert_eq!(parse(&["--seed", "1234"]).unwrap(), 1234);
-        assert_eq!(parse(&["--seed", "0x5EED"]).unwrap(), 0x5EED);
-    }
-
-    /// A seed that is not a number stops the run with a message that names the option,
-    /// rather than timing the rows of another input.
-    #[test]
-    fn the_seed_option_refuses_a_word_that_is_not_a_number() {
-        let message = parse(&["--seed", "seven"]).unwrap_err();
-        assert!(
-            message.contains("--seed takes a number"),
-            "the refusal does not name the option: {message}"
-        );
+    fn the_seed_option_reads_two_kinds_of_numbers() {
+        let parse = |words: &[&str]| Line::try_parse_from([&["sortnet-select"], words].concat());
+        for (words, seed) in [
+            (&[][..], SEED),
+            (&["--seed", "1234"], 1234),
+            (&["--seed", "0x5EED"], 0x5EED),
+        ] {
+            assert_eq!(parse(words).unwrap().seed, seed);
+        }
+        let message = parse(&["--seed", "seven"]).unwrap_err().to_string();
+        assert!(message.contains("--seed takes a number"), "{message}");
     }
 }

@@ -6,25 +6,18 @@
 //! numbers. `tests/svg/` holds the text of the script for four inputs.
 
 use std::num::NonZeroU16;
-use std::path::PathBuf;
+use std::path::Path;
 
 use sortnet_draw::{DrawError, Wires, draw_layers};
 use sortnet_network::{Network, Pair};
-use sortnet_testkit::data;
-
-fn folder(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(name)
-}
+use sortnet_testkit::data::{self, pair};
 
 /// The SVG text the script printed for one case, named after the file that
 /// holds it without its extension.
 fn reference(name: &str) -> String {
-    let path = folder("tests/svg").join(format!("{name}.svg"));
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/svg");
+    let path = folder.join(format!("{name}.svg"));
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
-}
-
-fn pair(lo: u16, hi: u16) -> Pair {
-    Pair::new(lo, hi).expect("a compare has its smaller position first")
 }
 
 /// The start of the element that holds the gray backgrounds of the odd layers.
@@ -33,14 +26,10 @@ const BACKGROUNDS: &str = "<path fill='#000' fill-opacity='0.08' d='";
 /// The path data of the gray backgrounds in `image`: one closed rectangle,
 /// starting with `M`, per odd layer.
 fn backgrounds(image: &str) -> &str {
-    let start = image
-        .find(BACKGROUNDS)
-        .expect("the image holds the backgrounds")
-        + BACKGROUNDS.len();
-    let length = image[start..]
-        .find('\'')
-        .expect("the path data ends with a quote");
-    &image[start..start + length]
+    let (_, data) = image
+        .split_once(BACKGROUNDS)
+        .expect("the image holds the backgrounds");
+    data.split('\'').next().unwrap_or_default()
 }
 
 /// The start of the element that holds the compares. The element of the wires
@@ -51,11 +40,8 @@ const COMPARES: &str = "<path style='stroke:#000;stroke-width:3;fill:#000'";
 /// every compare and every wire is drawn.
 fn compares_and_wires(image: &str) -> &str {
     let start = image.find(COMPARES).expect("the image holds the compares");
-    let end = image
-        .find("<g ")
-        .or_else(|| image.find("</svg>"))
-        .expect("the image ends");
-    &image[start..end]
+    let end = image.find("<g ").or_else(|| image.find("</svg>"));
+    &image[start..end.expect("the image ends")]
 }
 
 /// The picture of a flat list of compares, whose every compare stands in the earliest layer
@@ -71,27 +57,17 @@ fn draw(compares: &[Pair]) -> String {
     draw_layers(&layers, Wires::Plain).expect("the list holds a compare")
 }
 
-/// The port draws the compares and wires of `compares` the way the script did.
-fn assert_draws(name: &str, compares: &[Pair]) {
-    let drawn = draw(compares);
-    assert_eq!(
-        compares_and_wires(&drawn),
-        compares_and_wires(&reference(name)),
-        "{name} does not match the script"
-    );
-}
-
-/// The layer numbers in `image`, in the order they are drawn.
-fn layer_numbers(image: &str) -> Vec<String> {
-    image
-        .split("<text ")
-        .skip(1)
-        .map(|text| {
-            let start = text.find('>').expect("a number follows its attributes") + 1;
-            let end = text.find("</text>").expect("a number ends");
-            text[start..end].to_string()
-        })
-        .collect()
+/// `has_layers` checks that `image` holds the number of each of the `layers` layers in order,
+/// and one gray background for the first layer and every second layer behind the first.
+fn has_layers(image: &str, layers: usize) {
+    let numbers = image.split("<text ").skip(1);
+    let numbers: Vec<&str> = numbers
+        .filter_map(|text| text.split(['>', '<']).nth(1))
+        .collect();
+    let expected: Vec<String> = (1..=layers).map(|layer| layer.to_string()).collect();
+    assert_eq!(numbers, expected, "{image}");
+    let shaded = backgrounds(image).matches('M').count();
+    assert_eq!(shaded, layers.div_ceil(2), "{image}");
 }
 
 /// The compares of `issue2.in.txt`: not a sorting network, and two of them
@@ -106,18 +82,20 @@ fn pr7() -> Vec<Pair> {
     vec![pair(0, 2), pair(1, 5), pair(3, 4)]
 }
 
+/// Two networks of `data/`, compares that share a position, and compares that cross.
 #[test]
-fn a_network_from_data_files_draws_like_the_script() {
-    for stem in ["sort-004", "sort-016"] {
-        let compares = data::compares(&format!("{stem}.txt"));
-        assert_draws(stem, &compares);
-    }
-}
-
-#[test]
-fn compares_that_share_a_position_draw_like_the_script() {
-    for (stem, compares) in [("issue2", issue2()), ("pr7", pr7())] {
-        assert_draws(stem, &compares);
+fn every_reference_draws_like_the_script() {
+    for (name, compares) in [
+        ("sort-004", data::compares("sort-004.txt")),
+        ("sort-016", data::compares("sort-016.txt")),
+        ("issue2", issue2()),
+        ("pr7", pr7()),
+    ] {
+        assert_eq!(
+            compares_and_wires(&draw(&compares)),
+            compares_and_wires(&reference(name)),
+            "{name} does not match the script"
+        );
     }
 }
 
@@ -150,36 +128,22 @@ fn the_drawing_holds_every_compare_of_the_list_once() {
     }
 }
 
+/// The columns of a picture are the layers of the caller, so the numbers below the picture agree
+/// with the layer count in the header of a file. A file can keep three compares that share no
+/// input in three layers. A cut that moves each compare as early as the two inputs of the
+/// compare allow would draw one column.
 #[test]
-fn the_first_layer_and_every_second_layer_after_it_get_a_gray_background() {
-    for (compares, layers) in with_layers() {
-        let drawn = draw(&compares);
-        assert_eq!(
-            backgrounds(&drawn).matches('M').count(),
-            layers.div_ceil(2),
-            "a network of {layers} layers gets one background per odd layer"
-        );
+fn every_layer_of_the_caller_is_a_numbered_column() {
+    // issue2 has two layers, because two compares share an input, and pr7 has one.
+    has_layers(&draw(&issue2()), 2);
+    has_layers(&draw(&pr7()), 1);
+    let three = vec![vec![pair(0, 1)], vec![pair(2, 3)], vec![pair(4, 5)]];
+    let files =
+        ["sort-004", "sort-008", "sort-016"].map(|stem| data::layers(&format!("{stem}.txt")));
+    for layers in files.into_iter().chain([three]) {
+        let drawn = draw_layers(&layers, Wires::Plain).expect("the layers hold a compare");
+        has_layers(&drawn, layers.len());
     }
-}
-
-#[test]
-fn every_layer_has_its_number_below_it() {
-    for (compares, layers) in with_layers() {
-        let drawn = draw(&compares);
-        let expected: Vec<String> = (1..=layers).map(|layer| layer.to_string()).collect();
-        assert_eq!(layer_numbers(&drawn), expected, "{drawn}");
-    }
-}
-
-/// Three lists of compares, each with its number of layers. issue2 has 2
-/// layers and pr7 has 1. data/sort-016.txt has 9 layers, and none of its
-/// compares could move to an earlier one.
-fn with_layers() -> [(Vec<Pair>, usize); 3] {
-    [
-        (issue2(), 2),
-        (pr7(), 1),
-        (data::compares("sort-016.txt"), 9),
-    ]
 }
 
 #[test]
@@ -201,36 +165,6 @@ fn every_register_gets_a_colored_band_and_its_number_at_the_left() {
         assert!(drawn.contains(&number), "no number {number}: {drawn}");
     }
     assert_eq!(drawn.matches("M105 ").count(), 4, "one wire per input");
-}
-
-/// A file can keep three compares that share no input in three layers of its
-/// own, and each layer of the caller becomes a column. A cut that moves each compare as
-/// early as the two inputs of the compare allow would draw one column.
-#[test]
-fn the_layers_of_the_caller_are_the_columns() {
-    let layers = [vec![pair(0, 1)], vec![pair(2, 3)], vec![pair(4, 5)]];
-    let drawn = draw_layers(&layers, Wires::Plain).expect("the layers hold a compare");
-    assert_eq!(layer_numbers(&drawn), ["1", "2", "3"], "{drawn}");
-    // The first and the third column are the odd ones, so two are shaded.
-    assert_eq!(backgrounds(&drawn).matches('M').count(), 2, "{drawn}");
-}
-
-/// The columns of a drawn file are the layers of the file, so the numbers below
-/// the picture agree with the layer count the header states. A cut that moved a
-/// compare into an earlier layer would drop a column, and the picture would then
-/// show fewer layers than its own file claims.
-#[test]
-fn a_drawn_file_gets_one_column_per_layer_of_the_file() {
-    for stem in ["sort-004", "sort-008", "sort-016"] {
-        let layers = data::layers(&format!("{stem}.txt"));
-        let drawn = draw_layers(&layers, Wires::Plain).expect("the file holds a compare");
-        let expected: Vec<String> = (1..=layers.len()).map(|layer| layer.to_string()).collect();
-        assert_eq!(
-            layer_numbers(&drawn),
-            expected,
-            "{stem} does not draw one column per layer of the file"
-        );
-    }
 }
 
 /// The last layer of a selection network joins two candidates with compares that all cross
@@ -268,9 +202,7 @@ fn the_picture_spans_a_last_column_whose_compares_all_step_aside() {
 /// compare at all leave the image without a size.
 #[test]
 fn no_layer_holding_a_compare_leaves_nothing_to_draw() {
-    assert_eq!(draw_layers(&[], Wires::Plain), Err(DrawError::Empty));
-    assert_eq!(
-        draw_layers(&[vec![], vec![]], Wires::Plain),
-        Err(DrawError::Empty)
-    );
+    for layers in [&[][..], &[vec![], vec![]]] {
+        assert_eq!(draw_layers(layers, Wires::Plain), Err(DrawError::Empty));
+    }
 }

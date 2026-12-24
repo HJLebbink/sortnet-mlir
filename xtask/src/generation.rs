@@ -148,20 +148,18 @@ impl Args {
 /// argument that names no feature set is an error that lists the names there are.
 fn feature_set_of(text: &str) -> Result<&'static FeatureSet, String> {
     let wanted = normalize_feature_set_name(text);
-    match FEATURE_SETS.iter().find(|feature_set| {
-        wanted == normalize_feature_set_name(feature_set.name)
-            || wanted == normalize_feature_set_name(feature_set.title)
-    }) {
-        Some(feature_set) => Ok(feature_set),
-        None => Err(format!(
+    let names = |feature_set: &&FeatureSet| {
+        [feature_set.name, feature_set.title]
+            .iter()
+            .any(|name| normalize_feature_set_name(name) == wanted)
+    };
+    FEATURE_SETS.iter().find(names).ok_or_else(|| {
+        let every: Vec<&str> = FEATURE_SETS.iter().map(|row| row.name).collect();
+        format!(
             "{text} names no CPU feature set. The feature sets are {}.",
-            FEATURE_SETS
-                .iter()
-                .map(|feature_set| feature_set.name)
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
-    }
+            every.join(", ")
+        )
+    })
 }
 
 /// `normalize_feature_set_name` returns the form of a feature-set name that
@@ -244,18 +242,13 @@ pub(crate) fn write(root: &Path, args: &Args) -> Result<(), String> {
         });
     }
     if functions.is_empty() {
-        let mut why = Vec::new();
-        if let Some(text) = &args.filter {
-            why.push(format!("--filter {text}"));
-        }
-        for feature_set in only {
-            why.push(format!("--feature-set {}", feature_set.name));
-        }
-        return Err(if why.is_empty() {
-            "the catalog holds no function to lower".to_string()
-        } else {
-            format!("no function of the catalog matches {}", why.join(" and "))
-        });
+        let filter = args.filter.iter().map(|text| format!("--filter {text}"));
+        let sets = only.iter().map(|set| format!("--feature-set {}", set.name));
+        let why: Vec<String> = filter.chain(sets).collect();
+        return Err(format!(
+            "no function of the catalog matches {}",
+            why.join(" and ")
+        ));
     }
     warn_unmade_choices(only);
     let (toolchain, sortnet_opt) =
@@ -308,9 +301,7 @@ pub(crate) fn write(root: &Path, args: &Args) -> Result<(), String> {
         });
         let gpu = scope.spawn(|| {
             if full {
-                timings.step("kernels", || {
-                    gpu::outputs(root, &toolchain, &sortnet_opt, &cache, cuda.as_ref())
-                })
+                timings.step("kernels", || gpu::outputs(root, &tools, cuda.as_ref()))
             } else {
                 Ok(gpu::Written::default())
             }
@@ -386,27 +377,25 @@ pub(crate) struct Timings {
     /// The wall time of every function, in the seconds after `began`.
     spans: Mutex<Vec<Span>>,
     /// The wall time of every step of the run, in the seconds after `began`.
-    steps: Mutex<Vec<Step>>,
+    steps: Mutex<Vec<Span>>,
 }
 
-/// The wall time of one step of a run.
-struct Step {
-    /// What the step is called in the table of the run.
-    name: &'static str,
-    /// When the step started, and when it ended, in the seconds after `began`.
-    from: f64,
-    to: f64,
-}
-
-/// The wall time of the lowering of one block of functions.
+/// The wall time of one step of a run, or of the lowering of one block of functions.
 struct Span {
-    /// The symbol of the first function of the block, as the catalog spells the
-    /// symbol, and the count of the other functions of the block.
-    symbol: String,
-    /// When the lowering of the block started, and when the last listing of the
-    /// block was written.
+    /// The name of the step, or the symbol of the first function of the block, as the
+    /// catalog spells the symbol, and the count of the other functions of the block.
+    name: String,
+    /// When the step or the block started, and when the step or the last listing of the
+    /// block ended.
     from: f64,
     to: f64,
+}
+
+impl Span {
+    /// `seconds` returns how long the step or the block took.
+    fn seconds(&self) -> f64 {
+        self.to - self.from
+    }
 }
 
 impl Timings {
@@ -429,35 +418,27 @@ impl Timings {
     fn step<T>(&self, name: &'static str, work: impl FnOnce() -> T) -> T {
         let began = Instant::now();
         let made = work();
-        if self.on {
-            let step = Step {
-                name,
-                from: began.duration_since(self.began).as_secs_f64(),
-                to: self.began.elapsed().as_secs_f64(),
-            };
-            self.steps
-                .lock()
-                .expect("a timing lock is never poisoned")
-                .push(step);
-        }
+        self.record(&self.steps, name, began);
         made
     }
 
     /// `lowered` records that the block of functions named `symbol` ran from `began`
     /// until now.
     fn lowered(&self, symbol: &str, began: Instant) {
-        if !self.on {
-            return;
+        self.record(&self.spans, symbol, began);
+    }
+
+    /// `record` adds the time from `began` until now to `list`, in a run that measures.
+    fn record(&self, list: &Mutex<Vec<Span>>, name: &str, began: Instant) {
+        if self.on {
+            let span = Span {
+                name: name.to_string(),
+                from: began.duration_since(self.began).as_secs_f64(),
+                to: self.began.elapsed().as_secs_f64(),
+            };
+            let mut list = list.lock().expect("a timing lock is never poisoned");
+            list.push(span);
         }
-        let span = Span {
-            symbol: symbol.to_string(),
-            from: began.duration_since(self.began).as_secs_f64(),
-            to: self.began.elapsed().as_secs_f64(),
-        };
-        self.spans
-            .lock()
-            .expect("a timing lock is never poisoned")
-            .push(span);
     }
 
     /// `table` returns the lines that tell where the run spent its time: the steps
@@ -471,7 +452,7 @@ impl Timings {
             steps.iter().map(|step| step.to).fold(0.0, f64::max)
         )];
         for step in steps.iter() {
-            lines.push(format!("  {:>8.1} s  {}", step.to - step.from, step.name));
+            lines.push(format!("  {:>8.1} s  {}", step.seconds(), step.name));
         }
         drop(steps);
         let spans = self.spans.lock().expect("a timing lock is never poisoned");
@@ -483,7 +464,7 @@ impl Timings {
             .fold(f64::INFINITY, f64::min);
         let last = spans.iter().map(|span| span.to).fold(0.0, f64::max);
         let wall = if spans.is_empty() { 0.0 } else { last - first };
-        let total: f64 = spans.iter().map(|span| span.to - span.from).sum();
+        let total: f64 = spans.iter().map(Span::seconds).sum();
         lines.push(format!(
             "  the lowering of {} blocks of functions took {wall:.1} s on {} threads; the \
              wall times of the blocks sum to {total:.1} s",
@@ -493,16 +474,15 @@ impl Timings {
         lines.push("    the ten slowest:".to_string());
         let mut slowest: Vec<&Span> = spans.iter().collect();
         slowest.sort_by(|a, b| {
-            (b.to - b.from)
-                .total_cmp(&(a.to - a.from))
-                .then_with(|| a.symbol.cmp(&b.symbol))
+            let longest_first = b.seconds().total_cmp(&a.seconds());
+            longest_first.then_with(|| a.name.cmp(&b.name))
         });
         for span in slowest.iter().take(10) {
             lines.push(format!(
                 "    {:>8.1} s {:>5.1}%  {}",
-                span.to - span.from,
-                (span.to - span.from) * 100.0 / total,
-                span.symbol,
+                span.seconds(),
+                span.seconds() * 100.0 / total,
+                span.name,
             ));
         }
         // The queue leaves the threads with nothing to do at one moment, so the
@@ -510,11 +490,7 @@ impl Timings {
         // are the time one thread worked alone at the end.
         let mut ends: Vec<f64> = spans.iter().map(|span| span.to).collect();
         ends.sort_by(|a, b| b.total_cmp(a));
-        let alone = |after: usize| -> f64 {
-            ends.get(after).map_or(0.0, |&earlier| {
-                ends.first().map_or(0.0, |&last| last - earlier)
-            })
-        };
+        let alone = |after: usize| ends.get(after).map_or(0.0, |earlier| ends[0] - earlier);
         lines.push(format!(
             "  the last block ran alone for the final {:.1} s, and the last two for the \
              final {:.1} s",

@@ -1,378 +1,134 @@
 use super::*;
 
-/// The AVX-512 feature set sorts with the AVX2 listing when the model makes it
-/// clearly the cheaper of the two: the listing of the feature set is the 256-bit
-/// code under the AVX-512 name, its counts row says `AVX2 used`, and
-/// `generated/selection.md` records the choice (design decision D27).
+/// `pair` returns two feature sets of `function`, each with one candidate of the aligned form
+/// that holds one instruction at the given cycles.
+fn pair<'a>(
+    function: &'a catalog::Function,
+    names: [&'static str; 2],
+    listings: [(&str, Option<f64>); 2],
+) -> Vec<FeatureSetBuild<'a>> {
+    let build = |(name, (line, cycles)): (&'static str, (&str, Option<f64>))| {
+        let built = made(function, name, Form::Aligned, line, cycles);
+        FeatureSetBuild::new(FeatureSet::row(name), [(Form::Aligned, vec![built])])
+    };
+    names.into_iter().zip(listings).map(build).collect()
+}
+
+/// The AVX-512 feature set sorts with the AVX2 listing when the model makes the AVX2 listing
+/// clearly the cheaper of the two: the listing of the feature set is the 256-bit code under
+/// the AVX-512 name, the counts row says `AVX2 used`, and `generated/selection.md` records
+/// the choice (design decision D27). A saving below the margin of the model keeps the 512-bit
+/// listing. Equal code at both feature sets is no borrow, and without both modelled costs
+/// there is no choice, so neither case has a row.
 #[test]
 fn the_avx512_feature_set_borrows_a_clearly_faster_avx2_listing() {
     let function = two();
-    let lowered = emit(
-        &function,
-        &x86_feature_sets(
-            &function,
-            OWN_512,
-            Some(100.0),
-            None,
-            PLAIN_256,
-            Some(60.0),
-            None,
-        ),
-        &select::TimedWinners::new(),
-    );
-    let listing = listing_of(&lowered, "avx512", &function.symbol)
-        .expect("the AVX-512 feature set writes a listing");
-    assert!(
-        listing.contains("ymm"),
-        "the listing is the 256-bit code:\n{listing}"
-    );
-    assert!(
-        !listing.contains("zmm"),
-        "no 512-bit register remains:\n{listing}"
-    );
-    assert!(
-        listing.contains(&format!(
-            "{}:",
-            link_name(&function.symbol, FeatureSet::row("avx512"))
-        )),
-        "the listing answers to the AVX-512 name:\n{listing}"
-    );
-    let row = lowered
-        .counts
-        .iter()
-        .find(|counts| counts.function == function.symbol && counts.feature_set == "AVX-512")
-        .expect("the plain form has a counts row");
-    let table = counts::rows_table(std::slice::from_ref(row));
-    assert!(
-        table.contains("AVX2 used"),
-        "the row says the AVX2 listing stands:\n{table}"
-    );
-    let choice = lowered
-        .choices
-        .iter()
-        .find(|choice| choice.feature_set == X86_SETS_TITLE)
-        .expect("the pair of listings gets a row");
-    assert_eq!(
-        choice.kept, 1,
-        "the AVX2 listing stands at the AVX-512 feature set"
-    );
+    for (own, narrow, kept) in [
+        ((ZMM, Some(100.0)), (YMM, Some(60.0)), Some(1)),
+        ((ZMM, Some(100.0)), (YMM, Some(98.0)), Some(0)),
+        ((ZMM, Some(100.0)), (ZMM, Some(60.0)), None),
+        ((ZMM, None), (YMM, Some(60.0)), None),
+    ] {
+        let builds = pair(&function, [AVX512_SET, AVX2_SET], [own, narrow]);
+        let lowered = emitted(&function, &builds);
+        let listing = listing_of(&lowered, "avx512", &function, Form::Aligned).unwrap();
+        let borrows = kept == Some(1);
+        assert_eq!(listing.contains("ymm"), borrows, "{listing}");
+        assert_eq!(listing.contains("zmm"), !borrows, "{listing}");
+        let label = link_name(&function.symbol, FeatureSet::row("avx512"));
+        assert!(listing.contains(&format!("{label}:")), "{listing}");
+        assert_eq!(kept_of(&lowered, X86_SETS_TITLE, &function.symbol), kept);
+        let table = counts::rows_table(&lowered.counts[..1]);
+        assert!(table.contains("AVX-512"), "{table}");
+        assert_eq!(table.contains("AVX2 used"), borrows, "{table}");
+    }
 }
 
-/// The multi form follows the plain form: a borrowed plain listing is
-/// matched by the AVX2 multi listing, so that one call of the function
-/// runs one width through both codes (design decision D27).
-#[test]
-fn the_multi_form_follows_a_borrowed_plain_listing() {
-    let function = two();
-    let lowered = emit(
-        &function,
-        &x86_feature_sets(
-            &function,
-            OWN_512,
-            Some(100.0),
-            Some("sortnet_lower_two_u32_asc_multi:\n\tvpminud\tzmm0, zmm0, zmm1\n\tret\n"),
-            PLAIN_256,
-            Some(60.0),
-            Some("sortnet_lower_two_u32_asc_multi:\n\tvpminud\tymm0, ymm0, ymm1\n\tret\n"),
-        ),
-        &select::TimedWinners::new(),
-    );
-    let multi = listing_of(&lowered, "avx512", &function.form_symbol(Form::Multi))
-        .expect("the multi form is written at the AVX-512 feature set");
-    assert!(
-        multi.contains("ymm"),
-        "the multi listing follows the plain form:\n{multi}"
-    );
-    assert!(
-        !multi.contains("zmm"),
-        "no 512-bit register remains:\n{multi}"
-    );
-}
-
-/// The drop-in form keeps the 512-bit code even when the plain form is
-/// borrowed: the dispatcher of the drop-in sort needs the masked moves of
+/// The multi form follows a borrowed plain listing with the AVX2 multi listing, so one call of
+/// the function runs one width through both codes (design decision D27). The drop-in form keeps
+/// the 512-bit code, because the dispatcher of the drop-in sort needs the masked moves of
 /// AVX-512 to read a slice (design decision D21).
 #[test]
-fn a_borrowed_plain_form_leaves_the_drop_in_form_alone() {
+fn the_multi_form_follows_a_borrowed_listing_and_the_drop_in_form_does_not() {
     let function = two();
-    let mut feature_sets = x86_feature_sets(
-        &function,
-        OWN_512,
-        Some(100.0),
-        None,
-        PLAIN_256,
-        Some(60.0),
-        None,
-    );
-    let masked = Built::fake(
-        feature_sets[0].form(Form::Aligned)[0].variant,
-        "sortnet_lower_two_u32_asc_ptr:\n\tvmovdqu32\tzmm0{k1}{z}, [rcx]\n\tvpminud\tzmm0, zmm0, zmm1\n\tret\n",
-        Some(110.0),
-        false,
-        None,
-    );
-    *feature_sets[0].forms.get_mut(Form::Pointer) = vec![masked];
-    let lowered = emit(&function, &feature_sets, &select::TimedWinners::new());
-    let drop_in = listing_of(&lowered, "avx512", &function.form_symbol(Form::Pointer))
-        .expect("the drop-in form is written at the AVX-512 feature set");
-    assert!(
-        drop_in.contains("zmm") && drop_in.contains("vmovdqu32"),
-        "the drop-in form keeps its masked 512-bit code:\n{drop_in}"
-    );
-}
-
-/// `masked_listing` returns the listing one padding test reads: no code, the given
-/// count of instructions in every ordering method of it, and the cycles the model
-/// gives one call.
-fn masked_listing(instructions: usize, cycles: f64) -> Built<'static> {
-    masked_listing_at(instructions, Some(cycles))
-}
-
-/// `masked_listing_at` is [`masked_listing`] with the cycles the model gave, which
-/// are `None` where the model measured no listing of the feature set.
-fn masked_listing_at(instructions: usize, cycles: Option<f64>) -> Built<'static> {
-    let mut built = Built::fake(
-        &fixtures::sorts()[0].candidates()[0][0],
-        "",
-        cycles,
-        false,
-        None,
-    );
-    for listing in &mut built.listings {
-        listing.instructions = instructions;
+    let listings = [(ZMM, Some(100.0)), (YMM, Some(60.0))];
+    let mut builds = pair(&function, [AVX512_SET, AVX2_SET], listings);
+    for (build, (line, cycles)) in builds.iter_mut().zip(listings) {
+        let multi = made(&function, build.feature_set.name, Form::Multi, line, cycles);
+        *build.forms.get_mut(Form::Multi) = vec![multi];
     }
-    built
+    let masked = "vmovdqu32\tzmm0{k1}{z}, [rcx]";
+    let masked = made(&function, AVX512_SET, Form::Pointer, masked, Some(110.0));
+    *builds[0].forms.get_mut(Form::Pointer) = vec![masked];
+    let lowered = emitted(&function, &builds);
+    let multi = listing_of(&lowered, "avx512", &function, Form::Multi).unwrap();
+    assert!(multi.contains("ymm") && !multi.contains("zmm"), "{multi}");
+    let drop_in = listing_of(&lowered, "avx512", &function, Form::Pointer).unwrap();
+    assert!(drop_in.contains("vmovdqu32\tzmm0"), "{drop_in}");
 }
 
-/// The padded listing is taken where it holds clearly fewer instructions than the
-/// straddling one, which is what the permutes over both sources cost: the model
-/// measures the straddling listing of 40 values of a 16-bit type the cheaper of the
-/// two and the processor disagrees, so the instructions of the two listings have
-/// the last word.
+/// The padded listing is taken where the listing holds clearly fewer instructions than the
+/// straddling listing, which is what the permutes over both sources cost: the model measures
+/// the straddling listing of 40 values of a 16-bit type the cheaper of the two and the
+/// processor disagrees. A padded listing of equal size is taken only where the model makes
+/// the listing the cheaper of the two, and never where the padding adds an instruction.
 #[test]
-fn a_padded_listing_that_holds_fewer_instructions_is_the_one_taken() {
-    let straddling = masked_listing(180, 90.0);
-    let padded = masked_listing(145, 99.0);
-    assert!(
-        worth_the_padding(&straddling, &padded),
-        "a listing that takes back a fifth of its instructions pads, modelled cost aside"
-    );
-    assert!(
-        !worth_the_padding(&padded, &straddling),
-        "the listing that adds the instructions is never the one padding asks for"
-    );
-}
-
-/// A padded listing of the same size is taken only where the model makes it the
-/// cheaper of the two, and never where it adds an instruction: lanes beyond the
-/// slice that bring a instruction of their own are a loss the straddle did not have.
-#[test]
-fn a_padded_listing_of_the_same_size_leaves_the_answer_to_the_model() {
-    assert!(worth_the_padding(
-        &masked_listing(180, 100.0),
-        &masked_listing(180, 90.0)
-    ));
+fn the_instructions_decide_the_padding_before_the_model_does() {
+    let straddling = |cycles| priced(0, Some(cycles), 180);
+    let taken = |cycles, padded| worth_the_padding(&straddling(cycles), &padded);
+    // A sixteenth of 180 instructions is 11.25.
+    assert!(taken(90.0, priced(0, Some(99.0), 168)));
+    assert!(!taken(90.0, priced(0, Some(99.0), 169)));
     assert!(!worth_the_padding(
-        &masked_listing(180, 90.0),
-        &masked_listing(180, 100.0)
+        &priced(0, Some(99.0), 145),
+        &straddling(90.0)
     ));
-    assert!(
-        !worth_the_padding(&masked_listing(180, 100.0), &masked_listing(181, 90.0)),
-        "a modelled saving does not pay for an instruction the padding adds"
-    );
+    assert!(taken(100.0, priced(0, Some(90.0), 180)));
+    assert!(!taken(90.0, priced(0, Some(100.0), 180)));
+    assert!(!taken(100.0, priced(0, Some(90.0), 181)));
 }
 
-/// Where the model measured both masked listings of an array, the two are one pair
-/// of lowerings, and the pair is decided by its memory trips before its modelled
-/// cycles, as [`crate::cost::rank`] decides a pair. The instruction rule of
-/// [`worth_the_padding`] keeps every case it decided before, and a listing the
-/// model measured alone stays a case for that rule alone.
+/// Where the model measured both masked listings of an array, the memory trips decide the pair
+/// before the modelled cycles, as [`crate::cost::rank`] decides a pair. The instruction rule
+/// of [`worth_the_padding`] keeps every case of that rule, and a listing that the model
+/// measured alone stays a case for that rule alone.
 #[test]
 fn the_pair_of_two_measured_masked_listings_is_decided_by_its_trips() {
-    let straddling = masked_listing(180, 90.0).with_trips(4);
-    let more_trips = masked_listing(150, 60.0).with_trips(6);
-    assert!(
-        takes_the_padding(&straddling, &more_trips),
-        "the padded listing holds well over a sixteenth fewer instructions, which is \
-         the case the instruction rule always took"
-    );
-    let fewer_trips = masked_listing(180, 99.0).with_trips(2);
-    assert!(
-        takes_the_padding(&straddling, &fewer_trips),
-        "the padded listing makes half the trips and no instruction of its own, so \
-         the model takes it although its cycles are dearer"
-    );
-    let dearer = masked_listing(180, 99.0).with_trips(4);
-    assert!(
-        !takes_the_padding(&straddling, &dearer),
-        "as many trips, dearer cycles, and nothing the instruction rule counts"
-    );
-    let unmeasured = masked_listing_at(180, None).with_trips(4);
-    assert!(
-        !takes_the_padding(&unmeasured, &fewer_trips),
-        "where the model measured only the padded listing, nothing prices the pair"
-    );
+    let straddling = priced(4, Some(90.0), 180);
+    let fewer_trips = priced(2, Some(99.0), 180);
+    assert!(takes_the_padding(&straddling, &priced(6, Some(60.0), 150)));
+    assert!(takes_the_padding(&straddling, &fewer_trips));
+    assert!(!takes_the_padding(&straddling, &priced(4, Some(99.0), 180)));
+    assert!(!takes_the_padding(&priced(4, None, 180), &fewer_trips));
 }
 
-/// A modelled saving smaller than what the model is known to get wrong
-/// keeps the 512-bit listing: the margin decides, and the row says the
-/// AVX-512 listing stands (design decision D27).
+/// An SVE2 listing ships where the model makes the listing cheaper than the NEON listing of
+/// the function, and `generated/selection.md` names the kept listing. Equal code ships once,
+/// because the `Sve2` token runs the NEON code on any SVE2 CPU. The NEON listing always ships,
+/// and both feature sets keep a counts row (design decision D23).
 #[test]
-fn a_small_modelled_saving_keeps_the_avx512_listing() {
+fn an_sve2_listing_ships_where_the_model_makes_it_faster() {
     let function = two();
-    let lowered = emit(
-        &function,
-        &x86_feature_sets(
-            &function,
-            OWN_512,
-            Some(100.0),
-            None,
-            PLAIN_256,
-            Some(98.0),
-            None,
-        ),
-        &select::TimedWinners::new(),
-    );
-    let listing = listing_of(&lowered, "avx512", &function.symbol)
-        .expect("the AVX-512 feature set writes a listing");
-    assert!(
-        listing.contains("zmm"),
-        "the feature set keeps its own code:\n{listing}"
-    );
-    let choice = lowered
-        .choices
-        .iter()
-        .find(|choice| choice.feature_set == X86_SETS_TITLE)
-        .expect("the pair of listings gets a row");
-    assert_eq!(choice.kept, 0);
-}
-
-/// The 16-lane sorts have one code at both feature sets. A listing that is the
-/// same text at both feature sets is never called a borrow, whatever the model
-/// says about it: no row claims a choice that did not happen.
-#[test]
-fn the_same_listing_at_both_feature_sets_is_not_called_a_borrow() {
-    let function = two();
-    let lowered = emit(
-        &function,
-        &x86_feature_sets(
-            &function,
-            OWN_512,
-            Some(100.0),
-            None,
-            OWN_512,
-            Some(60.0),
-            None,
-        ),
-        &select::TimedWinners::new(),
-    );
-    assert!(
-        !lowered
-            .choices
-            .iter()
-            .any(|choice| choice.feature_set == X86_SETS_TITLE),
-        "identical code gets no row"
-    );
-    let listing = listing_of(&lowered, "avx512", &function.symbol)
-        .expect("the AVX-512 feature set writes a listing");
-    assert!(
-        listing.contains("zmm"),
-        "the feature set keeps its own code:\n{listing}"
-    );
-}
-
-/// The width choice needs both modelled costs: without the cost of its own
-/// listing the feature set cannot know that the 256-bit code is cheaper, so it
-/// keeps the listing it lowered.
-#[test]
-fn a_width_choice_needs_both_modelled_costs() {
-    let function = two();
-    let lowered = emit(
-        &function,
-        &x86_feature_sets(&function, OWN_512, None, None, PLAIN_256, Some(60.0), None),
-        &select::TimedWinners::new(),
-    );
-    assert!(
-        !lowered
-            .choices
-            .iter()
-            .any(|choice| choice.feature_set == X86_SETS_TITLE),
-        "no modelled cost, no row"
-    );
-    let listing = listing_of(&lowered, "avx512", &function.symbol)
-        .expect("the AVX-512 feature set writes a listing");
-    assert!(
-        listing.contains("zmm"),
-        "the feature set keeps its own code:\n{listing}"
-    );
-}
-
-/// A function whose two Arm listings are the same code ships one listing and
-/// not two: the model measures one listing once, the `Sve2` token runs the
-/// NEON code on any SVE2 CPU, and the package keeps its room for the
-/// listings that do differ (design decision D23).
-#[test]
-fn a_function_whose_two_arm_listings_are_the_same_code_gets_no_sve2_listing() {
-    let function = two();
-    let lowered = emit(
-        &function,
-        &arm_feature_sets(&function, TWO_LISTING, Some(10.0), TWO_LISTING, Some(10.0)),
-        &select::TimedWinners::new(),
-    );
-    assert!(
-        writes(&lowered, "neon", &function.symbol),
-        "the NEON listing is the one the crate builds"
-    );
-    assert!(
-        !writes(&lowered, "sve2", &function.symbol),
-        "the package holds the same code twice"
-    );
-    assert_eq!(lowered.counts.len(), 2, "both rows keep their counts");
-}
-
-/// An SVE2 listing the model does not make cheaper than the NEON listing of
-/// the same function goes unshipped too, even when the two are different
-/// code: the choice is by cycles per call, not by a difference in text.
-#[test]
-fn an_sve2_listing_the_model_does_not_make_faster_gets_no_listing() {
-    let function = two();
-    let lowered = emit(
-        &function,
-        &arm_feature_sets(
-            &function,
-            TWO_LISTING,
-            Some(10.0),
-            "sortnet_lower_two_u32_asc:\n\text\tv0.16b, v1.16b, v2.16b, #8\n\tret\n",
-            Some(10.4),
-        ),
-        &select::TimedWinners::new(),
-    );
-    assert!(!writes(&lowered, "sve2", &function.symbol));
-    assert_eq!(lowered.choices.last().expect("the pair gets a row").kept, 0);
-}
-
-/// An SVE2 listing the model makes cheaper than the NEON listing keeps its own
-/// listing, and the selection table names it as the kept one (design decision
-/// D23).
-#[test]
-fn an_sve2_listing_the_model_makes_faster_keeps_its_own_listing() {
-    let function = two();
-    let lowered = emit(
-        &function,
-        &arm_feature_sets(
-            &function,
-            TWO_LISTING,
-            Some(10.4),
-            "sortnet_lower_two_u32_asc:\n\text\tv0.16b, v1.16b, v2.16b, #8\n\tret\n",
-            Some(10.0),
-        ),
-        &select::TimedWinners::new(),
-    );
-    assert!(writes(&lowered, "sve2", &function.symbol));
-    assert!(writes(&lowered, "neon", &function.symbol));
-    let choice = lowered.choices.last().expect("the pair gets a row");
-    assert_eq!(choice.feature_set, ARM_SETS_TITLE);
-    assert_eq!(choice.kept, 1);
+    let (add, ext) = ("add\tx0, x0, #1", "ext\tv0.16b, v1.16b, v2.16b, #8");
+    for (neon, sve2, kept) in [
+        ((add, Some(10.0)), (add, Some(10.0)), 0),
+        ((add, Some(10.0)), (ext, Some(10.4)), 0),
+        ((add, Some(10.4)), (ext, Some(10.0)), 1),
+    ] {
+        let builds = pair(&function, [NEON_SET, SVE2_SET], [neon, sve2]);
+        let lowered = emitted(&function, &builds);
+        let ships = |name| listing_of(&lowered, name, &function, Form::Aligned).is_some();
+        assert_eq!(
+            (ships("neon"), ships("sve2")),
+            (true, kept == 1),
+            "{sve2:?}"
+        );
+        assert_eq!(
+            kept_of(&lowered, ARM_SETS_TITLE, &function.symbol),
+            Some(kept)
+        );
+        assert_eq!(lowered.counts.len(), 2);
+    }
 }
 
 /// The timings give the sorts of 64 pairs of 64-bit fields to NEON, and no other
@@ -380,23 +136,15 @@ fn an_sve2_listing_the_model_makes_faster_keeps_its_own_listing() {
 /// sort (design decision D23).
 #[test]
 fn the_timings_give_the_64_pairs_of_64_bit_fields_to_neon() {
-    let by_time: Vec<&str> = fixtures::key_values()
+    let by_time = fixtures::key_values()
         .iter()
-        .filter(|function| neon_by_time(function))
-        .map(|function| function.symbol.as_str())
-        .collect();
-    let mut wanted = Vec::new();
-    for key in ["f64", "i64", "u64"] {
-        for order in ["asc", "desc"] {
-            wanted.push(format!("sortnet_kv_{key}_u64_64_{order}"));
-        }
-    }
-    assert_eq!(by_time, wanted);
-    let delegate = delegation(
-        FeatureSet::named(SVE2_SET).expect("the run lowers SVE2"),
-        StandsIn::Call,
-    )
-    .expect("NEON stands in for SVE2");
+        .filter(|function| neon_by_time(function));
+    let by_time: Vec<&str> = by_time.map(|function| function.symbol.as_str()).collect();
+    let wanted = ["f64", "i64", "u64"]
+        .map(|key| ["asc", "desc"].map(|order| format!("sortnet_kv_{key}_u64_64_{order}")));
+    assert_eq!(by_time, wanted.concat());
+    let delegate = delegation(FeatureSet::row(SVE2_SET), StandsIn::Call);
+    let delegate = delegate.expect("NEON stands in for SVE2");
     for neon_by_time in [false, true] {
         let pair = ArmPair {
             cycles: (Some(10.4), Some(10.0)),
@@ -407,35 +155,22 @@ fn the_timings_give_the_64_pairs_of_64_bit_fields_to_neon() {
     }
 }
 
-/// The multi form is chosen by its own cycles: a function whose plain form
-/// ships an SVE2 listing still ships the NEON multi listing when the model
-/// makes the SVE2 multi form the slower of that pair (design decision D23).
+/// The multi form is chosen by the cycles of the multi listings: a function whose plain form
+/// ships an SVE2 listing still ships the NEON multi listing alone when the model makes the
+/// SVE2 multi form the slower of the pair (design decision D23).
 #[test]
 fn the_multi_form_is_chosen_by_its_own_cycles() {
-    let mut function = two();
-    function.extra_forms = true;
-    let ext = "sortnet_lower_two_u32_asc:\n\text\tv0.16b, v1.16b, v2.16b, #8\n\tret\n";
-    let neon_multi = "sortnet_lower_two_u32_asc_multi:\n\tzip1\tv0.16b, v1.16b, v2.16b\n\tret\n";
-    let sve2_multi = "sortnet_lower_two_u32_asc_multi:\n\tzip1\tv0.16b, v1.16b, v2.16b\n\tret\n\tadd\tx0, x0, #1\n";
-    let mut feature_sets = arm_feature_sets(&function, TWO_LISTING, Some(10.0), ext, Some(9.0));
-    for (index, build) in feature_sets.iter_mut().enumerate() {
-        let (raw, cycles) = match index {
-            0 => (neon_multi, Some(20.0)),
-            _ => (sve2_multi, Some(30.0)),
-        };
-        *build.forms.get_mut(Form::Multi) = vec![Built::fake(
-            &function.candidates()[index][0],
-            raw,
-            cycles,
-            false,
-            None,
-        )];
+    let function = two();
+    let (add, ext) = ("add\tx0, x0, #1", "ext\tv0.16b, v1.16b, v2.16b, #8");
+    let listings = [(add, Some(10.0)), (ext, Some(9.0))];
+    let mut builds = pair(&function, [NEON_SET, SVE2_SET], listings);
+    for (build, (line, cycles)) in builds.iter_mut().zip([(add, 20.0), (ext, 30.0)]) {
+        let name = build.feature_set.name;
+        let multi = made(&function, name, Form::Multi, line, Some(cycles));
+        *build.forms.get_mut(Form::Multi) = vec![multi];
     }
-    let lowered = emit(&function, &feature_sets, &select::TimedWinners::new());
-    assert!(writes(&lowered, "sve2", &function.symbol), "plain");
-    assert!(
-        !writes(&lowered, "sve2", &function.form_symbol(Form::Multi)),
-        "the model makes the SVE2 multi form the slower of the pair"
-    );
-    assert!(writes(&lowered, "neon", &function.form_symbol(Form::Multi)));
+    let lowered = emitted(&function, &builds);
+    let ships = |name, form| listing_of(&lowered, name, &function, form).is_some();
+    assert!(ships("neon", Form::Multi) && !ships("sve2", Form::Multi));
+    assert!(ships("sve2", Form::Aligned));
 }

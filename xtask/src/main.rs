@@ -112,19 +112,12 @@ pub(crate) fn shown(path: &Path) -> String {
 /// different folder, such as a PowerShell started in the repository root, would
 /// else look for the build in a folder cargo never wrote.
 pub(crate) fn target_dir(root: &Path) -> PathBuf {
-    match std::env::var_os("CARGO_TARGET_DIR") {
-        Some(dir) => {
-            let dir = PathBuf::from(dir);
-            if dir.is_absolute() {
-                dir
-            } else {
-                std::env::current_dir()
-                    .unwrap_or_else(|_| root.to_path_buf())
-                    .join(dir)
-            }
-        }
-        None => root.join("target"),
-    }
+    let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") else {
+        return root.join("target");
+    };
+    let current = std::env::current_dir().unwrap_or_else(|_| root.to_path_buf());
+    // An absolute `dir` takes the place of the current folder.
+    current.join(dir)
 }
 
 /// The file name that means standard input. The commands that read a network file
