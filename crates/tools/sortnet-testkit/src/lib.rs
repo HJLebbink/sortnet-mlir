@@ -30,6 +30,7 @@ pub mod timing;
 pub use sortnet_network::{Order, Rng, order_word};
 
 pub use crate::end::End;
+use crate::key::PaddingKey;
 
 /// Random inputs per check and kind of draw.
 pub const RANDOM_INPUTS: usize = 3_000;
@@ -85,9 +86,7 @@ pub fn kept<T: Element, const K: usize>(values: &[T], end: End) -> Vec<T> {
 /// returned, whatever order the listing handed them back in. The answer is sorted
 /// first, because a top-k function writes its values in any order.
 pub fn keeps<T: Element>(answer: &[T], wanted: &[T]) -> bool {
-    let mut sorted = answer.to_vec();
-    T::reference(&mut sorted);
-    agree(&sorted, wanted)
+    agree(&expected(answer, Order::Ascending), wanted)
 }
 
 /// `agree` tells whether `answer` holds the values of `wanted` bit for bit, in the order of
@@ -139,12 +138,7 @@ pub fn sorted<T: Element, const COUNT: usize>(
     order: Order,
     draw: fn(&mut Rng) -> T,
 ) -> [T; COUNT] {
-    let mut values = drawn(rng, COUNT, draw);
-    T::reference(&mut values);
-    if let Order::Descending = order {
-        values.reverse();
-    }
-    values
+    expected(&drawn(rng, COUNT, draw), order)
         .try_into()
         .expect("the draw holds the count of values it was asked for")
 }
@@ -153,6 +147,69 @@ pub fn sorted<T: Element, const COUNT: usize>(
 /// whether position `at` holds the one value or the zero value.
 pub fn zero_one<T: Element, const N: usize>(bits: u128) -> [T; N] {
     std::array::from_fn(|at| T::zero_one(bits >> at & 1 == 1))
+}
+
+/// `shapes` returns every shape that a slice of `length` values arrives in at a sort of any
+/// length, each with a name: random values, a few distinct values, one value, values in order
+/// and in reverse order, an organ pipe, and the edge values of the type.
+pub fn shapes<T: Element>(rng: &mut Rng, length: usize) -> Vec<(&'static str, Vec<T>)> {
+    let one = T::random(rng);
+    let ordered = expected(&drawn(rng, length, T::random), Order::Ascending);
+    let organ = (0..length).map(|place| ordered[place.min(length - 1 - place)]);
+    vec![
+        ("random", drawn(rng, length, T::random)),
+        ("few distinct", drawn(rng, length, T::small)),
+        ("equal", vec![one; length]),
+        ("organ pipe", organ.collect()),
+        ("reversed", expected(&ordered, Order::Descending)),
+        ("ordered", ordered),
+        ("edge", edge_input(length, 1, 7)),
+    ]
+}
+
+/// `misleading_shapes` returns the inputs of `length` values whose first look misleads a sort,
+/// each with a name. The value that sorts first or last is what a masked read fills a lane
+/// behind the count with ([`PaddingKey`]), so copies of that value stand everywhere and at every
+/// other place. One value stands out of order, or beside copies of one value, at the front, in
+/// the middle or at the back, so a read that ends too early takes the slice for ordered or for
+/// one value. The last shape holds both ends beside the copies, so no sample of the slice shows
+/// either end.
+pub fn misleading_shapes<T: PaddingKey>(
+    rng: &mut Rng,
+    length: usize,
+) -> Vec<(&'static str, Vec<T>)> {
+    let [last, first] = [Order::Ascending, Order::Descending].map(T::behind);
+    let mut shapes = Vec::new();
+    for limit in [first, last] {
+        shapes.push(("only the limit", vec![limit; length]));
+        let mut values = drawn(rng, length, T::random);
+        values
+            .iter_mut()
+            .step_by(2)
+            .for_each(|value| *value = limit);
+        shapes.push(("the limit at every other place", values));
+    }
+    if length < 3 {
+        return shapes;
+    }
+    let ordered = expected(&drawn(rng, length, T::random), Order::Ascending);
+    for turn in [1, length - 1] {
+        let mut values = ordered.clone();
+        values.rotate_left(turn);
+        shapes.push(("one value at the other end", values));
+    }
+    let mut swapped = ordered;
+    swapped.swap(length / 2 - 1, length / 2);
+    shapes.push(("two middle values swapped", swapped));
+    for place in [0, length / 2, length - 1] {
+        let mut values = vec![last; length];
+        values[place] = first;
+        shapes.push(("the first value beside copies of the last", values));
+        let mut values = vec![T::ordinary(rng); length];
+        (values[length - 1 - place], values[place]) = (last, first);
+        shapes.push(("both ends beside copies", values));
+    }
+    shapes
 }
 
 /// The kinds of input a check runs, beside the ones every check runs: an input
@@ -171,139 +228,108 @@ pub struct Shapes {
     pub zero_one: bool,
 }
 
-/// One input a check runs: the values, the words that name the kind of draw they
-/// came from, and whether every value is a 0 or a 1.
-pub struct Draw<T> {
+/// One input a check runs. `V` is a list of values, or an array of the length the function
+/// takes.
+pub struct Draw<V> {
     /// The values the function reads.
-    pub values: Vec<T>,
+    pub values: V,
     /// What the input looks like, for the message of an assertion.
     pub kind: &'static str,
     /// Whether every value is a 0 or a 1.
     pub zero_one: bool,
 }
 
-/// `draws` returns every input a check runs on `count` values, drawn by `rng`, in
-/// the order the checks run them. `random` is how many inputs of each random kind the
-/// check draws: the array form of a family names [`RANDOM_INPUTS`], and a form whose
-/// one input already holds a whole multi names a smaller budget, as the pointer and
-/// multi forms of the top-k family do. [`inputs`] is this builder for a caller whose
-/// function takes one array, and a check of a multi form calls this one directly so
-/// that one input holds the whole multi. `name` words the function in the message
-/// that guards the inputs of 0s and 1s.
+/// One input of a check of the key-value or top-k family, as an array of the length
+/// the function takes.
+pub type Input<T, const N: usize> = Draw<[T; N]>;
+
+/// `draws` returns every input that [`each_draw`] hands over, for a check whose functions take
+/// one list of values.
 pub fn draws<T: Element>(
     rng: &mut Rng,
     count: usize,
     random: usize,
-    name: &str,
     shapes: &Shapes,
-) -> Vec<Draw<T>> {
-    let input = |values: Vec<T>, kind: &'static str, zero_one: bool| Draw {
-        values,
-        kind,
-        zero_one,
-    };
+) -> Vec<Draw<Vec<T>>> {
     let mut draws = Vec::new();
+    each_draw(rng, count, random, shapes, |draw| draws.push(draw));
+    draws
+}
+
+/// `each_draw` hands `each` every input a check runs on `count` values, drawn by `rng`, in
+/// the order the checks run them. `random` is how many inputs of each random kind the
+/// check draws: the array form of a family names [`RANDOM_INPUTS`], and a form whose
+/// one input already holds a whole multi names a smaller budget, as the pointer and
+/// multi forms of the top-k family do. [`inputs`] is this builder for a caller whose
+/// function takes one array.
+pub fn each_draw<T: Element>(
+    rng: &mut Rng,
+    count: usize,
+    random: usize,
+    shapes: &Shapes,
+    mut each: impl FnMut(Draw<Vec<T>>),
+) {
+    let mut add = |kind: &'static str, values: Vec<T>| {
+        let zero_one = kind.ends_with("0 and 1");
+        each(Draw {
+            values,
+            kind,
+            zero_one,
+        });
+    };
     if shapes.edges {
-        let edges = T::edges();
-        for start in 0..edges.len() {
-            draws.push(input(edge_input(count, start, 1), "rotated edge", false));
-            draws.push(input(edge_input(count, start, 7), "spread edge", false));
+        for start in 0..T::edges().len() {
+            add("rotated edge", edge_input(count, start, 1));
+            add("spread edge", edge_input(count, start, 7));
         }
     }
     // One value of the type filling the array: a value that repeats has to reach the
     // answer as often as the reference sort keeps it, and no compare of two of them
     // may move a carried value away from the key it entered beside.
-    for &value in &T::edges() {
-        draws.push(input(vec![value; count], "all equal", false));
+    for value in T::edges() {
+        add("all equal", vec![value; count]);
     }
-    let mut sorted: Vec<T> = (0..count).map(|_| T::ordinary(rng)).collect();
-    T::reference(&mut sorted);
-    draws.push(input(sorted.clone(), "sorted", false));
-    let mut reversed = sorted.clone();
-    reversed.reverse();
-    draws.push(input(reversed, "reversed", false));
+    let sorted = expected(&drawn(rng, count, T::ordinary), Order::Ascending);
+    add("sorted", sorted.clone());
+    add("reversed", sorted.iter().rev().copied().collect());
     // The kept answers at the front of the array and the other values behind them: a
     // network that read only the registers it kept would answer wrong.
     if let Some((end, kept)) = shapes.kept_in_front {
         let (front, behind) = end.split(&sorted, kept);
-        let mut turned = front.to_vec();
-        turned.extend_from_slice(behind);
-        draws.push(input(turned, "the answers in the first register", false));
+        add(
+            "the answers in the first register",
+            [front, behind].concat(),
+        );
     }
     for _ in 0..random {
-        draws.push(input(
-            (0..count).map(|_| T::random(rng)).collect(),
-            "random",
-            false,
-        ));
-        draws.push(input(
-            (0..count).map(|_| T::small(rng)).collect(),
-            "small random",
-            false,
-        ));
+        add("random", drawn(rng, count, T::random));
+        add("small random", drawn(rng, count, T::small));
     }
-    let exhaustive = count <= MAX_EXHAUSTIVE;
-    let owed = match (shapes.zero_one, exhaustive) {
-        (false, _) => 0,
-        (true, true) => 1 << count,
-        (true, false) => random,
-    };
-    if shapes.zero_one {
-        if exhaustive {
-            draws.extend((0..(1_u128 << count)).map(|bits| {
-                input(
-                    (0..count)
-                        .map(|at| T::zero_one(bits >> at & 1 == 1))
-                        .collect(),
-                    "0 and 1",
-                    true,
-                )
-            }));
-        } else {
-            draws.extend((0..random).map(|_| {
-                let threshold = rng.next_u64() % (count as u64 + 1);
-                input(
-                    (0..count)
-                        .map(|_| T::zero_one(rng.next_u64() % (count as u64) < threshold))
-                        .collect(),
-                    "random 0 and 1",
-                    true,
-                )
-            }));
+    if shapes.zero_one && count <= MAX_EXHAUSTIVE {
+        for bits in 0..1_u64 << count {
+            let values = (0..count).map(|at| T::zero_one(bits >> at & 1 == 1));
+            add("0 and 1", values.collect());
+        }
+    } else if shapes.zero_one {
+        let count = count as u64;
+        for _ in 0..random {
+            let threshold = rng.next_u64() % (count + 1);
+            let values = (0..count).map(|_| T::zero_one(rng.next_u64() % count < threshold));
+            add("random 0 and 1", values.collect());
         }
     }
-    assert_eq!(
-        draws.iter().filter(|draw| draw.zero_one).count(),
-        owed,
-        "{name} does not see the inputs of 0s and 1s that {count} values are owed",
-    );
-    draws
-}
-
-/// One input of a check of the key-value or top-k family, as an array of the length
-/// the function takes.
-pub struct Input<T, const N: usize> {
-    /// The values the function reads.
-    pub values: [T; N],
-    /// What the input looks like, for the message of an assertion.
-    pub kind: &'static str,
-    /// Whether every value is a 0 or a 1, which is the input a family is owed in
-    /// full up to [`MAX_EXHAUSTIVE`].
-    pub zero_one: bool,
 }
 
 /// `inputs` returns every input a check runs on an array of `N` values, drawn by
-/// `rng`, in the order the checks run them. See [`draws`] for the kinds and for
-/// `name`.
+/// `rng`, in the order the checks run the inputs. See [`draws`] for the kinds.
 pub fn inputs<T: Element, const N: usize>(
     rng: &mut Rng,
     random: usize,
-    name: &str,
     shapes: &Shapes,
 ) -> Vec<Input<T, N>> {
-    draws(rng, N, random, name, shapes)
+    draws(rng, N, random, shapes)
         .into_iter()
-        .map(|draw| Input {
+        .map(|draw| Draw {
             values: draw.values.try_into().expect("the draw holds the array"),
             kind: draw.kind,
             zero_one: draw.zero_one,

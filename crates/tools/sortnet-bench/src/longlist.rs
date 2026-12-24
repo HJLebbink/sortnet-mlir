@@ -3,13 +3,17 @@
 //! options.
 //! The module holds the options the three tables share and the parser of a word an option
 //! names, runs a table on a thread with a large stack, words the note of a row from a busy
-//! machine, and walks the lengths and the pairs of types of a run.
+//! machine, and names the length and the type of a row as constants of the program.
 
+use sortnet_mlir::Order;
 use sortnet_testkit::columns::long_times;
 use sortnet_testkit::timing::{Report, SEED, seed_of};
 
 /// The element types every long table can time, in the order a table times them.
 pub const TYPES: [&str; 6] = ["u32", "i32", "f32", "u64", "i64", "f64"];
+
+/// The two orders a row can ask for, in the order of the rows of a table.
+pub const ORDERS: [Order; 2] = [Order::Ascending, Order::Descending];
 
 /// The options the long tables share beside their own: the seed a row draws its values from,
 /// and the check a row passes before it is timed.
@@ -82,26 +86,17 @@ macro_rules! by_length {
     };
 }
 
-/// `pair_types_run!` writes `run`, which calls `$walk` for every pair of types the settings
-/// of the run name, in the order they name them. The six pairs are those the key-value
-/// drop-in sort takes, each key beside a value of its own width.
+/// `by_type!` evaluates `$call` with `$t` naming the type whose name is `$name`, which must be
+/// one of the types of the list.
 #[macro_export]
-macro_rules! pair_types_run {
-    ($table:ty, $walk:ident) => {
-        /// `run` walks the pairs of types the key-value drop-in sort takes.
-        fn run(mut table: $table) {
-            let names = table.settings.types.clone();
-            for name in names {
-                match name.as_str() {
-                    "u32" => $walk::<u32, u32>(&mut table, "u32"),
-                    "i32" => $walk::<i32, u32>(&mut table, "i32"),
-                    "f32" => $walk::<f32, u32>(&mut table, "f32"),
-                    "u64" => $walk::<u64, u64>(&mut table, "u64"),
-                    "i64" => $walk::<i64, u64>(&mut table, "i64"),
-                    "f64" => $walk::<f64, u64>(&mut table, "f64"),
-                    other => panic!("unknown type {other}"),
-                }
-            }
+macro_rules! by_type {
+    ($name:expr, $t:ident => $call:expr; $($each:ident),* $(,)?) => {
+        match $name.as_str() {
+            $(stringify!($each) => {
+                type $t = $each;
+                $call
+            })*
+            other => panic!("unknown type {other}"),
         }
     };
 }

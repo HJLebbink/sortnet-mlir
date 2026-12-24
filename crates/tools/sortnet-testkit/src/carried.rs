@@ -126,30 +126,22 @@ pub fn per_position<K: KeyDomain, const N: usize>(
     keys_in: &[K; N],
     order: Order,
 ) -> ([K; N], [usize; N]) {
-    let mut keys: [K::Key; N] = std::array::from_fn(|at| keys_in[at].key());
     let mut held = *keys_in;
     let mut carried: [usize; N] = std::array::from_fn(|at| at);
-    for layer in network.layers() {
-        let before = keys;
-        let from = carried;
-        let from_held = held;
-        let (mut after, mut after_held, mut after_carried) = (before, held, from);
-        for pair in layer.pairs() {
-            let (lo, hi) = (usize::from(pair.lo()), usize::from(pair.hi()));
-            let (lo_moves, hi_moves) = match order {
-                Order::Ascending => (before[lo] > before[hi], before[hi] <= before[lo]),
-                Order::Descending => (before[lo] < before[hi], before[hi] >= before[lo]),
-            };
-            if lo_moves {
-                (after[lo], after_held[lo], after_carried[lo]) =
-                    (before[hi], from_held[hi], from[hi]);
-            }
-            if hi_moves {
-                (after[hi], after_held[hi], after_carried[hi]) =
-                    (before[lo], from_held[lo], from[lo]);
-            }
+    for pair in network.compares() {
+        let (lo, hi) = (usize::from(pair.lo()), usize::from(pair.hi()));
+        let (lower, higher) = ((held[lo], carried[lo]), (held[hi], carried[hi]));
+        let (low, high) = (lower.0.key(), higher.0.key());
+        let (lo_moves, hi_moves) = match order {
+            Order::Ascending => (low > high, high <= low),
+            Order::Descending => (low < high, high >= low),
+        };
+        if lo_moves {
+            (held[lo], carried[lo]) = higher;
         }
-        (keys, held, carried) = (after, after_held, after_carried);
+        if hi_moves {
+            (held[hi], carried[hi]) = lower;
+        }
     }
     (held, carried)
 }

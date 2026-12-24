@@ -66,13 +66,14 @@ pub const REPETITIONS: usize = 5;
 /// command line names another one.
 pub const SEED: u64 = 0x5EED;
 
-/// `SeedError` names why the text of a seed option is not a seed.
+/// `SeedError` says that the text of a seed option is not a seed: the text holds neither a
+/// decimal number nor a `0x` hexadecimal one. The message names the option, because that is
+/// where a reader meets the words.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum SeedError {
-    /// The text holds neither a decimal number nor a `0x` hexadecimal one. The
-    /// message names the option, because that is where a reader meets the words.
-    #[error("{option} takes a number, decimal or 0x hex, not {text}")]
-    NotANumber { option: String, text: String },
+#[error("{option} takes a number, decimal or 0x hex, not {text}")]
+pub struct SeedError {
+    option: String,
+    text: String,
 }
 
 /// `seed_of` reads the seed of a run out of `text`: a decimal number, or a hexadecimal
@@ -85,7 +86,7 @@ pub fn seed_of(option: &str, text: &str) -> Result<u64, SeedError> {
         Some(digits) => u64::from_str_radix(digits, 16),
         None => text.parse(),
     };
-    number.map_err(|_| SeedError::NotANumber {
+    number.map_err(|_| SeedError {
         option: option.to_string(),
         text: text.to_string(),
     })
@@ -184,10 +185,8 @@ fn block<A: Copy>(
 ) -> Duration {
     let mut elapsed = Duration::ZERO;
     for _ in 0..passes {
-        for (place, source) in working.iter_mut().zip(drawn) {
-            *place = *source;
-        }
-        elapsed += many(&mut working[..], sort);
+        working.copy_from_slice(drawn);
+        elapsed += many(working, sort);
     }
     elapsed
 }
@@ -349,14 +348,11 @@ pub fn middle(sorted: &[f64]) -> f64 {
 pub fn report(times: &mut [f64], row: &str, mode: &str) -> Report {
     let report = Report::of(times);
     if report.busy() {
-        let mode = if mode.is_empty() {
-            String::new()
-        } else {
-            format!(" {mode}")
-        };
+        let row = format!("{row} {mode}");
         eprintln!(
-            "warn: {row}{mode}: the repetitions of this row differ by a factor of \
+            "warn: {}: the repetitions of this row differ by a factor of \
              {:.2}, so the machine was busy",
+            row.trim_end(),
             report.spread
         );
     }
@@ -399,11 +395,7 @@ pub fn check<T: Element, const N: usize>(
     let input = array[..length].to_vec();
     let expected = crate::expected(&input, order);
     let answer = sort(array)[..length].to_vec();
-    if answer
-        .iter()
-        .zip(&expected)
-        .all(|(&there, &here)| T::same(there, here))
-    {
+    if crate::agree(&answer, &expected) {
         Ok(())
     } else {
         Err(CheckError {
@@ -476,146 +468,62 @@ mod tests {
         assert_eq!(latency(2, [0; 4], &mut draw, &mut sort).len(), 2);
     }
 
-    /// The value a call writes into its own array, which no draw of a test row ever
-    /// brings there.
-    const MARKER: u32 = 0xA5A5_A5A5;
-
     /// `timed` sends each mode to its own calls: a call of the throughput mode sorts an
     /// array the draw filled, and a call of the latency mode sorts what the call before
     /// it left in the same array.
     #[test]
     fn timed_gives_each_mode_the_calls_of_that_mode() {
-        let mut draw = |values: &mut [u32; 4], _: &mut Rng| *values = [1; 4];
-        let mut marked = 0;
-        let mut sort = |values: &mut [u32; 4]| {
-            marked += usize::from(values[0] == MARKER);
-            values[0] = MARKER;
-        };
-        let times = timed(1, Mode::Throughput, [0; 4], &mut draw, &mut sort);
-        assert_eq!(times.len(), 1);
-        assert_eq!(
-            marked, 0,
-            "a call of the throughput mode sorted an array another call had written"
-        );
-        let mut marked = 0;
-        let mut sort = |values: &mut [u32; 4]| {
-            marked += usize::from(values[0] == MARKER);
-            values[0] = MARKER;
-        };
-        let times = timed(1, Mode::Latency, [0; 4], &mut draw, &mut sort);
-        assert_eq!(times.len(), 1);
-        assert!(
-            marked > 0,
-            "no call of the latency mode sorted the array of the call before it"
-        );
-    }
-
-    /// The values one array of a test row holds. Long enough that one call of it
-    /// takes its time, and short enough to copy a block of them around.
-    const VALUES: usize = 1024;
-
-    /// `draw` writes the values of `rng` into every place of one test array.
-    fn draw(values: &mut [u32; VALUES], rng: &mut Rng) {
-        *values = std::array::from_fn(|_| u32::random(rng));
-    }
-
-    /// `distinct` returns the arrays of `seen` with the repeats left out, which is
-    /// what one row drew however many times its block sorted them.
-    fn distinct(seen: &[Vec<u32>]) -> Vec<Vec<u32>> {
-        let mut distinct = seen.to_vec();
-        distinct.sort_unstable();
-        distinct.dedup();
-        distinct
-    }
-
-    /// Every block of a row sorts the arrays that the block before it sorted, which
-    /// is what makes the fastest block of a row the quietest block of one work and not
-    /// the block that drew the easiest input.
-    #[test]
-    fn every_block_of_a_row_sorts_the_arrays_that_the_block_before_it_sorted() {
-        let arrays = arrays_of(size_of::<[u32; VALUES]>());
-        let mut seen: Vec<Vec<u32>> = Vec::new();
-        let mut sort = |values: &mut [u32; VALUES]| seen.push(values.to_vec());
-        let times = throughput(3, [0; VALUES], &mut draw, &mut sort);
-        assert_eq!(times.len(), 3);
-        assert!(
-            !seen.is_empty() && seen.len().is_multiple_of(arrays),
-            "the row sorted {} arrays, not a whole number of passes over {} of them",
-            seen.len(),
-            arrays
-        );
-        assert!(
-            seen.len() >= 3 * arrays,
-            "the row sorted its arrays fewer than three times over"
-        );
-        for pass in seen.chunks(arrays) {
-            assert_eq!(
-                pass,
-                &seen[..arrays],
-                "a pass sorted other arrays than the first one"
-            );
+        const MARKER: u32 = 0xA5A5_A5A5;
+        for (mode, sorts_again) in [(Mode::Throughput, false), (Mode::Latency, true)] {
+            let mut marked = false;
+            let mut draw = |values: &mut [u32; 4], _: &mut Rng| *values = [1; 4];
+            let mut sort = |values: &mut [u32; 4]| {
+                marked |= values[0] == MARKER;
+                values[0] = MARKER;
+            };
+            assert_eq!(timed(1, mode, [0; 4], &mut draw, &mut sort).len(), 1);
+            assert_eq!(marked, sorts_again, "{}", mode.word());
         }
     }
 
-    /// Two implementations of one element type and one length receive equal arrays,
-    /// so a row of one of them answers for the other.
-    #[test]
-    fn two_implementations_of_one_element_type_and_length_receive_equal_arrays() {
-        let mut plain: Vec<Vec<u32>> = Vec::new();
-        throughput(
-            2,
-            [0; VALUES],
-            &mut draw,
-            &mut |values: &mut [u32; VALUES]| {
-                plain.push(values.to_vec());
-            },
-        );
-        let mut sorted: Vec<Vec<u32>> = Vec::new();
-        throughput(
-            2,
-            [0; VALUES],
-            &mut draw,
-            &mut |values: &mut [u32; VALUES]| {
-                sorted.push(values.to_vec());
-                values.sort_unstable();
-            },
-        );
-        let (plain, sorted) = (distinct(&plain), distinct(&sorted));
-        assert!(!plain.is_empty());
-        assert_eq!(
-            plain, sorted,
-            "the two implementations were handed different arrays"
-        );
+    /// `seen` returns every array that a row of three blocks hands to `sort`. An array of
+    /// 1,024 values is long enough that one call takes some time, and short enough to copy a
+    /// block of arrays around.
+    fn seen(sort: fn(&mut [u32; 1024])) -> Vec<Vec<u32>> {
+        let mut seen = Vec::new();
+        let mut draw = |values: &mut [u32; 1024], rng: &mut Rng| {
+            *values = std::array::from_fn(|_| u32::random(rng));
+        };
+        throughput(3, [0; 1024], &mut draw, &mut |values: &mut [u32; 1024]| {
+            seen.push(values.to_vec());
+            sort(values);
+        });
+        seen
     }
 
-    /// A block of a long length sorts at least [`MIN_ARRAYS`] different arrays, and it
-    /// sorts every one of them the same number of times, which is what keeps one easy
-    /// array from setting the floor of a row.
+    /// Every block of a row sorts the arrays that the block before sorted, which is what
+    /// makes the fastest block of a row the quietest block of one work and not the block that
+    /// drew the easiest input. The arrays of a block all differ, so no easy array sets the
+    /// floor of a row. Two implementations of one element type and one length receive equal
+    /// arrays, so a row of one implementation answers for the other.
     #[test]
-    fn a_block_of_a_long_length_sorts_at_least_sixteen_different_arrays() {
-        let arrays = arrays_of(size_of::<[u32; VALUES]>());
-        assert!(
-            arrays >= MIN_ARRAYS,
-            "a row of {} bytes holds only {arrays} arrays",
-            size_of::<[u32; VALUES]>()
-        );
-        let mut seen: Vec<Vec<u32>> = Vec::new();
-        throughput(
-            1,
-            [0; VALUES],
-            &mut draw,
-            &mut |values: &mut [u32; VALUES]| {
-                seen.push(values.to_vec());
-            },
-        );
-        assert_eq!(
-            distinct(&seen).len(),
-            arrays,
-            "a row of {} bytes sorted other than its {} arrays, or sorted one of them \
-             twice over in a way the others were not",
-            size_of::<[u32; VALUES]>(),
-            arrays
-        );
+    fn every_block_of_every_implementation_sorts_the_same_arrays() {
+        let arrays = arrays_of(size_of::<[u32; 1024]>());
+        let mut drawn: Vec<Vec<u32>> = Vec::new();
+        for sort in [
+            |_: &mut [u32; 1024]| {},
+            |values: &mut [u32; 1024]| values.sort_unstable(),
+        ] {
+            let seen = seen(sort);
+            if drawn.is_empty() {
+                drawn = seen[..arrays].to_vec();
+            }
+            assert!(seen.len() >= 3 * arrays, "{} arrays", seen.len());
+            assert!(seen.chunks(arrays).all(|pass| pass == drawn));
+        }
+        drawn.sort_unstable();
+        drawn.dedup();
+        assert_eq!(drawn.len(), arrays);
     }
 
     /// No block of any array size holds more bytes than [`MAX_BLOCK_BYTES`], holds no
@@ -623,7 +531,7 @@ mod tests {
     /// enough to stay well within the limit holds at least [`MIN_ARRAYS`] of them.
     #[test]
     fn a_block_holds_no_more_bytes_than_one_block_may_hold() {
-        for bytes in [1usize, 64, 2048, 1 << 20, 8 << 20] {
+        for bytes in [1usize, 64, 2048, 4096, 1 << 20, 8 << 20] {
             let arrays = arrays_of(bytes);
             assert!(arrays >= 1, "{bytes} bytes held no array");
             assert!(arrays <= MAX_CALLS, "{bytes} bytes held {arrays} arrays");

@@ -13,7 +13,7 @@ use crate::dropin::Order;
 use crate::padded::{
     Cpu, First, PaddedSort, Padding, Second, cpu, featured, padded_lengths, padding, whole,
 };
-use crate::raw::{Parts, on_slices};
+use crate::raw::{Parts, on_slices, packed};
 use crate::short;
 use crate::split::{self, Split};
 
@@ -124,13 +124,8 @@ fn sort_packed<Cpu, K: PackedKey>(cpu: Cpu, keys: &mut [K], values: &mut [u32], 
 where
     u64: PaddedSort<Cpu>,
 {
-    let mut array = [const { MaybeUninit::<u64>::uninit() }; LONGEST];
-    let pairs = &mut array[..keys.len()];
-    for ((pair, &key), &value) in pairs.iter_mut().zip(&*keys).zip(&*values) {
-        pair.write(key.pack(value));
-    }
-    assert_eq!(keys.len(), values.len(), "a value stands beside each key");
-    let pairs = crate::raw::sorted(pairs);
+    let mut array = [const { MaybeUninit::uninit() }; LONGEST];
+    let pairs = packed(&mut array, keys, values, K::pack);
     let sorted = u64::sort(cpu, pairs, Order::Ascending);
     assert!(sorted, "a generated function holds {LONGEST} values");
     match order {
@@ -161,7 +156,7 @@ pub(crate) trait SortPairs<Cpu, V>: Split<Key = Self> + Ord {
 
 /// `sort_pairs!` writes the [`SortPairs`] of each key type for both feature sets: one line per
 /// pair of a key type and a value type, with the generated counts of pairs and the ascending
-/// method of each count. A line with `packed` sorts the counts of [`Packs`] as [`Packed`]. The
+/// method of each count. A line with `packed` sorts the counts of [`Packs`] as [`PackedKey`]. The
 /// count behind `avx2` is a count that the generator writes for AVX2 alone.
 macro_rules! sort_pairs {
     (@packed $token:ident $cpu:ident $keys:ident $values:ident $order:ident packed) => {

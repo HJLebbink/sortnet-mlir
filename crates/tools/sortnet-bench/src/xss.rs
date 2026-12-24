@@ -14,24 +14,29 @@ pub struct Xss {
 
 impl Xss {
     /// `detect` returns the token when the processor has the AVX-512 feature set.
-    pub fn detect(avx512: Option<Avx512>) -> Option<Xss> {
-        avx512.map(|_| Xss {
+    pub fn detect() -> Option<Xss> {
+        Avx512::detect().map(|_| Xss {
             vbmi2: std::arch::is_x86_feature_detected!("avx512vbmi2"),
         })
     }
 }
 
-/// An element type, and whether x86-simd-sort sorts it on this processor.
+/// An element type, and whether x86-simd-sort sorts the type on this processor. The library has no
+/// sort for a type that leaves the two functions out.
 pub trait XssElement: Sized {
     /// The greatest length that the AVX-512 build of the library sorts with sorting networks
     /// alone, which is `network_sort_threshold` in the sources of the library. The library
     /// partitions a longer array first.
     const NETWORK_LIMIT: usize = if size_of::<Self>() == 8 { 256 } else { 512 };
     /// `supported` tells whether `sort` may be called with `xss`.
-    fn supported(xss: Xss) -> bool;
+    fn supported(_: Xss) -> bool {
+        false
+    }
     /// `sort` sorts `values` in place, in ascending order. It panics for a
     /// type that `supported` rejects.
-    fn sort(xss: Xss, values: &mut [Self]);
+    fn sort(_: Xss, _: &mut [Self]) {
+        unreachable!("x86-simd-sort has no sort for the type");
+    }
 }
 
 /// `xss_element!` writes the declaration of one `xss_qsort_*` of the library and
@@ -72,23 +77,12 @@ xss_element!(i64, xss_qsort_i64, false);
 xss_element!(u64, xss_qsort_u64, false);
 xss_element!(f64, xss_qsort_f64, false);
 
-/// x86-simd-sort has no 8-bit sort.
-macro_rules! no_xss_element {
-    ($($ty:ty),*) => {$(
-        impl XssElement for $ty {
-            fn supported(_: Xss) -> bool {
-                false
-            }
-            fn sort(_: Xss, _: &mut [Self]) {
-                panic!("x86-simd-sort has no sort for {}", stringify!($ty));
-            }
-        }
-    )*};
-}
-no_xss_element!(i8, u8);
-// The library sorts a `u16`, not a half-precision value, so a row of the `f16`
-// and `bf16` functions compares the networks against Rust's sort alone.
-no_xss_element!(sortnet_mlir::BF16, sortnet_mlir::F16);
+// The library has no 8-bit sort. The library sorts a `u16`, not a half-precision value, so a
+// row of the `f16` and `bf16` functions compares the networks against Rust's sort alone.
+impl XssElement for i8 {}
+impl XssElement for u8 {}
+impl XssElement for sortnet_mlir::BF16 {}
+impl XssElement for sortnet_mlir::F16 {}
 
 /// A key type that x86-simd-sort sorts with a value beside each of its keys, with the type of
 /// that value. The library takes the key type and the value type of a call on their own, and
@@ -134,27 +128,35 @@ xss_keyvalue!(i64, u64, xss_keyvalue_qsort_i64_u64);
 xss_keyvalue!(u64, u64, xss_keyvalue_qsort_u64);
 xss_keyvalue!(f64, u64, xss_keyvalue_qsort_f64_u64);
 
+/// A key type that the argsort of x86-simd-sort takes.
+pub trait XssArgsort: Sized {
+    /// `argsort` permutes the positions of `arg` into the ascending order of `keys`.
+    fn argsort(xss: Xss, keys: &[Self], arg: &mut [usize]);
+}
+
 /// `xss_argsort!` writes the declaration of one `xss_argsort_*` of the library and
-/// the function that calls it. Intel's argsort reads the keys and answers with the
-/// positions of the sorted keys: it permutes the array of positions its caller
-/// hands it and leaves the keys where they are. The row writes the positions
+/// the [`XssArgsort`] impl that calls the function. Intel's argsort reads the keys and
+/// answers with the positions of the sorted keys: the argsort permutes the array of positions
+/// of the caller and leaves the keys in place. The row writes the positions
 /// `0 .. n - 1` into that array before it times the call, and the timed call
 /// permutes it, so the build of the array stays out of the time, as it does for
 /// the key-value functions, whose caller writes the indices too. The library has
 /// the argsort for the two key widths below.
 macro_rules! xss_argsort {
-    ($ty:ty, $declare:ident, $name:ident) => {
+    ($ty:ty, $declare:ident) => {
         unsafe extern "C" {
             fn $declare(keys: *const $ty, arg: *mut usize, size: usize);
         }
-        pub fn $name(_xss: Xss, keys: &[$ty], arg: &mut [usize]) {
-            assert_eq!(keys.len(), arg.len(), "one key holds one position");
-            // SAFETY: the two slices are the keys and the array of positions of
-            // one call and hold the same number of values each, and the token
-            // proves that the processor runs the AVX-512 build of the library.
-            unsafe { $declare(keys.as_ptr(), arg.as_mut_ptr(), keys.len()) }
+        impl XssArgsort for $ty {
+            fn argsort(_xss: Xss, keys: &[$ty], arg: &mut [usize]) {
+                assert_eq!(keys.len(), arg.len(), "one key holds one position");
+                // SAFETY: the two slices are the keys and the array of positions of
+                // one call and hold the same number of values each, and the token
+                // proves that the processor runs the AVX-512 build of the library.
+                unsafe { $declare(keys.as_ptr(), arg.as_mut_ptr(), keys.len()) }
+            }
         }
     };
 }
-xss_argsort!(u32, xss_argsort_u32, argsort_u32);
-xss_argsort!(u64, xss_argsort_u64, argsort_u64);
+xss_argsort!(u32, xss_argsort_u32);
+xss_argsort!(u64, xss_argsort_u64);

@@ -24,8 +24,7 @@ pub struct Args {
     /// The independent repetitions of a row, a positive number. Without the option a
     /// program takes a count of its own.
     // [`Args::repeat`] turns the count of the line into `repetitions`.
-    #[arg(long = "repetitions", value_name = "N",
-          value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
+    #[arg(long = "repetitions", value_name = "N", value_parser = positive())]
     pub asked: Option<usize>,
     /// How many independent repetitions of a row the timing takes.
     #[arg(skip)]
@@ -49,6 +48,11 @@ impl Args {
             .as_ref()
             .is_none_or(|filter| filter.selects(name))
     }
+}
+
+/// `positive` reads a count of one or more, such as the repetitions of a row.
+pub fn positive() -> RangedU64ValueParser<usize> {
+    RangedU64ValueParser::new().range(1..)
 }
 
 /// `span` reads `text`, the value `A-B` of `option`, as the closed range from `A` to `B`.

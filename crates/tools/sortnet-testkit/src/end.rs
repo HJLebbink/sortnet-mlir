@@ -61,10 +61,10 @@ impl End {
     pub fn split<T>(self, sorted: &[T], kept: usize) -> (&[T], &[T]) {
         match self {
             End::Largest => {
-                let rest = sorted.len() - kept;
-                (&sorted[rest..], &sorted[..rest])
+                let (rest, answers) = sorted.split_at(sorted.len() - kept);
+                (answers, rest)
             }
-            End::Smallest => (&sorted[..kept], &sorted[kept..]),
+            End::Smallest => sorted.split_at(kept),
         }
     }
 }

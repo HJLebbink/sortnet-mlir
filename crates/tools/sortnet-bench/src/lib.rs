@@ -17,11 +17,13 @@ pub mod shape;
 #[cfg(any(sortnet_asm_x86, sortnet_asm_arm))]
 pub mod longsort;
 
+/// The vector library of the architecture, by one name on every architecture.
+pub mod library;
+
 /// The `--filter`, `--repetitions` and `--seed` options of every program.
 pub mod args;
 
 /// The two aligned arrays of one key-value row.
-#[cfg(any(sortnet_asm_x86, sortnet_asm_arm))]
 pub mod pair;
 
 /// Intel's x86-simd-sort, the fastest known AVX-512 code. The build of the library lives in

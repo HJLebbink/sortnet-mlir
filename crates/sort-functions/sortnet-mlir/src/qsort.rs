@@ -48,9 +48,9 @@
 //! widths have split rounds for the long slices of the types. The compress store of 16
 //! bits stands outside what the [`Avx512`] token proves, because the store needs AVX-512
 //! VBMI2 as well. [`Part::split_supported`] is how the two types of that width answer for
-//! the extra extension: on a processor without VBMI2, the long slices of the two types
-//! keep Rust's sort. The two types of 8 bits have no compress instruction that reaches a
-//! value, so the counting module counts the two types instead.
+//! the extra extension: on a processor without VBMI2, the splits of AVX2 sort the long
+//! slices of the two types (the `split` module). The two types of 8 bits have no compress
+//! instruction that reaches a value, so the counting module counts the two types instead.
 
 use crate::Avx512;
 
@@ -103,7 +103,7 @@ pub(crate) trait Rounds: SortElement {
 }
 
 /// `Part` is the code the split rounds need of one element type: the four split steps,
-/// the generated sort that finishes a part, and the key that the pivot sample sorts on.
+/// the generated sort that finishes a part, and the key that the pivot sample compares.
 /// Only the eight types whose values one compress instruction reaches have the steps,
 /// and [`SortElement`] is sealed, so a program cannot add a ninth type.
 ///
@@ -118,7 +118,7 @@ pub(crate) trait Part: Rounds {
     /// `STOP` is the longest part of keys that a generated listing finishes. The rounds
     /// split a longer part and hand a part of the length or less to the dispatcher of the
     /// type.
-    const STOP: usize = LARGEST_GENERATED;
+    const STOP: usize;
 
     /// `LISTED` is the shortest part, longer than [`Part::STOP`], that the rounds hand back
     /// to the widest generated listing instead of splitting: the dispatcher finishes a part
@@ -128,7 +128,7 @@ pub(crate) trait Part: Rounds {
     /// 512 values runs half of the network of the listing over places that hold nothing,
     /// which for the comparison and the key of one type costs less than a round and the two
     /// listings of the two parts a round makes, and for the others costs more.
-    const LISTED: Option<usize> = None;
+    const LISTED: Option<usize>;
 
     /// `Value` is the type of what stands beside a key of the pair shape. The two types of
     /// 16 bits hold `()` here, because the two types have no key-value sort.
@@ -148,8 +148,8 @@ pub(crate) trait Part: Rounds {
         keeps_equal: bool,
     ) -> usize;
 
-    /// `key` returns the whole number whose order stands in the order of the type, which
-    /// is what the pivot sample is sorted on.
+    /// `key` returns the bits of the number that the registers compare for `value`. Two
+    /// values have one key only when the bits of the two values are equal.
     fn key(value: Self) -> i64;
 
     /// `all_equal` reports whether every key of the part is `value`, which is the state
@@ -160,11 +160,9 @@ pub(crate) trait Part: Rounds {
     /// `split_supported` reports whether the processor runs the split steps of the type.
     /// The [`Avx512`] token of the caller proves the moves that every type with a long-list
     /// sort shares. A type whose steps need an extension beyond that token answers for the
-    /// extension here, and a processor that does not offer the extension keeps Rust's sort
-    /// for the slices of the type.
-    fn split_supported() -> bool {
-        true
-    }
+    /// extension here, and on a processor that does not offer the extension the splits of
+    /// AVX2 sort the slices of the type.
+    fn split_supported() -> bool;
 
     /// `finish` sorts one part of keys alone with the generated listing that the dispatcher
     /// of the type prices for the length of the part, and returns whether the listing ran.
@@ -201,29 +199,17 @@ fn pivot<T: Part>(token: Avx512, values: &[T], order: Order) -> (T, bool) {
     let mut sample: [T; SAMPLES] = std::array::from_fn(|bucket| values[step * (2 * bucket + 1)]);
     let sorted = T::finish(token, &mut sample, Order::Ascending);
     assert!(sorted, "a generated listing holds {SAMPLES} values");
-    let one_value = T::key(sample[0]) == T::key(sample[SAMPLES - 1]);
+    let key = |at: usize| T::key(sample[at]);
     let middle = SAMPLES / 2;
-    // The end of the sample whose key leaves a round of the order with nothing to move,
-    // and the side of the middle slot where the other keys of the sample sit.
-    let (end, above) = match order {
-        Order::Ascending => (0, true),
-        Order::Descending => (SAMPLES - 1, false),
+    let other = |&at: &usize| key(at) != key(middle);
+    // A middle slot with the key of the end that a round of the order empties leaves the round
+    // nothing to move, so the slot goes to the side of the middle where the other keys stand.
+    let slot = match order {
+        Order::Ascending if key(middle) == key(0) => (middle + 1..SAMPLES).find(other),
+        Order::Descending if key(middle) == key(SAMPLES - 1) => (0..middle).rev().find(other),
+        Order::Ascending | Order::Descending => None,
     };
-    let mut slot = middle;
-    if !one_value && T::key(sample[middle]) == T::key(sample[end]) {
-        let middle_key = T::key(sample[middle]);
-        let other = if above {
-            (middle + 1..SAMPLES).find(|&at| T::key(sample[at]) != middle_key)
-        } else {
-            (0..middle)
-                .rev()
-                .find(|&at| T::key(sample[at]) != middle_key)
-        };
-        if let Some(next) = other {
-            slot = next;
-        }
-    }
-    (sample[slot], one_value)
+    (sample[slot.unwrap_or(middle)], key(0) == key(SAMPLES - 1))
 }
 
 /// `quicksort` sorts `keys` so that the keys read in `order`: a part longer than `stop`
@@ -249,17 +235,14 @@ fn pivot<T: Part>(token: Avx512, values: &[T], order: Order) -> (T, bool) {
 )]
 fn quicksort<T: Part, const PAIRS: bool>(
     token: Avx512,
-    keys: &mut [T],
-    values: &mut [T::Value],
+    mut keys: &mut [T],
+    mut values: &mut [T::Value],
     order: Order,
-    depth: usize,
+    mut depth: usize,
     stop: usize,
     listing: impl Fn(Avx512, &mut [T], &mut [T::Value], Order) -> bool + Copy,
     reference: impl Fn(&mut [T], &mut [T::Value], Order) + Copy,
 ) {
-    let mut keys = keys;
-    let mut values = values;
-    let mut depth = depth;
     // The widest listing finishes a part of the keys alone above the stop length, which
     // the dispatcher of a pair never does: the dispatcher of a pair declines above the
     // largest key-value listing, so the rounds keep a pair splitting until the rounds' own
@@ -281,7 +264,9 @@ fn quicksort<T: Part, const PAIRS: bool>(
             if keys.len() >= T::LANES && T::all_equal(token, keys, keys[0]) {
                 return;
             }
-            finish(token, keys, values, order, listing, reference);
+            if keys.len() < 2 || !listing(token, keys, values, order) {
+                reference(keys, values, order);
+            }
             return;
         }
         if depth >= DEPTH_LIMIT {
@@ -307,78 +292,29 @@ fn quicksort<T: Part, const PAIRS: bool>(
             // the pivot together at the front, and the copies are sorted as the copies
             // stand.
             let copies = T::split::<PAIRS>(token, keys, values, pivot, order, true);
-            let (_, rest_keys, _, rest_values) = cut::<T, PAIRS>(keys, values, copies);
-            keys = rest_keys;
-            values = rest_values;
+            keys = &mut keys[copies..];
+            values = &mut values[if PAIRS { copies } else { 0 }..];
             continue;
         }
-        let (left_keys, right_keys, left_values, right_values) = cut::<T, PAIRS>(keys, values, mid);
-        if left_keys.len() < right_keys.len() {
-            quicksort::<T, PAIRS>(
-                token,
-                left_keys,
-                left_values,
-                order,
-                depth,
-                stop,
-                listing,
-                reference,
-            );
-            keys = right_keys;
-            values = right_values;
+        let (front, back) = keys.split_at_mut(mid);
+        // A part of keys alone hands an empty slice of values, which stays empty.
+        let (carried, behind) = values.split_at_mut(if PAIRS { mid } else { 0 });
+        let (nested, nested_values);
+        if front.len() < back.len() {
+            (nested, nested_values, keys, values) = (front, carried, back, behind);
         } else {
-            quicksort::<T, PAIRS>(
-                token,
-                right_keys,
-                right_values,
-                order,
-                depth,
-                stop,
-                listing,
-                reference,
-            );
-            keys = left_keys;
-            values = left_values;
+            (nested, nested_values, keys, values) = (back, behind, front, carried);
         }
-    }
-}
-
-/// `cut` divides the keys of a part and the values of the pair at `mid`, the count the
-/// rounds split the part at. The rounds hand a part that moves no value an empty slice of
-/// values, and an empty slice stays empty however the slice is cut, so `cut` checks `mid`
-/// against the length of the values only when the values travel beside the keys.
-#[allow(
-    clippy::type_complexity,
-    reason = "the answer is the two halves of a part, each of them a slice of keys beside \
-              a slice of values, and the four pieces of it are what the caller needs"
-)]
-fn cut<'key, 'value, T: Part, const PAIRS: bool>(
-    keys: &'key mut [T],
-    values: &'value mut [T::Value],
-    mid: usize,
-) -> (
-    &'key mut [T],
-    &'key mut [T],
-    &'value mut [T::Value],
-    &'value mut [T::Value],
-) {
-    let (before, after) = keys.split_at_mut(mid);
-    let (before_values, after_values) = values.split_at_mut(if PAIRS { mid } else { 0 });
-    (before, after, before_values, after_values)
-}
-
-/// `finish` sorts a part the rounds left short enough: the generated sort of design
-/// decision D21, and Rust's sort for a part the dispatcher does not hold.
-fn finish<T: Part>(
-    token: Avx512,
-    keys: &mut [T],
-    values: &mut [T::Value],
-    order: Order,
-    listing: impl Fn(Avx512, &mut [T], &mut [T::Value], Order) -> bool,
-    reference: impl Fn(&mut [T], &mut [T::Value], Order),
-) {
-    if !(keys.len() > 1 && listing(token, keys, values, order)) {
-        reference(keys, values, order);
+        quicksort::<T, PAIRS>(
+            token,
+            nested,
+            nested_values,
+            order,
+            depth,
+            stop,
+            listing,
+            reference,
+        );
     }
 }
 
@@ -398,7 +334,7 @@ fn keys_reference<T: Part>(keys: &mut [T], _: &mut [T::Value], order: Order) {
 /// many times, which is what the test of the guard reads.
 fn counted() {
     #[cfg(test)]
-    FALLBACKS.with(|count| count.set(count.get() + 1));
+    FALLBACKS.set(FALLBACKS.get() + 1);
 }
 
 #[cfg(test)]
@@ -406,13 +342,6 @@ thread_local! {
     /// The count of parts of the thread that the rounds gave to Rust's sort because of the
     /// split guard.
     static FALLBACKS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-/// `fallbacks` returns the count of parts of the thread that the rounds gave to Rust's
-/// sort because the rounds split the parts [`DEPTH_LIMIT`] times.
-#[cfg(test)]
-fn fallbacks() -> u32 {
-    FALLBACKS.with(std::cell::Cell::get)
 }
 
 /// `sort` sorts `values` with the split rounds and the generated sorts, and returns whether
@@ -469,6 +398,8 @@ pub(crate) fn sort_pairs<T: Part + KvElement<Value = <T as Part>::Value>>(
     order: Order,
     window: usize,
 ) -> bool {
+    // The split steps move the values through a pointer, and count the keys alone.
+    assert_eq!(keys.len(), values.len(), "one value stands beside one key");
     let in_window = (SECOND_LARGEST_KV_GENERATED + 1..=window).contains(&keys.len());
     if keys.len() <= LARGEST_KV_GENERATED && !in_window {
         return false;
@@ -498,7 +429,7 @@ pub(crate) fn sort_pairs<T: Part + KvElement<Value = <T as Part>::Value>>(
 /// (`docs/design-rules.md` rule 10).
 pub(crate) fn vbmi2() -> bool {
     #[cfg(test)]
-    if let Some(answer) = VBMI2.with(|asked| asked.get()) {
+    if let Some(answer) = VBMI2.get() {
         return answer;
     }
     std::arch::is_x86_feature_detected!("avx512vbmi2")
@@ -513,21 +444,20 @@ thread_local! {
 
 #[cfg(test)]
 mod tests {
+    use sortnet_testkit::key::KeyDomain;
     use sortnet_testkit::timing::SEED;
-    use sortnet_testkit::{Element, Order as Wanted, Rng, expected, keeps};
+    use sortnet_testkit::{Element, Rng, agree, expected, keeps};
 
     use super::*;
     use crate::shapes::check_shapes;
 
-    /// The longest length of the short split check: three blocks of the width of 32 bits and
-    /// 40 values past the last block, which is past the shortest region the block loop runs on
-    /// for every width, so both loops of a step are covered.
+    /// The longest length of the short split check. The length is past the shortest region that
+    /// the block loop runs on for every width, so the check covers both loops of a step.
     const SHORT_LENGTH: usize = 3 * MIN_BLOCK_REGISTERS * 16 + 40;
+    const _: () = assert!(SHORT_LENGTH > MIN_BLOCK_REGISTERS * u16::LANES);
 
-    /// The lengths of the long split check: the shortest region the block loop runs on for
-    /// the width of 64 bits, the last length of [`SHORT_LENGTH`], and two lengths past the
-    /// largest generated size, which is the length that the rounds take a slice over.
-    const LONG_LENGTHS: [usize; 4] = [MIN_BLOCK_REGISTERS * 8, SHORT_LENGTH, 1_000, 10_000];
+    /// The orders of every check.
+    const ORDERS: [Order; 2] = [Order::Ascending, Order::Descending];
 
     /// `token` returns the processor that the rounds need, and nothing when the processor is
     /// missing.
@@ -539,76 +469,8 @@ mod tests {
         found
     }
 
-    /// `check_split` splits `length` values around a pivot and holds the step to the promise
-    /// of the step: every value that sorts before the pivot stands below the split that the
-    /// step returned, the rest of the values above the split, and the slice holds the values
-    /// that the slice held before the call.
-    fn check_split<T: Part + Element>(
-        token: Avx512,
-        length: usize,
-        order: Order,
-        keeps_equal: bool,
-        rng: &mut Rng,
-    ) {
-        let mut input: Vec<T> = if length.is_multiple_of(2) {
-            (0..length).map(|_| T::random(rng)).collect()
-        } else {
-            // Values drawn from few distinct values, so that copies of the pivot are common
-            // and the check covers the split of the copies too.
-            (0..length).map(|_| T::small(rng)).collect()
-        };
-        let wanted = expected(&input, Wanted::Ascending);
-        let pivot = input[length / 2];
-        let mid = T::split::<false>(token, &mut input, &mut [], pivot, order, keeps_equal);
-        let sorts_below = |value: T| {
-            let below = T::key(value) != T::key(pivot);
-            let first = match order {
-                Order::Ascending => T::key(value) < T::key(pivot),
-                Order::Descending => T::key(value) > T::key(pivot),
-            };
-            if keeps_equal { !below || first } else { first }
-        };
-        assert!(
-            input[..mid].iter().all(|&value| sorts_below(value)),
-            "{} values of {} split around {:?} in {order:?} keep {:?} at or above the split \
-             of {mid} ({} of them)",
-            length,
-            std::any::type_name::<T>(),
-            pivot,
-            input[..mid]
-                .iter()
-                .copied()
-                .max_by_key(|&value| T::key(value))
-                .unwrap_or(pivot),
-            mid,
-        );
-        assert!(
-            input[mid..].iter().all(|&value| !sorts_below(value)),
-            "{} values of {} split around {:?} in {order:?} send {:?} below the split of \
-             {mid}",
-            length,
-            std::any::type_name::<T>(),
-            pivot,
-            input[mid..]
-                .iter()
-                .copied()
-                .min_by_key(|&value| T::key(value))
-                .unwrap_or(pivot),
-        );
-        assert!(
-            keeps(&input, &wanted),
-            "{} values of {} lost or made a value in the split around {:?} (seed {SEED:#X})",
-            length,
-            std::any::type_name::<T>(),
-            pivot,
-        );
-    }
-
-    /// The eight types that the rounds take, listed once. Each `every_round_type!` call
-    /// applies one check of the module to all eight types, which is how a type that joins
-    /// the rounds joins every check of the module at once. The two types of 16 bits stand
-    /// only where the processor runs the compress store that the steps of the two types are
-    /// built from, which the read of a part shares with the steps.
+    /// `every_round_type!` applies one check to the eight types that the rounds take. The two
+    /// types of 16 bits stand only where the processor runs the compressing store of the steps.
     macro_rules! every_round_type {
         ($check:ident $(, $argument:expr)*) => {
             $check::<u32>($($argument),*);
@@ -624,16 +486,52 @@ mod tests {
         };
     }
 
+    /// `check_split` splits `length` values around a pivot. The values that sort before the
+    /// pivot, and the copies of the pivot with `keeps_equal`, stand below the place that the
+    /// step returned, the rest above, and no value is lost. An odd length holds few distinct
+    /// values, so copies of the pivot are common. The edge values of a float are drawn too.
+    fn check_split<T: Part + KeyDomain>(
+        token: Avx512,
+        length: usize,
+        order: Order,
+        keeps_equal: bool,
+        rng: &mut Rng,
+    ) {
+        let draw = if length.is_multiple_of(2) {
+            T::random
+        } else {
+            T::small
+        };
+        let mut keys: Vec<T> = (0..length).map(|_| draw(rng)).collect();
+        let wanted = expected(&keys, Order::Ascending);
+        let pivot = keys[length / 2];
+        let mid = T::split::<false>(token, &mut keys, &mut [], pivot, order, keeps_equal);
+        let first = |value: &T| {
+            let (key, pivot) = (KeyDomain::key(*value), KeyDomain::key(pivot));
+            let before = match order {
+                Order::Ascending => key < pivot,
+                Order::Descending => key > pivot,
+            };
+            before || (keeps_equal && key == pivot)
+        };
+        let what = || {
+            let name = std::any::type_name::<T>();
+            format!("{length} {name} around {pivot:?}, {order:?}, {keeps_equal}, seed {SEED:#X}")
+        };
+        assert!(keys[..mid].iter().all(first), "the front of {}", what());
+        assert!(!keys[mid..].iter().any(first), "the back of {}", what());
+        assert!(keeps(&keys, &wanted), "the values of {}", what());
+    }
+
     /// Every split step of every type leaves each value on the side that the order of the
-    /// call puts the value, at every length from one value to [`SHORT_LENGTH`] and at the
-    /// lengths of [`LONG_LENGTHS`].
+    /// call puts the value, at every length up to [`SHORT_LENGTH`] and at two lengths past the
+    /// largest generated size.
     #[test]
     fn a_split_leaves_every_value_on_the_side_it_belongs_on() {
         let Some(token) = token() else { return };
         let mut rng = Rng::new(SEED);
-        let lengths = (1..=SHORT_LENGTH).chain(LONG_LENGTHS);
-        for length in lengths {
-            for order in [Order::Ascending, Order::Descending] {
+        for length in (1..=SHORT_LENGTH).chain([10_000, 10_001]) {
+            for order in ORDERS {
                 for keeps_equal in [false, true] {
                     every_round_type!(check_split, token, length, order, keeps_equal, &mut rng);
                 }
@@ -641,172 +539,62 @@ mod tests {
         }
     }
 
-    /// `check_one_value` holds the read of a part to the two answers of the read. A part that
-    /// is `length` copies of the value that sorts last is that value to the read, which is
-    /// the answer that stops the rounds on the part. The part with one other edge value put
-    /// at `place` is not that value to the read, which is the answer that sends the part to a
-    /// round. A read that missed one value of the part would answer the second question as
-    /// the read answers the first, and the round that follows would never run.
-    fn check_one_value<T: Part + Element>(token: Avx512, length: usize, place: usize) {
-        let mut edges = T::edges();
-        T::reference(&mut edges);
+    /// `check_one_value` reads parts of copies of the value that sorts last, at lengths around
+    /// one register and at lengths that the rounds take. The read answers yes, and no as soon as
+    /// another edge value stands at the front, in the middle or at the back.
+    fn check_one_value<T: Part + Element>(token: Avx512) {
+        let edges = expected(&T::edges(), Order::Ascending);
         let last = edges[edges.len() - 1];
-        let whole = vec![last; length];
-        assert!(
-            T::all_equal(token, &whole, last),
-            "a part of {length} copies of the value that sorts last of {} is not that \
-             value to the read",
-            std::any::type_name::<T>(),
-        );
-        for edge in &edges {
-            if T::same(*edge, last) {
-                continue;
-            }
-            let mut part = whole.clone();
-            part[place] = *edge;
-            assert!(
-                !T::all_equal(token, &part, last),
-                "the read of {length} copies of the value that sorts last of {} missed the \
-                 value that sorts first of it at place {place}",
-                std::any::type_name::<T>(),
-            );
-        }
-    }
-
-    /// `check_one_value_over_lengths` runs [`check_one_value`] of one type at the lengths
-    /// around one register of the type and at the lengths that the rounds take, with the
-    /// other edge value beside the copies at the front, in the middle, and at the back.
-    fn check_one_value_over_lengths<T: Part + Element>(token: Avx512) {
+        let lanes = T::LANES;
         for length in [
-            T::LANES,
-            T::LANES + 1,
-            2 * T::LANES - 1,
-            2 * T::LANES,
-            3 * T::LANES + 5,
+            lanes,
+            lanes + 1,
+            2 * lanes - 1,
+            2 * lanes,
+            3 * lanes + 5,
             513,
             10_000,
         ] {
+            let what = std::any::type_name::<T>();
+            let mut part = vec![last; length];
+            assert!(T::all_equal(token, &part, last), "{length} {what}");
             for place in [0, length / 2, length - 1] {
-                check_one_value::<T>(token, length, place);
+                for &edge in edges.iter().filter(|edge| !T::same(**edge, last)) {
+                    part[place] = edge;
+                    let equal = T::all_equal(token, &part, last);
+                    assert!(!equal, "{edge:?} at {place} of {length} {what}");
+                }
+                part[place] = last;
             }
         }
     }
 
-    /// The read of a part sees every value of the part: the read answers for a part of copies
-    /// of the value that sorts last, and against a part of equal length that holds one other
-    /// edge value at the front, in the middle, or at the back of the part.
     #[test]
     fn the_read_of_a_part_sees_every_value_of_it() {
         let Some(token) = token() else { return };
-        every_round_type!(check_one_value_over_lengths, token);
+        every_round_type!(check_one_value, token);
     }
 
-    /// The split check walks every length up to [`SHORT_LENGTH`], which is past the shortest
-    /// region the block loop runs on for every width. A range that stopped short of the
-    /// length would check the single register loop alone, because the block loop needs a region
-    /// of [`MIN_BLOCK_REGISTERS`] registers.
-    #[test]
-    fn the_split_checks_reach_the_block_loop_of_every_width() {
-        for (element, lanes) in [
-            ("u16", u16::LANES),
-            ("u32", u32::LANES),
-            ("u64", u64::LANES),
-        ] {
-            assert!(
-                SHORT_LENGTH > MIN_BLOCK_REGISTERS * lanes,
-                "the split check stops at {SHORT_LENGTH} values, which is short of the {} \
-                 registers of {element} the block loop needs",
-                MIN_BLOCK_REGISTERS,
-            );
+    /// `check_rounds` sorts `length` values of one type with the rounds from every shape of
+    /// input. The rounds have to take every length that the generated listings do not finish.
+    fn check_rounds<T: Part + Element>(token: Avx512, rng: &mut Rng, length: usize) {
+        for order in ORDERS.into_iter().filter(|_| length > T::STOP) {
+            check_shapes(rng, length, order, |values: &mut [T], order| {
+                sort(token, values, order)
+            });
         }
     }
 
-    /// The special values of the two float types split in the order of `total_cmp`: the keys
-    /// of design decision D3 put NaN of either sign, both infinities, both zeros, and the
-    /// largest and smallest normal values in one order that the split agrees with.
-    #[test]
-    fn the_edges_of_the_float_types_split_in_the_order_of_total_cmp() {
-        let Some(token) = token() else { return };
-        for length in [600, 1_000, 5_000] {
-            for order in [Order::Ascending, Order::Descending] {
-                for keeps_equal in [false, true] {
-                    let mut rng = Rng::new(SEED + length as u64);
-                    let mut edges: Vec<f32> = (0..length)
-                        .map(|_| f32::from_bits(u32::random(&mut rng) & 0x8000_00ff))
-                        .collect();
-                    check_split::<f32>(token, length, order, keeps_equal, &mut rng);
-                    edges.sort_unstable_by(f32::total_cmp);
-                    assert!(
-                        edges.windows(2).all(|pair| pair[0] <= pair[1]),
-                        "{length} edge values of f32 came out of total_cmp unsorted"
-                    );
-                    let mut edges: Vec<f64> = (0..length)
-                        .map(|_| f64::from_bits(u64::random(&mut rng) & 0x8000_0000_0000_00ff))
-                        .collect();
-                    check_split::<f64>(token, length, order, keeps_equal, &mut rng);
-                    edges.sort_unstable_by(f64::total_cmp);
-                    assert!(
-                        edges.windows(2).all(|pair| pair[0] <= pair[1]),
-                        "{length} edge values of f64 came out of total_cmp unsorted"
-                    );
-                }
-            }
-        }
-    }
-
-    /// `rounds` sorts `values` with the split rounds and returns whether the rounds took the
-    /// slice. The caller stops before the call when the processor lacks AVX-512.
-    fn rounds<T: Part>(values: &mut [T], order: Order) -> bool {
-        sort(
-            token().expect("the caller checked for AVX-512"),
-            values,
-            order,
-        )
-    }
-
-    /// `check_rounds` sorts `length` values of one type with the rounds from every shape
-    /// of input, which is the shape of a sort [`check_shapes`] asks for.
-    fn check_rounds<T: Part + Element>(rng: &mut Rng, length: usize, order: Order) {
-        check_shapes(rng, length, order, rounds::<T>);
-    }
-
-    /// The eight types that the rounds take, each sorted in both orders from every shape of
-    /// input. The check sorts every length from one past the largest generated size to 2,000
-    /// values, so no length in the range that the rounds take over is untried, beside the
-    /// lengths well above the range.
+    /// The rounds sort the eight types at every length up to 2,000 values and at three lengths
+    /// well above. The first lengths stand around [`Part::STOP`] and [`Part::LISTED`] of the
+    /// types of 64 bits.
     #[test]
     fn the_rounds_sort_the_eight_types_as_rusts_sort_does() {
-        if token().is_none() {
-            return;
-        }
+        let Some(token) = token() else { return };
         let mut rng = Rng::new(SEED);
-        let lengths = (513..=2_000).chain([5_000, 20_000, 65_536]);
-        for length in lengths {
-            for order in [Order::Ascending, Order::Descending] {
-                every_round_type!(check_rounds, &mut rng, length, order);
-            }
-        }
-    }
-
-    /// The three lengths that decide where a part goes, at the boundary and one value past
-    /// the boundary: the shortest length that the rounds take and the largest size that a
-    /// listing holds, and the shortest part that the widest listing finishes above the stop
-    /// length, which the check also takes with one value below the bound. Only `f64` names
-    /// the bound of the three types that the check runs. A part of a longer slice reaches the
-    /// boundaries by the split of the rounds, which is why a slice of a thousand values stands
-    /// beside the short slices.
-    #[test]
-    fn the_boundaries_of_the_three_lengths_sort_as_rusts_sort_does() {
-        if token().is_none() {
-            return;
-        }
-        let mut rng = Rng::new(SEED);
-        for length in [257, 258, 448, 449, 450, 512, 513, 1_000] {
-            for order in [Order::Ascending, Order::Descending] {
-                check_shapes(&mut rng, length, order, rounds::<u64>);
-                check_shapes(&mut rng, length, order, rounds::<i64>);
-                check_shapes(&mut rng, length, order, rounds::<f64>);
-            }
+        let short = [257, 258, 448, 449, 450].into_iter();
+        for length in short.chain(512..=2_000).chain([5_000, 20_000, 65_536]) {
+            every_round_type!(check_rounds, token, &mut rng, length);
         }
     }
 
@@ -816,136 +604,58 @@ mod tests {
     #[test]
     fn a_part_split_past_the_guard_goes_to_rusts_sort_and_is_counted() {
         let Some(token) = token() else { return };
-        let input: Vec<u32> = (0..4_000u32)
-            .map(|place| place.wrapping_mul(2654435761))
+        let input: Vec<u32> = (0..4_000_u32)
+            .map(|place| place.wrapping_mul(2_654_435_761))
             .collect();
-        for order in [Order::Ascending, Order::Descending] {
-            let mut values = input.clone();
-            quicksort::<u32, false>(
-                token,
-                &mut values,
-                &mut [],
-                order,
-                DEPTH_LIMIT,
-                u32::STOP,
-                keys_listing,
-                keys_reference,
-            );
-            assert_eq!(
-                fallbacks(),
-                1,
-                "the part at the split guard did not go to Rust's sort"
-            );
-            let wanted = expected(&input, order);
-            assert!(
-                values.iter().zip(&wanted).all(|(&a, &b)| u32::same(a, b)),
-                "the part the guard took over is not sorted in {order:?}"
-            );
-
-            FALLBACKS.with(|count| count.set(0));
-            let mut values = input.clone();
-            quicksort::<u32, false>(
-                token,
-                &mut values,
-                &mut [],
-                order,
-                0,
-                u32::STOP,
-                keys_listing,
-                keys_reference,
-            );
-            assert_eq!(
-                fallbacks(),
-                0,
-                "a part the rounds split well went to Rust's sort"
-            );
-            let wanted = expected(&input, order);
-            assert!(
-                values.iter().zip(&wanted).all(|(&a, &b)| u32::same(a, b)),
-                "the rounds do not sort 4,000 values in {order:?} (seed {SEED:#X})"
-            );
+        for order in ORDERS {
+            for (depth, fallbacks) in [(DEPTH_LIMIT, 1), (0, 0)] {
+                FALLBACKS.set(0);
+                let mut values = input.clone();
+                quicksort::<u32, false>(
+                    token,
+                    &mut values,
+                    &mut [],
+                    order,
+                    depth,
+                    u32::STOP,
+                    keys_listing,
+                    keys_reference,
+                );
+                assert_eq!(FALLBACKS.get(), fallbacks, "{order:?} from depth {depth}");
+                let wanted = expected(&input, order);
+                assert!(agree(&values, &wanted), "{order:?} from depth {depth}");
+            }
         }
     }
 
-    /// The two types of 8 bits decline the long-list sort, which is what leaves the long
-    /// slices of the two types to the counting sort.
-    #[test]
-    fn the_two_types_of_8_bits_have_no_long_list_sort() {
-        let Some(token) = token() else { return };
+    /// `check_declines` hands 1,000 values of `T` to the rounds, which decline the call and
+    /// write nothing into the slice, and then to the drop-in sort, which answers as Rust's sort
+    /// does.
+    fn check_declines<T: Rounds + Element>(token: Avx512) {
         let mut rng = Rng::new(SEED);
-        for order in [Order::Ascending, Order::Descending] {
-            check_no_long_sort::<u8>(token, &mut rng, order);
-            check_no_long_sort::<i8>(token, &mut rng, order);
+        let input: Vec<T> = (0..1_000).map(|_| T::random(&mut rng)).collect();
+        for order in ORDERS {
+            let name = std::any::type_name::<T>();
+            let what = format!("{name} {order:?}, seed {SEED:#X}");
+            let mut values = input.clone();
+            assert!(!<T as Rounds>::sort(token, &mut values, order), "{what}");
+            assert!(agree(&values, &input), "the rounds wrote {what}");
+            crate::sort(&mut values, order);
+            assert!(agree(&values, &expected(&input, order)), "{what}");
         }
     }
 
-    /// `check_no_long_sort` answers that `T` has no long-list sort and leaves the handed slice
-    /// unchanged.
-    fn check_no_long_sort<T: Rounds + Element>(token: Avx512, rng: &mut Rng, order: Order) {
-        let input: Vec<T> = (0..1_000).map(|_| T::random(rng)).collect();
-        let mut values = input.clone();
-        assert!(
-            !<T as Rounds>::sort(token, &mut values, order),
-            "a slice of 1,000 {} reached the long-list sort",
-            std::any::type_name::<T>(),
-        );
-        assert!(
-            values.len() == input.len() && values.iter().zip(&input).all(|(&a, &b)| T::same(a, b)),
-            "the declined sort wrote into the slice of {}",
-            std::any::type_name::<T>(),
-        );
-    }
-
-    /// A processor without `vpcompressw` leaves the long slices of the two types of 16 bits
-    /// to Rust's sort: the rounds decline the slices and write nothing into the slices, and
-    /// the drop-in sort returns the answer of Rust's sort. The override of [`vbmi2`] stands
-    /// in for the processor, because no machine that runs the project lacks the extension.
+    /// The rounds have no split steps for the two types of 8 bits, and for the two types of 16
+    /// bits on a processor without `vpcompressw`. The override of [`vbmi2`] stands in for that
+    /// processor, because no machine that runs the project lacks the extension.
     #[test]
-    fn a_processor_without_the_wide_compress_leaves_the_two_types_to_rusts_sort() {
+    fn a_type_without_split_steps_goes_to_another_sort() {
         let Some(token) = token() else { return };
-        let mut rng = Rng::new(SEED);
-        for order in [Order::Ascending, Order::Descending] {
-            ask_processor(false, || {
-                check_declines::<u16>(token, &mut rng, order);
-                check_declines::<i16>(token, &mut rng, order);
-            });
-        }
-    }
-
-    /// `ask_processor` runs `body` while [`vbmi2`] gives `answer` instead of asking the
-    /// processor, and restores the earlier answer of [`vbmi2`] after `body` returns.
-    fn ask_processor<R>(answer: bool, body: impl FnOnce() -> R) -> R {
-        let asked = VBMI2.with(|processor| processor.replace(Some(answer)));
-        let answer = body();
-        VBMI2.with(|processor| processor.set(asked));
-        answer
-    }
-
-    /// `check_declines` holds a processor whose answer of [`vbmi2`] the test overrides to the
-    /// promise for `T`: the rounds decline the slice and leave every value of the slice where
-    /// the rounds found the value, and the drop-in sort of the type returns what Rust's sort
-    /// returns.
-    fn check_declines<T: Part + Element>(token: Avx512, rng: &mut Rng, order: Order) {
-        let input: Vec<T> = (0..1_000).map(|_| T::random(rng)).collect();
-        let mut values = input.clone();
-        assert!(
-            !sort(token, &mut values, order),
-            "{} reached the long-list sort of a processor without vpcompressw",
-            std::any::type_name::<T>(),
-        );
-        assert!(
-            values.len() == input.len() && values.iter().zip(&input).all(|(&a, &b)| T::same(a, b)),
-            "the declined sort of {} wrote into the slice",
-            std::any::type_name::<T>(),
-        );
-        crate::sort(&mut values, order);
-        let wanted = expected(&input, order);
-        assert!(
-            values.len() == wanted.len()
-                && values.iter().zip(&wanted).all(|(&a, &b)| T::same(a, b)),
-            "the drop-in sort of {} does not answer as Rust's sort does for a processor \
-             without vpcompressw (seed {SEED:#X})",
-            std::any::type_name::<T>(),
-        );
+        check_declines::<u8>(token);
+        check_declines::<i8>(token);
+        VBMI2.set(Some(false));
+        check_declines::<u16>(token);
+        check_declines::<i16>(token);
+        VBMI2.set(None);
     }
 }

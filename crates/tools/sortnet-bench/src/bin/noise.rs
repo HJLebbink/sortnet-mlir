@@ -37,6 +37,7 @@ use std::process::{Command, ExitCode};
 use clap::Parser;
 use clap::builder::RangedU64ValueParser;
 
+use sortnet_bench::args::positive;
 use sortnet_testkit::Rng;
 use sortnet_testkit::columns::printed_rows;
 use sortnet_testkit::timing::{self, SEED, seed_of};
@@ -69,7 +70,7 @@ struct Settings {
     #[arg(long, default_value = "random,nearly-sorted")]
     shapes: String,
     /// The timed blocks of one row in one process.
-    #[arg(long, default_value_t = 5, value_parser = RangedU64ValueParser::<usize>::new().range(1..))]
+    #[arg(long, default_value_t = 5, value_parser = positive())]
     repetitions: usize,
     /// The seed of the run, in decimal or in hexadecimal behind `0x`. The seeds of the
     /// arrays, the places of the stack and the link orders follow from the seed.
@@ -160,51 +161,33 @@ impl Circumstance {
 
     /// `place` returns where the process of the circumstance runs in `round`. A circumstance
     /// that stays unchanged keeps the value of the base level.
-    fn place(self, round: &Round) -> Place {
+    fn place(self, round: Round) -> Place {
         let Round {
             base,
             level,
             drawn,
             other,
-        } = *round;
+        } = round;
+        let Place {
+            seed, stack, link, ..
+        } = level;
         match self {
             Circumstance::Process => base,
-            Circumstance::Seed => Place {
-                seed: level.seed,
-                ..base
-            },
-            Circumstance::Stack => Place {
-                stack: level.stack,
-                ..base
-            },
-            Circumstance::Link => Place {
-                link: level.link,
-                ..base
-            },
+            Circumstance::Seed => Place { seed, ..base },
+            Circumstance::Stack => Place { stack, ..base },
+            Circumstance::Link => Place { link, ..base },
             Circumstance::First => drawn,
             Circumstance::Second => Place {
                 link: other,
+                second: true,
                 ..drawn
             },
-        }
-    }
-
-    /// `version` returns the version of the code that the process of the circumstance runs:
-    /// `second` for the second process of the pair, and `first` for every other process.
-    fn version<T>(self, first: T, second: T) -> T {
-        match self {
-            Circumstance::Process
-            | Circumstance::Seed
-            | Circumstance::Stack
-            | Circumstance::Link
-            | Circumstance::First => first,
-            Circumstance::Second => second,
         }
     }
 }
 
 /// The circumstances of one process.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Place {
     /// The seed of the timed arrays.
     seed: u64,
@@ -212,6 +195,8 @@ struct Place {
     stack: usize,
     /// The number of the build of `longsort`.
     link: usize,
+    /// Whether the process runs the second version of the code.
+    second: bool,
 }
 
 /// What one round hands to the circumstances.
@@ -234,13 +219,13 @@ fn levels(count: usize, seed: u64, rng: &mut Rng) -> Vec<Place> {
     let distance = PAGE / count;
     let mut levels = vec![Place {
         seed,
-        stack: 0,
-        link: 0,
+        ..Place::default()
     }];
     levels.extend((1..count).map(|link| Place {
         seed: rng.next_u64(),
         stack: link * distance + rng.below(distance.max(1)),
         link,
+        second: false,
     }));
     levels
 }
@@ -249,43 +234,11 @@ fn levels(count: usize, seed: u64, rng: &mut Rng) -> Vec<Place> {
 /// one page, because loads and stores compare the low twelve bits of an address.
 const PAGE: usize = 4096;
 
-/// The time of one row in one process, one value for each [`Statistic`], in nanoseconds.
+/// The time of one row in one process, one value for each of [`STATISTICS`], in nanoseconds.
 type Times = [f64; 3];
 
 /// Which of the repetitions of a process stands for the process.
-#[derive(Clone, Copy)]
-enum Statistic {
-    /// The fastest repetition.
-    Fastest,
-    /// The middle repetition.
-    Middle,
-    /// The mean of the repetitions.
-    Mean,
-}
-
-/// The statistics of the summary, in the order of [`Times`].
-const STATISTICS: [Statistic; 3] = [Statistic::Fastest, Statistic::Middle, Statistic::Mean];
-
-impl Statistic {
-    /// `word` is the name of the statistic in the summary.
-    fn word(self) -> &'static str {
-        match self {
-            Statistic::Fastest => "fastest",
-            Statistic::Middle => "middle",
-            Statistic::Mean => "mean",
-        }
-    }
-
-    /// `of` returns the time of the statistic.
-    fn of(self, times: Times) -> f64 {
-        let [fastest, middle, mean] = times;
-        match self {
-            Statistic::Fastest => fastest,
-            Statistic::Middle => middle,
-            Statistic::Mean => mean,
-        }
-    }
-}
+const STATISTICS: [&str; 3] = ["fastest", "middle", "mean"];
 
 /// The timings of one row by circumstance, each list in the order of the rounds.
 type Samples = BTreeMap<Circumstance, Vec<Times>>;
@@ -439,88 +392,81 @@ impl Difference {
     }
 }
 
-/// What the table says about one row at one statistic.
-struct Line {
-    /// The [`distance`] of each circumstance of [`COLUMNS`], in percent.
-    noise: Vec<f64>,
-    /// The difference between the two processes of the pair.
-    pair: Difference,
-}
-
-/// `line` computes the table line of `samples` at `statistic`, for a run of `levels` levels.
-fn line(samples: &Samples, statistic: Statistic, levels: usize) -> Line {
-    let times = |circumstance: Circumstance| -> Vec<f64> {
-        samples[&circumstance]
-            .iter()
-            .map(|times| statistic.of(*times))
-            .collect()
+/// `line` returns what the table says about `samples` at the statistic with the number
+/// `statistic`, for a run of `levels` levels: the [`distance`] of each circumstance of
+/// [`COLUMNS`], in percent, and the difference between the two processes of the pair.
+fn line(samples: &Samples, statistic: usize, levels: usize) -> (Vec<f64>, Difference) {
+    let times = |circumstance| -> Vec<f64> {
+        let samples = samples[&circumstance].iter();
+        samples.map(|times| times[statistic]).collect()
     };
-    Line {
-        noise: COLUMNS
+    (
+        COLUMNS
             .iter()
             .map(|&column| distance(&times(column), levels))
             .collect(),
-        pair: Difference::between(&times(Circumstance::First), &times(Circumstance::Second)),
-    }
+        Difference::between(&times(Circumstance::First), &times(Circumstance::Second)),
+    )
 }
 
 /// `summary` returns the two tables of a run of `levels` levels: the noise of each row at the
 /// fastest repetition, and the middle and the largest noise over the rows at each statistic.
 fn summary(rows: &BTreeMap<String, Samples>, levels: usize) -> String {
-    let mut text = String::from("| Row | Time (ns) |");
-    let mut rule = String::from("| --- | ---: |");
-    for column in COLUMNS {
-        let _ = write!(text, " {} (%) |", column.word());
-        rule.push_str(" ---: |");
-    }
-    let _ = writeln!(text, " Pair (%) | 95 % interval |\n{rule} ---: | ---: |");
+    let columns: String = COLUMNS
+        .iter()
+        .map(|column| format!(" {} (%) |", column.word()))
+        .collect();
+    let rule = " ---: |".repeat(COLUMNS.len());
+    let mut text = format!(
+        "| Row | Time (ns) |{columns} Pair (%) | 95 % interval |\n\
+         | --- | ---: |{rule} ---: | ---: |\n"
+    );
+    let cells = |values: &[f64]| -> String {
+        let cells = values.iter().map(|value| format!(" {value:.2} |"));
+        cells.collect()
+    };
     for (name, samples) in rows {
-        let line = line(samples, Statistic::Fastest, levels);
-        let times = samples[&Circumstance::First]
-            .iter()
-            .map(|times| Statistic::Fastest.of(*times))
-            .collect();
-        let _ = write!(text, "| {name} | {:.2} |", middle(times));
-        for value in line.noise {
-            let _ = write!(text, " {value:.2} |");
-        }
-        let Difference { middle, low, high } = line.pair;
-        let _ = writeln!(text, " {middle:+.2} | {low:+.2} to {high:+.2} |");
+        let (
+            noise,
+            Difference {
+                middle: pair,
+                low,
+                high,
+            },
+        ) = line(samples, 0, levels);
+        let times = samples[&Circumstance::First].iter();
+        let time = middle(times.map(|times| times[0]).collect());
+        let noise = cells(&noise);
+        let _ = writeln!(
+            text,
+            "| {name} | {time:.2} |{noise} {pair:+.2} | {low:+.2} to {high:+.2} |"
+        );
     }
-    let _ = write!(text, "\n| Statistic | Rows |");
-    let mut rule = String::from("| --- | --- |");
-    for column in COLUMNS {
-        let _ = write!(text, " {} (%) |", column.word());
-        rule.push_str(" ---: |");
-    }
-    let _ = writeln!(text, " Half interval of the pair (%) |\n{rule} ---: |");
+    let _ = writeln!(
+        text,
+        "\n| Statistic | Rows |{columns} Half interval of the pair (%) |\n\
+         | --- | --- |{rule} ---: |"
+    );
     let mut decided = String::new();
-    for statistic in STATISTICS {
-        let lines: Vec<Line> = rows
-            .values()
-            .map(|row| line(row, statistic, levels))
-            .collect();
-        let columns: Vec<Vec<f64>> = (0..COLUMNS.len())
-            .map(|column| lines.iter().map(|line| line.noise[column]).collect())
-            .chain([lines.iter().map(|line| line.pair.error()).collect()])
-            .collect();
-        let largest = |values: Vec<f64>| values.into_iter().fold(0.0, f64::max);
-        for (name, of) in [
-            ("middle", middle as fn(Vec<f64>) -> f64),
-            ("largest", largest),
-        ] {
-            let _ = write!(text, "| {} | {name} |", statistic.word());
-            for values in &columns {
-                let _ = write!(text, " {:.2} |", of(values.clone()));
-            }
-            text.push('\n');
+    for (number, statistic) in STATISTICS.iter().enumerate() {
+        let (mut noise, pairs): (Vec<_>, Vec<_>) =
+            rows.values().map(|row| line(row, number, levels)).unzip();
+        for (noise, pair) in noise.iter_mut().zip(&pairs) {
+            noise.push(pair.error());
         }
+        let over = |of: fn(Vec<f64>) -> f64| {
+            let column = |at| of(noise.iter().map(|noise| noise[at]).collect());
+            cells(&(0..=COLUMNS.len()).map(column).collect::<Vec<_>>())
+        };
+        let middles = over(middle);
+        let largest = over(|values| values.into_iter().fold(0.0, f64::max));
+        let _ = writeln!(text, "| {statistic} | middle |{middles}");
+        let _ = writeln!(text, "| {statistic} | largest |{largest}");
+        let count = pairs.iter().filter(|pair| pair.decided()).count();
         let _ = writeln!(
             decided,
-            "The pair differs in {} of {} rows at the {} repetition.",
-            lines.iter().filter(|line| line.pair.decided()).count(),
-            lines.len(),
-            statistic.word(),
+            "The pair differs in {count} of {} rows at the {statistic} repetition.",
+            rows.len(),
         );
     }
     text + "\n" + &decided
@@ -542,9 +488,9 @@ fn writable(path: &Path) -> Result<(), NoiseError> {
 /// summary. The second process of the pair runs the builds that `--second` names, or else
 /// the first builds too.
 fn measure(settings: &Settings) -> Result<String, NoiseError> {
-    let builds = Builds(&settings.first);
-    let count = builds.count()?;
-    let second = settings.second.as_deref().map_or(builds, Builds);
+    let first = Builds(&settings.first);
+    let count = first.count()?;
+    let second = settings.second.as_deref().map_or(first, Builds);
     let others = second.count()?;
     let mut rng = Rng::new(settings.seed);
     let levels = levels(count, settings.seed, &mut rng);
@@ -561,15 +507,16 @@ fn measure(settings: &Settings) -> Result<String, NoiseError> {
                 seed: rng.next_u64(),
                 stack: rng.below(PAGE),
                 link: rng.below(count),
+                second: false,
             },
             other: rng.below(others),
         };
         let mut order = CIRCUMSTANCES;
         rng.shuffle(&mut order);
         for circumstance in order {
-            let place = circumstance.place(&round);
-            let version = circumstance.version(builds, second);
-            let printed = run(Command::new(version.program(place.link))
+            let place = circumstance.place(round);
+            let builds = if place.second { second } else { first };
+            let printed = run(Command::new(builds.program(place.link))
                 .args(["--rows", "dropin", "--orders", "ascending"])
                 .args(["--types", &settings.types])
                 .args(["--sizes", &settings.sizes])
@@ -624,54 +571,72 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    const BASE: Place = Place {
-        seed: 1,
-        stack: 0,
-        link: 0,
-    };
-    const LEVEL: Place = Place {
-        seed: 2,
-        stack: 64,
-        link: 3,
-    };
-    const DRAWN: Place = Place {
-        seed: 9,
-        stack: 128,
-        link: 4,
-    };
-
     /// Each circumstance changes what the name says and keeps the rest, because a column of
     /// noise answers for one circumstance. The two processes of a pair differ in the link
-    /// order alone.
+    /// order and in the version of the code alone.
     #[test]
     fn a_circumstance_changes_one_part_of_the_place() {
+        let place = |seed, stack, link, second| Place {
+            seed,
+            stack,
+            link,
+            second,
+        };
         let round = Round {
-            base: BASE,
-            level: LEVEL,
-            drawn: DRAWN,
+            base: place(1, 0, 0, false),
+            level: place(2, 64, 3, false),
+            drawn: place(9, 128, 4, false),
             other: 5,
         };
-        let place = |circumstance: Circumstance| circumstance.place(&round);
-        assert_eq!(place(Circumstance::Process), BASE);
-        assert_eq!(place(Circumstance::Seed), Place { seed: 2, ..BASE });
-        assert_eq!(place(Circumstance::Stack), Place { stack: 64, ..BASE });
-        assert_eq!(place(Circumstance::Link), Place { link: 3, ..BASE });
-        assert_eq!(place(Circumstance::First), DRAWN);
-        assert_eq!(place(Circumstance::Second), Place { link: 5, ..DRAWN });
+        assert_eq!(
+            CIRCUMSTANCES.map(|circumstance| circumstance.place(round)),
+            [
+                place(1, 0, 0, false),
+                place(2, 0, 0, false),
+                place(1, 64, 0, false),
+                place(1, 0, 3, false),
+                place(9, 128, 4, false),
+                place(9, 128, 5, true),
+            ]
+        );
     }
 
-    /// Only the second process of the pair runs the second version, because the columns
-    /// describe the first version and the pair compares the first with the second.
+    /// The summary of two rows, over three levels and six rounds: the first row takes 100 ns
+    /// everywhere, and the second row takes 10 % more time on level 1 of the seed and 20 % more
+    /// time in the second process of the pair.
     #[test]
-    fn only_the_second_process_of_the_pair_runs_the_second_version() {
-        for circumstance in CIRCUMSTANCES {
-            let second = circumstance.version(false, true);
-            assert_eq!(
-                second,
-                circumstance == Circumstance::Second,
-                "{circumstance:?}"
-            );
+    fn the_summary_names_the_noise_of_every_circumstance_and_the_pair() {
+        let steady = |time: f64| vec![[time, time + 1.0, time + 2.0]; 6];
+        let mut rows = BTreeMap::new();
+        for name in ["a", "b"] {
+            let samples = CIRCUMSTANCES.map(|circumstance| (circumstance, steady(100.0)));
+            rows.insert(name.to_string(), Samples::from(samples));
         }
+        let moved = rows.get_mut("b").unwrap();
+        for round in [1, 4] {
+            moved.get_mut(&Circumstance::Seed).unwrap()[round][0] = 110.0;
+        }
+        moved.insert(Circumstance::Second, steady(120.0));
+        assert_eq!(
+            summary(&rows, 3),
+            "| Row | Time (ns) | process (%) | seed (%) | stack (%) | link (%) | Pair (%) \
+             | 95 % interval |\n\
+             | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n\
+             | a | 100.00 | 0.00 | 0.00 | 0.00 | 0.00 | +0.00 | +0.00 to +0.00 |\n\
+             | b | 100.00 | 0.00 | 10.00 | 0.00 | 0.00 | +20.00 | +20.00 to +20.00 |\n\n\
+             | Statistic | Rows | process (%) | seed (%) | stack (%) | link (%) \
+             | Half interval of the pair (%) |\n\
+             | --- | --- | ---: | ---: | ---: | ---: | ---: |\n\
+             | fastest | middle | 0.00 | 5.00 | 0.00 | 0.00 | 0.00 |\n\
+             | fastest | largest | 0.00 | 10.00 | 0.00 | 0.00 | 0.00 |\n\
+             | middle | middle | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |\n\
+             | middle | largest | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |\n\
+             | mean | middle | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |\n\
+             | mean | largest | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |\n\n\
+             The pair differs in 1 of 2 rows at the fastest repetition.\n\
+             The pair differs in 1 of 2 rows at the middle repetition.\n\
+             The pair differs in 1 of 2 rows at the mean repetition.\n"
+        );
     }
 
     /// The levels start at the base, name every build once, and spread the stack over one
@@ -680,7 +645,7 @@ mod tests {
     fn the_levels_name_every_build_and_spread_the_stack_over_one_page() {
         for count in [1, 3, 8] {
             let levels = levels(count, 1, &mut Rng::new(SEED));
-            assert_eq!(levels[0], BASE);
+            assert_eq!((levels[0].seed, levels[0].stack), (1, 0));
             let links: Vec<usize> = levels.iter().map(|level| level.link).collect();
             assert_eq!(links, (0..count).collect::<Vec<_>>());
             assert!(

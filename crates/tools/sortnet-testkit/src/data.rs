@@ -9,24 +9,17 @@ use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 
 use sortnet_network::data::{DataFile, DataNetwork};
-use sortnet_network::{Network, Pair, SelectionNetwork, SortingNetwork};
+use sortnet_network::{Network, Pair, SortingNetwork};
 
 /// `folder` returns the `data/` folder of the repository, which holds the
 /// network files.
 pub fn folder() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../data")
-        .to_path_buf()
-}
-
-/// `file` reads the network file `data/<name>`.
-pub fn file(name: &str) -> DataFile {
-    sortnet_network::data::read(&folder().join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data")
 }
 
 /// `sorter` returns the network of `data/<name>` with the promise that it sorts.
 pub fn sorter(name: &str) -> SortingNetwork {
-    match file(name).network {
+    match read(name).network {
         DataNetwork::Sorting(sorting) => sorting,
         DataNetwork::Merging(_) | DataNetwork::Plain(_) | DataNetwork::Selecting(_) => {
             panic!("{name} is not a sorting network")
@@ -34,20 +27,15 @@ pub fn sorter(name: &str) -> SortingNetwork {
     }
 }
 
-/// `selection` returns the network of `data/<name>` with its output channels.
-pub fn selection(name: &str) -> SelectionNetwork {
-    match file(name).network {
-        DataNetwork::Selecting(selecting) => selecting,
-        DataNetwork::Sorting(_) | DataNetwork::Merging(_) | DataNetwork::Plain(_) => {
-            panic!("{name} is not a selection network")
-        }
-    }
+/// `read` reads the network file `data/<name>`.
+fn read(name: &str) -> DataFile {
+    sortnet_network::data::read(&folder().join(name)).unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
 /// `plain` returns the network of `data/<name>` without a promise, which is what
 /// a test that only reads its layers needs.
 pub fn plain(name: &str) -> Network {
-    file(name).network.network().clone()
+    read(name).network.network().clone()
 }
 
 /// `plain_text` reads `data/<name>` by its text alone, without the rule that a
@@ -102,57 +90,37 @@ pub fn pair(lo: u16, hi: u16) -> Pair {
 /// repository root, and a reader of this crate counts from inside the `data/` folder.
 /// A caller that sorts a fixed count of values asks the network for that count.
 pub fn network(spec: &str) -> Network {
-    if let Some(name) = form("file", spec) {
-        return plain(inside_folder(name));
+    let (form, rest) = spec
+        .strip_suffix(')')
+        .and_then(|spec| spec.split_once('('))
+        .unwrap_or_else(|| panic!("{spec} names no network"));
+    if form == "file" {
+        return plain(inside_folder(rest));
     }
-    let (widening, rest) = if let Some(rest) = form("matrix", spec) {
-        (true, rest)
-    } else if let Some(rest) = form("select", spec) {
-        (false, rest)
-    } else {
-        panic!("the checks read no network form {spec}");
-    };
     let parts: Vec<&str> = rest.split(',').collect();
-    let [columns, registers, lanes] = parts.as_slice() else {
+    let &[columns, registers, lanes] = parts.as_slice() else {
         panic!("{spec} names no column sorter, register count and lane count");
     };
-    let (columns, registers, lanes) = (
-        column_sorter(columns),
-        counts(spec, registers),
-        counts(spec, lanes),
-    );
-    let network = if widening {
-        columns
-            .matrix(lanes)
-            .unwrap_or_else(|e| panic!("{spec}: {e}"))
-            .network()
-            .clone()
-    } else {
-        columns
+    let [registers, lanes] = [registers, lanes].map(|word| {
+        let value = word.parse::<NonZeroU16>();
+        value.unwrap_or_else(|e| panic!("{spec}: {word} is no count: {e}"))
+    });
+    let columns = column_sorter(columns);
+    let network = match form {
+        "matrix" => columns.matrix(lanes).map(|built| built.network().clone()),
+        "select" => columns
             .selection(registers, lanes)
-            .unwrap_or_else(|e| panic!("{spec}: {e}"))
-            .network()
-            .clone()
+            .map(|built| built.network().clone()),
+        _ => panic!("the checks read no network form {spec}"),
     };
-    assert_eq!(
-        usize::from(network.inputs()),
-        usize::from(registers.get()) * usize::from(lanes.get()),
-        "{spec} builds a network of {} inputs",
-        network.inputs(),
-    );
+    let network = network.unwrap_or_else(|e| panic!("{spec}: {e}"));
+    let positions = u32::from(registers.get()) * u32::from(lanes.get());
+    assert_eq!(u32::from(network.inputs()), positions, "{spec}");
     network
 }
 
-/// `form` returns what stands inside the parentheses of `word(...)` in `spec`, and
-/// nothing when `spec` is not of that form.
-fn form<'a>(word: &str, spec: &'a str) -> Option<&'a str> {
-    spec.strip_prefix(word)?
-        .strip_prefix('(')?
-        .strip_suffix(')')
-}
-
 /// `inside_folder` drops the `data/` a network name carries, because the generated list
-/// names a network from the repository root and [`file`] reads from inside that folder.
+/// names a network from the repository root and [`read`] reads from inside that folder.
 fn inside_folder(name: &str) -> &str {
     name.strip_prefix("data/").unwrap_or(name)
 }
@@ -166,12 +134,4 @@ fn column_sorter(word: &str) -> SortingNetwork {
         return SortingNetwork::prove(one).expect("a network without a compare sorts every input");
     }
     sorter(inside_folder(word))
-}
-
-/// `counts` returns `word` as one of the counts a network construction takes.
-fn counts(spec: &str, word: &str) -> NonZeroU16 {
-    let Ok(count) = word.parse::<u16>() else {
-        panic!("{spec}: {word} is not a count of registers or lanes");
-    };
-    NonZeroU16::new(count).unwrap_or_else(|| panic!("{spec} names no count of registers or lanes"))
 }

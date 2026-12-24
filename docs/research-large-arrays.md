@@ -48,23 +48,25 @@ The result in short:
 The machine is an Intel Xeon w5-2455X, with AVX-512, VBMI and VBMI2, one
 process on one core.
 
-- **Timing** follows `bench/README.md` (design decision D9): a batch runs until
-  the batch has sorted for at least 50 us, a measurement takes 500 batches and
+- **Timing** of the tables follows design decision D9: a batch runs until the
+  batch has sorted for at least 50 us, a measurement takes 500 batches and
   keeps the fastest batch, and each row keeps the fastest of five measurements.
   Rows show the fastest batch, in ns per sort and in ns per element. A row
   prints a warning to stderr when the slowest of the five measurements takes
   more than 25 % more time than the fastest.
+  A new run of the program times every row, the baselines included, in the
+  throughput mode of `bench/README.md`, and prints the fastest and the median of
+  31 repetitions, so a new number can differ from the tables.
 - **Pinning.** The process is pinned to one logical processor, as
   `cargo xtask bench` pins a benchmark, so the numbers are comparable with the
   stored benchmark results. "Repeating the run" gives the command. The run of
   the tables has one warning row.
-- **The check.** Before the first timed batch of a row, the sorter runs three
-  times on random values, and the program compares the output with
-  `sort_unstable`. For the `blocks-only` diagnostic the program checks that
-  each block is sorted and that the values are a permutation of the input,
-  because the diagnostic produces no sorted array. The unit tests of the binary
-  cover each merge at every window, a level merge alone, the odd short run, the
-  padded tail, and every size of the study:
+- **The check.** Before the timing of a row, the program sorts one array of
+  random values and compares the array with the reference sort. For the
+  `blocks-only` diagnostic the program compares each block, because the
+  diagnostic produces no sorted array. The unit tests of the binary cover each
+  merge at every window, a run without a partner, the padded tail, and every
+  size of the study:
   `cargo test -p sortnet-bench --bin large --release`.
 
 ### The schemes
@@ -262,7 +264,7 @@ The binary inherits the affinity and the priority class of the starting
 process. Mask 4 is logical processor 2, the processor of `cargo xtask bench`,
 because Windows sends most interrupts to processor 0. The command writes two
 files into the current folder: `pinned1.csv` holds every row, and `pinned1.err`
-holds the progress lines and the warnings. The rows are CSV: element, size,
+holds the warnings. The rows are CSV: element, size,
 scheme, block, window, fastest batch in ns, median batch in ns, and ns per
 value.
 
@@ -272,12 +274,12 @@ value.
   of the type, so a short last block needs no special case.
 - **Buffers are arrays of 64-byte aligned blocks,** because the generated sorts
   take an `Aligned<[T; N]>`. The cast of a block to `Aligned` is the only
-  `unsafe` of the binary, inside one module (`docs/design-rules.md` rule 10).
-- **The timing is the throughput mode.** A batch sorts many independent arrays,
-  each refilled with fresh random values outside the timer, up to 64 arrays or
-  4 MiB, whichever is smaller. The arrays stay in the cache, so a number is the
-  cost of the algorithm and not of memory. The baselines sort one array at a
-  time, as a caller uses a sort.
+  `unsafe` of the binary, inside one function (`docs/design-rules.md` rule 10).
+- **The timing is the throughput mode.** A batch of the tables sorts many
+  independent arrays, each refilled with fresh random values outside the timer,
+  up to 64 arrays or 4 MiB, whichever is smaller. The arrays stay in the cache,
+  so a number is the cost of the algorithm and not of memory. The baselines sort
+  one array at a time in the run of the tables, as a caller uses a sort.
 - **The values are random values** from the `Rng` of the project, with the seed
   of the benchmark. The study has no input with many duplicates, and no sorted
   or reversed input.
@@ -498,9 +500,9 @@ compress instruction handles a value of 8 bits, so `u8` and `i8` have no
 rounds, and a long slice of `u8` or `i8` goes to the counting sort, which needs
 no CPU feature. The compare, the load and the compress store of the 16-bit
 types move 32 values at a time and need AVX-512 BW and VBMI2, beyond what the
-`Avx512` token proves. The rounds of `u16` and `i16` therefore check for VBMI2,
-and a processor without VBMI2 keeps Rust's sort for long slices of `u16` and
-`i16`.
+`Avx512` token proves. The rounds of `u16` and `i16` therefore check for VBMI2.
+On a processor without VBMI2, the splits of AVX2 sort the long slices of `u16`
+and `i16`.
 
 **One step.** A step loads one register of values, compares the values with
 the pivot, and moves the two sides.
@@ -576,30 +578,27 @@ size:
   and back after the sort, costs two passes over the slice. A step of the
   rounds maps a loaded register during the compare.
 
-**The tests.** `crates/sort-functions/sortnet-mlir/tests/dropin.rs` holds the
-two edges of a long slice:
+**The tests.** `crates/sort-functions/sortnet-mlir/tests/dropin.rs` holds one
+test per element type. Each test sorts every length from 0 to 1,100 values in
+both orders, with the slice at both edges of a room of pages:
 
-- `no_sort_of_a_long_slice_reaches_a_byte_beside_the_slice` ends the slice at
-  the last committed byte;
-- `no_sort_of_a_long_slice_reads_a_byte_before_its_start` starts the slice at
-  the first committed byte, behind an uncommitted page.
+- the slice ends at the last committed byte;
+- the slice starts at the first committed byte, behind an uncommitted page.
 
-Both tests walk every length from 256 to 1,100 values of every element type in
-both orders, so a read beside the slice faults and a write beside the slice
-changes a byte that the test filled.
-`crates/sort-functions/sortnet-mlir/src/qsort.rs` holds the tests of the steps
-and of the whole sort:
+A read beside the slice faults, and a write beside the slice changes a byte that
+the test filled. `crates/sort-functions/sortnet-mlir/src/qsort.rs` holds the
+tests of the steps and of the whole sort:
 
 - `a_split_leaves_every_value_on_the_side_it_belongs_on` checks that a step
   puts every value of a part on the promised side and loses no value, in both
   orders and with both strictnesses;
 - `the_rounds_sort_the_eight_types_as_rusts_sort_does` compares the rounds with
-  Rust's sort at every length from 513 to 2,000 values;
-- `the_boundaries_of_the_three_lengths_sort_as_rusts_sort_does` sorts each of
-  the three lengths and one value on either side of each length.
-
-The module also holds the test that a processor without VBMI2 leaves `u16` and
-`i16` to Rust's sort.
+  Rust's sort at every length from 513 to 2,000 values. For the types of 64
+  bits, the test also sorts the lengths around the boundaries of the table: 257,
+  258, 448, 449, 450 and 512 values;
+- `a_type_without_split_steps_goes_to_another_sort` checks that the rounds
+  decline the two types of 8 bits, and `u16` and `i16` on a processor without
+  VBMI2.
 
 ### The method
 
@@ -759,10 +758,10 @@ of the sample, which is too few values to answer for a part of 100,000 values.
 - The last register starts where a whole register still lies inside the part,
   so `all_equal` reads a few values twice and reads no byte beside the part
   (design decision D4).
-- The compare is `_mm512_cmpeq_epi16_mask`, or the 32-bit or 64-bit form, for
-  the integers. For the floats the mapping of design decision D3 comes before
-  the integer compare, so the two zeros and the distinct payloads of a NaN do
-  not count as one value.
+- The compare is `_mm512_cmp_epi16_mask` for equal values, or the form of the
+  type, for the integers. For the floats the mapping of design decision D3 comes
+  before the integer compare, so the two zeros and the distinct payloads of a
+  NaN do not count as one value.
 - A listing finishes a part at or below the stop length in one pass, so the
   rounds never read such a part.
 
@@ -842,11 +841,10 @@ The tests:
   `crates/sort-functions/sortnet-mlir/src/qsort.rs` runs the read on a part of
   copies with one edge value at the front, in the middle and at the back, at
   every length around one register of the type.
-- The guard page tests
-  `the_rounds_stop_on_a_part_of_one_value_and_nowhere_else` and
-  `the_rounds_of_a_pair_stop_on_a_part_of_one_key_and_nowhere_else` lay such a
-  slice against a reserved page at each end and check the whole sort, in both
-  orders, at every length from 256 to 1,100 values at a stride of seven.
+- `crates/sort-functions/sortnet-mlir/tests/dropin.rs` and
+  `crates/sort-functions/sortnet-mlir/tests/kv_dropin.rs` lay such a slice
+  against a reserved page at each end and check the whole sort, in both orders,
+  at every seventh length up to 1,100 values.
 
 ## The slice that already reads in order
 
