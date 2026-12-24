@@ -60,6 +60,14 @@ fn name(pointer: *const std::ffi::c_char) -> String {
 
 /// An element type, and whether the library sorts it on this processor.
 pub trait VqsortElement: Sized {
+    /// The greatest length that the library sorts with sorting networks alone at registers of
+    /// 128 bits, which is `BaseCaseNumLanes` in the sources of the library: 16 rows of one
+    /// register, or 8 rows where a register holds fewer than 4 values. The library partitions a
+    /// longer array first.
+    const NETWORK_LIMIT: usize = {
+        let lanes = 16 / size_of::<Self>();
+        if lanes < 4 { 8 * lanes } else { 16 * lanes }
+    };
     /// `supported` tells whether `sort` may be called with `vqsort`.
     fn supported(vqsort: Vqsort) -> bool;
     /// `sort` sorts `values` in place, in ascending order. It panics for a

@@ -13,7 +13,7 @@
 //! timing of other listings, and is left alone otherwise, so a run after a change to
 //! one function times that function again and keeps the rows of every other.
 //! [`--all`](Args::all) times every row again, and [`--filter`](Args::filter) narrows
-//! the run to the functions whose symbol hold a substring.
+//! the run to the functions whose symbol matches a regular expression.
 //!
 //! The run times in batches. One run of the timing program times the rows of one
 //! [`Batch`], and the search file is written when a batch ends, so a run of the whole
@@ -220,6 +220,8 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     }
     functions.retain(|function| {
         timed_family(function.family())
+            // The timing program times no 16-bit float, because no drop-in sort takes the type.
+            && function.element().hardware().is_none()
             && function
                 .feature_sets()
                 .iter()
@@ -238,7 +240,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         sortnet_opt: &sortnet_opt,
         cache: &cache,
     };
-    let timed = select::read_timed(root)?;
+    let (timed, origins) = select::read_with_origins(root)?;
     let builds = generation::lower_candidates(&tools, &functions, &timed, &only, args.quiet)?;
     let rows = candidate_rows(&functions, &builds);
     let to_time: Vec<TimingRow> = rows
@@ -265,6 +267,11 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
             );
         }
         return Ok(());
+    }
+    // A dry run writes no row, so a row that another file times stops only a run that times.
+    if !args.dry_run {
+        let keys: Vec<select::TimingKey> = to_time.iter().map(key_of).collect();
+        select::check_origins(&origins, &relative, &keys)?;
     }
     let plan = batches(&to_time, ROWS_PER_BATCH);
     let total = plan.len();
@@ -353,22 +360,21 @@ fn keep_rows(
 ) -> usize {
     let mut changed = 0;
     for (index, times) in times {
-        let (function, build, form) = batch.rows[index];
+        let timed_row = batch.rows[index];
+        let (function, build, form) = timed_row;
         let timing = build.timed(form, times);
         let static_rule = build.static_kept(function, form);
         let row = &timing.rows[timing.kept];
         let kept = generation::Kept::of(build, form, row.candidate, row.method, row.align);
         changed += usize::from(kept != static_rule);
-        fresh.insert(
-            (
-                function.symbol.clone(),
-                build.feature_set.name.to_string(),
-                form.name().to_string(),
-            ),
-            timing,
-        );
+        fresh.insert(key_of(&timed_row), timing);
     }
     changed
+}
+
+/// `key_of` returns the key of the timing of one row.
+fn key_of((function, build, form): &TimingRow) -> select::TimingKey {
+    select::timing_key(&function.symbol, build.feature_set.name, form.name())
 }
 
 /// `time` writes the candidate listings of `rows` beside the empty pair that

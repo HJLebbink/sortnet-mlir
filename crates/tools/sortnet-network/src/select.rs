@@ -23,7 +23,9 @@ use std::num::NonZeroU16;
 
 use crate::check;
 use crate::error::{CheckError, NetworkError};
-use crate::groups::{GroupSorter, compares_inside_pair, is_partition, set_sorted_run};
+use crate::groups::{
+    GroupSorter, compares_inside_pair, is_partition, set_sorted_run, sorted_run_input,
+};
 use crate::kinds::{Needs, SelectionNetwork, SortingNetwork};
 use crate::network::{Network, Pair};
 
@@ -318,9 +320,11 @@ fn prove_round(
             }
             let found = higher.iter().filter(|&&p| values[usize::from(p)]).count();
             let wanted = top.min(lower_ones + higher_ones);
+            // `values` holds what the compares left, so a failure builds the input again.
+            let input = || sorted_run_input(inputs, lower, higher, lower_ones, higher_ones);
             if found != wanted {
                 return Err(NetworkError::Unproved(CheckError::MissingZeroOne {
-                    input: values.clone(),
+                    input: input(),
                     found,
                     wanted,
                 }));
@@ -330,9 +334,7 @@ fn prove_round(
                     values[usize::from(neighbours[0])] && !values[usize::from(neighbours[1])]
                 })
             {
-                let input =
-                    crate::groups::sorted_run_input(inputs, lower, higher, lower_ones, higher_ones);
-                return Err(NetworkError::Unproved(check::unsorted(&pair, input)));
+                return Err(NetworkError::Unproved(check::unsorted(&pair, input())));
             }
         }
     }
@@ -515,6 +517,26 @@ mod tests {
         assert_eq!(input, vec![false, true, false, true]);
         assert_eq!(found, 1);
         assert_eq!(wanted, 2);
+    }
+
+    /// The counter example of a round is the input of the round and not what the compares
+    /// make of the input. The compare below moves a 1 of the first input that the round
+    /// fails on, so the two differ.
+    #[test]
+    fn the_counter_example_of_a_round_is_the_input_before_the_compares() {
+        let mut selector = Selector::columns(&pair_sorter(), vec![vec![0, 1], vec![2, 3]])
+            .expect("two blocks of two lanes");
+        let round = vec![vec![Pair::new(1, 2).expect("(1,2) is a pair")]];
+        assert_eq!(
+            selector
+                .merge_round(round, vec![(0, 1)], false)
+                .unwrap_err(),
+            NetworkError::Unproved(CheckError::MissingZeroOne {
+                input: vec![true, true, false, false],
+                found: 1,
+                wanted: 2,
+            })
+        );
     }
 
     #[test]

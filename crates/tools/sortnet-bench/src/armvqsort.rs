@@ -34,7 +34,8 @@
 //! calls. The verdict is `slower` when the row of the project takes more than 3 %
 //! and more than three standard deviations more time than that baseline, and `ok` otherwise.
 //! The sentence beside a verdict names both times and says which of the two sorts takes less
-//! time than the other.
+//! time than the other. A row with the note `not measured` adds no repetition. The verdict is
+//! `not measured` when every row of the project or of one baseline carries the note.
 //!
 //! Run the program pinned to the big core and three times, so that every row holds the
 //! repetitions of three processes:
@@ -49,7 +50,6 @@
 //!
 //! `--help` lists the options, each a comma-separated list or one number.
 
-use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -410,7 +410,7 @@ fn walk_plain<T>(run: &Run, feature_sets: &FeatureSets, element: &str)
 where
     T: Element + SortElement + VqsortElement,
 {
-    for size in wanted_sizes(run, element, Row::Dropin) {
+    for size in wanted_sizes(run, element, Family::Plain) {
         eprintln!("{element} {size}");
         by_length!(size, "values", SIZE => plain::<T, SIZE>(run, feature_sets, element);
             2, 4, 6, 8, 10, 12, 16, 17, 20, 24, 26, 28, 32, 34, 40, 44, 48, 52, 56, 64, 96,
@@ -495,12 +495,17 @@ where
     }
 }
 
-/// `wanted_sizes` returns the lengths of the family of `row` that the run times, shortest
-/// first.
-fn wanted_sizes(run: &Run, element: &str, row: Row) -> Vec<usize> {
+/// `wanted_sizes` returns the lengths at which the run times a row of `family`, shortest
+/// first. The two listing rows decide no length here, because [`listings`] times the listing
+/// rows by the generated functions.
+fn wanted_sizes(run: &Run, element: &str, family: Family) -> Vec<usize> {
     let mut sizes: Vec<usize> = ALL_SIZES
         .into_iter()
-        .filter(|&size| run.wants(element, row, size))
+        .filter(|&size| {
+            ROWS.into_iter()
+                .filter(|row| row.family() == family && !matches!(row, Row::Neon | Row::Sve2))
+                .any(|row| run.wants(element, row, size))
+        })
         .collect();
     sizes.sort_unstable();
     sizes.dedup();
@@ -534,7 +539,7 @@ where
     Key: Element + KvElement,
     Key::Value: Element + TryFrom<usize> + TryInto<usize>,
 {
-    for size in wanted_sizes(run, element, Row::KvDropin) {
+    for size in wanted_sizes(run, element, Family::KeyValue) {
         eprintln!("{element} {size} key-value");
         by_length!(size, "pairs", SIZE => pairs::<Key, SIZE>(run, element);
             2, 4, 6, 8, 10, 12, 16, 17, 20, 24, 26, 28, 32, 34, 40, 44, 48, 52, 56, 64, 96,
@@ -660,10 +665,10 @@ macro_rules! sort_functions {
             }
         )*
 
-        /// Every generated sort function of both architectures: the name, the element type
-        /// and the size of the function, and the function.
-        const FUNCTIONS: &[(&str, &str, usize, fn(&Run, &FeatureSets))] =
-            &[$((stringify!($method), stringify!($ty), $n, $method)),*];
+        /// Every generated sort function of both architectures: the name, the element type,
+        /// the size and the order of the function, and the function.
+        const FUNCTIONS: &[(&str, &str, usize, Order, fn(&Run, &FeatureSets))] =
+            &[$((stringify!($method), stringify!($ty), $n, Order::$order, $method)),*];
     };
 }
 
@@ -806,31 +811,33 @@ where
 {
     if run.settings.families.contains(&Family::Plain) {
         walk_plain::<T>(run, feature_sets, element);
-        listings(run, feature_sets);
+        listings(run, feature_sets, element);
     }
     if run.settings.families.contains(&Family::KeyValue) {
         walk_kv::<T>(run, element);
     }
 }
 
-/// `listings` times the listing rows of the element type that the run walks last, walking
-/// the generated functions and the run picks the functions of the element type.
-fn listings(run: &Run, feature_sets: &FeatureSets) {
+/// `listings` times the listing rows of `element`, one generated function after the other. The
+/// walk of the run calls `listings` once for each element type, so the functions of the other
+/// types are left to the calls of those types.
+fn listings(run: &Run, feature_sets: &FeatureSets, element: &str) {
     if !run.lists_rows() {
         return;
     }
-    for &(name, element, size, function) in FUNCTIONS {
-        if listing_of_type(run, element, size) {
+    for &(name, sorted, size, order, function) in FUNCTIONS {
+        if sorted == element && listing_of_type(run, sorted, size, order) {
             eprintln!("{name}");
             function(run, feature_sets);
         }
     }
 }
 
-/// `listing_of_type` tells whether the run times the listing rows of a generated function of
-/// `size` values of `element`.
-fn listing_of_type(run: &Run, element: &str, size: usize) -> bool {
+/// `listing_of_type` tells whether the run times the listing rows of a generated function that
+/// sorts `size` values of `element` in `order`.
+fn listing_of_type(run: &Run, element: &str, size: usize, order: Order) -> bool {
     run.names_type(element)
+        && run.settings.orders.contains(&order)
         && (run.wants(element, Row::Neon, size) || run.wants(element, Row::Sve2, size))
 }
 
@@ -842,11 +849,21 @@ struct Pooled {
     samples: usize,
 }
 
+impl Pooled {
+    /// `text` returns the mean and the deviation as a cell of the table prints the two.
+    fn text(&self) -> String {
+        match self.samples {
+            0 => "not measured".to_owned(),
+            _ => timing::mean_and_sd(self.mean, self.sd),
+        }
+    }
+}
+
 /// `pool` returns the mean and the sample standard deviation of the repetitions that the
 /// runs of several processes took for one row. Each process prints a mean and a spread of the
 /// process, and the two formulas below join the means and the spreads into the mean and the
 /// spread of every sample together.
-fn pool(samples: &[(timing::Report, usize)]) -> Pooled {
+fn pool(samples: &[Sample]) -> Pooled {
     let total: usize = samples.iter().map(|(_, count)| *count).sum();
     if total == 0 {
         return Pooled {
@@ -879,10 +896,14 @@ fn pool(samples: &[(timing::Report, usize)]) -> Pooled {
     }
 }
 
+/// The report of one printed line, and the count of repetitions behind the report.
+type Sample = (timing::Report, usize);
+
 /// The rows that `--table` read: the five columns that name a row, and beside each such key
 /// the implementation column with the mean, the spread and the count of repetitions that
-/// each printed line of that row carries.
-type Read = HashMap<String, HashMap<String, Vec<(timing::Report, usize)>>>;
+/// each printed line of that row carries. An implementation whose lines all carry the note
+/// `not measured` has an empty list.
+type Read = HashMap<String, HashMap<String, Vec<Sample>>>;
 
 /// `rows_of` reads the printed rows of `files`. A line whose times are not numbers, such as
 /// the line of a row that the machine could not time, is left out.
@@ -903,15 +924,16 @@ fn rows_of(files: &[PathBuf]) -> Result<Read, String> {
                 .or_default()
                 .entry(row.1)
                 .or_default()
-                .push(row.2);
+                .extend(row.2);
         }
     }
     Ok(table)
 }
 
 /// `read_row` returns the key of `line`, the implementation and the report of the line, or
-/// `None` for a line that holds no row, such as the header or a row that nothing timed.
-fn read_row(line: &str) -> Option<(String, String, (timing::Report, usize))> {
+/// `None` for a line that holds no row, such as the header or a row that nothing timed. A line
+/// with the note `not measured` has no report, because a busy machine took the times.
+fn read_row(line: &str) -> Option<(String, String, Option<Sample>)> {
     let column: Vec<&str> = line.split(',').collect();
     if column.len() < HEADER.split(',').count() {
         return None;
@@ -929,6 +951,9 @@ fn read_row(line: &str) -> Option<(String, String, (timing::Report, usize))> {
     };
     let reps = field("reps").parse::<usize>().ok()?;
     let spread = field("spread").parse().ok().unwrap_or(0.0);
+    // The deviation of a single repetition is not a number. The row still holds one sample, and
+    // `pool` takes the deviation from the samples of the other processes.
+    let sd = if reps == 1 { 0.0 } else { sd };
     if !(mean.is_finite() && mean > 0.0 && sd.is_finite() && sd >= 0.0) {
         return None;
     }
@@ -943,7 +968,7 @@ fn read_row(line: &str) -> Option<(String, String, (timing::Report, usize))> {
     Some((
         column[..implementation].join(","),
         column[implementation].to_owned(),
-        (report, reps),
+        field("note").is_empty().then_some((report, reps)),
     ))
 }
 
@@ -975,6 +1000,31 @@ enum Verdict {
     },
     /// The run holds no rival of the row, so nothing can be said.
     Missing,
+    /// A busy machine took every time of the project or of one rival, so nothing can be said.
+    Unmeasured,
+}
+
+impl Verdict {
+    /// `text` returns the words of the verdict in the last column of the table. The percentage
+    /// is a share of the time of the project, because the sentence says how much less time the
+    /// rival takes.
+    fn text(&self) -> String {
+        match self {
+            Verdict::Ok => "ok".to_owned(),
+            Verdict::Missing => "no rival".to_owned(),
+            Verdict::Unmeasured => "not measured".to_owned(),
+            Verdict::Slower {
+                rival,
+                ours,
+                theirs,
+                margin,
+            } => format!(
+                "**slower**: {rival} takes {:.1} % less time than ours, {theirs:.2} ns against \
+                 {ours:.2} ns, 3 sd = {margin:.2}",
+                (ours - theirs) / ours * 100.0
+            ),
+        }
+    }
 }
 
 /// `verdict` answers the question that the table is there for: does the row of the project
@@ -982,19 +1032,20 @@ enum Verdict {
 /// deviations? The standard deviation of the difference of two means is the root of the two
 /// variances added together, which is the spread that a reader cannot rule out between two
 /// rows.
+///
+/// A rival without a time could be the fastest rival, so the row is `Ok` only when every rival
+/// has a time. A row that takes more time than a rival with a time is `Slower` in any case.
 fn verdict(ours: &Pooled, rivals: &[(&str, &Pooled)]) -> Verdict {
-    let Some((rival, theirs)) = rivals
-        .iter()
-        .min_by(|(_, one), (_, two)| one.mean.partial_cmp(&two.mean).unwrap_or(Ordering::Equal))
-    else {
-        return Verdict::Missing;
-    };
-    if [ours.mean, theirs.mean]
-        .iter()
-        .any(|mean| !mean.is_finite() || *mean <= 0.0)
-    {
+    if rivals.is_empty() {
         return Verdict::Missing;
     }
+    let fastest = rivals
+        .iter()
+        .filter(|(_, row)| row.samples > 0)
+        .min_by(|(_, one), (_, two)| one.mean.total_cmp(&two.mean));
+    let Some((rival, theirs)) = fastest.filter(|_| ours.samples > 0) else {
+        return Verdict::Unmeasured;
+    };
     let sd = (ours.sd * ours.sd + theirs.sd * theirs.sd).sqrt();
     let percent = (ours.mean - theirs.mean) / theirs.mean * 100.0;
     if percent > SLOWER_PERCENT && ours.mean - theirs.mean > SD_MARGIN * sd {
@@ -1004,6 +1055,8 @@ fn verdict(ours: &Pooled, rivals: &[(&str, &Pooled)]) -> Verdict {
             theirs: theirs.mean,
             margin: SD_MARGIN * sd,
         }
+    } else if rivals.iter().any(|(_, row)| row.samples == 0) {
+        Verdict::Unmeasured
     } else {
         Verdict::Ok
     }
@@ -1065,34 +1118,21 @@ fn print_tables(table: &Read, ours: &[String]) {
         }
         let names = |rows: &[(String, Pooled)]| {
             rows.iter()
-                .map(|(name, row)| format!("{name} {}", timing::mean_and_sd(row.mean, row.sd)))
+                .map(|(name, row)| format!("{name} {}", row.text()))
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let verdict_text = match verdict(&ours_row, &bound) {
-            Verdict::Ok => "ok".to_owned(),
-            Verdict::Missing => "no rival".to_owned(),
-            Verdict::Slower {
-                rival,
-                ours,
-                theirs,
-                margin,
-            } => format!(
-                "**slower**: {rival} takes {:.1} % less time than ours, {theirs:.2} ns against \
-                 {ours:.2} ns, 3 sd = {margin:.2}",
-                (ours - theirs) / theirs * 100.0
-            ),
-        };
         println!(
-            "| {} | {} | {} | {} | {} ({}) | {} | {} | {verdict_text} |",
+            "| {} | {} | {} | {} | {} ({}) | {} | {} | {} |",
             columns[1],
             columns[2],
             columns[3],
             columns[4],
-            timing::mean_and_sd(ours_row.mean, ours_row.sd),
+            ours_row.text(),
             ours_row.samples,
             names(&baselines),
             names(&listings),
+            verdict(&ours_row, &bound).text(),
         );
     }
 }
@@ -1122,8 +1162,6 @@ pub(super) fn start() {
 #[cfg(test)]
 mod tests {
     use clap::Parser;
-
-    use sortnet_testkit::timing::SEED;
 
     use super::*;
 
@@ -1174,6 +1212,18 @@ mod tests {
             matches!(verdict(&ours, &[]), Verdict::Missing),
             "a row with no rival answers nothing"
         );
+        // The rival without a time could be the fastest, so a near rival decides nothing. A rival
+        // that takes less time by both margins decides the row all the same.
+        let busy = pool(&[]);
+        let rivals = [("highway-vqsort", &busy), ("rust-sort_unstable", &near)];
+        assert_eq!(verdict(&ours, &rivals).text(), "not measured");
+        let rivals = [("highway-vqsort", &busy), ("rust-sort_unstable", &fast)];
+        assert!(matches!(verdict(&ours, &rivals), Verdict::Slower { .. }));
+        assert_eq!(busy.text(), "not measured");
+        assert_eq!(verdict(&busy, &rivals[1..]).text(), "not measured");
+        // 60 ns against 100 ns is 40 % less time, and not the 67 % that 100 ns lies above 60 ns.
+        let text = verdict(&ours, &[("highway-vqsort", &fast)]).text();
+        assert!(text.contains("takes 40.0 % less time than ours"), "{text}");
     }
 
     /// Pooling three processes of one row keeps every sample: the mean of equal means is that
@@ -1238,17 +1288,54 @@ mod tests {
         assert!(!run.wants("u32", Row::KvDropin, 15));
     }
 
-    /// The run times the listing rows of a generated function at the types and the sizes
-    /// of the run alone.
+    /// The run times the listing rows of a generated function at the types, the sizes and the
+    /// orders of the run alone.
     #[test]
-    fn a_generated_function_row_is_timed_for_its_own_type_and_size_only() {
+    fn a_generated_function_row_is_timed_for_its_own_type_size_and_order_only() {
         let run = Run {
-            settings: Settings::parse_from(["armvqsort", "--types", "u32"]),
+            settings: Settings::parse_from([
+                "armvqsort",
+                "--types",
+                "u32",
+                "--orders",
+                "ascending",
+            ]),
         };
-        assert!(listing_of_type(&run, "u32", 16));
-        assert!(!listing_of_type(&run, "u64", 16));
-        assert!(!listing_of_type(&run, "u32", 15));
-        assert!(listing_of_type(&run, "u32", 128));
+        assert!(listing_of_type(&run, "u32", 16, Order::Ascending));
+        assert!(!listing_of_type(&run, "u32", 16, Order::Descending));
+        assert!(!listing_of_type(&run, "u64", 16, Order::Ascending));
+        assert!(!listing_of_type(&run, "u32", 15, Order::Ascending));
+        assert!(listing_of_type(&run, "u32", 128, Order::Ascending));
+    }
+
+    /// Every row but the two listing rows gives its family the lengths of the run, so a run
+    /// that names one baseline alone times that baseline.
+    #[test]
+    fn a_run_of_one_baseline_times_the_lengths_of_the_run() {
+        for (row, family) in [
+            (Row::Rust, Family::Plain),
+            (Row::Vqsort, Family::Plain),
+            (Row::KvRust, Family::KeyValue),
+        ] {
+            let line = [
+                "armvqsort",
+                "--rows",
+                row.word(),
+                "--sizes",
+                "16,64",
+                "--long-sizes",
+                "1000",
+            ];
+            let run = Run {
+                settings: Settings::parse_from(line),
+            };
+            assert_eq!(
+                wanted_sizes(&run, "u32", family),
+                [16, 64, 1_000],
+                "{}",
+                row.word()
+            );
+        }
     }
 
     /// The length of a row is a length that the run holds an array for, so a family that no
@@ -1265,7 +1352,7 @@ mod tests {
         let run = Run {
             settings: Settings::parse_from(["armvqsort", "--sizes", "16,64", "--long-sizes", "0"]),
         };
-        assert_eq!(wanted_sizes(&run, "u32", Row::Dropin), vec![16, 64]);
+        assert_eq!(wanted_sizes(&run, "u32", Family::Plain), vec![16, 64]);
     }
 
     /// A line that holds no row is read as nothing: the header, a row that nothing timed, and
@@ -1279,15 +1366,31 @@ mod tests {
                 .is_none()
         );
         assert!(read_row("u32,16,random").is_none());
-        let (key, implementation, (report, reps)) = read_row(
+        let (key, implementation, sample) = read_row(
             "u32,16,random,ascending,plain,sortnet-sort,throughput,5,80.0,0.5,79.0,80.5,1.0,\
              5.0,",
         )
         .expect("the line of a measured row");
         assert_eq!(key, "u32,16,random,ascending,plain");
         assert_eq!(implementation, "sortnet-sort");
+        let (report, reps) = sample.expect("the report of a measured row");
         assert_eq!(reps, 5);
         assert_eq!(report.mean, 80.0);
         assert_eq!(report.sd, 0.5);
+        // A run of one repetition prints no deviation, and the time of the row still counts.
+        let (_, _, sample) = read_row(
+            "u32,16,random,ascending,plain,sortnet-sort,throughput,1,80.0,NaN,80.0,80.0,1.0,\
+             5.0,",
+        )
+        .expect("the line of a row of one repetition");
+        let (report, reps) = sample.expect("the report of one repetition");
+        assert_eq!((report.mean, report.sd, reps), (80.0, 0.0, 1));
+        // A busy machine took the times of a line with the note, so the line has no report.
+        let (_, _, sample) = read_row(
+            "u32,16,random,ascending,plain,sortnet-sort,throughput,5,80.0,0.5,79.0,80.5,1.3,\
+             5.0,not measured",
+        )
+        .expect("the line of a row that a busy machine timed");
+        assert!(sample.is_none());
     }
 }

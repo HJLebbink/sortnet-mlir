@@ -51,11 +51,10 @@
 //!   pairs beside the drop-in rows, which is the code that the drop-in sort falls
 //!   back to.
 //!
-//! The two x86-simd-sort rows run in both modes, as the plain rows of x86-simd-sort
-//! do. The key-value sort of the library reaches the sorting networks only up to 128
-//! values and partitions above 128, so the latency row of 256 keys sorts an
-//! array that the call before already left sorted; `docs/research-kv.md` records the
-//! case.
+//! The two x86-simd-sort rows run in both modes at every size. The key-value sort of the
+//! library reaches the sorting networks only up to 128 values and partitions above 128, so
+//! the latency row of 256 keys sorts an array that the call before already left sorted;
+//! `docs/research-kv.md` records the case.
 //!
 //! The run times one plain sort as a control, under `sortnet-avx512-control`, so that
 //! a busy machine shows in the run as the rows that the machine slows

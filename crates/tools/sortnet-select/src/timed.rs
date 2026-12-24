@@ -2,7 +2,7 @@
 //! candidate list calls [`time_values`] and [`time_pairs`].
 
 use sortnet_mlir::Aligned;
-use sortnet_testkit::{Element, Order, Rng, agree, carried, timing};
+use sortnet_testkit::{Element, Order, Rng, agree, carried, expected, timing};
 
 /// The arrays the multi form sorts in one call. Four is the count that the check of
 /// `crates/sort-functions/sortnet-mlir/tests/multi.rs` uses, and a call that sorts more
@@ -99,8 +99,10 @@ fn pass_order(pass: usize, candidates: usize) -> impl Iterator<Item = usize> {
 type SortArrays<T, const N: usize, const COUNT: usize> = fn(&mut Aligned<[[T; N]; COUNT]>);
 
 /// `time_values` checks that every candidate of `function` at `feature_set` and in `form` sorts
-/// the arrays of one call, and prints one row per candidate. `COUNT` is 1 for the forms that
-/// take one array, and [`MULTI_COUNT`] for the multi form of design decision D17.
+/// the arrays of one call, and prints one row per candidate. The check draws every array of a
+/// call on its own, so a candidate that reads or writes the values of another array of the call
+/// fails. `COUNT` is 1 for the forms that take one array, and [`MULTI_COUNT`] for the multi form
+/// of design decision D17.
 pub(crate) fn time_values<T: Element, const N: usize, const COUNT: usize>(
     rng: &mut Rng,
     function: &str,
@@ -111,27 +113,19 @@ pub(crate) fn time_values<T: Element, const N: usize, const COUNT: usize>(
 ) {
     eprintln!("{function} {feature_set} {form}");
     for (index, sort) in candidates.iter().enumerate() {
-        let checked = timing::check(rng, order, N, |input: [T; N]| {
-            // Each array holds the input from another place on, so a listing that mixes two
-            // arrays of the multi form shows.
-            let mut values = Aligned([input; COUNT]);
-            for (at, array) in values.0.iter_mut().enumerate() {
-                array.rotate_left(at % N);
-            }
-            sort(&mut values);
-            let [first, rest @ ..] = &values.0[..] else {
-                unreachable!("a call takes one array or more");
-            };
+        let mut values = Aligned([[T::zero_one(false); N]; COUNT]);
+        for place in values.0.iter_mut().flatten() {
+            *place = T::ordinary(rng);
+        }
+        let drawn = values;
+        sort(&mut values);
+        for (at, (was, now)) in drawn.0.iter().zip(&values.0).enumerate() {
+            let wanted = expected(was, order);
             assert!(
-                rest.iter().all(|array| agree(array, first)),
-                "candidate {index} of {function} at {feature_set} mixes the arrays of one call"
-            );
-            *first
-        });
-        if let Err(problem) = checked {
-            panic!(
-                "candidate {index} of {function} at {feature_set} does not sort {N} values in \
-                 the {form} form:\n{problem}"
+                agree(now, &wanted),
+                "candidate {index} of {function} at {feature_set} does not sort array {at} of \
+                 {N} values in the {form} form:\ninput    {was:?}\nresult   {now:?}\nexpected \
+                 {wanted:?}"
             );
         }
     }
@@ -283,7 +277,33 @@ fn print_floors(function: &str, feature_set: &str, form: &str, repetitions: Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::{Floor, PASSES, REPETITIONS, RESOLUTION_NS, floor, pass_order};
+    use sortnet_testkit::{Order, Rng, timing};
+
+    use super::{
+        Floor, PASSES, REPETITIONS, RESOLUTION_NS, SortArrays, floor, pass_order, time_values,
+    };
+
+    /// Every array of one call holds values of its own, so a candidate of the multi form that
+    /// sorts each array and hands the arrays back in another order fails the check.
+    #[test]
+    #[should_panic(expected = "does not sort array 0 of 8 values in the multi form")]
+    fn a_candidate_that_mixes_the_arrays_of_one_call_fails_the_check() {
+        let mixes: SortArrays<u32, 8, 2> = |values| {
+            for array in values.0.iter_mut() {
+                array.sort_unstable();
+            }
+            values.0.swap(0, 1);
+        };
+        let mut rng = Rng::new(timing::SEED);
+        time_values(
+            &mut rng,
+            "mixes",
+            "none",
+            "multi",
+            Order::Ascending,
+            &[mixes],
+        );
+    }
 
     /// A pass times every candidate exactly once, so the floor of each candidate
     /// is the fastest of the same number of repetitions.

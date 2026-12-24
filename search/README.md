@@ -27,8 +27,10 @@ candidate can be called in it, and then only what the file cannot answer for:
 - Every other triple keeps its rows as they stand, byte for byte, so a run
   over three functions leaves the rows of the other thousand untouched.
 
-`--all` times every triple again, and `--filter <substring>` limits the run to
-the functions whose symbol hold the substring. The winner of a timing is the
+`--all` times every triple again, and `--filter <regex>` limits the run to the
+functions whose symbol matches the regular expression. The run stops before the
+first timing when the file of another processor holds a triple of the run,
+because `gen` accepts one timing per triple. The winner of a timing is the
 candidate that takes the least time per call. A candidate counts as equally fast
 when the candidate stays within five per cent, or within one processor cycle, of
 the winner, and among the equally fast candidates

@@ -74,6 +74,19 @@ fn sorter_of_eight_merges_eight_sorted_blocks() {
     }
 }
 
+/// A result whose input count still fits in 16 bits is built, however close the count comes
+/// to the limit: 128 blocks of 511 positions are 65,408 inputs, and the merge joins the
+/// first block with the last one.
+#[test]
+fn a_result_just_below_the_limit_of_16_bits_is_built() {
+    let ends = Pair::new(0, 127).unwrap();
+    let network = Network::new(128, vec![vec![ends]]).unwrap();
+    let split = network.merge_split(&merged(511)).unwrap();
+    assert_eq!(split.inputs(), 65_408);
+    let last = split.compares().map(Pair::hi).max();
+    assert_eq!(last, Some(65_407), "the merge reaches the last position");
+}
+
 #[test]
 fn merge_with_unequal_parts_fails() {
     // Merges one value with two sorted values.

@@ -681,7 +681,7 @@ feature. The other crates serve the repository only.
   git reports no uncommitted change.
 - **The size limit.** crates.io refuses a package above 10 MiB, and `cargo
   xtask package` refuses a package above 9 MiB. The package of version 0.1.0
-  takes 3.3 MiB.
+  takes 4.9 MiB.
 - **The four drop-in functions and their types are the whole interface** of
   version 0.1.0. The tokens and `Aligned` are private in the package, because
   a published name has to stay until the next incompatible version.
@@ -1042,10 +1042,12 @@ command writes, so the package declares exactly what the package carries.
 **When the release is faster.** The baselines are x86-simd-sort built with the
 compiler that makes x86-simd-sort fastest (GCC on x86-64 Linux), and Rust's
 sort. On AArch64 Linux, the baselines are VQSort and Rust's sort. The rows are every
-type, lengths between the generated sizes and above 512. Both modes count
-against x86-simd-sort, and the throughput mode against Rust's sort. The release
-passes when the geometric mean of the time ratio is below 1 and no row takes
-more than 5 % more time than a baseline.
+type, lengths between the generated sizes and above 512. The throughput mode counts
+against every baseline. The latency mode counts against x86-simd-sort and VQSort, up
+to the length that the library sorts with sorting networks alone, because a longer
+sort of the latency mode sorts an array in order. The release passes when the
+geometric mean of the time ratio is below 1 and no row takes more than 5 % more time
+than a baseline.
 
 **Everything else comes from a checkout.** A user checks out the repository at
 the version of the crate, runs `cargo xtask fetch` or `cargo xtask gen` (D7),

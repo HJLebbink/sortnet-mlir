@@ -233,6 +233,37 @@ fn a_drawn_file_gets_one_column_per_layer_of_the_file() {
     }
 }
 
+/// The last layer of a selection network joins two candidates with compares that all cross
+/// one another, so each compare steps aside for the compares before. The picture spans every
+/// compare of such a last column.
+#[test]
+fn the_picture_spans_a_last_column_whose_compares_all_step_aside() {
+    let join: Vec<Pair> = (0..8).map(|at| pair(at, 15 - at)).collect();
+    let drawn = draw_layers(&[join], Wires::Plain).expect("the layer holds a compare");
+    let after = |text: &str, mark: &str| -> u32 {
+        let start = text.find(mark).expect("the image holds the mark") + mark.len();
+        let digits: String = text[start..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits.parse().expect("a number follows the mark")
+    };
+    let width = after(&drawn, "viewBox='0 0 ");
+    // A compare starts at the left edge of a circle of radius 9.
+    let rightmost = drawn[drawn.find(COMPARES).expect("the image holds the compares")..]
+        .split('M')
+        .skip(1)
+        .take(8)
+        .map(|compare| after(compare, "") + 2 * 9)
+        .max()
+        .expect("the layer holds a compare");
+    assert_eq!(rightmost, 105 + 7 * 35 + 9, "{drawn}");
+    assert!(
+        rightmost < width,
+        "{rightmost} lies outside {width}: {drawn}"
+    );
+}
+
 /// The height comes from the inputs the compares use, so layers that hold no
 /// compare at all leave the image without a size.
 #[test]

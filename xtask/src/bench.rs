@@ -33,7 +33,7 @@ use sortnet_testkit::columns::{self, Column};
 use sortnet_testkit::timing::{PINNED_CORE, REPETITIONS, Report};
 
 use crate::generation;
-use crate::toolchain::{Toolchain, cargo, run_command};
+use crate::toolchain::{Toolchain, run_cargo, run_command};
 
 mod dropin;
 mod layouts;
@@ -436,16 +436,8 @@ fn results_file_for(cpu: &str, measured: &[Vec<String>]) -> String {
 /// `build_release` builds `package` in release mode. `options` goes to cargo, for example
 /// the name of one program of the package.
 pub(crate) fn build_release(root: &Path, package: &str, options: &[&str]) -> Result<(), String> {
-    let status = Command::new(cargo())
-        .args(["build", "--release", "--package", package])
-        .args(options)
-        .current_dir(root)
-        .status()
-        .map_err(|e| format!("cargo does not start: {e}"))?;
-    if !status.success() {
-        return Err(format!("the program {package} does not build"));
-    }
-    Ok(())
+    let args = [&["--release", "--package", package], options].concat();
+    run_cargo(root, "build", &args)
 }
 
 /// `run_pinned` runs `program` on one logical processor, at high priority, and returns

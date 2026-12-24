@@ -298,12 +298,13 @@ impl Network {
         // Position p of the merge lies in the left part below `block` and in
         // the right part from `block` on. Both parts keep their order, and
         // every position of block i lies below every position of block j,
-        // so every pair keeps its first position below its second.
+        // so every pair keeps its first position below its second. The subtraction comes
+        // before the sum, because the sum with the whole `position` can pass 16 bits.
         let place = |pair: Pair, position: u16| {
             if position < block {
                 pair.lo * block + position
             } else {
-                pair.hi * block + position - block
+                pair.hi * block + (position - block)
             }
         };
         let mut layers = Vec::new();

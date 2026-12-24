@@ -185,7 +185,6 @@ f32,64,descending,sortnet-neon,latency,37.703,38.039,,,e692bfc015b0+dirty,unknow
 f32,64,descending,sortnet-neon,throughput,35.742,35.805,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f32,64,descending,sortnet-sve2,latency,38.031,38.055,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f32,64,descending,sortnet-sve2,throughput,35.492,35.671,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-f32,128,ascending,highway-vqsort,latency,248.566,255.750,255.152,4.276,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
 f32,128,ascending,highway-vqsort,throughput,273.908,274.502,274.658,0.783,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
 f32,128,ascending,rust-sort_unstable,throughput,733.006,750.725,752.969,19.881,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
 f32,128,ascending,sortnet-neon,latency,80.235,80.297,80.563,0.647,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
@@ -197,7 +196,6 @@ f32,128,descending,sortnet-neon,latency,78.437,78.578,,,e692bfc015b0+dirty,unkno
 f32,128,descending,sortnet-neon,throughput,77.390,77.484,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f32,128,descending,sortnet-sve2,latency,78.046,78.312,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f32,128,descending,sortnet-sve2,throughput,77.374,77.453,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-f32,256,ascending,highway-vqsort,latency,638.867,642.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f32,256,ascending,highway-vqsort,throughput,665.367,676.375,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f32,256,ascending,rust-sort_unstable,throughput,1733.000,1742.500,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f32,256,ascending,sortnet-neon,latency,303.125,304.375,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -208,7 +206,6 @@ f32,256,descending,sortnet-neon,latency,307.125,307.566,,,dc1a2bb0c331+dirty,unk
 f32,256,descending,sortnet-neon,throughput,308.129,313.316,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f32,256,descending,sortnet-sve2,latency,307.562,307.688,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f32,256,descending,sortnet-sve2,throughput,309.250,311.129,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-f32,512,ascending,highway-vqsort,latency,1442.734,1480.984,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f32,512,ascending,highway-vqsort,throughput,1516.969,1540.500,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f32,512,ascending,rust-sort_unstable,throughput,3657.938,3715.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f32,512,ascending,sortnet-neon,latency,982.484,990.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
@@ -296,7 +293,6 @@ f64,16,descending,sortnet-neon,latency,22.148,22.164,,,dc1a2bb0c331+dirty,unknow
 f64,16,descending,sortnet-neon,throughput,16.875,16.926,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,16,descending,sortnet-sve2,latency,15.984,16.004,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,16,descending,sortnet-sve2,throughput,10.545,10.613,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-f64,17,ascending,highway-vqsort,latency,71.890,71.984,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,17,ascending,highway-vqsort,throughput,75.609,76.516,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,17,ascending,rust-sort_unstable,throughput,113.033,113.406,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,17,ascending,sortnet-neon,latency,26.485,26.539,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -307,7 +303,6 @@ f64,17,descending,sortnet-neon,latency,26.875,26.930,,,dc1a2bb0c331+dirty,unknow
 f64,17,descending,sortnet-neon,throughput,22.641,22.879,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,17,descending,sortnet-sve2,latency,18.473,18.481,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,17,descending,sortnet-sve2,throughput,13.453,13.484,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-f64,20,ascending,highway-vqsort,latency,69.562,70.266,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,20,ascending,highway-vqsort,throughput,79.078,79.296,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,20,ascending,rust-sort_unstable,throughput,140.500,141.219,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,20,ascending,sortnet-neon,latency,27.438,27.445,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -318,7 +313,6 @@ f64,20,descending,sortnet-neon,latency,27.320,27.344,,,dc1a2bb0c331+dirty,unknow
 f64,20,descending,sortnet-neon,throughput,24.023,24.102,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,20,descending,sortnet-sve2,latency,18.852,18.934,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,20,descending,sortnet-sve2,throughput,14.898,14.949,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-f64,24,ascending,highway-vqsort,latency,83.203,83.593,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,24,ascending,highway-vqsort,throughput,85.719,85.968,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,24,ascending,rust-sort_unstable,throughput,125.938,127.375,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,24,ascending,sortnet-neon,latency,30.680,30.742,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -329,7 +323,6 @@ f64,24,descending,sortnet-neon,latency,30.586,30.617,,,dc1a2bb0c331+dirty,unknow
 f64,24,descending,sortnet-neon,throughput,27.859,27.868,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,24,descending,sortnet-sve2,latency,20.781,20.801,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,24,descending,sortnet-sve2,throughput,17.980,17.996,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-f64,26,ascending,highway-vqsort,latency,100.312,103.625,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,26,ascending,highway-vqsort,throughput,86.891,88.062,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,26,ascending,rust-sort_unstable,throughput,97.688,98.156,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,26,ascending,sortnet-neon,latency,31.586,31.711,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -340,9 +333,7 @@ f64,26,descending,sortnet-neon,latency,31.875,31.891,,,dc1a2bb0c331+dirty,unknow
 f64,26,descending,sortnet-neon,throughput,29.484,29.508,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,26,descending,sortnet-sve2,latency,21.758,21.781,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,26,descending,sortnet-sve2,throughput,19.242,19.309,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-f64,28,ascending,highway-vqsort,latency,104.842,108.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,28,ascending,highway-vqsort,throughput,96.092,98.531,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-f64,32,ascending,highway-vqsort,latency,121.594,122.562,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,32,ascending,highway-vqsort,throughput,134.750,139.406,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,32,ascending,rust-sort_unstable,throughput,170.219,171.971,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,32,ascending,sortnet-neon,latency,36.774,36.875,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -353,13 +344,9 @@ f64,32,descending,sortnet-neon,latency,37.023,37.609,,,dc1a2bb0c331+dirty,unknow
 f64,32,descending,sortnet-neon,throughput,35.039,35.109,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,32,descending,sortnet-sve2,latency,25.016,25.023,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,32,descending,sortnet-sve2,throughput,23.266,23.293,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-f64,34,ascending,highway-vqsort,latency,145.500,146.998,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,34,ascending,highway-vqsort,throughput,150.969,152.094,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-f64,40,ascending,highway-vqsort,latency,170.875,175.998,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,40,ascending,highway-vqsort,throughput,203.125,204.996,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-f64,44,ascending,highway-vqsort,latency,202.938,203.996,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,44,ascending,highway-vqsort,throughput,219.438,220.750,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-f64,48,ascending,highway-vqsort,latency,222.125,227.934,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,48,ascending,highway-vqsort,throughput,243.375,246.687,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,48,ascending,rust-sort_unstable,throughput,253.625,257.688,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,48,ascending,sortnet-neon,latency,66.625,67.297,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -370,7 +357,6 @@ f64,48,descending,sortnet-neon,latency,67.125,67.906,,,dc1a2bb0c331+dirty,unknow
 f64,48,descending,sortnet-neon,throughput,65.172,65.625,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,48,descending,sortnet-sve2,latency,38.430,38.453,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,48,descending,sortnet-sve2,throughput,35.781,36.023,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-f64,52,ascending,highway-vqsort,latency,246.188,249.250,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,52,ascending,highway-vqsort,throughput,262.500,264.996,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,52,ascending,rust-sort_unstable,throughput,278.250,282.500,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,52,ascending,sortnet-neon,latency,75.656,77.063,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -381,7 +367,6 @@ f64,52,descending,sortnet-neon,latency,75.797,75.860,,,dc1a2bb0c331+dirty,unknow
 f64,52,descending,sortnet-neon,throughput,73.938,74.375,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,52,descending,sortnet-sve2,latency,41.633,41.922,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,52,descending,sortnet-sve2,throughput,39.617,39.797,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-f64,56,ascending,highway-vqsort,latency,276.500,277.496,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,56,ascending,highway-vqsort,throughput,299.375,304.125,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,56,ascending,rust-sort_unstable,throughput,304.375,308.562,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,56,ascending,sortnet-neon,latency,84.000,84.204,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -392,7 +377,6 @@ f64,56,descending,sortnet-neon,latency,84.094,84.609,,,dc1a2bb0c331+dirty,unknow
 f64,56,descending,sortnet-neon,throughput,82.875,83.017,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,56,descending,sortnet-sve2,latency,45.821,45.875,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,56,descending,sortnet-sve2,throughput,44.672,44.688,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-f64,64,ascending,highway-vqsort,latency,324.125,331.434,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,64,ascending,highway-vqsort,throughput,362.121,366.312,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,64,ascending,rust-sort_unstable,throughput,369.875,370.750,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,64,ascending,sortnet-neon,latency,99.031,100.188,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -403,7 +387,6 @@ f64,64,descending,sortnet-neon,latency,99.312,100.375,,,dc1a2bb0c331+dirty,unkno
 f64,64,descending,sortnet-neon,throughput,98.188,98.250,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,64,descending,sortnet-sve2,latency,57.031,57.469,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,64,descending,sortnet-sve2,throughput,55.391,55.642,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-f64,128,ascending,highway-vqsort,latency,761.750,775.750,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,128,ascending,highway-vqsort,throughput,856.250,857.234,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,128,ascending,rust-sort_unstable,throughput,797.516,812.000,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,128,ascending,sortnet-neon,latency,260.250,260.938,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -414,7 +397,6 @@ f64,128,descending,sortnet-neon,latency,260.629,264.625,,,dc1a2bb0c331+dirty,unk
 f64,128,descending,sortnet-neon,throughput,258.254,260.812,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,128,descending,sortnet-sve2,latency,200.312,201.566,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,128,descending,sortnet-sve2,throughput,198.750,200.250,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-f64,256,ascending,highway-vqsort,latency,1714.969,1760.500,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,256,ascending,highway-vqsort,throughput,1873.500,1922.469,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,256,ascending,rust-sort_unstable,throughput,1752.000,1765.500,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,256,ascending,sortnet-neon,latency,814.516,815.750,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -425,7 +407,6 @@ f64,256,descending,sortnet-neon,latency,826.000,829.500,,,dc1a2bb0c331+dirty,unk
 f64,256,descending,sortnet-neon,throughput,821.750,823.000,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,256,descending,sortnet-sve2,latency,773.500,774.250,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,256,descending,sortnet-sve2,throughput,769.383,771.250,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-f64,512,ascending,highway-vqsort,latency,3825.000,3874.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,512,ascending,highway-vqsort,throughput,4058.000,4083.938,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 f64,512,ascending,rust-sort_unstable,throughput,3763.000,3786.000,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 f64,512,ascending,sortnet-neon,latency,2497.531,2505.000,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -631,7 +612,6 @@ i16,128,descending,sortnet-neon,latency,48.234,48.273,,,dc1a2bb0c331+dirty,unkno
 i16,128,descending,sortnet-neon,throughput,45.664,45.805,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i16,128,descending,sortnet-sve2,latency,48.703,49.047,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i16,128,descending,sortnet-sve2,throughput,45.758,45.883,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i16,256,ascending,highway-vqsort,latency,365.500,390.875,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i16,256,ascending,highway-vqsort,throughput,402.250,406.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i16,256,ascending,rust-sort_unstable,throughput,1207.750,1214.266,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i16,256,ascending,sortnet-neon,latency,105.125,105.188,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -642,7 +622,6 @@ i16,256,descending,sortnet-neon,latency,105.469,105.500,,,dc1a2bb0c331+dirty,unk
 i16,256,descending,sortnet-neon,throughput,105.500,105.656,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i16,256,descending,sortnet-sve2,latency,107.000,107.625,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i16,256,descending,sortnet-sve2,throughput,105.500,105.938,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i16,512,ascending,highway-vqsort,latency,1015.750,1030.250,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i16,512,ascending,highway-vqsort,throughput,1038.750,1052.250,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i16,512,ascending,rust-sort_unstable,throughput,2673.031,2708.500,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i16,512,ascending,sortnet-neon,latency,381.000,381.816,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -837,7 +816,6 @@ i32,64,descending,sortnet-neon,latency,33.117,33.141,,,dc1a2bb0c331+dirty,unknow
 i32,64,descending,sortnet-neon,throughput,30.461,30.539,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i32,64,descending,sortnet-sve2,latency,33.234,33.328,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i32,64,descending,sortnet-sve2,throughput,30.492,30.547,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i32,128,ascending,highway-vqsort,latency,231.062,232.496,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i32,128,ascending,highway-vqsort,throughput,249.562,256.809,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i32,128,ascending,rust-sort_unstable,throughput,530.883,537.375,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i32,128,ascending,sortnet-neon,latency,72.876,72.922,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -848,7 +826,6 @@ i32,128,descending,sortnet-neon,latency,73.547,73.735,,,dc1a2bb0c331+dirty,unkno
 i32,128,descending,sortnet-neon,throughput,73.562,73.688,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i32,128,descending,sortnet-sve2,latency,74.109,74.626,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i32,128,descending,sortnet-sve2,throughput,72.812,72.859,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i32,256,ascending,highway-vqsort,latency,584.867,592.242,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i32,256,ascending,highway-vqsort,throughput,632.625,635.750,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i32,256,ascending,rust-sort_unstable,throughput,1210.000,1218.266,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i32,256,ascending,sortnet-neon,latency,281.562,281.629,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -859,7 +836,6 @@ i32,256,descending,sortnet-neon,latency,281.562,283.250,,,dc1a2bb0c331+dirty,unk
 i32,256,descending,sortnet-neon,throughput,281.750,281.812,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i32,256,descending,sortnet-sve2,latency,283.938,284.750,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i32,256,descending,sortnet-sve2,throughput,281.875,281.938,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i32,512,ascending,highway-vqsort,latency,1406.000,1407.484,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i32,512,ascending,highway-vqsort,throughput,1456.250,1476.250,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i32,512,ascending,rust-sort_unstable,throughput,2684.531,2714.500,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i32,512,ascending,sortnet-neon,latency,963.016,967.250,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -947,7 +923,6 @@ i64,16,descending,sortnet-neon,latency,17.988,18.024,,,dc1a2bb0c331+dirty,unknow
 i64,16,descending,sortnet-neon,throughput,12.375,12.387,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,16,descending,sortnet-sve2,latency,12.547,12.578,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,16,descending,sortnet-sve2,throughput,7.191,7.195,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i64,17,ascending,highway-vqsort,latency,64.656,64.750,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,17,ascending,highway-vqsort,throughput,67.031,67.688,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,17,ascending,rust-sort_unstable,throughput,100.781,102.875,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,17,ascending,sortnet-neon,latency,22.781,22.828,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -958,7 +933,6 @@ i64,17,descending,sortnet-neon,latency,22.547,22.582,,,dc1a2bb0c331+dirty,unknow
 i64,17,descending,sortnet-neon,throughput,17.270,17.539,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,17,descending,sortnet-sve2,latency,14.676,14.684,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,17,descending,sortnet-sve2,throughput,9.578,9.760,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i64,20,ascending,highway-vqsort,latency,60.812,61.530,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,20,ascending,highway-vqsort,throughput,67.438,67.733,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,20,ascending,rust-sort_unstable,throughput,126.906,127.437,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,20,ascending,sortnet-neon,latency,22.254,22.289,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -969,7 +943,6 @@ i64,20,descending,sortnet-neon,latency,22.141,22.184,,,dc1a2bb0c331+dirty,unknow
 i64,20,descending,sortnet-neon,throughput,18.336,18.383,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,20,descending,sortnet-sve2,latency,14.918,14.922,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,20,descending,sortnet-sve2,throughput,10.381,10.830,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i64,24,ascending,highway-vqsort,latency,73.390,73.672,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,24,ascending,highway-vqsort,throughput,74.452,74.984,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,24,ascending,rust-sort_unstable,throughput,83.157,83.938,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,24,ascending,sortnet-neon,latency,26.844,26.875,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -980,7 +953,6 @@ i64,24,descending,sortnet-neon,latency,25.805,25.852,,,dc1a2bb0c331+dirty,unknow
 i64,24,descending,sortnet-neon,throughput,22.883,22.887,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,24,descending,sortnet-sve2,latency,16.586,16.824,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,24,descending,sortnet-sve2,throughput,12.723,12.758,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i64,26,ascending,highway-vqsort,latency,90.859,92.983,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,26,ascending,highway-vqsort,throughput,74.688,75.156,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,26,ascending,rust-sort_unstable,throughput,44.516,44.657,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,26,ascending,sortnet-neon,latency,27.695,27.742,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -991,9 +963,7 @@ i64,26,descending,sortnet-neon,latency,27.891,28.055,,,dc1a2bb0c331+dirty,unknow
 i64,26,descending,sortnet-neon,throughput,24.719,25.016,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,26,descending,sortnet-sve2,latency,17.574,17.664,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,26,descending,sortnet-sve2,throughput,14.566,14.590,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i64,28,ascending,highway-vqsort,latency,93.797,94.374,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,28,ascending,highway-vqsort,throughput,86.562,87.904,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-i64,32,ascending,highway-vqsort,latency,109.219,111.561,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,32,ascending,highway-vqsort,throughput,123.875,124.811,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,32,ascending,rust-sort_unstable,throughput,102.781,104.500,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,32,ascending,sortnet-neon,latency,31.789,32.149,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1004,13 +974,9 @@ i64,32,descending,sortnet-neon,latency,32.195,32.508,,,dc1a2bb0c331+dirty,unknow
 i64,32,descending,sortnet-neon,throughput,29.773,30.133,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,32,descending,sortnet-sve2,latency,20.184,20.320,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,32,descending,sortnet-sve2,throughput,17.457,17.637,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i64,34,ascending,highway-vqsort,latency,131.029,133.156,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,34,ascending,highway-vqsort,throughput,135.844,137.719,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-i64,40,ascending,highway-vqsort,latency,154.875,157.436,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,40,ascending,highway-vqsort,throughput,183.656,184.498,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-i64,44,ascending,highway-vqsort,latency,177.656,181.061,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,44,ascending,highway-vqsort,throughput,200.000,202.125,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-i64,48,ascending,highway-vqsort,latency,199.434,204.250,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,48,ascending,highway-vqsort,throughput,219.496,223.750,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,48,ascending,rust-sort_unstable,throughput,166.750,167.469,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,48,ascending,sortnet-neon,latency,57.954,58.594,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1021,7 +987,6 @@ i64,48,descending,sortnet-neon,latency,58.767,59.594,,,dc1a2bb0c331+dirty,unknow
 i64,48,descending,sortnet-neon,throughput,56.781,57.672,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,48,descending,sortnet-sve2,latency,31.219,31.367,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,48,descending,sortnet-sve2,throughput,28.461,28.742,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i64,52,ascending,highway-vqsort,latency,220.312,225.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,52,ascending,highway-vqsort,throughput,238.250,239.625,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,52,ascending,rust-sort_unstable,throughput,183.752,187.406,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,52,ascending,sortnet-neon,latency,66.453,66.970,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1032,7 +997,6 @@ i64,52,descending,sortnet-neon,latency,64.641,64.922,,,dc1a2bb0c331+dirty,unknow
 i64,52,descending,sortnet-neon,throughput,63.516,64.047,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,52,descending,sortnet-sve2,latency,33.024,33.195,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,52,descending,sortnet-sve2,throughput,31.406,31.430,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i64,56,ascending,highway-vqsort,latency,253.559,253.875,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,56,ascending,highway-vqsort,throughput,268.625,269.746,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,56,ascending,rust-sort_unstable,throughput,202.754,205.875,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,56,ascending,sortnet-neon,latency,72.906,73.141,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1043,7 +1007,6 @@ i64,56,descending,sortnet-neon,latency,73.453,74.438,,,dc1a2bb0c331+dirty,unknow
 i64,56,descending,sortnet-neon,throughput,71.953,72.953,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,56,descending,sortnet-sve2,latency,36.657,36.695,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,56,descending,sortnet-sve2,throughput,34.391,34.742,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i64,64,ascending,highway-vqsort,latency,305.934,308.250,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,64,ascending,highway-vqsort,throughput,334.750,336.312,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,64,ascending,rust-sort_unstable,throughput,242.188,247.000,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,64,ascending,sortnet-neon,latency,93.719,93.766,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1054,7 +1017,6 @@ i64,64,descending,sortnet-neon,latency,93.812,94.125,,,dc1a2bb0c331+dirty,unknow
 i64,64,descending,sortnet-neon,throughput,91.251,91.484,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,64,descending,sortnet-sve2,latency,47.907,47.992,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,64,descending,sortnet-sve2,throughput,46.273,46.375,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i64,128,ascending,highway-vqsort,latency,703.500,713.500,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,128,ascending,highway-vqsort,throughput,790.484,798.250,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,128,ascending,rust-sort_unstable,throughput,563.633,570.250,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,128,ascending,sortnet-neon,latency,252.500,252.691,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1065,7 +1027,6 @@ i64,128,descending,sortnet-neon,latency,255.625,258.625,,,dc1a2bb0c331+dirty,unk
 i64,128,descending,sortnet-neon,throughput,247.566,248.875,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,128,descending,sortnet-sve2,latency,183.627,186.000,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,128,descending,sortnet-sve2,throughput,183.564,183.875,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i64,256,ascending,highway-vqsort,latency,1591.500,1602.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,256,ascending,highway-vqsort,throughput,1802.469,1809.500,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,256,ascending,rust-sort_unstable,throughput,1257.250,1282.266,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,256,ascending,sortnet-neon,latency,794.000,794.750,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1076,7 +1037,6 @@ i64,256,descending,sortnet-neon,latency,802.766,807.000,,,dc1a2bb0c331+dirty,unk
 i64,256,descending,sortnet-neon,throughput,799.500,800.016,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,256,descending,sortnet-sve2,latency,742.625,743.750,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,256,descending,sortnet-sve2,throughput,728.883,729.375,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-i64,512,ascending,highway-vqsort,latency,3594.000,3649.938,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,512,ascending,highway-vqsort,throughput,3828.000,3873.938,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 i64,512,ascending,rust-sort_unstable,throughput,2847.531,2880.000,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 i64,512,ascending,sortnet-neon,latency,2460.000,2464.000,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1453,7 +1413,6 @@ u16,128,descending,sortnet-neon,latency,47.922,48.516,,,e692bfc015b0+dirty,unkno
 u16,128,descending,sortnet-neon,throughput,45.289,45.328,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u16,128,descending,sortnet-sve2,latency,49.273,49.296,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u16,128,descending,sortnet-sve2,throughput,44.797,44.914,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-u16,256,ascending,highway-vqsort,latency,386.625,392.492,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u16,256,ascending,highway-vqsort,throughput,404.750,406.242,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u16,256,ascending,rust-sort_unstable,throughput,1216.266,1252.250,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u16,256,ascending,sortnet-neon,latency,107.219,107.283,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1464,7 +1423,6 @@ u16,256,descending,sortnet-neon,latency,107.502,108.500,,,dc1a2bb0c331+dirty,unk
 u16,256,descending,sortnet-neon,throughput,107.406,108.031,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u16,256,descending,sortnet-sve2,latency,106.939,109.469,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u16,256,descending,sortnet-sve2,throughput,107.844,108.127,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-u16,512,ascending,highway-vqsort,latency,1012.750,1022.234,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u16,512,ascending,highway-vqsort,throughput,1016.484,1019.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u16,512,ascending,rust-sort_unstable,throughput,2631.000,2642.500,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u16,512,ascending,sortnet-neon,latency,379.562,380.121,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
@@ -1661,7 +1619,6 @@ u32,64,descending,sortnet-neon,latency,33.296,33.789,,,e692bfc015b0+dirty,unknow
 u32,64,descending,sortnet-neon,throughput,30.531,30.602,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u32,64,descending,sortnet-sve2,latency,33.672,33.976,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u32,64,descending,sortnet-sve2,throughput,30.187,30.352,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-u32,128,ascending,highway-vqsort,latency,233.562,237.504,239.327,4.948,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
 u32,128,ascending,highway-vqsort,throughput,251.346,252.033,253.477,2.756,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
 u32,128,ascending,rust-sort_unstable,throughput,500.848,517.504,520.429,14.528,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
 u32,128,ascending,sortnet-neon,latency,73.407,74.892,74.719,0.987,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
@@ -1673,7 +1630,6 @@ u32,128,descending,sortnet-neon,latency,74.500,75.125,,,e692bfc015b0+dirty,unkno
 u32,128,descending,sortnet-neon,throughput,72.719,72.828,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u32,128,descending,sortnet-sve2,latency,75.266,75.609,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u32,128,descending,sortnet-sve2,throughput,72.108,72.219,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-u32,256,ascending,highway-vqsort,latency,582.992,591.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u32,256,ascending,highway-vqsort,throughput,626.117,636.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u32,256,ascending,rust-sort_unstable,throughput,1220.750,1260.250,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u32,256,ascending,sortnet-neon,latency,287.625,287.941,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1684,7 +1640,6 @@ u32,256,descending,sortnet-neon,latency,286.125,286.188,,,dc1a2bb0c331+dirty,unk
 u32,256,descending,sortnet-neon,throughput,285.938,286.500,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u32,256,descending,sortnet-sve2,latency,286.066,286.250,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u32,256,descending,sortnet-sve2,throughput,286.312,286.750,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-u32,512,ascending,highway-vqsort,latency,1338.484,1365.500,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u32,512,ascending,highway-vqsort,throughput,1433.234,1434.500,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u32,512,ascending,rust-sort_unstable,throughput,2622.500,2649.969,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u32,512,ascending,sortnet-neon,latency,934.500,938.250,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
@@ -1773,7 +1728,6 @@ u64,16,descending,sortnet-neon,latency,17.765,18.027,,,e692bfc015b0+dirty,unknow
 u64,16,descending,sortnet-neon,throughput,12.023,12.215,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,16,descending,sortnet-sve2,latency,12.398,12.535,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,16,descending,sortnet-sve2,throughput,7.037,7.102,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-u64,17,ascending,highway-vqsort,latency,64.234,64.515,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,17,ascending,highway-vqsort,throughput,66.827,66.953,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,17,ascending,rust-sort_unstable,throughput,101.188,102.033,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,17,ascending,sortnet-neon,latency,23.063,23.090,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1784,7 +1738,6 @@ u64,17,descending,sortnet-neon,latency,24.219,24.223,,,dc1a2bb0c331+dirty,unknow
 u64,17,descending,sortnet-neon,throughput,17.441,17.473,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,17,descending,sortnet-sve2,latency,14.942,16.020,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,17,descending,sortnet-sve2,throughput,9.996,10.020,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-u64,20,ascending,highway-vqsort,latency,60.875,61.202,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,20,ascending,highway-vqsort,throughput,67.828,68.484,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,20,ascending,rust-sort_unstable,throughput,127.844,129.721,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,20,ascending,sortnet-neon,latency,22.629,22.633,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1795,7 +1748,6 @@ u64,20,descending,sortnet-neon,latency,22.355,22.473,,,dc1a2bb0c331+dirty,unknow
 u64,20,descending,sortnet-neon,throughput,18.828,18.918,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,20,descending,sortnet-sve2,latency,15.059,15.172,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,20,descending,sortnet-sve2,throughput,10.994,11.150,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-u64,24,ascending,highway-vqsort,latency,72.078,73.141,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,24,ascending,highway-vqsort,throughput,74.359,74.953,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,24,ascending,rust-sort_unstable,throughput,82.562,83.062,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,24,ascending,sortnet-neon,latency,26.812,26.883,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1806,7 +1758,6 @@ u64,24,descending,sortnet-neon,latency,26.023,26.289,,,dc1a2bb0c331+dirty,unknow
 u64,24,descending,sortnet-neon,throughput,23.055,23.172,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,24,descending,sortnet-sve2,latency,16.352,16.555,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,24,descending,sortnet-sve2,throughput,12.918,13.000,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-u64,26,ascending,highway-vqsort,latency,91.516,92.078,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,26,ascending,highway-vqsort,throughput,73.438,75.062,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,26,ascending,rust-sort_unstable,throughput,44.852,44.977,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,26,ascending,sortnet-neon,latency,28.117,28.180,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1817,9 +1768,7 @@ u64,26,descending,sortnet-neon,latency,28.188,28.211,,,dc1a2bb0c331+dirty,unknow
 u64,26,descending,sortnet-neon,throughput,25.148,25.172,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,26,descending,sortnet-sve2,latency,17.809,17.844,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,26,descending,sortnet-sve2,throughput,14.711,14.758,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-u64,28,ascending,highway-vqsort,latency,93.094,95.311,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,28,ascending,highway-vqsort,throughput,87.406,89.719,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-u64,32,ascending,highway-vqsort,latency,109.967,110.750,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,32,ascending,highway-vqsort,throughput,123.938,125.031,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,32,ascending,rust-sort_unstable,throughput,105.062,105.562,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,32,ascending,sortnet-neon,latency,32.156,32.219,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1830,13 +1779,9 @@ u64,32,descending,sortnet-neon,latency,32.523,32.578,,,dc1a2bb0c331+dirty,unknow
 u64,32,descending,sortnet-neon,throughput,30.063,30.125,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,32,descending,sortnet-sve2,latency,20.371,20.457,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,32,descending,sortnet-sve2,throughput,17.879,17.903,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-u64,34,ascending,highway-vqsort,latency,129.812,132.279,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,34,ascending,highway-vqsort,throughput,135.375,137.531,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-u64,40,ascending,highway-vqsort,latency,155.719,158.812,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,40,ascending,highway-vqsort,throughput,182.686,185.967,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-u64,44,ascending,highway-vqsort,latency,177.623,182.312,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,44,ascending,highway-vqsort,throughput,200.125,203.562,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-u64,48,ascending,highway-vqsort,latency,201.812,203.934,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,48,ascending,highway-vqsort,throughput,219.559,223.688,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,48,ascending,rust-sort_unstable,throughput,168.438,169.783,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,48,ascending,sortnet-neon,latency,58.578,58.657,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1847,7 +1792,6 @@ u64,48,descending,sortnet-neon,latency,58.328,58.345,,,dc1a2bb0c331+dirty,unknow
 u64,48,descending,sortnet-neon,throughput,56.970,57.094,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,48,descending,sortnet-sve2,latency,30.586,30.656,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,48,descending,sortnet-sve2,throughput,28.641,28.820,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-u64,52,ascending,highway-vqsort,latency,220.688,224.375,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,52,ascending,highway-vqsort,throughput,237.559,240.188,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,52,ascending,rust-sort_unstable,throughput,185.344,187.844,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,52,ascending,sortnet-neon,latency,66.391,66.422,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1858,7 +1802,6 @@ u64,52,descending,sortnet-neon,latency,64.562,64.672,,,dc1a2bb0c331+dirty,unknow
 u64,52,descending,sortnet-neon,throughput,63.891,63.984,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,52,descending,sortnet-sve2,latency,32.844,32.875,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,52,descending,sortnet-sve2,throughput,31.188,31.359,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-u64,56,ascending,highway-vqsort,latency,246.563,254.188,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,56,ascending,highway-vqsort,throughput,275.246,276.062,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,56,ascending,rust-sort_unstable,throughput,204.188,208.500,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,56,ascending,sortnet-neon,latency,72.234,72.516,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1869,7 +1812,6 @@ u64,56,descending,sortnet-neon,latency,72.157,72.328,,,dc1a2bb0c331+dirty,unknow
 u64,56,descending,sortnet-neon,throughput,71.078,71.267,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,56,descending,sortnet-sve2,latency,36.125,36.250,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,56,descending,sortnet-sve2,throughput,34.563,34.750,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-u64,64,ascending,highway-vqsort,latency,312.379,314.066,315.127,2.581,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
 u64,64,ascending,highway-vqsort,throughput,338.285,339.658,340.109,1.856,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
 u64,64,ascending,rust-sort_unstable,throughput,203.908,215.408,217.902,13.729,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
 u64,64,ascending,sortnet-neon,latency,93.845,95.407,95.079,0.912,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
@@ -1881,7 +1823,6 @@ u64,64,descending,sortnet-neon,latency,91.422,91.750,,,e692bfc015b0+dirty,unknow
 u64,64,descending,sortnet-neon,throughput,88.780,89.266,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,64,descending,sortnet-sve2,latency,46.281,46.992,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,64,descending,sortnet-sve2,throughput,44.687,44.812,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-u64,128,ascending,highway-vqsort,latency,714.875,715.883,716.006,0.793,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
 u64,128,ascending,highway-vqsort,throughput,775.945,782.945,782.281,3.852,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
 u64,128,ascending,rust-sort_unstable,throughput,464.691,505.504,507.392,34.840,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
 u64,128,ascending,sortnet-neon,latency,250.129,250.312,251.752,3.216,67983fa06698,23.1.7,Cortex-X925,2026-12-17,1
@@ -1893,7 +1834,6 @@ u64,128,descending,sortnet-neon,latency,254.938,257.188,,,e692bfc015b0+dirty,unk
 u64,128,descending,sortnet-neon,throughput,249.562,249.871,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,128,descending,sortnet-sve2,latency,184.748,185.686,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,128,descending,sortnet-sve2,throughput,184.188,184.594,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
-u64,256,ascending,highway-vqsort,latency,1606.969,1634.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,256,ascending,highway-vqsort,throughput,1739.469,1758.500,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,256,ascending,rust-sort_unstable,throughput,1268.250,1285.250,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,256,ascending,sortnet-neon,latency,811.500,813.250,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
@@ -1904,7 +1844,6 @@ u64,256,descending,sortnet-neon,latency,817.516,818.000,,,dc1a2bb0c331+dirty,unk
 u64,256,descending,sortnet-neon,throughput,811.500,812.250,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,256,descending,sortnet-sve2,latency,751.375,755.375,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
 u64,256,descending,sortnet-sve2,throughput,740.750,741.016,,,dc1a2bb0c331+dirty,unknown,Cortex-X925,2026-11-19,1
-u64,512,ascending,highway-vqsort,latency,3530.000,3569.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,512,ascending,highway-vqsort,throughput,3787.938,3815.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,512,ascending,rust-sort_unstable,throughput,2781.469,2810.969,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1
 u64,512,ascending,sortnet-neon,latency,2352.000,2382.000,,,e692bfc015b0+dirty,unknown,Cortex-X925,2026-11-24,1

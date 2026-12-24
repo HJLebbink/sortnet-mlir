@@ -27,8 +27,8 @@ pub(crate) const MAX_LENGTH: usize = 640;
 /// type parameter, and a target that builds no x86 listing writes no row.
 trait Library {
     /// `library_rows` times Intel's library at the first `length` values of an array of
-    /// `N` of `Self`, in both modes, where the library sorts the type and the token of the
-    /// run covers its build.
+    /// `N` of `Self`, where the library sorts the type and the token of the run covers its
+    /// build. The latency mode has a row up to the network limit of the library alone.
     fn library_rows<const N: usize>(
         bench: &mut Bench,
         feature_sets: &FeatureSets,
@@ -52,6 +52,9 @@ impl<T: Element + SortElement + crate::xss::XssElement> Library for T {
             return;
         }
         for mode in [Mode::Throughput, Mode::Latency] {
+            if !mode.suits(length, <Self as crate::xss::XssElement>::NETWORK_LIMIT) {
+                continue;
+            }
             bench.measure::<Self, N>(
                 element,
                 length,

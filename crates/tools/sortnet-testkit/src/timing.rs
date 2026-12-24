@@ -117,6 +117,18 @@ impl Mode {
             Mode::Latency => "latency",
         }
     }
+
+    /// `suits` tells whether the mode times what a library sort of `length` values costs.
+    /// `network_limit` is the greatest length that the library sorts with sorting networks
+    /// alone. The time of a longer sort depends on the input, and the latency mode sorts an
+    /// array that the call before already left sorted, so only the throughput mode times a
+    /// longer sort.
+    pub fn suits(self, length: usize, network_limit: usize) -> bool {
+        match self {
+            Mode::Throughput => true,
+            Mode::Latency => length <= network_limit,
+        }
+    }
 }
 
 /// `throughput` returns the time per call, in nanoseconds, of each of
@@ -672,5 +684,14 @@ mod tests {
     fn the_two_modes_are_named_as_the_results_file_keeps_them() {
         assert_eq!(Mode::Throughput.word(), "throughput");
         assert_eq!(Mode::Latency.word(), "latency");
+    }
+
+    /// A library sort above the network limit has no latency row, because the row would time
+    /// a sorted array.
+    #[test]
+    fn the_latency_mode_ends_at_the_network_limit_of_a_library() {
+        assert!(Mode::Latency.suits(256, 256));
+        assert!(!Mode::Latency.suits(257, 256));
+        assert!(Mode::Throughput.suits(257, 256));
     }
 }

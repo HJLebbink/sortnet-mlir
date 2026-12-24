@@ -526,6 +526,18 @@ fn summary(rows: &BTreeMap<String, Samples>, levels: usize) -> String {
     text + "\n" + &decided
 }
 
+/// `writable` fails when the file at `path` cannot be written. The run writes the timings after
+/// the last round, so a path that takes no file has to stop the run before the first round. A
+/// file that stands at `path` keeps the content until the run writes the new timings.
+fn writable(path: &Path) -> Result<(), NoiseError> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map(|_| ())
+        .map_err(system(path.display()))
+}
+
 /// `measure` runs the rounds of `settings` on the builds that `--first` names and returns the
 /// summary. The second process of the pair runs the builds that `--second` names, or else
 /// the first builds too.
@@ -537,6 +549,7 @@ fn measure(settings: &Settings) -> Result<String, NoiseError> {
     let mut rng = Rng::new(settings.seed);
     let levels = levels(count, settings.seed, &mut rng);
     let rounds = settings.repeats * count;
+    writable(&settings.csv)?;
     let mut rows: BTreeMap<String, Samples> = BTreeMap::new();
     let mut file = String::from(HEADER) + "\n";
     let mut busy = 0;
@@ -726,6 +739,21 @@ mod tests {
         let times = [100.0, 110.0, 101.0, 111.0, 900.0, 109.0];
         assert!((distance(&times, 2) - 100.0 * 9.0 / 101.0).abs() < 1e-9);
         assert_eq!(distance(&[100.0; 6], 3), 0.0);
+    }
+
+    /// A folder that does not exist takes no file, and a file from an earlier run keeps the
+    /// content of the file.
+    #[test]
+    fn a_path_that_takes_no_file_fails_before_the_rounds() {
+        let folder = std::env::temp_dir().join(format!("noise-{}", std::process::id()));
+        let file = folder.join("rows.csv");
+        assert!(matches!(writable(&file), Err(NoiseError::System { .. })));
+        std::fs::create_dir(&folder).expect("the folder can be made");
+        std::fs::write(&file, "kept").expect("the file can be written");
+        let answer = writable(&file).map(|()| std::fs::read_to_string(&file));
+        std::fs::remove_file(&file).expect("the file can be removed");
+        std::fs::remove_dir(&folder).expect("the folder can be removed");
+        assert_eq!(answer.unwrap().unwrap(), "kept");
     }
 
     /// A spreadsheet reads the file of the timings by the names of the columns.
