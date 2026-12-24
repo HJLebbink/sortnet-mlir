@@ -38,29 +38,18 @@
 //! times always start at the seed every run starts from, so two builds of one row time the
 //! same pairs; `--seed` moves the pairs of the check alone.
 
-use std::cmp::Ordering;
 use std::process::ExitCode;
 
 use clap::Parser;
+
+use sortnet_bench::longlist::{ORDERS, Shared, TYPES, note, one_of, run_with_stack};
+use sortnet_bench::pair::{Pair, PairKey};
+use sortnet_bench::xss::Xss;
+use sortnet_bench::{args, by_length, by_type};
 use sortnet_mlir::{Avx512, KvElement, Order, sort_kv};
 use sortnet_testkit::carried::{kept_every_pair, position_of};
 use sortnet_testkit::timing::{self, Mode};
-use sortnet_testkit::{Element, Rng, expected, order_word};
-
-use sortnet_bench::longlist;
-use sortnet_bench::{by_length, pair_types_run};
-
-use longlist::{Shared, TYPES, note, one_of, run_with_stack};
-
-use sortnet_bench::args;
-
-use sortnet_bench::pair;
-
-use pair::Pair;
-
-use sortnet_bench::xss;
-
-use xss::{Xss, XssKeyValue};
+use sortnet_testkit::{Rng, expected, order_word};
 
 /// What one row calls.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -113,24 +102,17 @@ const DEFAULT_ROWS: [Row; 3] = [Row::KvDropin, Row::Rust, Row::Xss];
 /// The modes of the table, in the order they print.
 const MODES: [Mode; 2] = [Mode::Throughput, Mode::Latency];
 
-/// The orders of the table, in the order they print.
-const ORDERS: [Order; 2] = [Order::Ascending, Order::Descending];
-
 /// The largest count of pairs this program holds an array for, the last count of the list of
 /// [`walk`].
 const LARGEST_COUNT: usize = 1_000;
-
-/// A list of counts of pairs. The name keeps `clap` from reading the list as an option that
-/// repeats: `--counts` takes one value, which [`counts_of`] reads into the whole list.
-type Counts = Vec<usize>;
 
 /// Times the routes of the key-value drop-in sort for the counts of pairs of a window.
 #[derive(Parser)]
 struct Settings {
     /// The counts of pairs, as counts and ranges `A-B`, each a count this program holds an
     /// array for.
-    #[arg(long, value_parser = counts_of, default_value = "129-256")]
-    counts: Counts,
+    #[arg(long, value_delimiter = ',', value_parser = counts_of, default_value = "129-256")]
+    counts: Vec<(usize, usize)>,
     /// The key types, each beside a value of its own width.
     #[arg(long, value_delimiter = ',', value_parser = TYPES, default_values = TYPES)]
     types: Vec<String>,
@@ -148,282 +130,150 @@ struct Settings {
           default_values = DEFAULT_ROWS.map(Row::word))]
     rows: Vec<Row>,
     /// The timed blocks of one row.
-    #[arg(long, default_value_t = 3)]
+    #[arg(long, default_value_t = 3, value_parser = args::positive())]
     repetitions: usize,
     #[command(flatten)]
     shared: Shared,
 }
 
-/// `counts_of` reads the comma separated counts of `--counts`, each a count of pairs or a
-/// closed range `A-B` of them, and returns the words that say what is wrong with a count it
-/// cannot read.
-fn counts_of(value: &str) -> Result<Vec<usize>, String> {
-    let mut counts = Vec::new();
-    for word in value.split(',').filter(|word| !word.is_empty()) {
-        if word.contains('-') {
-            let (first, last) = args::span("--counts", word, LARGEST_COUNT)?;
-            counts.extend(first..=last);
-        } else {
-            let count = word
-                .parse()
-                .map_err(|_| format!("--counts takes counts and ranges A-B, not {word}"))?;
-            counts.push(count);
-        }
-    }
-    Ok(counts)
+/// `counts_of` reads one word of `--counts`, a count of pairs or a closed range `A-B` of counts,
+/// and returns the words that say what is wrong with an unreadable word.
+fn counts_of(word: &str) -> Result<(usize, usize), String> {
+    args::span("--counts", word, LARGEST_COUNT).or_else(|problem| {
+        word.parse()
+            .map(|count| (count, count))
+            .map_err(|_| problem)
+    })
 }
 
-/// The order the rows of one key type put their keys in, which is the order the key-value
-/// drop-in sort puts them in: the order of the type for an integer key, and `total_cmp` for a
-/// float key, the order of design decision D3.
-trait PairOrder: Element {
-    /// `FLOAT` says whether the type has a NaN, which the two orders of design decision D3
-    /// disagree on.
-    const FLOAT: bool;
-    /// `compare` returns the order of `a` and `b` in the ascending order of the pair.
-    fn compare(a: &Self, b: &Self) -> Ordering;
-}
+/// The largest count of pairs a generated key-value listing holds. The dispatcher of a pair
+/// declines every longer pair, and the split rounds take a pair from one more on.
+const LARGEST_LISTING: usize = 256;
 
-/// `pair_order!` writes the compare of one key type beside the compare the library gives the
-/// same keys, so that a row and the library agree on one order.
-macro_rules! pair_order {
-    ($($ty:ty => $float:literal, $compare:expr),* $(,)?) => {$(
-        impl PairOrder for $ty {
-            const FLOAT: bool = $float;
-
-            fn compare(a: &Self, b: &Self) -> Ordering {
-                let compare: fn(&Self, &Self) -> Ordering = $compare;
-                compare(a, b)
-            }
-        }
-    )*};
-}
-
-pair_order! {
-    u32 => false, |a: &u32, b: &u32| a.cmp(b),
-    i32 => false, |a: &i32, b: &i32| a.cmp(b),
-    f32 => true, |a: &f32, b: &f32| a.total_cmp(b),
-    u64 => false, |a: &u64, b: &u64| a.cmp(b),
-    i64 => false, |a: &i64, b: &i64| a.cmp(b),
-    f64 => true, |a: &f64, b: &f64| a.total_cmp(b),
-}
+/// The largest count of pairs a listing narrower than [`LARGEST_LISTING`] holds. A pair of that
+/// count or of fewer goes to the listing of the size that holds the pair, which does less work
+/// than the listing of 256 pairs does, so the two candidates of the sweep do not meet there.
+const NARROWEST_LARGEST: usize = 128;
 
 /// The program of a run: the tokens of the two baselines and the settings.
 struct Table {
     cpu: Avx512,
-    xss: Option<Xss>,
+    xss: Xss,
     settings: Settings,
 }
 
 impl Table {
-    /// `call` sorts the two arrays of `call` with `row` in `order`. A caller that holds the two
-    /// arrays and reaches for Rust builds the pairs, sorts them and writes the arrays back,
-    /// which is what the row of Rust does.
-    fn call<Key, Value, const N: usize>(
+    /// `call` sorts the two arrays of `call` with `row` in `order`. The row of Rust does what a
+    /// caller of two slices does: the row builds the pairs, sorts the pairs and writes the arrays
+    /// back.
+    fn call<K: PairKey, const N: usize>(
         &self,
         row: Row,
         order: Order,
-        call: &mut Pair<Key, Value, N>,
-    ) where
-        Key: PairOrder + KvElement<Value = Value> + XssKeyValue<Value = Value>,
-        Value: Element,
-    {
+        call: &mut Pair<K, <K as KvElement>::Value, N>,
+    ) {
+        let (keys, values) = (&mut call.keys.0, &mut call.carried.0);
         let sorted = match row {
             Row::KvDropin => {
-                sort_kv(&mut call.keys.0, &mut call.carried.0, order);
+                sort_kv(keys, values, order);
                 true
             }
-            Row::Listing => {
-                Key::sort_generated(self.cpu, &mut call.keys.0, &mut call.carried.0, order)
-            }
-            Row::Split => self.splits::<Key, Value, N>(order, call),
-            // The largest size of the family on its own: the listing of that size where it
-            // holds the pair, and the split rounds of the long-list sort above it.
-            Row::Before => {
-                let listed =
-                    Key::sort_generated(self.cpu, &mut call.keys.0, &mut call.carried.0, order);
-                listed || self.splits::<Key, Value, N>(order, call)
-            }
             Row::Rust => {
-                let mut pairs: Vec<(Key, Value)> = call
-                    .keys
-                    .0
-                    .iter()
-                    .copied()
-                    .zip(call.carried.0.iter().copied())
-                    .collect();
-                pairs.sort_unstable_by(|a, b| Key::compare(&a.0, &b.0));
-                if let Order::Descending = order {
-                    pairs.reverse();
-                }
-                for (at, (key, value)) in pairs.into_iter().enumerate() {
-                    call.keys.0[at] = key;
-                    call.carried.0[at] = value;
-                }
+                K::sort_reference(keys, values, order);
                 true
             }
             Row::Xss => {
-                let xss = self.xss.expect("the baseline ran");
-                Key::keyvalue(xss, &mut call.keys.0, &mut call.carried.0);
+                K::keyvalue(self.xss, keys, values);
                 true
             }
+            Row::Listing => K::sort_generated(self.cpu, keys, values, order),
+            Row::Split => K::sort_long_pairs(self.cpu, keys, values, order, LARGEST_LISTING),
+            Row::Before => {
+                K::sort_generated(self.cpu, keys, values, order)
+                    || K::sort_long_pairs(self.cpu, keys, values, order, LARGEST_LISTING)
+            }
         };
-        assert!(
-            sorted,
-            "{} declined {N} pairs of {}",
-            row.word(),
-            std::any::type_name::<Key>(),
-        );
-    }
-
-    /// `splits` hands a pair to the split rounds of the long-list sort, at whatever count the
-    /// rounds of the pair take it below the largest listing.
-    fn splits<Key, Value, const N: usize>(
-        &self,
-        order: Order,
-        call: &mut Pair<Key, Value, N>,
-    ) -> bool
-    where
-        Key: PairOrder + KvElement<Value = Value> + XssKeyValue<Value = Value>,
-        Value: Element,
-    {
-        Key::sort_long_pairs(
-            self.cpu,
-            &mut call.keys.0,
-            &mut call.carried.0,
-            order,
-            LARGEST_LISTING,
-        )
+        assert!(sorted, "{} declined {N} pairs", row.word());
     }
 
     /// `timed` times one row and prints it. Every row of one pair of types, count, order and
-    /// mode sorts the same pairs, because each draw starts from the same seed.
-    fn timed<Key, Value, const N: usize>(
-        &mut self,
-        element: &str,
-        row: Row,
-        order: Order,
-        mode: Mode,
-    ) where
-        Key: PairOrder + KvElement<Value = Value> + XssKeyValue<Value = Value>,
-        Value: Element + TryFrom<usize> + TryInto<usize>,
-    {
-        if row == Row::Xss && self.xss.is_none() {
-            println!(
-                "{element},{N},{},{},{},,,,,'not measured': x86-simd-sort has no \
-                 key-value sort here",
-                order_word(order),
-                row.word(),
-                mode.word(),
-            );
-            return;
-        }
-        // Intel's key-value sort answers with its own order for a float key, which takes a NaN
-        // for the greatest value of the type where design decision D3 takes it for the least, so
-        // the pairs of that row cannot be checked against ours. Every other row is checked, and
-        // that row only ever prints beside the rows that were.
-        if self.settings.shared.check && !(row == Row::Xss && Key::FLOAT) {
-            let mut entered = Pair::<Key, Value, N>::blank();
-            let seed = self.settings.shared.seed;
-            entered.draw(&mut Rng::new(seed));
-            let keys_in = entered.keys.0;
-            let wanted = expected(&keys_in, order);
+    /// mode sorts the same pairs, because each draw starts from the same seed. The check draws
+    /// every key of the type. The check of Intel's key-value sort draws ordinary keys alone,
+    /// because that sort takes a NaN for the greatest value of the type where design decision D3
+    /// takes a negative NaN for the least.
+    fn timed<K: PairKey, const N: usize>(&self, element: &str, row: Row, order: Order, mode: Mode) {
+        let (order_name, mode_name) = (order_word(order), mode.word());
+        let columns = format!("{element},{N},{order_name},{},{mode_name}", row.word());
+        let seed = self.settings.shared.seed;
+        let draw = if row == Row::Xss {
+            K::ordinary
+        } else {
+            K::random
+        };
+        let entered = Pair::drawn(&mut Rng::new(seed), draw);
+        if self.settings.shared.check {
             let mut answer = entered;
             self.call(row, order, &mut answer);
             assert!(
                 kept_every_pair(
-                    &keys_in,
-                    &wanted,
+                    &entered.keys.0,
+                    &expected(&entered.keys.0, order),
                     Some(&answer.keys.0),
                     answer.carried.0.map(position_of),
                 ),
-                "{} does not keep every pair of {N} {element} keys in {order:?} \
-                 (seed {seed:#X})",
-                row.word(),
+                "{columns} does not keep every pair (seed {seed:#X})",
             );
         }
-        let repetitions = self.settings.repetitions;
-        let empty = Pair::<Key, Value, N>::blank();
-        let mut draw = |call: &mut Pair<Key, Value, N>, rng: &mut Rng| call.draw(rng);
-        let mut sort = |call: &mut Pair<Key, Value, N>| self.call(row, order, call);
-        let mut times = timing::timed(repetitions, mode, empty, &mut draw, &mut sort);
-        let name = format!(
-            "{element} {N} {} {} {}",
-            order_word(order),
-            row.word(),
-            mode.word()
+        let mut times = timing::timed(
+            self.settings.repetitions,
+            mode,
+            entered,
+            &mut |call: &mut Pair<K, _, N>, rng: &mut Rng| *call = Pair::drawn(rng, K::random),
+            &mut |call: &mut Pair<K, _, N>| self.call(row, order, call),
         );
-        let report = timing::report(&mut times, &name, mode.word());
+        let report = timing::report(&mut times, &columns, "");
         println!(
-            "{element},{N},{},{},{},{:.3},{:.3},{:.3},{:.3},{}",
-            order_word(order),
-            row.word(),
-            mode.word(),
+            "{columns},{:.3},{:.3},{:.3},{:.3},{}",
             report.fastest,
             report.middle,
             report.spread,
-            report.fastest / f64::from(N as u32),
+            report.fastest / N as f64,
             note(&report),
         );
     }
-}
 
-/// The largest count of pairs a generated key-value listing holds. The dispatcher of a pair
-/// declines every longer pair, and the split rounds take a pair from one past it.
-const LARGEST_LISTING: usize = 256;
-
-/// The largest count of pairs a listing narrower than [`LARGEST_LISTING`] holds. A pair of that
-/// count or a shorter one goes to the listing of the size that holds it, which does less work
-/// than the listing of 256 pairs does, so the two candidates of the sweep do not meet there.
-const NARROWEST_LARGEST: usize = 128;
-
-/// `each` times every row of one count of pairs of one pair of types, in every order and mode of
-/// the run.
-fn each<Key, Value, const N: usize>(table: &mut Table, element: &str)
-where
-    Key: PairOrder + KvElement<Value = Value> + XssKeyValue<Value = Value>,
-    Value: Element + TryFrom<usize> + TryInto<usize>,
-{
-    let rows = table.settings.rows.clone();
-    let modes = table.settings.modes.clone();
-    let orders = table.settings.orders.clone();
-    for &order in &orders {
-        for &mode in &modes {
-            for &row in &rows {
-                // Intel's key-value sort answers the ascending order alone.
-                if row == Row::Xss && order == Order::Descending {
-                    continue;
+    /// `each` times every row of one count of pairs of one pair of types, in every order and
+    /// mode of the run.
+    fn each<K: PairKey, const N: usize>(&self, element: &str) {
+        for &order in &self.settings.orders {
+            for &mode in &self.settings.modes {
+                for &row in &self.settings.rows {
+                    let stands = match row {
+                        Row::KvDropin | Row::Rust => true,
+                        // Intel's key-value sort answers the ascending order alone.
+                        Row::Xss => order == Order::Ascending,
+                        // The largest listing of the family declines a longer pair, and the
+                        // rounds answer for no pair a narrower listing still holds, so neither
+                        // candidate has a row of the other's counts.
+                        Row::Listing => N <= LARGEST_LISTING,
+                        Row::Split => N > NARROWEST_LARGEST,
+                        // A call of two pairs runs one compare-exchange in the library of both
+                        // sides of the window, so the two routes of that count are one call.
+                        Row::Before => N > 2,
+                    };
+                    if stands {
+                        self.timed::<K, N>(element, row, order, mode);
+                    }
                 }
-                // The largest listing of the family holds 256 pairs and declines a longer pair,
-                // and the rounds answer for no pair a narrower listing still holds, so neither
-                // candidate has a row of the other's counts.
-                if row == Row::Listing && N > LARGEST_LISTING {
-                    continue;
-                }
-                if row == Row::Split && N <= NARROWEST_LARGEST {
-                    continue;
-                }
-                // A call of two pairs runs one compare-exchange in the library of both sides of
-                // the window, so the two routes of that count are one call.
-                if row == Row::Before && N < 3 {
-                    continue;
-                }
-                table.timed::<Key, Value, N>(element, row, order, mode);
             }
         }
     }
-}
 
-/// `walk` times one pair of types at every count of the run. The arrays of a count are a type,
-/// so the counts are named here and nowhere else.
-fn walk<Key, Value>(table: &mut Table, element: &str)
-where
-    Key: PairOrder + KvElement<Value = Value> + XssKeyValue<Value = Value>,
-    Value: Element + TryFrom<usize> + TryInto<usize>,
-{
-    let wanted = table.settings.counts.clone();
-    for &count in &wanted {
-        by_length!(count, "pairs", N => each::<Key, Value, N>(table, element);
+    /// `walk` times one pair of types at every count of the run. The arrays of a count are a
+    /// type, so the counts are named here and nowhere else.
+    fn walk<K: PairKey>(&self, element: &str) {
+        for count in (self.settings.counts.iter()).flat_map(|&(first, last)| first..=last) {
+            by_length!(count, "pairs", N => self.each::<K, N>(element);
             2, 3, 4, 5, 8, 16, 17, 32, 64, 100, 127,
             128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140,
             141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156,
@@ -434,10 +284,9 @@ where
             221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236,
             237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252,
             253, 254, 255, 256, 257, 300, 512, 513, 1_000);
+        }
     }
 }
-
-pair_types_run!(Table, walk);
 
 /// The columns the program prints.
 const HEADER: &str = "element,count,order,route,mode,fastest_ns,middle_ns,spread,ns_per_pair,\
@@ -445,17 +294,20 @@ const HEADER: &str = "element,count,order,route,mode,fastest_ns,middle_ns,spread
 
 pub(super) fn start() -> ExitCode {
     let settings = Settings::parse();
-    let token = Avx512::detect().expect("the key-value routes need the AVX-512 feature set");
-    let xss = Xss::detect(Some(token));
+    let absent = "the key-value routes need the AVX-512 feature set";
     let table = Table {
-        cpu: token,
-        xss,
+        cpu: Avx512::detect().expect(absent),
+        xss: Xss::detect().expect(absent),
         settings,
     };
     println!("{HEADER}");
-    // The rows of the largest count hold two arrays of 256 values of eight bytes each, and the
+    // The rows of the largest count hold two arrays of 1,000 values of eight bytes each, and the
     // check of a row builds a vector of their pairs beside them.
-    run_with_stack(64 << 20, move || run(table));
+    run_with_stack(64 << 20, move || {
+        for name in &table.settings.types {
+            by_type!(name, K => table.walk::<K>(name); u32, i32, f32, u64, i64, f64);
+        }
+    });
     ExitCode::SUCCESS
 }
 

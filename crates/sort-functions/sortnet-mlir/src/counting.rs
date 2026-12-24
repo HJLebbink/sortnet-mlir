@@ -99,22 +99,18 @@ trait Counter: Copy + AddAssign + From<u8> + Into<u64> {}
 impl Counter for u32 {}
 impl Counter for u64 {}
 
-/// `counted!` writes the [`Counted`] and [`Key`] impls of one type of 8 bits: the key of
-/// a value, which is the bits of the value in the order of the type, and the runs that
-/// write the slice back.
-///
-/// `$key` maps a value to the place of the value in the order of the type, and `$value`
-/// is the inverse mapping, which for a signed type flips the sign bit so that the order
-/// of the keys is the order of the type.
+/// `counted!` writes the [`Counted`] and [`Key`] impls of one type of 8 bits per pair. The key
+/// is the bits of the value with the bits of `$flip` turned, which for a signed type is the sign
+/// bit, so the order of the keys is the order of the type.
 macro_rules! counted {
-    ($ty:ty, $key:expr, $value:expr) => {
+    ($($ty:ident $flip:literal),*) => {$(
         impl Key for $ty {
             fn key(self) -> usize {
-                ($key)(self)
+                usize::from(self as u8 ^ $flip)
             }
 
             fn value(key: usize) -> Self {
-                ($value)(key)
+                (key as u8 ^ $flip) as $ty
             }
         }
 
@@ -138,15 +134,10 @@ macro_rules! counted {
                 true
             }
         }
-    };
+    )*};
 }
 
-counted!(u8, |value: u8| value as usize, |key: usize| key as u8);
-counted!(
-    i8,
-    |value: i8| ((value as u8) ^ 0x80) as usize,
-    |key: usize| ((key as u8) ^ 0x80) as i8
-);
+counted!(u8 0, i8 0x80);
 
 /// The eight types the counting sort does not take, whose long slices the split rounds of
 /// the `qsort` module or Rust's sort finish.

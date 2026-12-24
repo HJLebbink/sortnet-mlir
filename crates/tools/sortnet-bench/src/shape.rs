@@ -59,8 +59,8 @@ pub fn drawn<T: Element, const SIZE: usize>(seed: u64, shape: Shape) -> [T; SIZE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sortnet_testkit::expected;
     use sortnet_testkit::timing::SEED;
+    use sortnet_testkit::{agree, expected};
 
     /// A nearly sorted array holds the values of the sorted array that one seed draws,
     /// and all but a few of the values stand at their places in the sorted array: a swap
@@ -71,50 +71,22 @@ mod tests {
         let nearly = drawn::<u32, 1_000>(SEED, Shape::NearlySorted);
         let mut again = nearly;
         again.sort_unstable();
-        assert_eq!(
-            again, sorted,
-            "the nearly sorted array of seed {SEED:#X} holds other values than the sorted one"
-        );
+        assert_eq!(again, sorted, "seed {SEED:#X}");
         let moved = nearly.iter().zip(&sorted).filter(|(a, b)| a != b).count();
         let swaps = 1_000 / SWAP_EVERY;
-        assert!(
-            (1..=2 * swaps).contains(&moved),
-            "the nearly sorted array of seed {SEED:#X} moved {moved} values, not 1 to {}",
-            2 * swaps
-        );
+        assert!((1..=2 * swaps).contains(&moved), "seed {SEED:#X}: {moved}");
     }
 
-    /// The array a row times comes from the seed of the run: one seed draws one array, a
-    /// second run of that seed draws the same one, and another seed draws another.
+    /// The array a row times comes from the seed of the run: one seed draws one array, and
+    /// another seed draws another.
     #[test]
     fn the_timed_array_of_a_row_comes_from_the_seed_of_the_run() {
         let first = drawn::<u32, 64>(SEED, Shape::Random);
-        let again = drawn::<u32, 64>(SEED, Shape::Random);
-        let other = drawn::<u32, 64>(SEED + 1, Shape::Random);
-        assert!(
-            first.iter().zip(&again).all(|(&one, &two)| one == two),
-            "seed {SEED:#X} drew two arrays of 64 values of u32 that differ"
-        );
-        assert!(
-            !first.iter().zip(&other).all(|(&one, &two)| one == two),
-            "seed {SEED:#X} and seed {:#X} drew the same 64 values of u32",
-            SEED + 1
-        );
-    }
-
-    /// The two ordered shapes draw an array that already reads in the order their names
-    /// say, which is the array a caller hands a sort that has sorted it before.
-    #[test]
-    fn the_ordered_shapes_draw_an_array_that_reads_in_their_order() {
-        let sorted = drawn::<u32, 64>(SEED, Shape::Sorted);
-        assert!(
-            sorted.windows(2).all(|pair| pair[0] <= pair[1]),
-            "the sorted shape drew 64 values of u32 that do not read in order"
-        );
-        let reversed = drawn::<u32, 64>(SEED, Shape::Reversed);
-        assert!(
-            reversed.windows(2).all(|pair| pair[0] >= pair[1]),
-            "the reversed shape drew 64 values of u32 that do not read in the other order"
+        assert_eq!(first, drawn::<u32, 64>(SEED, Shape::Random), "{SEED:#X}");
+        assert_ne!(
+            first,
+            drawn::<u32, 64>(SEED + 1, Shape::Random),
+            "{SEED:#X}"
         );
     }
 
@@ -134,12 +106,10 @@ mod tests {
             (Shape::Sorted, Order::Ascending),
             (Shape::Reversed, Order::Descending),
         ] {
-            let wanted = expected(&random, order);
             let ordered = drawn::<T, N>(SEED, shape);
             assert!(
-                ordered.iter().zip(&wanted).all(|(&a, &b)| T::same(a, b)),
-                "the {} shape of {N} values does not hold the random values of seed {SEED:#X} \
-                 in order",
+                agree(&ordered, &expected(&random, order)),
+                "{} shape of {N} values, seed {SEED:#X}",
                 shape.word(),
             );
         }

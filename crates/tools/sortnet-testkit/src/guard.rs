@@ -37,8 +37,8 @@
 
 use std::ops::Range;
 
-use crate::Rng;
-use crate::{Element, Order, agree, expected};
+use crate::timing::SEED;
+use crate::{Element, Order, Rng, agree, expected};
 
 /// The guard values [`Guarded`] lays on each side of the answer of a listing.
 pub const GUARDS: usize = 8;
@@ -53,15 +53,9 @@ pub fn first_moved<T: Element>(
     after: &[T],
     written: &[Range<usize>],
 ) -> Option<usize> {
-    for (at, (was, now)) in before.iter().zip(after).enumerate() {
-        if written.iter().any(|block| block.contains(&at)) {
-            continue;
-        }
-        if !T::same(*was, *now) {
-            return Some(at);
-        }
-    }
-    None
+    (0..before.len()).find(|&at| {
+        !written.iter().any(|block| block.contains(&at)) && !T::same(before[at], after[at])
+    })
 }
 
 /// `Guarded` holds the answer of a listing between two runs of guard values. The
@@ -117,15 +111,8 @@ impl<T: Element> Guarded<T> {
     /// no longer holds what the draw left there, and nothing when both guards still
     /// hold it.
     pub fn first_moved(&self) -> Option<usize> {
-        let front = first_moved(&self.before[..GUARDS], &self.memory[..GUARDS], &[]);
-        front.or_else(|| {
-            first_moved(
-                &self.before[GUARDS + self.kept..],
-                &self.memory[GUARDS + self.kept..],
-                &[],
-            )
-            .map(|index| index + GUARDS + self.kept)
-        })
+        let answers = GUARDS..GUARDS + self.kept;
+        first_moved(&self.before, &self.memory, std::slice::from_ref(&answers))
     }
 
     /// `between` returns the values between the two guards, which are the ones the
@@ -171,8 +158,7 @@ pub struct Pages {
 impl Pages {
     /// `reserve` takes one committed page and the reserved page behind it.
     pub fn reserve() -> Pages {
-        let page_bytes = os::page_bytes();
-        Pages::reserve_room(page_bytes)
+        Pages::reserve_room(1)
     }
 
     /// `reserve_room` takes the `room` bytes as whole committed pages, with the
@@ -299,31 +285,37 @@ impl Pages {
         })
     }
 
-    /// `check_sort` copies `input` to `edge` of the room and asks `sort` to sort the copy in
+    /// `check_sort` copies `input`, the values of a `shape`, to `edge` of the room and asks `sort` to sort the copy in
     /// `order`. The answer has to be the answer of the reference sort. An access past the
     /// edge stops the run on the reserved page, and a write beside the slice on the other
     /// side changes a byte of the fill. `sort` returns whether the sort takes the length.
     pub fn check_sort<T: Element>(
         &mut self,
         edge: Edge,
+        shape: &str,
         input: &[T],
         order: Order,
         sort: impl FnOnce(&mut [T], Order) -> bool,
     ) {
         const FILL: u8 = 0xA5;
-        let what = format!("{} values of {}", input.len(), std::any::type_name::<T>());
+        let (count, name) = (input.len(), std::any::type_name::<T>());
+        let what =
+            format!("{count} {shape} values of {name} in {order:?} at the {edge:?} of the room");
         self.fill(FILL);
         let values = self.slice_at::<T>(input.len(), edge);
         values.copy_from_slice(input);
         assert!(sort(values, order), "the sort takes no {what}");
         assert!(
             agree(values, &expected(input, order)),
-            "{what} in {order:?}"
+            "{what} (seed {SEED:#X}):\ninput  {input:?}\nresult {values:?}"
         );
         let start = values.as_ptr().addr();
         let written = start..start + size_of_val(values);
         let beside = self.untouched_outside::<u8>(&[written], FILL);
-        assert_eq!(beside, None, "a byte beside {what} changed");
+        assert_eq!(
+            beside, None,
+            "a byte beside {what} changed (seed {SEED:#X})"
+        );
     }
 
     /// `block_start` returns the address [`Pages::at_the_end`] of the same type puts
@@ -381,14 +373,9 @@ mod os {
     const PAGE_NOACCESS: u32 = 0x01;
     const PAGE_READWRITE: u32 = 0x04;
 
-    /// The bytes of one page of the Windows memory manager. Every Windows build this
-    /// project has run on sizes a page at this count, whatever its hardware.
-    const PAGE_BYTES: usize = 4096;
-
-    /// The bytes of one page of the Windows memory manager. The calls below always take
-    /// that size, whatever the machine.
+    /// The bytes of one page of the Windows memory manager, whatever the machine.
     pub(super) fn page_bytes() -> usize {
-        PAGE_BYTES
+        4096
     }
 
     pub(super) fn reserve_pages(page_bytes: usize, pages: usize) -> *mut u8 {
@@ -452,11 +439,20 @@ mod os {
     const PROT_READ: i32 = 0x1;
     const PROT_WRITE: i32 = 0x2;
     const MAP_PRIVATE: i32 = 0x02;
-    const MAP_ANONYMOUS: i32 = 0x20;
-    /// The name `sysconf` answers with the bytes of one page. The kernel of the Arm
-    /// machines these listings run on answers to this name; the size it gives back is
-    /// the kernel's choice, 4096 bytes or 64 KiB.
-    const SC_PAGESIZE: i32 = 30;
+    /// The flag of memory without a file. The kernel of Apple has another number for the
+    /// flag, and for the name below, than Linux has.
+    const MAP_ANONYMOUS: i32 = if cfg!(target_vendor = "apple") {
+        0x1000
+    } else {
+        0x20
+    };
+    /// The name that `sysconf` answers with the bytes of one page. The kernel chooses the
+    /// size: 4096 bytes, 16 KiB or 64 KiB.
+    const SC_PAGESIZE: i32 = if cfg!(target_vendor = "apple") {
+        29
+    } else {
+        30
+    };
 
     /// The bytes of one page as this kernel sizes them. An Arm kernel may size a page at
     /// 64 KiB, which is why the guard asks instead of trusting a constant.
@@ -509,5 +505,82 @@ mod os {
         // SAFETY: base names the pages this module mapped.
         let freed = unsafe { munmap(base, bytes) };
         assert_eq!(freed, 0, "the pages of the guard were not released");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+
+    /// The two reads of a block find a changed value beside the block, and pass over a value
+    /// that changed inside the block.
+    #[test]
+    fn a_write_beside_an_answer_is_found() {
+        let (before, written) = ([1_u32, 2, 3, 4], 1..3);
+        for at in 0..before.len() {
+            let mut after = before;
+            after[at] = 0;
+            let moved = first_moved(&before, &after, std::slice::from_ref(&written));
+            assert_eq!(moved, (!written.contains(&at)).then_some(at));
+        }
+        let mut buffer = Guarded::<u32>::new(&mut Rng::new(SEED), 2);
+        for value in buffer.answers::<2>() {
+            *value = !*value;
+        }
+        assert_eq!(buffer.first_moved(), None);
+        for at in [GUARDS + 2, GUARDS - 1] {
+            buffer.memory[at] = !buffer.memory[at];
+            assert_eq!(buffer.first_moved(), Some(at));
+        }
+    }
+
+    /// `read_past` reads the value beside a slice that stands against `edge` of a room.
+    fn read_past(edge: Edge) {
+        let mut pages = Pages::reserve_beside::<u64>(8, edge);
+        let values = pages.slice_at::<u64>(8, edge).as_ptr();
+        let beside = match edge {
+            Edge::End => values.wrapping_add(8),
+            Edge::Start => values.wrapping_sub(1),
+        };
+        // SAFETY: none. The address stands on the reserved page, and the check is that the
+        // process ends here.
+        let value = unsafe { beside.read_volatile() };
+        panic!("the reserved page holds {value}");
+    }
+
+    #[test]
+    #[ignore = "reads a reserved page on purpose, which stops the process"]
+    fn a_read_past_the_end() {
+        read_past(Edge::End);
+    }
+
+    #[test]
+    #[ignore = "reads a reserved page on purpose, which stops the process"]
+    fn a_read_before_the_start() {
+        read_past(Edge::Start);
+    }
+
+    /// The reserved page stops a process that reads one value past an edge, which is what every
+    /// check of a room rests on. Each read runs in a process that the check starts, and that
+    /// process ends before the test harness prints a result.
+    #[test]
+    fn an_access_past_an_edge_stops_the_process() {
+        let program = std::env::current_exe().expect("the test program has a path");
+        for name in ["a_read_past_the_end", "a_read_before_the_start"] {
+            let name = format!("guard::tests::{name}");
+            let run = Command::new(&program)
+                .args(["--ignored", "--exact", &name])
+                .output();
+            let run = run.expect("the test program starts");
+            let text = String::from_utf8_lossy(&run.stdout);
+            assert!(
+                text.contains("running 1 test"),
+                "{name} did not run: {text}"
+            );
+            let ended = !run.status.success() && !text.contains("test result");
+            assert!(ended, "{name} came back: {text}");
+        }
     }
 }

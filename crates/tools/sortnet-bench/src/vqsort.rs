@@ -3,6 +3,8 @@
 //! two modules of the benchmark that may use unsafe code
 //! (`docs/design-rules.md` rule 10).
 
+use std::sync::LazyLock;
+
 use sortnet_mlir::Neon;
 
 unsafe extern "C" {
@@ -21,27 +23,30 @@ pub struct Vqsort {
 }
 
 impl Vqsort {
-    /// `detect` returns the token when the processor runs the library. It prints
+    /// `detect` returns the token when the processor runs the library. The first call prints
     /// on standard error the copy of the sort that a call reaches, because the
     /// library keeps one per instruction set and chooses one at run time, so a
     /// row says which code of the library it timed.
-    pub fn detect(neon: Option<Neon>) -> Option<Vqsort> {
-        // SAFETY: the call takes no argument and no reference and only reads the
-        // processor's own registers.
-        let float64 = unsafe { vqsort_have_float64() };
-        let vqsort = Vqsort { float64 };
-        neon.map(|_| {
-            // SAFETY: the two calls take no argument and no reference, and each
-            // returns a literal of the library itself.
-            let (target, targets) = unsafe { (vqsort_target(), vqsort_target_names()) };
-            eprintln!(
-                "highway-vqsort runs the {} code of the library, which was built for \
+    pub fn detect() -> Option<Vqsort> {
+        static FOUND: LazyLock<Option<Vqsort>> = LazyLock::new(|| {
+            // SAFETY: the call takes no argument and no reference and only reads the
+            // processor's own registers.
+            let float64 = unsafe { vqsort_have_float64() };
+            let vqsort = Vqsort { float64 };
+            Neon::detect().map(|_| {
+                // SAFETY: the two calls take no argument and no reference, and each
+                // returns a literal of the library itself.
+                let (target, targets) = unsafe { (vqsort_target(), vqsort_target_names()) };
+                eprintln!(
+                    "highway-vqsort runs the {} code of the library, which was built for \
                  the {} it found here.",
-                name(target),
-                name(targets)
-            );
-            vqsort
-        })
+                    name(target),
+                    name(targets)
+                );
+                vqsort
+            })
+        });
+        *FOUND
     }
 }
 
@@ -58,7 +63,8 @@ fn name(pointer: *const std::ffi::c_char) -> String {
         .into_owned()
 }
 
-/// An element type, and whether the library sorts it on this processor.
+/// An element type, and whether the library sorts the type on this processor. The library has no
+/// sort for a type that leaves the two functions out.
 pub trait VqsortElement: Sized {
     /// The greatest length that the library sorts with sorting networks alone at registers of
     /// 128 bits, which is `BaseCaseNumLanes` in the sources of the library: 16 rows of one
@@ -69,10 +75,14 @@ pub trait VqsortElement: Sized {
         if lanes < 4 { 8 * lanes } else { 16 * lanes }
     };
     /// `supported` tells whether `sort` may be called with `vqsort`.
-    fn supported(vqsort: Vqsort) -> bool;
+    fn supported(_: Vqsort) -> bool {
+        false
+    }
     /// `sort` sorts `values` in place, in ascending order. It panics for a
     /// type that `supported` rejects.
-    fn sort(vqsort: Vqsort, values: &mut [Self]);
+    fn sort(_: Vqsort, _: &mut [Self]) {
+        unreachable!("Highway's VQSort has no sort for the type");
+    }
 }
 
 /// `vqsort_element!` writes the declaration of one `vqsort_*` of the wrapper and
@@ -113,20 +123,10 @@ vqsort_element!(i64, vqsort_i64, false);
 vqsort_element!(u64, vqsort_u64, false);
 vqsort_element!(f64, vqsort_f64, true);
 
-/// The types the library has no sort for, which therefore have no row.
-macro_rules! no_vqsort_element {
-    ($($ty:ty),*) => {$(
-        impl VqsortElement for $ty {
-            fn supported(_: Vqsort) -> bool {
-                false
-            }
-            fn sort(_: Vqsort, _: &mut [Self]) {
-                panic!("Highway's VQSort has no sort for {}", stringify!($ty));
-            }
-        }
-    )*};
-}
 // The library has no sort for a key of eight bits. Its half-float sort takes a
 // `float16_t` of the library itself, so the `f16` and `bf16` functions have no
 // row of the library and are timed against Rust's sort alone.
-no_vqsort_element!(i8, u8, sortnet_mlir::BF16, sortnet_mlir::F16);
+impl VqsortElement for i8 {}
+impl VqsortElement for u8 {}
+impl VqsortElement for sortnet_mlir::BF16 {}
+impl VqsortElement for sortnet_mlir::F16 {}

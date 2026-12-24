@@ -4,7 +4,7 @@
 //! The program times every generated sort function at every CPU feature set the processor
 //! has, Rust's own sort as the baseline, and Intel's x86-simd-sort
 //! (`third_party/x86-simd-sort`) as the fastest known AVX-512 code. One CSV row names one
-//! function, one implementation and one mode, with the columns of [`header`], and the
+//! function, one implementation and one mode, with the columns of [`columns::MEASURED`], and the
 //! progress of the run goes to stderr. xtask adds the columns that describe the run, such
 //! as the commit.
 //!
@@ -28,24 +28,22 @@
 //!   is the floor of the code, and the spread of the repetitions is the spread of
 //!   the row.
 //! - `--lengths A-B` replaces the rows of the generated sizes with the rows of every
-//!   length in that closed range: the drop-in sort, Rust's sort and Intel's library of the
-//!   first `length` values of an array of the size that holds the values. `--filter` reads
-//!   the name of such a row as `--filter` reads the name of a plain sort.
+//!   length in that closed range: the drop-in sort, Rust's sort and the vector library of the
+//!   architecture, on the first `length` values of an array of the size that holds the values.
+//!   `--filter` reads the name of such a row as `--filter` reads the name of a plain sort.
 //! - `--seed N` draws the random input of the checks and the timed arrays of the run from the
 //!   seed `N`, a decimal number or a hexadecimal number that starts with `0x`. A run without
 //!   the option draws from `SEED`, so two runs of one command sort identical arrays.
 
+use std::collections::HashSet;
 use std::process::ExitCode;
 
-use sortnet_mlir::Aligned;
-use sortnet_mlir::{BF16, F16};
+use sortnet_mlir::{Aligned, BF16, F16};
 use sortnet_testkit::timing::{self, Mode, REPETITIONS};
-use sortnet_testkit::{Element, Order, Rng, order_word};
+use sortnet_testkit::{Element, Order, Rng, columns, order_word};
 
-#[cfg(all(sortnet_asm_arm, highway_vqsort))]
-use crate::vqsort::{Vqsort, VqsortElement};
-#[cfg(sortnet_asm_x86)]
-use crate::xss::{Xss, XssElement};
+use crate::args;
+use crate::library::{self, Sorts, Token};
 
 /// The key-value rows of design decision D18 and the baselines of the family. The family
 /// has a listing at every CPU feature set that builds the key of the family, so the rows
@@ -55,84 +53,16 @@ use crate::xss::{Xss, XssElement};
 #[path = "kv.rs"]
 mod kv;
 
-use crate::args;
-
-/// The rows of `--lengths`: the drop-in sort of design decision D21, Rust's sort and
-/// Intel's library at a length the run names, each on the array of the size that holds
-/// that length.
+/// The rows of `--lengths`: the drop-in sort of design decision D21, Rust's sort and the
+/// vector library of the architecture at a length the run names, each on the array of the
+/// size that holds that length.
 #[path = "lengths.rs"]
 mod lengths;
 
-/// The columns of the program, in the order that the program prints the columns. `cargo
-/// xtask bench` finds the columns by name: the list is
-/// [`sortnet_testkit::columns::MEASURED`], which the runner that stores the rows reads the
-/// columns back by, so the header and the reader cannot fall apart. All four times come
-/// from one set of repetitions of the row: `min_ns` is the fastest repetition and
-/// `median_ns` the middle one, and `mean_ns` and `sd_ns` are the mean and the sample
-/// standard deviation of the repetitions. Dividing `sd_ns` by the square root of the
-/// number of repetitions gives the standard error of the mean, which is what a comparison
-/// of two rows needs.
-fn header() -> String {
-    sortnet_testkit::columns::header(&sortnet_testkit::columns::MEASURED)
-}
+/// The timed functions of a list, by name.
+type Functions = &'static [(&'static str, fn(&mut Bench))];
 
-/// The fields and the initializers that hold the capability tokens of a run, which every
-/// program of the crate shares beside the fields of the program.
-#[macro_use]
-#[path = "feature_sets.rs"]
-mod feature_sets;
-
-/// `xss_fill!` fills the field of Intel's library, which asks the AVX-512 token because
-/// the build of the library uses AVX-512 instructions too.
-#[cfg(sortnet_asm_x86)]
-macro_rules! xss_fill {
-    ($feature_sets:ident) => {
-        $feature_sets.xss = Xss::detect($feature_sets.avx512);
-    };
-}
-
-/// `vqsort_fill!` fills the field of Google Highway's `VQSort`, which asks the NEON token
-/// because the build of the library uses NEON instructions too, and stands only where
-/// `build.rs` compiled the library.
-#[cfg(sortnet_asm_arm)]
-macro_rules! vqsort_fill {
-    ($feature_sets:ident) => {
-        #[cfg(highway_vqsort)]
-        {
-            $feature_sets.vqsort = Vqsort::detect($feature_sets.neon);
-        }
-    };
-}
-
-feature_sets! {
-    struct FeatureSets;
-
-    /// The CPU feature sets that the processor has. A processor has the x86 listings, the
-    /// Arm listings, or neither, so a build names the feature sets whose listings the
-    /// architecture of the build runs, and Rust's sort is the baseline everywhere. AVX-512
-    /// FP16 adds the instructions that compare `f16` and AVX10.2 the instructions that
-    /// compare `bf16`, so only the two feature sets have listings of the two 16-bit floats
-    /// (design decision D3).
-    x86 [avx512, avx512fp16, avx102, avx2, sse42]
-        fields {
-            /// Intel's x86-simd-sort, the baseline of the architecture.
-            xss: Option<Xss>,
-        }
-        fill xss_fill
-
-    /// The two Arm feature sets of design decision D23. NEON is the baseline of the
-    /// architecture, and SVE2 is the further feature that the listings of SVE2 need.
-    /// `vqsort` is the baseline of design decision D23 that the library of Google Highway
-    /// gives, which `build.rs` compiles only against a checkout of the library.
-    arm [neon, sve2]
-        fields {
-            #[cfg(highway_vqsort)]
-            vqsort: Option<Vqsort>,
-        }
-        fill vqsort_fill
-}
-
-/// The settings of a run and the random generator of the run.
+/// The settings of a run, the random generator of the checks, and the rows printed so far.
 struct Bench {
     /// The `--filter` pattern and the `--repetitions` count, read from the command
     /// line by the module that every program of the crate shares.
@@ -142,9 +72,49 @@ struct Bench {
     /// of the sizes, which is what `cargo xtask bench` times.
     lengths: Option<(usize, usize)>,
     rng: Rng,
+    /// The names of the printed rows.
+    printed: HashSet<String>,
+}
+
+/// `named` returns the name of a row: the five columns that identify a measurement, with a
+/// space between two columns.
+fn named(element: &str, length: usize, order: Order, implementation: &str, mode: Mode) -> String {
+    let (order, mode) = (order_word(order), mode.word());
+    format!("{element} {length} {order} {implementation} {mode}")
+}
+
+/// `printed` returns the printed line of the row that [`named`] names `row`: a comma in place of
+/// each space, and the four times of `report` behind the name.
+fn printed(row: &str, report: &timing::Report) -> String {
+    format!(
+        "{},{}",
+        row.replace(' ', ","),
+        columns::times(report).join(",")
+    )
 }
 
 impl Bench {
+    /// `new` returns the run that the command line `line` asks for.
+    fn new(line: Line) -> Bench {
+        let args = line.args.repeat(REPETITIONS);
+        Bench {
+            rng: Rng::new(args.seed),
+            args,
+            lengths: line.lengths,
+            printed: HashSet::new(),
+        }
+    }
+
+    /// `run` calls every function of `functions` whose name the filter selects.
+    fn run(&mut self, functions: Functions) {
+        for (name, function) in functions {
+            if self.args.selects(name) {
+                eprintln!("{name}");
+                function(self);
+            }
+        }
+    }
+
     /// `measure` times `sort` in `mode` and prints one row. The function is never inlined,
     /// so the timing loop of each sort compiles as a small function of the sort.
     ///
@@ -165,15 +135,10 @@ impl Bench {
         mode: Mode,
         mut sort: impl FnMut(&mut Aligned<[T; N]>),
     ) {
-        assert!(
-            length <= N,
-            "{implementation} sorts {length} {element}, which an array of {N} cannot hold"
-        );
-        let word = order_word(order);
-        let name = format!("{element} {length} {word} {implementation}");
+        let row = named(element, length, order, implementation, mode);
         // The run of `--lengths` has no function name to select a row by, so the filter
         // reads the name of each row, the way the printed rows of a run read back.
-        if self.lengths.is_some() && !self.args.selects(&format!("{name} {}", mode.word())) {
+        if self.lengths.is_some() && !self.args.selects(&row) {
             return;
         }
         if let Err(problem) = timing::check(&mut self.rng, order, length, |array| {
@@ -182,31 +147,75 @@ impl Bench {
             values.0
         }) {
             panic!(
-                "{implementation} does not sort {length} {element} in the order of {word}: {problem}"
+                "{row} does not sort (seed {:#X}): {problem}",
+                self.args.seed
             );
         }
-        let repetitions = self.args.repetitions;
+        let empty = Aligned([T::zero_one(false); N]);
+        let draw = |values: &mut Aligned<[T; N]>, rng: &mut Rng| {
+            values.0[..length].fill_with(|| T::random(rng));
+        };
+        self.time(&row, mode, empty, draw, sort);
+    }
+
+    /// `time` times `sort` in `mode` on the arrays that `draw` fills, and prints the row
+    /// named `row`. Two rows of one name would overwrite each other in the results file, so
+    /// the second one stops the run.
+    fn time<A: Copy>(
+        &mut self,
+        row: &str,
+        mode: Mode,
+        empty: A,
+        mut draw: impl FnMut(&mut A, &mut Rng),
+        mut sort: impl FnMut(&mut A),
+    ) {
+        assert!(self.printed.insert(row.to_string()), "{row} stands twice");
         // Every row starts at the seed of the run, so the implementations of one array type
         // sort equal arrays, and another `--seed` times other arrays.
         let mut arrays = Rng::new(self.args.seed);
-        let mut draw = |values: &mut Aligned<[T; N]>, _: &mut Rng| {
-            for place in values.0[..length].iter_mut() {
-                *place = T::random(&mut arrays);
-            }
-        };
-        let empty = Aligned([T::zero_one(false); N]);
+        let mut draw = |array: &mut A, _: &mut Rng| draw(array, &mut arrays);
+        let repetitions = self.args.repetitions;
         let mut times = timing::timed(repetitions, mode, empty, &mut draw, &mut sort);
-        let report = timing::report(&mut times, &name, mode.word());
-        println!(
-            "{}",
-            sortnet_testkit::columns::printed_row(
-                element,
-                length,
-                word,
-                implementation,
-                mode.word(),
-                &report
-            )
+        println!("{}", printed(row, &timing::report(&mut times, row, "")));
+    }
+
+    /// `measure_library` times the vector library of the architecture on the first `length`
+    /// values of an array of `N` of `T`, in ascending order, where the library sorts the
+    /// type. The build may hold no library, and the processor may not run the library. The
+    /// latency mode has a row up to the network limit of the library alone.
+    fn measure_library<T: Element + Sorts, const N: usize>(
+        &mut self,
+        element: &str,
+        length: usize,
+    ) {
+        let Some(library) = Token::detect().filter(|&library| T::supported(library)) else {
+            return;
+        };
+        for mode in [Mode::Throughput, Mode::Latency] {
+            if mode.suits(length, T::NETWORK_LIMIT) {
+                self.measure::<T, N>(
+                    element,
+                    length,
+                    library::WORD,
+                    Order::Ascending,
+                    mode,
+                    |values| <T as Sorts>::sort(library, &mut values.0[..length]),
+                );
+            }
+        }
+    }
+
+    /// `measure_rust` times Rust's sort of the first `length` values of an array of `N` of
+    /// `T`, in ascending order. The time depends on the input, and the latency mode sorts an
+    /// array that the call before already left sorted, so the row is a throughput row.
+    fn measure_rust<T: Element, const N: usize>(&mut self, element: &str, length: usize) {
+        self.measure::<T, N>(
+            element,
+            length,
+            "rust-sort_unstable",
+            Order::Ascending,
+            Mode::Throughput,
+            |values| T::reference(&mut values.0[..length]),
         );
     }
 }
@@ -219,104 +228,65 @@ impl Bench {
 /// to optimize one function that holds all of the listings.
 ///
 /// The drop-in sort `sortnet-sort` is timed for both orders, at every size that has the
-/// masked listing of the AVX-512 feature set, which the last word of the line says. The drop-in sort takes the order as an argument and the length
-/// from the slice, and picks the smallest generated size that holds the length.
+/// masked listing of the AVX-512 feature set, which the last word of the line says. The
+/// drop-in sort takes the order as an argument and the length from the slice, and picks the
+/// smallest generated size that holds the length. The time of the drop-in sort depends on
+/// the input, as the time of Rust's sort does, so both have a throughput row alone.
 ///
-/// Rust's sort is timed once per element type and size, for the ascending order.
-///
-/// The drop-in sort and Rust's sort are timed in the throughput mode only: the time of
-/// both sorts depends on the input, and the latency mode sorts input that is already
-/// sorted after the first call.
-/// x86-simd-sort is timed for the ascending order: in both modes at the sizes that the library
-/// sorts with sorting networks only, whose time does not depend on the input, and in the
-/// throughput mode alone at the greater sizes.
-///
-/// The rows of the Arm feature sets of design decision D23 differ from the rows of the
-/// x86 feature sets only in the feature set that the rows name.
-/// Google Highway's `VQSort` has a row on Arm too, timed like x86-simd-sort: the
-/// ascending order, in the modes of the same rule, for the eight types the library sorts
-/// (`crates/tools/sortnet-bench/src/vqsort.rs`).
+/// Rust's sort and the vector library of the architecture are timed once per element type
+/// and size, for the ascending order.
 macro_rules! sort_functions {
-    ($($method:ident, $ty:ty, $n:literal, $order:ident, [$($feature_set:ident),* $(,)?], $drop_in:ident;)*) => {
+    ($($method:ident, $ty:ty, $n:literal, $order:ident, [$($feature_set:ident),* $(,)?],
+       $drop_in:ident;)*) => {
         $(
-            fn $method(bench: &mut Bench, feature_sets: &FeatureSets) {
-                    let element = stringify!($ty);
-                    let order = Order::$order;
-                    if let Order::Ascending = order {
-                        bench.measure::<$ty, $n>(
-                            element,
-                            $n,
-                            "rust-sort_unstable",
-                            order,
-                            Mode::Throughput,
-                            |values| <$ty as Element>::reference(&mut values.0),
-                        );
-                    }
-                    bench_drop_in!(bench, feature_sets, $ty, $n, element, order, $order, $drop_in);
-                    for mode in [Mode::Throughput, Mode::Latency] {
-                        // On AArch64 Linux the arms of `bench_row!` for x86 feature
-                        // sets expand to nothing, so a function with x86 listings
-                        // alone would leave both names unread.
-                        let _ = (&*feature_sets, mode);
-                        $(bench_row!(bench, feature_sets, $ty, $n, element, order, mode, $method, $feature_set);)*
-                        #[cfg(sortnet_asm_x86)]
-                        if let (Some(xss), Order::Ascending) = (feature_sets.xss, order) {
-                            if <$ty as XssElement>::supported(xss)
-                                && mode.suits($n, <$ty as XssElement>::NETWORK_LIMIT)
-                            {
-                                bench.measure::<$ty, $n>(element, $n, "x86-simd-sort", order, mode, |values| <$ty as XssElement>::sort(xss, &mut values.0));
-                            }
-                        }
-                        #[cfg(all(sortnet_asm_arm, highway_vqsort))]
-                        if let (Some(vqsort), Order::Ascending) = (feature_sets.vqsort, order) {
-                            if <$ty as VqsortElement>::supported(vqsort)
-                                && mode.suits($n, <$ty as VqsortElement>::NETWORK_LIMIT)
-                            {
-                                bench.measure::<$ty, $n>(element, $n, "highway-vqsort", order, mode, |values| <$ty as VqsortElement>::sort(vqsort, &mut values.0));
-                            }
-                        }
-                    }
+            fn $method(bench: &mut Bench) {
+                let (element, order) = (stringify!($ty), Order::$order);
+                if order == Order::Ascending {
+                    bench.measure_rust::<$ty, $n>(element, $n);
+                }
+                $drop_in!(bench.measure::<$ty, $n>(
+                    element,
+                    $n,
+                    "sortnet-sort",
+                    order,
+                    Mode::Throughput,
+                    |values| sortnet_mlir::sort(&mut values.0, Order::$order),
+                ));
+                for mode in [Mode::Throughput, Mode::Latency] {
+                    // A target that assembles none of the listings of a function reads no
+                    // mode here.
+                    let _ = mode;
+                    $(sortnet_testkit::offer_at!(
+                        $feature_set,
+                        on_target bench_row!((bench, $ty, $n, element, order, mode, $method))
+                    );)*
+                }
+                if order == Order::Ascending {
+                    bench.measure_library::<$ty, $n>(element, $n);
+                }
             }
         )*
 
         /// Every generated sort function, by name.
-        const FUNCTIONS: &[(&str, fn(&mut Bench, &FeatureSets))] = &[$((stringify!($method), $method)),*];
+        const FUNCTIONS: Functions = &[$((stringify!($method), $method)),*];
     };
 }
 
-/// `bench_row!` writes the two timed calls of one function at one CPU feature set, and
-/// names the feature set in the `implementation` column. The table of
-/// `sortnet_testkit::offer_at` gives the token type of the word the generated list
-/// carries, so a function is timed at the feature sets of the function alone: a method
-/// that the crate of the feature set does not declare does not exist, and a word the
-/// table lacks is a compile error.
-macro_rules! bench_row {
-    ($bench:expr, $feature_sets:expr, $ty:ty, $n:literal, $element:expr, $order:expr, $mode:expr,
-     $method:ident, $feature_set:ident) => {
-        sortnet_testkit::offer_at!(
-            $feature_set,
-            on_target bench_row_body!((
-                $bench, $feature_sets, $ty, $n, $element, $order, $mode, $method
-            ))
-        );
-    };
-}
-
-/// `bench_row_body!` times the listing of one feature set whose field of `FeatureSets`
-/// holds the token that proves the processor runs the feature set of the token. The name
-/// of the row is the word that the generated list carries, after the name of the program,
-/// so one word names a listing, a row, and the `--filter` pattern that selects the row.
-/// `sortnet_testkit::columns::listing_implementation` gives that name, which is how
+/// `bench_row!` times the listing of one feature set, where the processor runs the feature
+/// set. The table of `sortnet_testkit::offer_at` gives the token type of the word that the
+/// generated list carries, and a word the table lacks is a compile error. One word names a
+/// listing, a row, and the `--filter` pattern that selects the row:
+/// `sortnet_testkit::columns::listing_implementation` gives the name of the row, which is how
 /// `cargo xtask bench` looks the rows of a feature set up in the table of the run.
-macro_rules! bench_row_body {
+macro_rules! bench_row {
     ($token:path, $word:ident,
-     ($bench:expr, $feature_sets:expr, $ty:ty, $n:literal, $element:expr, $order:expr,
-      $mode:expr, $method:ident)) => {
-        if let Some(token) = $feature_sets.$word {
+     ($bench:ident, $ty:ty, $n:literal, $element:ident, $order:ident, $mode:ident,
+      $method:ident)) => {
+        if let Some(token) = <$token>::detect() {
             $bench.measure::<$ty, $n>(
                 $element,
                 $n,
-                &sortnet_testkit::columns::listing_implementation(stringify!($word)),
+                &columns::listing_implementation(stringify!($word)),
                 $order,
                 $mode,
                 |values| token.$method(values),
@@ -325,26 +295,18 @@ macro_rules! bench_row_body {
     };
 }
 
-/// `bench_drop_in!` writes the row of the drop-in sort of design decision D21, for
-/// the functions that have the masked listing of the AVX-512 feature set. The word `no_drop_in` writes nothing: the two 16-bit
-/// floats reach the drop-in dispatcher no further than Rust's sort, because no listing of
-/// the two 16-bit floats carries a mask.
-macro_rules! bench_drop_in {
-    ($bench:ident, $feature_sets:ident, $ty:ty, $n:literal, $element:expr, $order:expr,
-     $sort_order:ident, drop_in) => {
-        $bench.measure::<$ty, $n>(
-            $element,
-            $n,
-            "sortnet-sort",
-            $order,
-            Mode::Throughput,
-            |values| {
-                sortnet_mlir::sort(&mut values.0, sortnet_mlir::Order::$sort_order);
-            },
-        );
+/// `drop_in!` writes the row of the drop-in sort of design decision D21, for a function that
+/// has the masked listing of the AVX-512 feature set.
+macro_rules! drop_in {
+    ($($row:tt)*) => {
+        $($row)*
     };
-    ($bench:ident, $feature_sets:ident, $ty:ty, $n:literal, $element:expr, $order:expr,
-     $sort_order:ident, no_drop_in) => {};
+}
+
+/// `no_drop_in!` writes nothing: the two 16-bit floats reach the drop-in dispatcher no
+/// further than Rust's sort, because no listing of the two 16-bit floats carries a mask.
+macro_rules! no_drop_in {
+    ($($row:tt)*) => {};
 }
 
 include!(concat!(
@@ -363,162 +325,123 @@ struct Line {
     lengths: Option<(usize, usize)>,
 }
 
-/// `run` reads the command line, times the rows and prints the table.
+/// `run` reads the command line, times the rows and prints the table. The columns of the
+/// table are [`columns::MEASURED`], which `cargo xtask bench` reads the rows back by. All four
+/// times come from one set of repetitions of the row: `min_ns` is the fastest repetition and
+/// `median_ns` the middle one, and `mean_ns` and `sd_ns` are the mean and the sample
+/// standard deviation of the repetitions. Dividing `sd_ns` by the square root of the
+/// number of repetitions gives the standard error of the mean, which is what a comparison
+/// of two rows needs.
 pub fn run() -> ExitCode {
-    let line = <Line as clap::Parser>::parse();
-    let parsed = line.args.repeat(REPETITIONS);
-    let seed = parsed.seed;
-    let mut bench = Bench {
-        args: parsed,
-        lengths: line.lengths,
-        rng: Rng::new(seed),
-    };
-    let feature_sets = FeatureSets::detect();
-    println!("{}", header());
+    let mut bench = Bench::new(<Line as clap::Parser>::parse());
+    println!("{}", columns::header(&columns::MEASURED));
     if let Some(span) = bench.lengths {
-        lengths::walk(&mut bench, &feature_sets, span);
+        lengths::walk(&mut bench, span);
         return ExitCode::SUCCESS;
     }
-    for (name, function) in FUNCTIONS {
-        if bench.args.selects(name) {
-            eprintln!("{name}");
-            function(&mut bench, &feature_sets);
-        }
-    }
+    bench.run(FUNCTIONS);
     #[cfg(any(sortnet_asm_x86, sortnet_asm_arm))]
-    kv::walk(&mut bench, &feature_sets);
+    kv::walk(&mut bench);
     ExitCode::SUCCESS
 }
 
 #[cfg(test)]
 mod tests {
-    use sortnet_cli::Filter;
+    use clap::Parser;
     use sortnet_testkit::timing::SEED;
 
-    use clap::Parser;
+    use super::*;
 
-    use super::lengths;
-    use super::{FUNCTIONS, Line};
-    use crate::args::{self, Args};
-
-    /// `parse` reads `words`, the command line after the program name, as `main` reads
-    /// the line of a program whose own count of repetitions is 5, or returns the message
-    /// of `clap` for a line it refuses.
-    fn parse(words: &[&str]) -> Result<Args, String> {
-        Line::try_parse_from(std::iter::once("sortnet-bench").chain(words.iter().copied()))
-            .map(|line| line.args.repeat(5))
-            .map_err(|error| error.to_string())
-    }
-
+    /// The printed line of a row holds one field for every column that the header names, in the
+    /// order of the header, so no time stands under the heading of another column
+    /// (`docs/design-rules.md` rule 9).
     #[test]
-    fn filter_matches_the_function_name() {
-        let u32_16 = Filter::new("u32_16").unwrap();
-        assert!(u32_16.selects("sort_u32_16_asc"));
-        assert!(u32_16.selects("sort_U32_16_desc"));
-        assert!(!u32_16.selects("sort_u64_16_asc"));
-    }
-
-    #[test]
-    fn filter_can_be_anchored() {
-        let ascending = Filter::new(r"^sort_u\d+_16_asc$").unwrap();
-        assert!(ascending.selects("sort_u32_16_asc"));
-        assert!(!ascending.selects("sort_u32_16_desc"));
-    }
-
-    #[test]
-    fn an_invalid_filter_is_rejected() {
-        assert!(Filter::new("(u32").is_err());
-    }
-
-    /// The header line names the nine columns of a measured row, in the order a row
-    /// prints them, because `cargo xtask bench --compare` and a spreadsheet read the line
-    /// (rule 9 of `docs/design-rules.md`).
-    #[test]
-    fn the_header_line_names_the_columns_a_row_prints() {
+    fn a_printed_row_holds_one_field_for_every_measured_column() {
+        let report = timing::Report {
+            fastest: 1.5,
+            middle: 2.5,
+            mean: 3.5,
+            sd: 4.5,
+            spread: 3.0,
+        };
+        let row = named("u32", 16, Order::Ascending, "sortnet-avx512", Mode::Latency);
+        let (header, line) = (columns::header(&columns::MEASURED), printed(&row, &report));
         assert_eq!(
-            super::header(),
+            header,
             "element,size,order,implementation,mode,min_ns,median_ns,mean_ns,sd_ns"
+        );
+        assert_eq!(
+            line,
+            "u32,16,ascending,sortnet-avx512,latency,1.500,2.500,3.500,4.500"
         );
     }
 
-    /// A run that names no option times every function, at the default count of
-    /// repetitions, which is what `cargo xtask bench` rests a stored row on.
-    #[test]
-    fn a_run_that_names_no_option_times_every_function() {
-        let settings = parse(&[]).unwrap();
-        assert!(settings.selects("sort_u32_16_asc"));
-        assert_eq!(settings.repetitions, 5);
+    /// `run_of` returns the run of `words`, the command line after the program name, or the
+    /// message of `clap` for a line that `clap` refuses.
+    fn run_of(words: &[&str]) -> Result<Bench, String> {
+        Line::try_parse_from(std::iter::once("sortnet-bench").chain(words.iter().copied()))
+            .map(Bench::new)
+            .map_err(|error| error.to_string())
     }
 
-    /// The two options of the shared line reach the run together, and each keeps a
-    /// separate meaning: the filter picks the rows, the count picks the samples.
+    /// A line without an option takes the count of repetitions that `cargo xtask bench` rests a
+    /// stored row on and the seed every run starts from, and each option changes one setting.
+    /// `--lengths` includes both ends of the range.
     #[test]
-    fn the_parser_keeps_the_filter_and_the_repetitions() {
-        let settings = parse(&["--filter", "u32_16", "--repetitions", "3"]).unwrap();
-        assert!(settings.selects("sort_u32_16_asc"));
-        assert!(!settings.selects("sort_u64_16_asc"));
-        assert_eq!(settings.repetitions, 3);
+    fn each_option_of_the_line_reaches_one_setting() {
+        let every = format!("0-{}", lengths::MAX_LENGTH);
+        for (words, settings) in [
+            (&[][..], (REPETITIONS, SEED, None)),
+            (&["--repetitions", "3"], (3, SEED, None)),
+            (&["--seed", "7"], (REPETITIONS, 7, None)),
+            (&["--seed", "0x10"], (REPETITIONS, 16, None)),
+            (&["--lengths", "8-64"], (REPETITIONS, SEED, Some((8, 64)))),
+            (
+                &["--lengths", &every],
+                (REPETITIONS, SEED, Some((0, lengths::MAX_LENGTH))),
+            ),
+        ] {
+            let run = run_of(words).unwrap();
+            let read = (run.args.repetitions, run.args.seed, run.lengths);
+            assert_eq!(read, settings, "{words:?}");
+        }
+    }
+
+    /// `--filter` reads a regular expression that ignores the case of a name, and a line
+    /// without the option times every function.
+    #[test]
+    fn the_filter_selects_the_names_that_the_pattern_matches() {
+        let anchored = &["--filter", r"^sort_u\d+_16_asc$"][..];
+        for (words, name, selected) in [
+            (&[][..], "sort_u32_16_asc", true),
+            (&["--filter", "u32_16"], "sort_U32_16_desc", true),
+            (&["--filter", "u32_16"], "sort_u64_16_asc", false),
+            (anchored, "sort_u32_16_asc", true),
+            (anchored, "sort_u32_16_desc", false),
+        ] {
+            let selects = run_of(words).unwrap().args.selects(name);
+            assert_eq!(selects, selected, "{words:?} {name}");
+        }
     }
 
     /// A line the parser does not understand stops the run with a message that names
     /// the word, rather than timing a row no one asked for.
     #[test]
     fn the_parser_reports_a_line_it_does_not_understand() {
+        let past = format!("0-{}", lengths::MAX_LENGTH + 1);
         for (line, named) in [
             (&["--repetitions", "0"][..], "--repetitions"),
-            (&["--feature-set", "avx2"][..], "--feature-set"),
-            (&["--filter"][..], "--filter"),
-            (&["--filter", "(u32"][..], "(u32"),
-            (&["--lengths", "64-8"][..], "64-8"),
+            (&["--feature-set", "avx2"], "--feature-set"),
+            (&["--filter"], "--filter"),
+            (&["--filter", "(u32"], "(u32"),
+            (&["--seed", "seven"], "0x hex, not seven"),
+            (&["--lengths", "64-8"], "not 64-8"),
+            (&["--lengths", "64"], "not 64"),
+            (&["--lengths", "a-b"], "not a-b"),
+            (&["--lengths", &past], &past),
         ] {
-            let message = parse(line).unwrap_err();
+            let message = run_of(line).err().unwrap_or_default();
             assert!(message.contains(named), "{line:?}: {message}");
         }
-    }
-
-    /// `--seed` reads a decimal number and a hexadecimal one that starts with `0x`, a
-    /// line without the option leaves the seed every run starts from, and a word that
-    /// is no number is refused with the words of the seed reader.
-    #[test]
-    fn the_seed_option_reads_a_number_and_refuses_a_word_that_is_no_number() {
-        assert_eq!(parse(&["--seed", "7"]).unwrap().seed, 7);
-        assert_eq!(parse(&["--seed", "0x10"]).unwrap().seed, 16);
-        assert_eq!(parse(&[]).unwrap().seed, SEED);
-        let message = parse(&["--seed", "seven"]).unwrap_err();
-        assert!(
-            message.contains("--seed takes a number, decimal or 0x hex, not seven"),
-            "{message}"
-        );
-    }
-
-    /// Every function of the run can be timed alone by typing the name of the function
-    /// into `--filter`, which the run reads as a regular expression. A name that holds a
-    /// regular expression character need not match the literal name.
-    #[test]
-    fn every_function_name_selects_itself() {
-        let names: Vec<&str> = FUNCTIONS.iter().map(|(name, _)| *name).collect();
-        let alone = args::names_that_do_not_select_themselves(&names);
-        assert!(
-            alone.is_empty(),
-            "these function names do not select themselves: {alone:?}"
-        );
-    }
-
-    /// `--lengths` reads a closed range the sweep reaches, both ends included. A line
-    /// that names no range, a range the other way round, or one that reaches past the
-    /// rows that say anything is a line the run cannot time.
-    #[test]
-    fn the_lengths_option_reads_a_closed_range_the_sweep_reaches() {
-        let span = |text: &str| args::span("--lengths", text, lengths::MAX_LENGTH);
-        assert_eq!(span("8-64"), Ok((8, 64)));
-        assert_eq!(span("0-0"), Ok((0, 0)));
-        assert_eq!(
-            span(&format!("0-{}", lengths::MAX_LENGTH)),
-            Ok((0, lengths::MAX_LENGTH))
-        );
-        assert!(span("64-8").is_err());
-        assert!(span("64").is_err());
-        assert!(span("a-b").is_err());
-        assert!(span(&format!("0-{}", lengths::MAX_LENGTH + 1)).is_err());
     }
 }

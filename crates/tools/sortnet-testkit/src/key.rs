@@ -22,6 +22,19 @@ pub trait KeyDomain: Element {
     fn key(self) -> Self::Key;
 }
 
+/// `PaddingKey` is a key type of a masked listing, and the key that the masked read puts into
+/// every lane behind the count. Such a lane has to end up behind every pair of the
+/// caller, so the read names the key that sorts last (design decision D21). A pair of the
+/// caller at that key holds every bit of such a lane, so the listing cannot tell the two
+/// apart.
+pub trait PaddingKey: Element {
+    /// `behind` returns the key of a lane behind the count of a sort in `order`: the
+    /// greatest key ascending, the least descending. For a float that is the
+    /// not-a-number with every payload bit set, with the sign of the side the order ends
+    /// at (design decision D3).
+    fn behind(order: Order) -> Self;
+}
+
 /// `integer_key!` gives each type listed the key of its own values, which a listing
 /// compares with an integer compare of that width.
 macro_rules! integer_key {
@@ -30,6 +43,14 @@ macro_rules! integer_key {
             type Key = $ty;
             fn key(self) -> Self::Key {
                 self
+            }
+        }
+        impl PaddingKey for $ty {
+            fn behind(order: Order) -> Self {
+                match order {
+                    Order::Ascending => Self::MAX,
+                    Order::Descending => Self::MIN,
+                }
             }
         }
     )*};
@@ -52,55 +73,16 @@ macro_rules! float_key {
                 (bits as $key) ^ flip
             }
         }
+        impl PaddingKey for $ty {
+            fn behind(order: Order) -> Self {
+                Self::from_bits(match order {
+                    Order::Ascending => <$bits>::MAX >> 1,
+                    Order::Descending => <$bits>::MAX,
+                })
+            }
+        }
     )*};
 }
 
 integer_key!(u8, i8, u16, i16, u32, i32, u64, i64);
 float_key!(f32 => u32 => i32, f64 => u64 => i64);
-
-/// `PaddingKey` is a key type of a masked listing, and the key its masked read puts into
-/// every lane behind the count. Such a lane has to end up behind every pair of the
-/// caller, so the read names the key that sorts last (design decision D21). A pair of the
-/// caller at that key holds every bit of such a lane, so the listing cannot tell the two
-/// apart.
-pub trait PaddingKey: Element {
-    /// `behind` returns the key of a lane behind the count of a sort in `order`: the
-    /// greatest key ascending, the least descending. For a float that is the
-    /// not-a-number with every payload bit set, with the sign of the side the order ends
-    /// at (design decision D3).
-    fn behind(order: Order) -> Self;
-}
-
-/// `integer_padding!` gives each integer key type the key of a lane behind the count:
-/// its greatest key ascending, its least one descending.
-macro_rules! integer_padding {
-    ($($ty:ty),* $(,)?) => {$(
-        impl PaddingKey for $ty {
-            fn behind(order: Order) -> Self {
-                match order {
-                    Order::Ascending => Self::MAX,
-                    Order::Descending => Self::MIN,
-                }
-            }
-        }
-    )*};
-}
-integer_padding!(u8, u16, u32, u64, i8, i16, i32, i64);
-
-impl PaddingKey for f32 {
-    fn behind(order: Order) -> Self {
-        match order {
-            Order::Ascending => Self::from_bits(0x7FFF_FFFF),
-            Order::Descending => Self::from_bits(0xFFFF_FFFF),
-        }
-    }
-}
-
-impl PaddingKey for f64 {
-    fn behind(order: Order) -> Self {
-        match order {
-            Order::Ascending => Self::from_bits(0x7FFF_FFFF_FFFF_FFFF),
-            Order::Descending => Self::from_bits(0xFFFF_FFFF_FFFF_FFFF),
-        }
-    }
-}

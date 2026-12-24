@@ -8,7 +8,7 @@
 //! network with every compare the other way round and answers with the `k` smallest.
 //! One shape has a listing per CPU feature set of the family that pays for the
 //! listing, and the generated list names the feature sets, so one set of checks runs the
-//! listing of each feature set ([`push_topk_feature_sets!`]).
+//! listing of each feature set.
 //!
 //! The inputs are the edge values of the type, an
 //! input where one value fills the array, an input in order, the reverse of an input,
@@ -23,51 +23,13 @@
 //! writes nothing outside the `k` values given to the function, which the guard values
 //! around the answer catch.
 //!
-//! Five tests run the largest listing of a shape through the reference of the
-//! smallest family: one over each shape that the family grew by at the AVX-512
-//! feature set, and three over the shapes new to one feature set of design decision
-//! D6. The five tests show that the two ends answer differently and that the check of
-//! the smallest forms tells the two forms apart.
-//!
-//! The pointer form, the multi form, and the tests that name one AVX-512 listing are
-//! built only where the `Avx512` import is built. The two forms stand at the AVX-512
-//! feature set alone (`topk_masked_at!`), and an AArch64 Linux build
-//! assembles no x86 listing, so an Arm build keeps neither form. Every other test
-//! asks each CPU feature set of the shape whether the processor of the machine runs
-//! the listing of the feature set, which is how the NEON and SVE2 listings of design
-//! decision D23 get checked on an Arm machine.
-//!
-//! The last test runs the checks again on two counts that the family table holds no row
-//! for: the 4 largest and the 16 largest of 64 `u32`. `cargo xtask gen` builds the
-//! two listings beside the family, and the two show that `k` reaches the network
-//! builder, the listing and the method of the token as one parameter.
+//! The pointer form and the multi form stand at the AVX-512 feature set alone, so the module
+//! [`masked`] checks both forms where the build holds the listings of x86-64.
 
 use sortnet_mlir::Aligned;
-#[cfg(not(sortnet_asm_arm))]
-use sortnet_mlir::Avx512;
-#[cfg(not(sortnet_asm_arm))]
-use sortnet_testkit::edge_input;
 use sortnet_testkit::guard::Guarded;
-#[cfg(not(sortnet_asm_arm))]
-use sortnet_testkit::guard::{GUARDS, first_moved};
 use sortnet_testkit::timing::SEED;
-use sortnet_testkit::{
-    Element, End, Input, Order, RANDOM_INPUTS, Rng, Shapes, expected, inputs, keeps, kept,
-};
-#[cfg(not(sortnet_asm_arm))]
-use std::ops::Range;
-
-/// Random inputs per function and per length of the pointer form. The form runs at
-/// five lengths of a shape, so the draws of one shape are the multiple of that.
-#[cfg(not(sortnet_asm_arm))]
-const POINTER_RANDOM_INPUTS: usize = 30;
-/// The counts of arrays the multi form runs at, zero included: a multi of none has
-/// no answer to write and no byte to read (design decision D17).
-#[cfg(not(sortnet_asm_arm))]
-const MULTI_COUNTS: [usize; 3] = [0, 1, 3];
-/// Random arrays per function, count and stride of the multi form.
-#[cfg(not(sortnet_asm_arm))]
-const MULTI_RANDOM_INPUTS: usize = 20;
+use sortnet_testkit::{Element, End, RANDOM_INPUTS, Rng, Shapes, agree, inputs, keeps, kept};
 
 /// The kinds of input the checks of the top-k family run. The answers of the shape
 /// stand at the front of one input, which is where a network that reads only the
@@ -80,98 +42,58 @@ const fn shapes(end: End, kept: usize) -> Shapes {
     }
 }
 
-/// The top-k method of one function, which answers with the `K` values that the end
-/// of the order of the method holds in a plain sort of the `N` values of the array.
-type TopK<T, const N: usize, const K: usize> = Box<dyn Fn(&Aligned<[T; N]>, &mut [T; K])>;
+/// The top-k method of one function, which answers with `K` of the values that the function
+/// reads from a `V`.
+type TopK<V, T, const K: usize> = Box<dyn Fn(&V, &mut [T; K])>;
 
-/// `check` runs `top` on one input and compares the answer with the values that the
-/// reference sort keeps at `end`. The answer sits between guard values, so a
-/// function that writes past the guard shows up as a changed guard too.
-fn check<T: Element, const N: usize, const K: usize>(
+/// The top-k method of an aligned array at one CPU feature set, behind the name of the set.
+type Listed<T, const N: usize, const K: usize> = (&'static str, TopK<Aligned<[T; N]>, T, K>);
+
+/// `check` runs `top` on the `kind` input `read`, whose values `values` returns, and compares
+/// the answer with `wanted`, the values that the reference sort keeps. The answer sits between
+/// guard values, so a function that writes beside the answer moves a guard.
+fn check<V: ?Sized, T: Element, const K: usize>(
     name: &str,
-    top: &TopK<T, N, K>,
-    input: &Input<T, N>,
+    kind: &str,
+    top: &dyn Fn(&V, &mut [T; K]),
+    read: &V,
+    values: impl Fn(&V) -> &[T],
     wanted: &[T],
-    seed: u64,
 ) {
-    let Input {
-        values: input,
-        kind,
-        zero_one: _,
-    } = *input;
-    // The memory of the answer, with a guard of the type of the answer on each side. A
-    // write outside the `K` answers shows up as a guard that changed.
-    let mut buffer = Guarded::<T>::new(&mut Rng::new(seed), K);
-    let values = Aligned(input);
-    top(&values, buffer.answers::<K>());
+    let input = values(read).to_vec();
+    let mut buffer = Guarded::<T>::new(&mut Rng::new(SEED), K);
+    top(read, buffer.answers::<K>());
     let answer = *buffer.answers::<K>();
-    assert!(
-        buffer.first_moved().is_none(),
-        "{name} wrote outside the {K} values it is given, on the {kind} input \
-         (seed {seed:#X}):\ninput {input:?}\nmemory {:?}",
-        buffer.memory(),
-    );
-    assert!(
-        keeps(&answer, wanted),
-        "{name} keeps the wrong values on the {kind} input (seed {seed:#X}):\n\
-         input  {input:?}\nanswer {:?}\nwanted {wanted:?}",
-        expected(&answer, Order::Ascending),
-    );
-    assert!(
-        values
-            .0
-            .iter()
-            .zip(&input)
-            .all(|(&there, &here)| T::same(there, here)),
-        "{name} wrote into the array it only reads, on the {kind} input \
-         (seed {seed:#X}):\ninput  {input:?}\nafter  {:?}",
-        values.0,
-    );
+    let context = || {
+        format!(
+            "{name} on the {kind} input of {} values (seed {SEED:#X}):\ninput  {input:?}\n\
+             answer {answer:?}\nwanted {wanted:?}",
+            input.len()
+        )
+    };
+    let moved = buffer.first_moved();
+    assert!(moved.is_none(), "a write beside the answer: {}", context());
+    let left = agree(values(read), &input);
+    assert!(left, "a write into the values of the caller: {}", context());
+    assert!(keeps(&answer, wanted), "the wrong values: {}", context());
 }
 
 /// `run` checks one shape on every kind of input, at every feature set of the line
-/// that the processor of the machine runs. Each listing gets an aligned copy of the
-/// input and guard memory set aside for the listing, which `check` builds per input;
-/// a listing that wrote past one of the arrays of the listing would change the memory
-/// of the run of the listing.
+/// that the processor of the machine runs.
 fn run<T: Element, const N: usize, const K: usize>(
     name: &str,
     end: End,
-    functions: &[(&str, TopK<T, N, K>)],
+    functions: &[Listed<T, N, K>],
 ) {
-    let seed = SEED;
-    let mut rng = Rng::new(seed);
-    let inputs = inputs::<T, N>(&mut rng, RANDOM_INPUTS, name, &shapes(end, K));
-    for input in &inputs {
+    let inputs = inputs::<T, N>(&mut Rng::new(SEED), RANDOM_INPUTS, &shapes(end, K));
+    for input in inputs {
         let wanted = kept::<T, K>(&input.values, end);
+        let read = Aligned(input.values);
         for (which, top) in functions {
-            check(&format!("{name} at {which}"), top, input, &wanted, seed);
+            let name = format!("{name} at {which}");
+            check(&name, input.kind, &**top, &read, |read| &read.0, &wanted);
         }
     }
-}
-
-/// `push_topk_feature_sets!` adds one entry of `functions` per CPU feature set of
-/// the shape that the processor of the machine runs, each holding the listing of that
-/// feature set
-/// of the shape. The generated list names the feature sets, the way the sort checks
-/// name the listings of the sort
-/// (`crates/sort-functions/sortnet-mlir/tests/execution.rs`). The family has no drop-in or multi
-/// form, so one method per feature set is all a shape has; the two Arm ones share a
-/// function, and the `Sve2` token runs the NEON listing wherever the choice of design
-/// decision D23 kept only that one.
-macro_rules! push_topk_feature_sets {
-    ($functions:ident, $method:ident, $ty:ty, $n:literal, $kept:literal, [$($feature_set:ident),* $(,)?]) => {
-        $(sortnet_testkit::offer_at!(
-            $feature_set, into $functions, report stringify!($method),
-            |token, name| (
-                name,
-                Box::new(move |values: &Aligned<[$ty; $n]>,
-                             out: &mut [$ty; $kept]| {
-                    token.$method(values, out)
-                }) as TopK<$ty, $n, $kept>,
-            )
-        );)*
-    };
 }
 
 /// `topk_functions_at!` makes one test per generated function of the top-k family that
@@ -181,27 +103,22 @@ macro_rules! push_topk_feature_sets {
 /// the function hands back, and the CPU feature sets that hold a listing of the
 /// function, which
 /// is every feature set of the family whose instructions compare the type and whose
-/// registers pay for the shape ([`push_topk_feature_sets!`]). A missing feature set is
-/// reported, because the listing of the feature set then goes untested here.
+/// registers pay for the shape. A feature set that the processor lacks is
+/// reported, because the listing of the feature set then goes untested here. The `Sve2` token
+/// runs the NEON listing wherever the choice of design decision D23 kept only that listing.
 macro_rules! topk_functions_at {
     ($end:ident, $($method:ident, $ty:ty, $n:literal, $kept:literal, [$($feature_set:ident),* $(,)?];)*) => {$(
         #[test]
         fn $method() {
-            // The Arm arms of `push_topk_feature_sets!` expand to nothing on a
-            // target that is not AArch64 Linux, so a shape the Arm feature sets
-            // hold alone leaves the vector unmutated there.
+            // A shape whose listings all stand on the other architecture leaves the vector
+            // unmutated.
             #[allow(unused_mut)]
-            let mut functions: Vec<(&str, TopK<$ty, $n, $kept>)> = Vec::new();
-            push_topk_feature_sets!(functions, $method, $ty, $n, $kept, [$($feature_set),*]);
-            if functions.is_empty() {
-                eprintln!(
-                    "{}: this processor runs none of [{}] feature sets, so the check is skipped",
-                    stringify!($method),
-                    stringify!($($feature_set),*),
-                );
-                return;
-            }
-            run::<$ty, $n, $kept>(stringify!($method), End::$end, &functions);
+            let mut functions: Vec<Listed<$ty, $n, $kept>> = Vec::new();
+            $(sortnet_testkit::offer_at!(
+                $feature_set, into functions, report stringify!($method),
+                |token, name| (name, Box::new(move |values, out| token.$method(values, out)))
+            );)*
+            run(stringify!($method), End::$end, &functions);
         }
     )*};
 }
@@ -215,8 +132,7 @@ macro_rules! topk_functions {
 }
 
 /// `topk_smallest_functions!` makes the tests of [`topk_functions_at!`] for the family
-/// that answers with the smallest values. The check compares the answer with the `K`
-/// smallest of a plain sort of the input.
+/// that answers with the smallest values.
 macro_rules! topk_smallest_functions {
     ($($line:tt)*) => {
         topk_functions_at!(Smallest, $($line)*);
@@ -233,793 +149,272 @@ include!(concat!(
     "/../../../generated/rust/topk_smallest_functions.rs"
 ));
 
-/// `reject_the_other_end` fails when no `what` of `name` told the two ends of the
-/// order apart, or when the listing of one end answered as the other end on any input.
-/// `checked` counts the inputs that told the two ends apart and `passed` the inputs
-/// that the wrong listing answered rightly.
-fn reject_the_other_end(what: &str, name: &str, checked: usize, passed: usize, seed: u64) {
-    assert!(
-        checked > 0,
-        "no {what} of {name} told the two ends apart, so nothing was tested (seed {seed})"
-    );
-    assert_eq!(
-        passed, 0,
-        "{name} passed the check of the other end {passed} times, {checked} tested \
-         (seed {seed})"
-    );
+// `xtask/src/catalog/families.rs` names two more shapes in `TOPK_CHECKS`, which are rows of no
+// family table. The counts reach the selection network of design decision D24, the listing
+// of the network and the method of the token through one `k` that a row of the
+// family takes, and a `k` that reached only part of that path would answer with the
+// wrong values.
+topk_functions! {
+    topk_u32_64_k4, u32, 64, 4, [avx512];
+    topk_u32_64_k16, u32, 64, 16, [avx512];
 }
 
-/// `the_other_end_is_rejected` runs `largest`, a listing that answers with the largest values
-/// of a shape, through the reference of the smallest forms, and fails when the listing answers
-/// with the `K` smallest values on any input. The listing is a wrong version of the smallest
-/// form, so the run checks the check. An input whose two ends hold equal values tells nothing
-/// apart and does not count.
-fn the_other_end_is_rejected<T: Element, const K: usize>(
-    name: &str,
-    length: usize,
-    largest: impl Fn(&[T], &mut [T; K]),
-) {
-    // Random inputs per shape.
-    const INPUTS: usize = 1_000;
-    let mut rng = Rng::new(SEED);
-    let mut passed = 0;
-    let mut checked = 0;
-    for _ in 0..INPUTS {
-        let values: Vec<T> = (0..length).map(|_| T::random(&mut rng)).collect();
-        let smallest = kept::<T, K>(&values, End::Smallest);
-        if keeps(&kept::<T, K>(&values, End::Largest), &smallest) {
-            continue;
-        }
-        checked += 1;
-        // The answers start as random values of the type, because an array of random
-        // values may not be built from a parameter. The function writes every answer.
-        let mut answer: [T; K] = std::array::from_fn(|_| T::random(&mut rng));
-        largest(&values, &mut answer);
-        passed += usize::from(keeps(&answer, &smallest));
-    }
-    reject_the_other_end("input", name, checked, passed, SEED);
-}
-
-/// `topk_other_end_at!` writes the check of the two ends for shapes of some CPU feature sets.
-/// The shapes are the shapes that the family grew by beside the first one: the counts of `k`
-/// beside 8, the 8-bit and 16-bit widths, the widest array of the family, and the two
-/// smallest shapes of each feature set below AVX-512 (design decision D24). The `Sve2` token
-/// answers with the NEON listing (design decision D23).
-macro_rules! topk_other_end_at {
-    ($name:ident, $which:literal,
-      [ $( [ $($feature_set:ident),* ], $method:ident, $ty:ty, $n:literal, $kept:literal ),*
-        $(,)? ]) => {
-        #[test]
-        fn $name() {
-            $(
-                // The Arm arms of `push_topk_feature_sets!` expand to nothing on a
-                // target that is not AArch64 Linux, which leaves the vector of the
-                // two Arm shapes unmutated there.
-                #[allow(unused_mut)]
-                let mut largest: Vec<(&str, TopK<$ty, $n, $kept>)> = Vec::new();
-                push_topk_feature_sets!(largest, $method, $ty, $n, $kept, [$($feature_set),*]);
-                if largest.is_empty() {
-                    eprintln!(
-                        "{}: this processor runs no {} listing, so the check of the two \
-                         ends is skipped",
-                        stringify!($method),
-                        $which,
-                    );
-                }
-                for (feature_set, listing) in &largest {
-                    let label = format!("{} at {feature_set}", stringify!($method));
-                    the_other_end_is_rejected::<$ty, $kept>(&label, $n, |values, out| {
-                        let values = values.try_into().expect("an array of the shape");
-                        listing(&Aligned(values), out);
-                    });
-                }
-            )*
-        }
-    };
-}
-
-topk_other_end_at!(
-    the_largest_form_of_each_new_shape_at_avx512_fails_the_check_of_its_smallest_form,
-    "AVX-512",
-    [
-        [avx512],
-        topk_u32_32_k8,
-        u32,
-        32,
-        8,
-        [avx512],
-        topk_u32_128_k4,
-        u32,
-        128,
-        4,
-        [avx512],
-        topk_u32_512_k16,
-        u32,
-        512,
-        16,
-        [avx512],
-        topk_u8_128_k8,
-        u8,
-        128,
-        8,
-        [avx512],
-        topk_i16_256_k8,
-        i16,
-        256,
-        8,
-        [avx512],
-        topk_u8_2048_k16,
-        u8,
-        2048,
-        16
-    ]
-);
-
-topk_other_end_at!(
-    the_largest_form_of_each_new_shape_at_avx2_fails_the_check_of_its_smallest_form,
-    "AVX2",
-    [
-        [avx2],
-        topk_u8_64_k8,
-        u8,
-        64,
-        8,
-        [avx2],
-        topk_u32_32_k8,
-        u32,
-        32,
-        8
-    ]
-);
-
-topk_other_end_at!(
-    the_largest_form_of_each_new_shape_at_sse42_fails_the_check_of_its_smallest_form,
-    "SSE4.2",
-    [
-        [sse42],
-        topk_u8_32_k8,
-        u8,
-        32,
-        8,
-        [sse42],
-        topk_u16_32_k8,
-        u16,
-        32,
-        8
-    ]
-);
-
-topk_other_end_at!(
-    the_largest_form_of_each_new_shape_at_the_arm_feature_sets_fails_the_check_of_its_smallest_form,
-    "Arm",
-    [
-        [neon, sve2],
-        topk_u8_128_k4,
-        u8,
-        128,
-        4,
-        [neon, sve2],
-        topk_u32_32_k4,
-        u32,
-        32,
-        4
-    ]
-);
-
-/// The 4 largest and the 16 largest of 64 `u32` answer with what a plain sort of the
-/// identical input keeps behind the two counts. `xtask/src/catalog/families.rs` names the two shapes
-/// in `TOPK_CHECKS`, and `cargo xtask gen` lowers and binds the two beside the family.
-/// The two are rows of no family table, so the test below is the only place that calls
-/// the two. The counts reach the selection network of design decision D24, the listing
-/// of the network and the method of the token through one `k` that a row of the
-/// family takes, and a `k` that reached only part of that path would answer with the
-/// wrong values (design decision D24).
-#[cfg(not(sortnet_asm_arm))]
+/// The check accepts the values of the end in any order, and refuses the values of the other
+/// end and an answer with a value missing.
 #[test]
-fn a_count_outside_the_family_table_answers_the_largest_values_of_its_array() {
-    sortnet_testkit::with_token!(
-        Avx512 as "AVX-512",
-        report "the check of the parameter is not run at that feature set",
-        otherwise {},
-        |token| {
-            let four: TopK<u32, 64, 4> =
-                Box::new(move |values, out| token.topk_u32_64_k4(values, out));
-            run::<u32, 64, 4>("topk_u32_64_k4", End::Largest, &[("AVX-512", four)]);
-            let sixteen: TopK<u32, 64, 16> =
-                Box::new(move |values, out| token.topk_u32_64_k16(values, out));
-            run::<u32, 64, 16>("topk_u32_64_k16", End::Largest, &[("AVX-512", sixteen)]);
-        }
-    );
-}
-
-/// The pointer form of one shape, which answers with the `K` values that the end of the
-/// order of the listing holds in the first `length` values of the slice of the caller.
-/// The listing reads exactly the
-/// `length` values under a mask, which is the promise the guard-page checks of
-/// `crates/sort-functions/sortnet-mlir/tests/multi_guard.rs` hold (design decisions D21 and D4).
-#[cfg(not(sortnet_asm_arm))]
-type TopKPtr<T, const K: usize> = Box<dyn Fn(&[T], &mut [T; K])>;
-
-/// `TopKMulti` calls the multi method of one shape, which answers with `K` values
-/// per array of `N` values, both sides back to back.
-#[cfg(not(sortnet_asm_arm))]
-type TopKMulti<T, const N: usize, const K: usize> = Box<dyn Fn(&[[T; N]], &mut [[T; K]])>;
-
-/// `TopKAligned` calls the multi method of one shape that takes one aligned object
-/// per array.
-#[cfg(not(sortnet_asm_arm))]
-type TopKAligned<T, const N: usize, const K: usize> =
-    Box<dyn Fn(&[Aligned<[T; N]>], &mut [[T; K]])>;
-
-/// `TopKStrided` calls the strided multi method of one shape: the values of `count`
-/// arrays stand `in_stride` apart, the answers of `count` arrays stand `out_stride`
-/// apart.
-#[cfg(not(sortnet_asm_arm))]
-type TopKStrided<T, const K: usize> = Box<dyn Fn(&[T], usize, &mut [T], usize)>;
-
-/// The three methods of the multi form of one shape at one CPU feature set
-/// (design decision D17): the arrays back to back, one aligned object each, and the
-/// values of a strided multi, and the answers of the strided multi, which stand at a
-/// stride set for the answers.
-#[cfg(not(sortnet_asm_arm))]
-struct Multi<T, const N: usize, const K: usize> {
-    /// The token the methods belong to, in words.
-    feature_set: &'static str,
-    /// The method that takes the arrays back to back and the answers back to back.
-    back_to_back: TopKMulti<T, N, K>,
-    /// The method that takes one aligned object per array.
-    aligned: TopKAligned<T, N, K>,
-    /// The method that takes the values of a strided multi and the values of the
-    /// strided answers beside the values of the multi.
-    strided: TopKStrided<T, K>,
-}
-
-/// `pointer_lengths` returns the counts of values the pointer form of a shape of `n`
-/// values and `k` answers is asked for. Twice the count of answers is the smallest
-/// the family promises an answer for, and the count beside the largest of the row is
-/// where a mask one lane too wide shows up.
-#[cfg(not(sortnet_asm_arm))]
-fn pointer_lengths(n: usize, k: usize) -> Vec<usize> {
-    let floor = 2 * k;
-    let mut lengths: Vec<usize> = [floor, floor + 1, n / 2, n - 1, n]
-        .into_iter()
-        .filter(|&length| (floor..=n).contains(&length))
-        .collect();
-    lengths.sort_unstable();
-    lengths.dedup();
-    lengths
-}
-
-/// `pointer_inputs` returns the inputs of one length: the edge values of the type
-/// rotated and spread, an input in order and the reverse of an input, and the random
-/// draws of the run. The inputs are the inputs of the aligned form cut down to
-/// `length` values, which is what lets the two forms answer one shape from one draw.
-#[cfg(not(sortnet_asm_arm))]
-fn pointer_inputs<T: Element, const N: usize>(
-    length: usize,
-    rng: &mut Rng,
-) -> Vec<(Vec<T>, &'static str)> {
-    let edges = T::edges();
-    let mut inputs = Vec::new();
-    for start in 0..edges.len() {
-        inputs.push((edge_input(length, start, 1), "rotated edge"));
-        inputs.push((edge_input(length, start, 7), "spread edge"));
-    }
-    for &value in &edges {
-        inputs.push((vec![value; length], "repeated edge"));
-    }
-    let whole: Vec<T> = (0..N).map(|_| T::ordinary(rng)).collect();
-    let mut sorted = whole.clone();
-    T::reference(&mut sorted);
-    inputs.push((sorted[..length].to_vec(), "sorted"));
-    let mut reversed = sorted.clone();
-    reversed[..length].reverse();
-    inputs.push((reversed[..length].to_vec(), "reversed"));
-    for _ in 0..POINTER_RANDOM_INPUTS {
-        inputs.push(((0..length).map(|_| T::random(rng)).collect(), "random"));
-        inputs.push(((0..length).map(|_| T::small(rng)).collect(), "small random"));
-    }
-    inputs
-}
-
-/// `check_pointer` runs the masked listing of one function over the values given to the
-/// listing and compares the answer with what the reference sort of the values
-/// keeps at `end`. The answer sits between guard values, and the array that the function
-/// reads is a copy set aside for the check, so a listing that wrote beside the answers or
-/// into the values that the listing only reads is caught here too.
-#[cfg(not(sortnet_asm_arm))]
-fn check_pointer<T, const K: usize>(
-    name: &str,
-    kind: &str,
-    top: &TopKPtr<T, K>,
-    values: &[T],
-    end: End,
-    seed: u64,
-) where
-    T: Element,
-{
-    let wanted = kept::<T, K>(values, end);
-    // The memory of the answer, with a guard of the type of the answer on each side.
-    let mut buffer = Guarded::<T>::new(&mut Rng::new(seed), K);
-    // The caller's slice, which the listing reads and may not write into.
-    let mut values = values.to_vec();
-    let before = values.clone();
-    top(&mut values, buffer.answers::<K>());
-    let answer = *buffer.answers::<K>();
-    assert!(
-        buffer.first_moved().is_none(),
-        "{name} wrote outside the {K} values it is given, on the {kind} input of {} \
-         values (seed {seed:#X}):\ninput {values:?}",
-        values.len(),
-    );
-    assert!(
-        values
-            .iter()
-            .zip(&before)
-            .all(|(&there, &here)| T::same(there, here)),
-        "{name} wrote into the values it only reads, on the {kind} input of {} values \
-         (seed {seed:#X}):\ninput  {before:?}\nafter  {values:?}",
-        values.len(),
-    );
-    assert!(
-        keeps(&answer, &wanted),
-        "{name} keeps the wrong values on the {kind} input of {} values \
-         (seed {seed:#X}):\ninput  {before:?}\nanswer {:?}\nwanted {wanted:?}",
-        values.len(),
-        expected(&answer, Order::Ascending),
-    );
-}
-
-/// `run_pointer` checks the pointer form of one shape at every length that the form takes
-/// every kind of input of that length.
-#[cfg(not(sortnet_asm_arm))]
-fn run_pointer<T, const N: usize, const K: usize>(name: &str, end: End, top: &TopKPtr<T, K>)
-where
-    T: Element,
-{
-    let seed = SEED;
-    let mut rng = Rng::new(seed);
-    for length in pointer_lengths(N, K) {
-        for (values, kind) in pointer_inputs::<T, N>(length, &mut rng) {
-            check_pointer(name, kind, top, &values, end, seed);
-        }
-    }
-}
-
-/// `check_answers` compares the `count` answers that stand in `answers`, `stride`
-/// values apart, with what the reference sort keeps at `end` of the array each answer
-/// belongs to.
-#[cfg(not(sortnet_asm_arm))]
-fn check_answers<T, const K: usize>(
-    name: &str,
-    form: &str,
-    arrays: &[&[T]],
-    answers: &[T],
-    stride: usize,
-    end: End,
-    seed: u64,
-) where
-    T: Element,
-{
-    for (index, array) in arrays.iter().enumerate() {
-        let wanted = kept::<T, K>(array, end);
-        let start = index * stride;
-        let answer = answers
-            .get(start..start + K)
-            .unwrap_or_else(|| panic!("{name} at {form}: no answer {index} of the multi"));
-        assert!(
-            keeps(answer, &wanted),
-            "{name} at {form} keeps the wrong values for array {index} of the multi \
-             (seed {seed:#X}):\ninput  {array:?}\nanswer {:?}\nwanted {wanted:?}",
-            expected(answer, Order::Ascending),
-        );
-    }
-}
-
-/// `check_untouched` compares the values of `after` that stand outside the `count`
-/// answers of `K` values at `stride`, or outside the arrays of a multi a method only
-/// reads, with what `before` holds there, which is where a function that wrote beside
-/// the answers of the function shows up.
-#[cfg(not(sortnet_asm_arm))]
-fn check_untouched<T: Element>(
-    name: &str,
-    form: &str,
-    before: &[T],
-    after: &[T],
-    written: &[Range<usize>],
-    what: &str,
-    seed: u64,
-) {
-    let Some(index) = first_moved(before, after, written) else {
-        return;
-    };
-    panic!(
-        "{name} at {form} wrote into {what} at {index}, which it is given to read alone \
-         (seed {seed:#X}):\nbefore {before:?}\nafter  {after:?}",
-    );
-}
-
-/// `run_multi` checks the three methods of the multi form of one shape at every count
-/// of arrays of [`MULTI_COUNTS`] and at two strides: every answer against the
-/// reference of the array behind the answer, the arrays that the form reads left as the
-/// caller left the arrays, and
-/// nothing written beside an answer (design decision D17).
-#[cfg(not(sortnet_asm_arm))]
-fn run_multi<T, const N: usize, const K: usize>(name: &str, end: End, methods: &Multi<T, N, K>)
-where
-    T: Element,
-{
-    let seed = SEED;
-    let mut rng = Rng::new(seed);
-    for count in MULTI_COUNTS {
-        let drawn: Vec<[T; N]> = (0..count)
-            .map(|_| std::array::from_fn(|_| T::random(&mut rng)))
-            .collect();
-        let arrays: Vec<&[T]> = drawn.iter().map(|array| &array[..]).collect();
-        // The spans of `memory` a method is given to write: `count` runs of `width`
-        // values, `stride` apart, starting `offset` values into the buffer.
-        let spans = |stride: usize, offset: usize, width: usize| -> Vec<Range<usize>> {
-            (0..count)
-                .map(|index| {
-                    let start = offset + index * stride;
-                    start..start + width
-                })
-                .collect()
+fn the_check_refuses_a_wrong_answer() {
+    let passes = |end, front: usize| {
+        let read: Vec<u32> = (0..32).rev().collect();
+        let top = move |values: &Vec<u32>, out: &mut [u32; 4]| {
+            out.copy_from_slice(&values[front..front + 4]);
         };
-        for _ in 0..MULTI_RANDOM_INPUTS {
-            // The arrays back to back, and the answers back to back.
-            let values = drawn.clone();
-            let mut buffer = Guarded::<T>::new(&mut rng, count * K);
-            let before = buffer.memory().to_vec();
-            (methods.back_to_back)(&values, buffer.windows::<K>(count));
-            let changed = values
-                .iter()
-                .flatten()
-                .zip(drawn.iter().flatten())
-                .any(|(&there, &here)| !T::same(there, here));
+        let wanted = kept::<u32, 4>(&read, end);
+        let run = || check("a copy", "reversed", &top, &read, |read| read, &wanted);
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_ok()
+    };
+    assert!(passes(End::Largest, 0) && passes(End::Smallest, 28));
+    assert!(!passes(End::Largest, 28) && !passes(End::Smallest, 0));
+    assert!(!passes(End::Largest, 1) && !passes(End::Smallest, 27));
+}
+
+/// The checks of the pointer form and of the multi form.
+#[cfg(sortnet_asm_x86)]
+mod masked {
+    use sortnet_mlir::Avx512;
+    use sortnet_testkit::guard::{Edge, Pages, first_moved};
+    use sortnet_testkit::{Order, drawn, draws, expected};
+
+    use super::*;
+
+    /// Random inputs per function and per length of the pointer form. The form runs at
+    /// five lengths of a shape, so the draws of one shape are the multiple of that.
+    const POINTER_RANDOM_INPUTS: usize = 30;
+    /// The counts of arrays the multi form runs at, zero included: a multi of none has
+    /// no answer to write and no byte to read (design decision D17).
+    const MULTI_COUNTS: [usize; 3] = [0, 1, 3];
+    /// The multis per function and count.
+    const MULTI_RANDOM_INPUTS: usize = 20;
+
+    /// `token` returns the token of AVX-512, or reports that the processor leaves `name`
+    /// untested.
+    fn token(name: &str) -> Option<Avx512> {
+        let token = Avx512::detect();
+        if token.is_none() {
+            eprintln!("no AVX-512: {name} is not run at that feature set");
+        }
+        token
+    }
+
+    /// `end_of` returns the end that a listing answers from, by the order in the line of the
+    /// listing.
+    fn end_of(order: Order) -> End {
+        match order {
+            Order::Ascending => End::Largest,
+            Order::Descending => End::Smallest,
+        }
+    }
+
+    /// `run_pointer` checks the pointer form of a shape of `n` values, which answers for a slice
+    /// of the caller's own length (design decisions D21 and D4). Twice the count of answers is
+    /// the smallest length the family promises an answer for, and the length beside the largest
+    /// is where a mask one lane too wide shows up. The slice ends at the last committed byte of
+    /// a room of pages, so a read past the last value stops the run.
+    fn run_pointer<T: Element, const K: usize>(
+        name: &str,
+        n: usize,
+        end: End,
+        top: &dyn Fn(&[T], &mut [T; K]),
+    ) {
+        let mut rng = Rng::new(SEED);
+        let mut pages = Pages::reserve_beside::<T>(n, Edge::End);
+        let floor = 2 * K;
+        for length in [floor, floor + 1, n / 2, n - 1, n] {
+            if (floor..=n).contains(&length) {
+                for input in draws(&mut rng, length, POINTER_RANDOM_INPUTS, &shapes(end, K)) {
+                    let wanted = kept::<T, K>(&input.values, end);
+                    let values = pages.slice_at::<T>(length, Edge::End);
+                    values.copy_from_slice(&input.values);
+                    check(name, input.kind, top, &*values, |read| read, &wanted);
+                }
+            }
+        }
+    }
+
+    /// The three methods of the multi form of one shape (design decision D17), each boxed: the
+    /// arrays back to back, one aligned object per array, and the strided multi, whose arrays
+    /// and whose answers stand at two strides of the caller.
+    type Multi<T, const N: usize, const K: usize> = (
+        Box<dyn Fn(&[[T; N]], &mut [[T; K]])>,
+        Box<dyn Fn(&[Aligned<[T; N]>], &mut [[T; K]])>,
+        Box<dyn Fn(&[T], usize, &mut [T], usize)>,
+    );
+
+    /// `check_answers` compares the answer of each array of a multi, `stride` values apart in
+    /// `answers`, with what the reference sort keeps at `end` of the array.
+    fn check_answers<T: Element, const N: usize, const K: usize>(
+        name: &str,
+        arrays: &[[T; N]],
+        answers: &[T],
+        stride: usize,
+        end: End,
+    ) {
+        for (index, array) in arrays.iter().enumerate() {
+            let wanted = kept::<T, K>(array, end);
+            let answer = &answers[index * stride..][..K];
             assert!(
-                !changed,
-                "{} at {} wrote into the arrays it only reads (seed {seed:#X})",
-                name, methods.feature_set,
-            );
-            check_answers::<T, K>(
-                name,
-                "back to back",
-                &arrays,
-                buffer.between(),
-                K,
-                end,
-                seed,
-            );
-            check_untouched(
-                name,
-                "back to back",
-                &before,
-                buffer.memory(),
-                &spans(K, GUARDS, K),
-                "a value beside the answers",
-                seed,
-            );
-
-            // One aligned object per array, whose padding is the caller's own.
-            let aligned: Vec<Aligned<[T; N]>> = drawn.iter().map(|array| Aligned(*array)).collect();
-            let mut buffer = Guarded::<T>::new(&mut rng, count * K);
-            let before = buffer.memory().to_vec();
-            (methods.aligned)(&aligned, buffer.windows::<K>(count));
-            check_answers::<T, K>(name, "aligned", &arrays, buffer.between(), K, end, seed);
-            check_untouched(
-                name,
-                "aligned",
-                &before,
-                buffer.memory(),
-                &spans(K, GUARDS, K),
-                "a value beside the answers",
-                seed,
+                keeps(answer, &wanted),
+                "{name} keeps the wrong values for array {index} of the multi (seed {SEED:#X}):\n\
+                 input  {array:?}\nanswer {:?}\nwanted {wanted:?}",
+                expected(answer, Order::Ascending),
             );
         }
-        // The strided method takes both layouts from the caller, so the stride of
-        // the arrays and the stride of the answers are the method's own to be asked
-        // about. The method counts the arrays from the room that the caller gives,
-        // which is why the two spans here hold exactly `count` of each.
-        for stride in [N, N + 2] {
+    }
+
+    /// `run_multi` checks the three methods of the multi form of one shape at every count
+    /// of arrays of [`MULTI_COUNTS`] and at two strides: every answer against the
+    /// reference of the array behind the answer, the arrays left as the
+    /// caller left the arrays, and nothing written beside an answer. The arrays of the
+    /// back-to-back method end at the last committed byte of a room of pages, because the
+    /// method loads whole blocks.
+    fn run_multi<T: Element, const N: usize, const K: usize>(
+        name: &str,
+        end: End,
+        (back_to_back, aligned, strided): Multi<T, N, K>,
+    ) {
+        let mut rng = Rng::new(SEED);
+        for count in MULTI_COUNTS
+            .into_iter()
+            .flat_map(|count| [count; MULTI_RANDOM_INPUTS])
+        {
+            let arrays: Vec<[T; N]> = drawn(&mut rng, count, |rng| {
+                std::array::from_fn(|_| T::random(rng))
+            });
+            let mut pages = Pages::reserve_beside::<[T; N]>(count, Edge::End);
+            let packed = pages.slice_at::<[T; N]>(count, Edge::End);
+            packed.copy_from_slice(&arrays);
+            let apart: Vec<_> = arrays.iter().copied().map(Aligned).collect();
+            let mut buffers = [(); 2].map(|()| Guarded::<T>::new(&mut rng, count * K));
+            back_to_back(packed, buffers[0].windows(count));
+            aligned(&apart, buffers[1].windows(count));
+            let left = agree(packed.as_flattened(), arrays.as_flattened())
+                && apart.iter().zip(&arrays).all(|(a, b)| agree(&a.0, b));
+            assert!(left, "{name} wrote into the arrays (seed {SEED:#X})");
+            for buffer in &buffers {
+                let moved = buffer.first_moved();
+                assert!(moved.is_none(), "{name} wrote beside the answers");
+                check_answers::<T, N, K>(name, &arrays, buffer.between(), K, end);
+            }
+
+            // The strided method counts the arrays from the room that the caller gives,
+            // so the two spans hold exactly `count` of each.
             let out_stride = K + 1;
-            for _ in 0..MULTI_RANDOM_INPUTS {
-                let values = if count == 0 {
-                    Vec::new()
-                } else {
-                    let mut values: Vec<T> = (0..(count - 1) * stride + N)
-                        .map(|_| T::random(&mut rng))
-                        .collect();
-                    for (index, array) in drawn.iter().enumerate() {
-                        values[index * stride..index * stride + N].copy_from_slice(array);
-                    }
-                    values
-                };
-                let before_values = values.clone();
-                let answers = if count == 0 {
-                    Vec::new()
-                } else {
-                    (0..(count - 1) * out_stride + K)
-                        .map(|_| T::random(&mut rng))
-                        .collect::<Vec<T>>()
-                };
-                let before_answers = answers.clone();
-                let mut answers = answers;
-                (methods.strided)(&values, stride, &mut answers, out_stride);
-                check_untouched(
-                    name,
-                    "strided",
-                    &before_values,
-                    &values,
-                    &spans(stride, 0, N),
-                    "a value of the multi",
-                    seed,
-                );
-                check_answers::<T, K>(name, "strided", &arrays, &answers, out_stride, end, seed);
-                check_untouched(
-                    name,
-                    "strided",
-                    &before_answers,
-                    &answers,
-                    &spans(out_stride, 0, K),
-                    "a value beside the answers",
-                    seed,
-                );
+            let room = |stride, width| count.checked_sub(1).map_or(0, |gaps| gaps * stride + width);
+            for stride in [N, N + 2] {
+                let mut values = drawn(&mut rng, room(stride, N), T::random);
+                for (index, array) in arrays.iter().enumerate() {
+                    values[index * stride..][..N].copy_from_slice(array);
+                }
+                let mut answers = drawn(&mut rng, room(out_stride, K), T::random);
+                let before = (values.clone(), answers.clone());
+                strided(&values, stride, &mut answers, out_stride);
+                assert!(agree(&values, &before.0), "{name} wrote into the values");
+                let spans: Vec<_> = (0..count)
+                    .map(|at| at * out_stride..at * out_stride + K)
+                    .collect();
+                let moved = first_moved(&before.1, &answers, &spans);
+                assert!(moved.is_none(), "{name} wrote beside the strided answers");
+                check_answers::<T, N, K>(name, &arrays, &answers, out_stride, end);
             }
         }
     }
-}
 
-/// `topk_masked_at!` stands in a line of either list below and refuses a CPU feature
-/// set beside the feature set that has a masked move, which is the only feature set
-/// that either form of the family stands at (design decisions D21 and D17).
-#[cfg(not(sortnet_asm_arm))]
-macro_rules! topk_masked_at {
-    (avx512) => {};
-    ($other:ident) => {
-        compile_error!(
-            "a form of the top-k family stands at the AVX-512 feature set alone, whose \
-             masked move the pointer form reads"
-        );
-    };
-}
-
-/// `topk_end!` returns the end of the order a line of either list answers from: the
-/// largest form of a shape carries no order marker, and the smallest form carries the
-/// word of [`Order`] in the name of the form ([`topk_smallest_functions!`]).
-#[cfg(not(sortnet_asm_arm))]
-macro_rules! topk_end {
-    (Ascending) => {
-        End::Largest
-    };
-    (Descending) => {
-        End::Smallest
-    };
-}
-
-/// `topk_pointer_functions!` makes one test per generated pointer form of the top-k
-/// family of design decision D21, over every length the form takes and every kind of
-/// input of that length. The line names the method of the form, the type of the
-/// values of the form, the largest count of values that the form reads, the count of
-/// values that the form hands back, the end of the order that the answers of the form
-/// come from, and the CPU feature set of the masked
-/// listing ([`topk_masked_at!`]).
-macro_rules! topk_pointer_functions {
-    ($($method:ident, $ty:ty, $n:literal, $kept:literal, $order:ident,
-      [$($feature_set:ident),* $(,)?];)*) => {$(
-        #[cfg(not(sortnet_asm_arm))]
-        #[test]
-        fn $method() {
-            $(topk_masked_at!($feature_set);)*
-            sortnet_testkit::with_token!(
-                Avx512 as "AVX-512",
-                report "is not run at its feature set" for stringify!($method),
-                otherwise {},
-                |token| {
-                    let top: TopKPtr<$ty, $kept> =
-                        Box::new(move |values, out| token.$method(values, out));
-                    run_pointer::<$ty, $n, $kept>(stringify!($method), topk_end!($order), &top);
-                }
-            );
-        }
-    )*};
-}
-
-/// `topk_multi_functions!` makes one test per generated multi form of the top-k family
-/// of design decision D17, running the three methods of the form at every count of arrays
-/// and at two
-/// strides. The line names the three methods, the type of the values, the length of an
-/// array, the count of values each answer holds, the end of the order the answers come
-/// from, and the CPU feature set of the listing ([`topk_masked_at!`]).
-macro_rules! topk_multi_functions {
-    ($($back:ident, $aligned:ident, $strided:ident, $ty:ty, $n:literal, $kept:literal,
-      $order:ident, [$($feature_set:ident),* $(,)?];)*) => {$(
-        #[cfg(not(sortnet_asm_arm))]
-        #[test]
-        fn $back() {
-            $(topk_masked_at!($feature_set);)*
-            sortnet_testkit::with_token!(
-                Avx512 as "AVX-512",
-                report "is not run at its feature set" for stringify!($back),
-                otherwise {},
-                |token| {
-                    let methods: Multi<$ty, $n, $kept> = Multi {
-                        feature_set: "AVX-512",
-                        back_to_back: Box::new(move |values, out| token.$back(values, out)),
-                        aligned: Box::new(move |values, out| token.$aligned(values, out)),
-                        strided: Box::new(move |values, stride, out, out_stride| {
-                            token.$strided(values, stride, out, out_stride)
-                        }),
-                    };
-                    run_multi::<$ty, $n, $kept>(stringify!($back), topk_end!($order), &methods);
-                }
-            );
-        }
-    )*};
-}
-
-include!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../generated/rust/topk_pointer_functions.rs"
-));
-
-include!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../../generated/rust/topk_multi_functions.rs"
-));
-
-/// The masked listing of a shape that answers with the largest values is the wrong
-/// version of the smallest form of the shape, and the pointer check has to reject the
-/// wrong version. The shapes
-/// are the two counts of `k` beside 8 and the widest array of one of the types.
-#[cfg(not(sortnet_asm_arm))]
-#[test]
-fn the_largest_pointer_form_of_each_shape_fails_the_check_of_its_smallest_form() {
-    sortnet_testkit::with_token!(
-        Avx512 as "AVX-512",
-        report "the check of the two ends is not run at that feature set",
-        otherwise {},
-        |token| {
-            the_other_end_is_rejected::<u32, 4>("topk_u32_128_k4_ptr", 128, |values, out| {
-                token.topk_u32_128_k4_ptr(values, out)
-            });
-            the_other_end_is_rejected::<u32, 16>("topk_u32_512_k16_ptr", 512, |values, out| {
-                token.topk_u32_512_k16_ptr(values, out)
-            });
-            the_other_end_is_rejected::<u8, 16>("topk_u8_2048_k16_ptr", 2_048, |values, out| {
-                token.topk_u8_2048_k16_ptr(values, out)
-            });
-        }
-    );
-}
-
-/// `the_other_end_of_the_multi_is_rejected` runs the three methods of the multi form
-/// that answers with the largest values of a shape through the reference of the
-/// smallest forms, over random multis whose two ends hold different values.
-#[cfg(not(sortnet_asm_arm))]
-fn the_other_end_of_the_multi_is_rejected<T, const N: usize, const K: usize>(
-    name: &str,
-    methods: &Multi<T, N, K>,
-) where
-    T: Element,
-{
-    // Random arrays per shape, at the counts of one and of three.
-    const INPUTS: usize = 300;
-    let seed = SEED;
-    let mut rng = Rng::new(seed);
-    let mut passed = 0;
-    let mut checked = 0;
-    for count in MULTI_COUNTS {
-        if count == 0 {
-            continue;
-        }
-        for _ in 0..INPUTS {
-            let drawn: Vec<[T; N]> = (0..count)
-                .map(|_| std::array::from_fn(|_| T::random(&mut rng)))
-                .collect();
-            let smallest: Vec<Vec<T>> = drawn
-                .iter()
-                .map(|array| kept::<T, K>(array, End::Smallest))
-                .collect();
-            if drawn.iter().zip(&smallest).all(|(array, smallest)| {
-                kept::<T, K>(array, End::Largest)
-                    .iter()
-                    .zip(smallest)
-                    .all(|(&there, &here)| T::same(there, here))
-            }) {
-                continue;
+    /// `topk_pointer_functions!` makes one test per generated pointer form of the top-k
+    /// family of design decision D21. The line names the method of the form, the type of the
+    /// values, the largest count of values that the form reads, the count of
+    /// values that the form hands back, the word of the end that the answers
+    /// come from, and the CPU feature set of the masked listing. A form of another feature set
+    /// matches no line.
+    macro_rules! topk_pointer_functions {
+        ($($method:ident, $ty:ty, $n:literal, $kept:literal, $order:ident, [avx512];)*) => {$(
+            #[test]
+            fn $method() {
+                let Some(token) = token(stringify!($method)) else { return };
+                run_pointer::<$ty, $kept>(
+                    stringify!($method), $n, end_of(Order::$order),
+                    &|values, out| token.$method(values, out),
+                );
             }
-            checked += count;
-            let mut answer: Vec<[T; K]> = (0..count)
-                .map(|_| std::array::from_fn(|_| T::random(&mut rng)))
-                .collect();
-            (methods.back_to_back)(&drawn, &mut answer);
-            for (answer, want) in answer.iter().zip(&smallest) {
-                passed += usize::from(keeps(answer, want));
+        )*};
+    }
+
+    /// `topk_multi_functions!` makes one test per generated multi form of the top-k family
+    /// of design decision D17. The line names the three methods, and then the columns of
+    /// [`topk_pointer_functions!`].
+    macro_rules! topk_multi_functions {
+        ($($back:ident, $aligned:ident, $strided:ident, $ty:ty, $n:literal, $kept:literal,
+          $order:ident, [avx512];)*) => {$(
+            #[test]
+            fn $back() {
+                let Some(token) = token(stringify!($back)) else { return };
+                let methods: Multi<$ty, $n, $kept> = (
+                    Box::new(move |values, out| token.$back(values, out)),
+                    Box::new(move |values, out| token.$aligned(values, out)),
+                    Box::new(move |values, stride, out, out_stride| {
+                        token.$strided(values, stride, out, out_stride)
+                    }),
+                );
+                run_multi(stringify!($back), end_of(Order::$order), methods);
             }
+        )*};
+    }
+
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../generated/rust/topk_pointer_functions.rs"
+    ));
+
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../generated/rust/topk_multi_functions.rs"
+    ));
+
+    /// The strided method refuses a stride with no room for an array, because two arrays
+    /// would then share one run of values, and a stride with no room for an answer, because
+    /// two answers would then be written over one another. The pointer form refuses more
+    /// values than the listing was built for, which no read of the listing reaches.
+    #[test]
+    fn a_method_refuses_a_stride_without_room_and_too_many_values() {
+        let Some(token) = token("a refusal") else {
+            return;
+        };
+        let refusal = |call: &dyn Fn(&[u32], &mut [u32])| {
+            let call = std::panic::AssertUnwindSafe(|| call(&[0; 200], &mut [0; 200]));
+            let refusal = std::panic::catch_unwind(call).expect_err("the method takes the call");
+            *refusal
+                .downcast::<String>()
+                .expect("a method panics with a text")
+        };
+        for (call, words) in [
+            (
+                &(|values: &[u32], out: &mut [u32]| {
+                    token.topk_u32_128_k4_multi_strided(values, 64, out, 4)
+                }) as &dyn Fn(&[u32], &mut [u32]),
+                "a stride of 64 values has no room for an array of 128 values",
+            ),
+            (
+                &|values, out| token.topk_u32_128_k4_multi_strided(values, 128, out, 3),
+                "a stride of 3 values has no room for an answer of 4 values",
+            ),
+            (
+                &|values, out| {
+                    let out = out.first_chunk_mut().expect("room for 4 values");
+                    token.topk_u32_128_k4_ptr(values, out);
+                },
+                "takes at most 128 values",
+            ),
+        ] {
+            let message = refusal(call);
+            assert!(message.contains(words), "{message:?} without {words:?}");
         }
     }
-    reject_the_other_end("multi", name, checked, passed, seed);
-}
-
-/// The multi listing of a shape that answers with the largest values is the wrong
-/// version of the smallest form of the shape, and the check of the multi form has to
-/// reject the wrong version.
-#[cfg(not(sortnet_asm_arm))]
-#[test]
-fn the_largest_multi_form_of_each_shape_fails_the_check_of_its_smallest_form() {
-    sortnet_testkit::with_token!(
-        Avx512 as "AVX-512",
-        report "the check of the two ends is not run at that feature set",
-        otherwise {},
-        |token| {
-            let four: Multi<u32, 128, 4> = Multi {
-                feature_set: "AVX-512",
-                back_to_back: Box::new(move |values, out| token.topk_u32_128_k4_multi(values, out)),
-                aligned: Box::new(move |values, out| {
-                    token.topk_u32_128_k4_multi_aligned(values, out)
-                }),
-                strided: Box::new(move |values, stride, out, out_stride| {
-                    token.topk_u32_128_k4_multi_strided(values, stride, out, out_stride)
-                }),
-            };
-            the_other_end_of_the_multi_is_rejected("topk_u32_128_k4_multi", &four);
-        }
-    );
-}
-
-/// `assert_refuses` fails unless `call` panics with a message that holds `words`. The checks
-/// below make no call on a processor without AVX-512, and a test with `#[should_panic]` fails
-/// when the test makes no call.
-#[cfg(not(sortnet_asm_arm))]
-fn assert_refuses(words: &str, call: impl FnOnce() + std::panic::UnwindSafe) {
-    let refusal = std::panic::catch_unwind(call).expect_err("the method takes the arguments");
-    let message = refusal
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| refusal.downcast_ref::<&str>().copied())
-        .expect("a method panics with a text");
-    assert!(
-        message.contains(words),
-        "the method panics with {message:?}, which does not hold {words:?}"
-    );
-}
-
-/// The strided method refuses a stride with no room for an array, because two arrays
-/// would then share one run of values, and a stride with no room for an answer, because
-/// two answers would then be written over one another.
-#[cfg(not(sortnet_asm_arm))]
-#[test]
-fn a_multi_stride_with_no_room_for_an_array_panics() {
-    sortnet_testkit::with_token!(
-        Avx512 as "AVX-512",
-        report "the strided method is not run at that feature set",
-        otherwise {},
-        |token| {
-            assert_refuses("has no room for an array of 128 values", move || {
-                let values = [0_u32; 200];
-                let mut out = [0_u32; 200];
-                token.topk_u32_128_k4_multi_strided(&values, 64, &mut out, 4);
-            });
-        }
-    );
-}
-
-/// The pointer form refuses more values than the listing was built for, which no read
-/// of the listing reaches and no answer could be taken from.
-#[cfg(not(sortnet_asm_arm))]
-#[test]
-fn a_pointer_form_asked_for_more_values_than_its_listing_holds_panics() {
-    sortnet_testkit::with_token!(
-        Avx512 as "AVX-512",
-        report "the pointer form is not run at that feature set",
-        otherwise {},
-        |token| {
-            assert_refuses("takes at most 128 values", move || {
-                let values = [0_u32; 200];
-                let mut out = [0_u32; 4];
-                token.topk_u32_128_k4_ptr(&values, &mut out);
-            });
-        }
-    );
 }

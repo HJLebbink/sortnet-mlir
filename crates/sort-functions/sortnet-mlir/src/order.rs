@@ -37,7 +37,8 @@ const UNCHECKED_BYTES: usize = 128;
 /// [`UNCHECKED_BYTES`]: more than one register and less than two. A slice that is nearly in order
 /// costs no wrong guess there. The generated functions sort one or two full registers in 6 to 17 ns
 /// on an Intel Core i9-11900K, and the check would cost such a slice in random order up to 6 ns.
-const CHECKED_BYTES_AVX512: RangeInclusive<usize> = 65..=127;
+#[cfg(sortnet_asm_x86)]
+const CHECKED_BYTES: RangeInclusive<usize> = 65..=127;
 
 /// The bytes of values alone that get the check on Arm, besides more than [`UNCHECKED_BYTES`]:
 /// from one register of `u64` or two of `u32` up to [`UNCHECKED_BYTES`]. Rust's sort reads its
@@ -45,21 +46,7 @@ const CHECKED_BYTES_AVX512: RangeInclusive<usize> = 65..=127;
 /// 5 ns, where the listing takes 8 to 14 ns. A slice in random order pays up to 1.1 ns more for
 /// the failed check, on a Cortex-X925.
 #[cfg(not(sortnet_asm_x86))]
-const CHECKED_BYTES_ARM: RangeInclusive<usize> = 64..=128;
-
-/// `checked_on_arm` returns whether `bytes` of values alone fall into the window of the check on
-/// Arm. The window stands empty on x86-64, where [`CHECKED_BYTES_AVX512`] opens the one window
-/// below [`UNCHECKED_BYTES`].
-#[inline(always)]
-fn checked_on_arm(bytes: usize) -> bool {
-    #[cfg(not(sortnet_asm_x86))]
-    return CHECKED_BYTES_ARM.contains(&bytes);
-    #[cfg(sortnet_asm_x86)]
-    {
-        let _ = bytes;
-        false
-    }
-}
+const CHECKED_BYTES: RangeInclusive<usize> = 64..=128;
 
 /// `settle` returns whether `values` stood in order or in reverse order. The function then has
 /// put the values in `order` and has moved the elements of `carried` with the values. The
@@ -105,13 +92,14 @@ fn order_of<T: Neighbors>(keys: &[T::Key]) -> Option<Order> {
     }
 }
 
-/// `has_avx512` returns whether the sorts run the functions for AVX-512.
+/// `has_window` returns whether the processor runs the functions that [`CHECKED_BYTES`] was
+/// measured with.
 #[inline(always)]
-fn has_avx512() -> bool {
+fn has_window() -> bool {
     #[cfg(sortnet_asm_x86)]
     return crate::dropin::avx512().is_some();
     #[cfg(not(sortnet_asm_x86))]
-    false
+    true
 }
 
 /// `checked` returns whether a slice of `length` values of `T`, each with a value of `V` beside
@@ -122,8 +110,7 @@ fn checked<T, V>(length: usize) -> bool {
     length > NEIGHBORS
         && (size_of::<V>() > 0
             || bytes > UNCHECKED_BYTES
-            || CHECKED_BYTES_AVX512.contains(&bytes) && has_avx512()
-            || checked_on_arm(bytes))
+            || CHECKED_BYTES.contains(&bytes) && has_window())
 }
 
 /// `rises` returns whether `keys` stands in ascending order.
@@ -243,7 +230,7 @@ reads! { First; Second; }
 mod tests {
     use sortnet_testkit::guard::{Edge, Pages};
     use sortnet_testkit::timing::SEED;
-    use sortnet_testkit::{Element, Rng, expected};
+    use sortnet_testkit::{Element, Rng, agree, expected};
 
     use super::{Neighbors, Reads, checked, settle};
     use crate::dropin::Order;
@@ -280,10 +267,9 @@ mod tests {
                         values.copy_from_slice(&input);
                         let mut places: Vec<usize> = (0..length).collect();
                         let settled = settle(values, &mut places, order);
-                        let stood = [Order::Ascending, Order::Descending].iter().any(|&order| {
-                            let wanted = expected(&input, order);
-                            input.iter().zip(&wanted).all(|(&a, &b)| T::same(a, b))
-                        });
+                        let stood = [Order::Ascending, Order::Descending]
+                            .iter()
+                            .any(|&order| agree(&input, &expected(&input, order)));
                         let what = std::any::type_name::<T>();
                         let what = format!("{length} values of {what}, {changed} changed");
                         assert_eq!(settled, stood && checked::<T, usize>(length), "{what}");
@@ -292,12 +278,8 @@ mod tests {
                         } else {
                             input.clone()
                         };
-                        assert!(
-                            values.iter().zip(&wanted).all(|(&a, &b)| T::same(a, b)),
-                            "{what}"
-                        );
-                        let kept = places.iter().map(|&place| input[place]);
-                        assert!(kept.zip(&wanted).all(|(a, &b)| T::same(a, b)), "{what}");
+                        let kept: Vec<T> = places.iter().map(|&place| input[place]).collect();
+                        assert!(agree(values, &wanted) && agree(&kept, &wanted), "{what}");
                     }
                 }
             }

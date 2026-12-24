@@ -34,11 +34,6 @@
 ///   passed. Leave `report` out when the caller reports once for the whole list. A
 ///   caller that reads the width of the registers names a third parameter beside the
 ///   other two, which holds it.
-/// - `facts <caller>!(<arguments>)` hands the target, the token, the name of the set,
-///   the width of its registers and the word itself to a macro of the caller, which
-///   writes what a closure cannot: a field of a struct, the implementation of a trait,
-///   one row of a benchmark. That macro then keeps its own `#[cfg]`, because it knows
-///   which build compiles the code around it.
 /// - `on_target <caller>!(<arguments>)` hands the token and the word to a macro of the
 ///   caller, on the target that assembles the listing of the set and nowhere else. A
 ///   benchmark writes the row of a listing that way.
@@ -73,38 +68,17 @@ macro_rules! offer {
     };
 
     // The walk of a check runs only where the target assembles the listing.
-    (@x86 $token:path, $label:literal, $bits:literal, $word:ident, into $list:ident,
-     report $subject:expr, |$tok:ident, $name:ident $(, $reg:ident)?| $entry:expr $(,)?) => {
-        #[cfg(not(sortnet_asm_arm))]
-        $crate::offer!(@ask $list, $token, $label, $bits, report $subject,
-                        |$tok, $name $(, $reg)?| $entry);
+    (@x86 $token:path, $label:literal, $bits:literal, $word:ident, into $($walk:tt)*) => {
+        #[cfg(sortnet_asm_x86)]
+        $crate::offer!(@walk $token, $label, $bits, $($walk)*);
+        #[cfg(not(sortnet_asm_x86))]
+        $crate::offer!(@absent $label, $($walk)*);
     };
-    (@arm $token:path, $label:literal, $bits:literal, $word:ident, into $list:ident,
-     report $subject:expr, |$tok:ident, $name:ident $(, $reg:ident)?| $entry:expr $(,)?) => {
+    (@arm $token:path, $label:literal, $bits:literal, $word:ident, into $($walk:tt)*) => {
         #[cfg(sortnet_asm_arm)]
-        $crate::offer!(@ask $list, $token, $label, $bits, report $subject,
-                        |$tok, $name $(, $reg)?| $entry);
-    };
-    (@x86 $token:path, $label:literal, $bits:literal, $word:ident, into $list:ident,
-     |$tok:ident, $name:ident $(, $reg:ident)?| $entry:expr $(,)?) => {
+        $crate::offer!(@walk $token, $label, $bits, $($walk)*);
         #[cfg(not(sortnet_asm_arm))]
-        $crate::offer!(@silent $list, $token, $label, $bits, |$tok, $name $(, $reg)?| $entry);
-    };
-    (@arm $token:path, $label:literal, $bits:literal, $word:ident, into $list:ident,
-     |$tok:ident, $name:ident $(, $reg:ident)?| $entry:expr $(,)?) => {
-        #[cfg(sortnet_asm_arm)]
-        $crate::offer!(@silent $list, $token, $label, $bits, |$tok, $name $(, $reg)?| $entry);
-    };
-
-    // The facts go to the caller's macro on every target, because that macro keeps the
-    // `#[cfg]` of the code it stands in.
-    (@x86 $token:path, $label:literal, $bits:literal, $word:ident,
-     facts $call:ident ! ($($arg:tt)*)) => {
-        $call!(x86, $token, $label, $bits, $word, $($arg)*);
-    };
-    (@arm $token:path, $label:literal, $bits:literal, $word:ident,
-     facts $call:ident ! ($($arg:tt)*)) => {
-        $call!(arm, $token, $label, $bits, $word, $($arg)*);
+        $crate::offer!(@absent $label, $($walk)*);
     };
 
     // The row of a listing stands on the target that assembles the listing.
@@ -119,77 +93,22 @@ macro_rules! offer {
         $call!($token, $word, $($arg)*);
     };
 
-    // The two walks of a check, on either target.
-    (@ask $list:ident, $token:path, $label:literal, $bits:literal, report $subject:expr,
-     |$tok:ident, $name:ident $(, $reg:ident)?| $entry:expr) => {
+    // The walk of a check, on either target.
+    (@walk $token:path, $label:literal, $bits:literal, $list:ident,
+     $(report $subject:expr,)? |$tok:ident, $name:ident $(, $reg:ident)?| $entry:expr $(,)?) => {
         match <$token>::detect() {
             Some($tok) => {
                 let $name = $label;
                 $(let $reg = $bits;)?
-                $list.push($entry)
+                $list.push($entry);
             }
-            None => {
-                eprintln!(
-                    "no {}: {} is not run at that feature set",
-                    $label, $subject
-                );
-            }
+            None => $crate::offer!(@absent $label, $list, $(report $subject,)?),
         }
     };
-    (@silent $list:ident, $token:path, $label:literal, $bits:literal,
-     |$tok:ident, $name:ident $(, $reg:ident)?| $entry:expr) => {
-        if let Some($tok) = <$token>::detect() {
-            let $name = $label;
-            $(let $reg = $bits;)?
-            $list.push($entry);
-        }
-    };
-}
 
-/// `with_token!` runs a block with the token of one CPU feature set while this
-/// processor has that set, and reports to standard error that the check is not run at
-/// that feature set while it has not, followed by what the caller does instead. A
-/// family whose listings stand at one feature set alone uses it once per test, where
-/// [`offer_at!`] walks the sets of a function: the walk has a name to print beside the
-/// method, and this has only the token to hand over.
-///
-/// What stands untested is said after the words `no` and the name of the set: either a
-/// sentence of its own, or a sentence that follows a name the caller gives with `for`.
-/// The block after `otherwise` says what the check does when the processor lacks the
-/// set. Where the whole check stands inside the block, that block is empty: the check
-/// then runs nothing. Where the caller takes a value from the macro, it is `return`,
-/// which stands for any value the caller needs.
-///
-/// ```text
-/// with_token!(Avx512 as "AVX-512", report "stands untested here" for stringify!(name),
-///             otherwise {}, |token| {
-///                 run_with(token);
-///             });
-/// with_token!(Avx512 as "AVX-512", report "the pointer form stands untested here",
-///             otherwise {}, |token| {
-///                 run_with(token);
-///             });
-/// ```
-#[macro_export]
-macro_rules! with_token {
-    ($token:ident as $label:expr, report $tail:literal for $subject:expr,
-     otherwise $otherwise:block, |$tok:ident| $then:block $(,)?) => {
-        match $token::detect() {
-            Some($tok) => $then,
-            None => {
-                eprintln!("no {}: {} {}", $label, $subject, $tail);
-                $otherwise
-            }
-        }
+    // The report of a feature set that this processor does not run.
+    (@absent $label:literal, $list:ident, report $subject:expr, $($entry:tt)*) => {
+        eprintln!("no {}: {} is not run at that feature set", $label, $subject)
     };
-    ($token:ident as $label:expr, report $tail:literal,
-     otherwise $otherwise:block, |$tok:ident| $then:block $(,)?) => {
-        match $token::detect() {
-            Some($tok) => $then,
-            None => {
-                eprintln!("no {}: {}", $label, $tail);
-                $otherwise
-            }
-        }
-    };
+    (@absent $($walk:tt)*) => {{}};
 }

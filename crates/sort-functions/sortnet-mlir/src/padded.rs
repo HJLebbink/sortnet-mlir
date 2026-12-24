@@ -359,7 +359,7 @@ mod tests {
             for order in ORDERS {
                 for length in 1..=longest {
                     let input: Vec<T> = (0..length).map(|_| T::random(&mut rng)).collect();
-                    pages.check_sort(edge, &input, order, sort);
+                    pages.check_sort(edge, "random", &input, order, sort);
                 }
             }
         }

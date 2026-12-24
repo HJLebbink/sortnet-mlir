@@ -241,7 +241,7 @@ mod tests {
             let mut pages = Pages::reserve_beside::<T>(4_097, edge);
             for (order, length) in ORDERS.into_iter().zip([1_000, 4_097]) {
                 let input: Vec<T> = (0..length).map(|_| T::random(&mut rng)).collect();
-                pages.check_sort(edge, &input, order, sort);
+                pages.check_sort(edge, "random", &input, order, sort);
             }
         }
     }

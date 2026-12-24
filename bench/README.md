@@ -288,7 +288,10 @@ element type that the drop-in sort takes. The run times three implementations:
 
 - `sortnet-sort` in the throughput mode alone;
 - `rust-sort_unstable` in the throughput mode alone;
-- `x86-simd-sort` in both modes, where the library has the type.
+- the vector library of the architecture, `x86-simd-sort` or `highway-vqsort`,
+  where the library has the type: in the throughput mode, and in the latency
+  mode up to the limit that
+  [the Google Highway baseline](#the-google-highway-baseline) names.
 
 A row of a length carries the columns of every other row, so
 `--filter 'u32 40 ascending sortnet-sort'` times one row. The run checks a row

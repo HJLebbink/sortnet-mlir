@@ -71,9 +71,9 @@ impl Column {
     }
 }
 
-/// The columns that a run measures, in the order of the printed line: five columns that name
-/// a row, then the four times of the row. A results file adds the columns of [`RUN_FACTS`].
-pub const MEASURED: [Column; 9] = [
+/// The columns of a results file: the columns of [`MEASURED`], then the columns of
+/// [`RUN_FACTS`] that describe the run.
+pub const STORED: [Column; 14] = [
     Column::Element,
     Column::Size,
     Column::Order,
@@ -83,44 +83,24 @@ pub const MEASURED: [Column; 9] = [
     Column::MedianNs,
     Column::MeanNs,
     Column::SdNs,
-];
-
-/// The columns of a results file: the columns of [`MEASURED`], then the columns of
-/// [`RUN_FACTS`] that describe the run.
-pub const STORED: [Column; MEASURED.len() + RUN_FACTS.len()] = {
-    let mut stored = [Column::Element; MEASURED.len() + RUN_FACTS.len()];
-    let mut at = 0;
-    while at < MEASURED.len() {
-        stored[at] = MEASURED[at];
-        at += 1;
-    }
-    while at < stored.len() {
-        stored[at] = RUN_FACTS[at - MEASURED.len()];
-        at += 1;
-    }
-    stored
-};
-
-/// The columns that identify a measurement. A results file holds one row for each set of
-/// them, and a second row of the same set takes the place of the first.
-pub const KEY: [Column; 5] = [
-    Column::Element,
-    Column::Size,
-    Column::Order,
-    Column::Implementation,
-    Column::Mode,
-];
-
-/// The columns that describe a run rather than a measurement, in the order a results file
-/// holds them after those of [`MEASURED`]. `cargo xtask bench` writes them; the program it
-/// runs prints none of them.
-pub const RUN_FACTS: [Column; 5] = [
     Column::Commit,
     Column::Llvm,
     Column::Cpu,
     Column::Date,
     Column::Processes,
 ];
+
+/// The columns that a run measures, in the order of the printed line: the five columns of
+/// [`KEY`], then the four times of the row.
+pub const MEASURED: [Column; 9] = *STORED.first_chunk().unwrap();
+
+/// The columns that identify a measurement. A results file holds one row for each set of
+/// the columns, and a second row of an equal set takes the place of the first.
+pub const KEY: [Column; 5] = *STORED.first_chunk().unwrap();
+
+/// The columns that describe a run rather than a measurement. `cargo xtask bench` writes
+/// the columns; the program that `bench` runs prints none of the columns.
+pub const RUN_FACTS: [Column; 5] = *STORED.last_chunk().unwrap();
 
 /// `header` returns the comma-joined header line of `columns`.
 pub fn header(columns: &[Column]) -> String {
@@ -229,22 +209,6 @@ pub fn listing_implementation(feature_set: &str) -> String {
     format!("sortnet-{feature_set}")
 }
 
-/// `printed_row` returns the line a run prints for one measured row: the five columns that
-/// name it, then the four times of `report`, in the order of [`MEASURED`]. The header of the
-/// run comes from the same list, so a run cannot fill its line in another order than the one
-/// its headings name.
-pub fn printed_row(
-    element: &str,
-    size: usize,
-    order: &str,
-    implementation: &str,
-    mode: &str,
-    report: &Report,
-) -> String {
-    let times = times(report).join(",");
-    format!("{element},{size},{order},{implementation},{mode},{times}")
-}
-
 /// `times` returns the last four columns of [`MEASURED`] for `report`.
 pub fn times(report: &Report) -> [String; 4] {
     [report.fastest, report.middle, report.mean, report.sd].map(|time| format!("{time:.3}"))
@@ -270,53 +234,19 @@ pub fn long_times(report: &Report, count: u32, note: &str) -> String {
 mod tests {
     use super::*;
 
-    /// The line a run prints holds the nine columns of a measured row, in the order that
-    /// `bench/README.md` explains and a spreadsheet reads.
-    #[test]
-    fn the_printed_columns_are_those_of_a_measured_row() {
-        assert_eq!(
-            header(&MEASURED),
-            "element,size,order,implementation,mode,min_ns,median_ns,mean_ns,sd_ns"
-        );
-    }
-
-    /// The line of a results file holds the measured columns and the columns that describe
-    /// the run. A file that starts with another line is of an older set of columns, and
+    /// The line of a results file holds the nine columns of a measured row, in the order that
+    /// `bench/README.md` explains and a spreadsheet reads, and the columns that describe the
+    /// run. A file that starts with another line is of another set of columns, and
     /// `cargo xtask bench` says so rather than read it.
     #[test]
-    fn the_stored_columns_are_those_of_a_results_file() {
-        assert_eq!(
-            header(&STORED),
-            "element,size,order,implementation,mode,min_ns,median_ns,mean_ns,sd_ns,\
-             commit,llvm,cpu,date,processes"
-        );
-    }
-
-    /// A results file keeps the measured columns first and in the order a run prints
-    /// them, so the run that stores a row copies its line and adds the facts of the run.
-    #[test]
-    fn the_measured_columns_stand_at_the_front_of_a_results_file() {
-        assert_eq!(&MEASURED[..], &STORED[..MEASURED.len()]);
-        assert_eq!(&RUN_FACTS[..], &STORED[MEASURED.len()..]);
-    }
-
-    /// The columns that identify a measurement are the first columns of a row, and the
-    /// row of a run is keyed by them alone.
-    #[test]
-    fn the_key_columns_are_the_first_columns_of_a_row() {
-        assert_eq!(&KEY[..], &STORED[..KEY.len()]);
-        assert!(KEY.len() < MEASURED.len());
-    }
-
-    /// No column stands twice in a list, so a reader that looks one up cannot find it at
-    /// two places of one row.
-    #[test]
-    fn no_column_stands_twice_in_a_list() {
-        for columns in [&MEASURED[..], &STORED[..], &KEY[..], &RUN_FACTS[..]] {
-            for (at, column) in columns.iter().enumerate() {
-                assert!(!columns[..at].contains(column), "{column:?} stands twice");
-            }
-        }
+    fn the_columns_stand_in_the_order_of_a_results_file() {
+        let key = "element,size,order,implementation,mode";
+        let measured = format!("{key},min_ns,median_ns,mean_ns,sd_ns");
+        let facts = "commit,llvm,cpu,date,processes";
+        assert_eq!(header(&KEY), key);
+        assert_eq!(header(&MEASURED), measured);
+        assert_eq!(header(&RUN_FACTS), facts);
+        assert_eq!(header(&STORED), format!("{measured},{facts}"));
     }
 
     /// A field is found by its column: a row read against the list it was written for
@@ -324,9 +254,7 @@ mod tests {
     /// gives nothing.
     #[test]
     fn a_field_is_found_by_its_column() {
-        let row = (0..STORED.len())
-            .map(|at| at.to_string())
-            .collect::<Vec<String>>();
+        let row: Vec<String> = (0..STORED.len()).map(|at| at.to_string()).collect();
         assert_eq!(field(&row, &STORED, Column::MinNs), Some("5"));
         assert_eq!(field(&row, &STORED, Column::Date), Some("12"));
         assert_eq!(field(&row, &KEY, Column::MinNs), None);
@@ -341,11 +269,9 @@ mod tests {
         assert_eq!(listing_implementation("avx512"), "sortnet-avx512");
     }
 
-    /// The line a run prints holds one field for every column of [`MEASURED`], and a reader
-    /// that looks a field up by its column finds the value the row was built with, so the
-    /// headings of a run cannot stand over the times of another column (rule 9).
+    /// The four times stand in the order of the last four columns of [`MEASURED`].
     #[test]
-    fn a_printed_row_holds_one_field_for_every_measured_column() {
+    fn the_times_stand_in_the_order_of_the_measured_columns() {
         let report = Report {
             fastest: 1.5,
             middle: 2.5,
@@ -353,21 +279,7 @@ mod tests {
             sd: 4.5,
             spread: 3.0,
         };
-        let line = printed_row("u32", 16, "ascending", "sortnet-avx512", "latency", &report);
-        let row = line.split(',').map(str::to_string).collect::<Vec<String>>();
-        assert_eq!(row.len(), MEASURED.len(), "{line}");
-        for (column, wanted) in [
-            (Column::Element, "u32"),
-            (Column::Size, "16"),
-            (Column::Order, "ascending"),
-            (Column::Implementation, "sortnet-avx512"),
-            (Column::Mode, "latency"),
-            (Column::MinNs, "1.500"),
-            (Column::MedianNs, "2.500"),
-            (Column::MeanNs, "3.500"),
-            (Column::SdNs, "4.500"),
-        ] {
-            assert_eq!(field(&row, &MEASURED, column), Some(wanted), "{column:?}");
-        }
+        assert_eq!(header(&MEASURED[5..]), "min_ns,median_ns,mean_ns,sd_ns");
+        assert_eq!(times(&report), ["1.500", "2.500", "3.500", "4.500"]);
     }
 }

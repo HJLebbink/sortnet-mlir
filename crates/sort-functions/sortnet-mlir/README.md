@@ -11,7 +11,7 @@ feature sets: AVX-512, AVX2 and SSE4.2 on x86-64, NEON and SVE2 on 64-bit Arm.
 A build of the crate needs no code generator and no LLVM.
 
 On an Intel Xeon w5-2455X, the crate sorts a slice of 16 `u32` values in
-6.30 ns. Rust's `sort_unstable` takes 124.52 ns on equal slices.
+7.67 ns. Rust's `sort_unstable` takes 125.35 ns on equal slices.
 [Speed](#speed) has the table.
 
 ## Installing
