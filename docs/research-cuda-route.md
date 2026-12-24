@@ -225,5 +225,6 @@ option names one toolchain, and `--cuda-home <folder>` names one CUDA toolkit
 in place of the search.
 
 The script writes the artifacts to `target/cuda-route` of the repository: the
-NVVM MLIR, the unwrapped MLIR, the `.ll`, the PTX, the cubin, the batch file
-that starts `cl`, and `cl.log`.
+NVVM MLIR, the unwrapped MLIR, the `.ll`, the PTX, the cubin, the output of
+`ptxas` in `<kernel>-ptxas.log`, the batch file that starts `cl`, and the output
+of `cl` in `cl-host.log`.

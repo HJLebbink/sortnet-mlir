@@ -2,15 +2,17 @@
 # bin folder of the toolchain. Run build-filecheck.ps1 once per toolchain, from
 # the project root:
 #
-#   powershell -File tools\mlir\build-filecheck.ps1 -LlvmSource <llvm-project source tree>
+#   powershell -File tools\mlir\build-filecheck.ps1 -LlvmRoot <toolchain> -LlvmSource <tree>
 #
-# LlvmSource is the llvm-project source tree that the toolchain was built from.
+# LlvmRoot is the folder of the toolchain, which no search finds before the folder holds
+# FileCheck.exe. LlvmSource is the llvm-project source tree that the toolchain was built from.
 param(
+    [Parameter(Mandatory = $true)][string]$LlvmRoot,
     [Parameter(Mandatory = $true)][string]$LlvmSource
 )
 $ErrorActionPreference = 'Stop'
 
-. (Join-Path $PSScriptRoot 'env.ps1')
+. (Join-Path $PSScriptRoot 'env.ps1') -LlvmRoot $LlvmRoot
 
 $build = Join-Path $PSScriptRoot '..\..\target\filecheck-build'
 cmake -G Ninja -S (Join-Path $PSScriptRoot 'filecheck') -B $build `

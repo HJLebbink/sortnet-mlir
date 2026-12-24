@@ -33,9 +33,8 @@ LLVM from source with CMake.
 ### Which toolchain a run uses
 
 `tools/mlir/llvm-releases.txt` lists the LLVM releases that the project has run
-on, and a run takes the newest listed release that the machine holds. Both
-routes to the tools read the list: `xtask/src/toolchain.rs` for cargo, and
-`tools/mlir/env.ps1` for PowerShell. One release stands on a line, newest
+on, and a run takes the newest listed release that the machine holds.
+`xtask/src/toolchain.rs` holds the search. One release stands on a line, newest
 first. A blank line and a line whose first non-blank character is `#` hold no
 release.
 
@@ -44,33 +43,27 @@ release.
   `~/LLVM-<release>` on Linux.
 - **A run never takes a folder outside the list.** A build of some other
   release on the machine cannot change what a run uses.
-- **A release is installed when the tools of the release are present.** The
-  cargo route looks for the six tools of the table above in
-  `LLVM-<release>/bin`. `env.ps1` looks for `mlir-opt.exe`, and then for the
-  `MLIRConfig.cmake` that CMake needs.
+- **A release is installed when the tools of the release are present:** the six
+  tools of the table above in `LLVM-<release>/bin`.
 - **A named folder wins over the list.** The `--llvm-root <folder>` option of a
   `cargo xtask` command, and the `-LlvmRoot <folder>` parameter of `env.ps1`,
   name one folder, which a run uses whatever the list holds. `cargo xtask`
   hands the chosen folder to `env.ps1` when `cargo xtask` starts the script to
-  build the dialect, so one option decides both routes.
+  build the dialect.
 - **A run that finds no release says what the run looked for.** The message
   names the folders, the option that names a folder, and
   `docs/development.md`.
-- **A shell script asks the finder.** `cargo xtask toolchain` prints the folder
-  that the cargo route picks, so a script joins `bin/<tool>` to the answer and
-  names no release.
-
-Known limitation: `env.ps1` checks fewer files than the cargo route. With two
-releases on the list, a newer release that misses a tool passes `env.ps1` and
-fails the cargo route, and the two routes then use different releases.
+- **A script asks the finder.** `cargo xtask toolchain` prints the folder of the
+  toolchain, so a script joins `bin/<tool>` to the answer and names no release.
+  `tools/mlir/env.ps1` asks for the folder in that way.
 
 ### The scripts
 
 | Script                                              | Purpose                                                                                                                                                         |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tools/mlir/env.ps1 -LlvmRoot <folder>`             | Loads the MSVC x64 environment, puts the LLVM tools on `PATH`, names `tools/mlir/clang-cl.cmake` as the CMake toolchain file, and sets `CMAKE_PREFIX_PATH`. Dot-source the script. Without `-LlvmRoot` the script takes the newest accepted release |
+| `tools/mlir/env.ps1 -LlvmRoot <folder>`             | Loads the MSVC x64 environment, puts the LLVM tools on `PATH`, names `tools/mlir/clang-cl.cmake` as the CMake toolchain file, and sets `CMAKE_PREFIX_PATH`. Dot-source the script. Without `-LlvmRoot` the script takes the folder that `cargo xtask toolchain` prints |
 | `tools/mlir/clang-cl.cmake`                         | The CMake toolchain file: `clang-cl`, `lld-link`, `llvm-lib` and the static C runtime                                                                           |
-| `tools/mlir/build-filecheck.ps1 -LlvmSource <tree>` | Builds `FileCheck.exe` from the LLVM source tree and installs `FileCheck.exe` into the `bin` folder of the toolchain                                            |
+| `tools/mlir/build-filecheck.ps1 -LlvmRoot <folder> -LlvmSource <tree>` | Builds `FileCheck.exe` from the LLVM source tree and installs `FileCheck.exe` into the `bin` folder of the toolchain                                            |
 | `tools/mlir/filecheck/CMakeLists.txt`               | The CMake project that `build-filecheck.ps1` runs                                                                                                               |
 
 An install of LLVM that was built without the LLVM test utilities holds no
@@ -129,8 +122,7 @@ release folder.
    rebuild, and run all tests. The build folder must go, because CMake caches
    `MLIR_DIR` and `LLVM_DIR`. Fix compile errors from MLIR API changes first.
 3. Put the new release on the first line of `tools/mlir/llvm-releases.txt`, and
-   check that `cargo xtask toolchain` and a session that dot-sources `env.ps1`
-   name one folder.
+   check that `cargo xtask toolchain` prints the new folder.
 
 ## First build and tests
 

@@ -3,22 +3,13 @@
 // network, which the code builds from index rules.
 //
 // build.ps1 compiles map_c.cu once per size, with -DKEYS_N naming the size.
-#include <cstdio>
-
 #include "case.h"
 #include "common.cuh"
-
-#ifndef KEYS_N
-#error "build.ps1 names the size with -DKEYS_N=<n>"
-#endif
-#ifndef TRIAL_LABEL
-#error "build.ps1 names the row with -DTRIAL_LABEL=<label>"
-#endif
 
 namespace {
 
 constexpr int kN = KEYS_N;
-constexpr int kBlock = kN < 256 ? kN : 256;
+constexpr int kThreads = std::min(kN, kBlock);
 
 // `i_of` returns the i-th position whose bit `bit` is clear, so the enumeration of a
 // bitonic step has no gap.
@@ -27,7 +18,7 @@ __device__ __forceinline__ int i_of(int c, int bit) {
 }
 
 template <typename Key>
-__global__ void bitonic_sort(Key * /*dst*/, Key *src, int /*arrays*/) {
+__global__ void bitonic_sort(Key *src) {
   extern __shared__ unsigned char raw[];
   Key *shared = reinterpret_cast<Key *>(raw);
   Key *row = src + static_cast<size_t>(blockIdx.x) * kN;
@@ -47,13 +38,9 @@ __global__ void bitonic_sort(Key * /*dst*/, Key *src, int /*arrays*/) {
         const Key b = shared[high];
         const Key lo = a < b ? a : b;
         const Key hi = a < b ? b : a;
-        if ((low & k) == 0) {
-          shared[low] = lo;
-          shared[high] = hi;
-        } else {
-          shared[low] = hi;
-          shared[high] = lo;
-        }
+        const bool ascending = (low & k) == 0;
+        shared[low] = ascending ? lo : hi;
+        shared[high] = ascending ? hi : lo;
       }
       __syncthreads();
     }
@@ -64,37 +51,19 @@ __global__ void bitonic_sort(Key * /*dst*/, Key *src, int /*arrays*/) {
 }
 
 template <typename Key>
-void launch_shared(Key * /*dst*/, Key *src, int arrays) {
-  // The kernel sorts in place, so the kernel reads the second argument, which is where
-  // the harness puts an in-place trial.
-  bitonic_sort<Key><<<arrays, kBlock, size_t(kN) * sizeof(Key)>>>(nullptr, src, arrays);
-  CUDA_CHECK(cudaGetLastError());
-}
-
-template <typename Key>
 Kernel<Key> make_kernel() {
-  Kernel<Key> kernel{};
-  kernel.mapping = "C shared memory";
-  kernel.config = TRIAL_TEXT;
-  kernel.n = kN;
-  kernel.threads = kBlock;
-  kernel.arrays_per_block = 1;
-  kernel.function = reinterpret_cast<const void *>(&bitonic_sort<Key>);
-  kernel.shared_bytes = size_t(kN) * sizeof(Key);
-  kernel.launch = &launch_shared<Key>;
-  return kernel;
+  constexpr size_t shared = size_t(kN) * sizeof(Key);
+  const auto launch = [](Key *, Key *src, int arrays) {
+    bitonic_sort<Key><<<arrays, kThreads, shared>>>(src);
+    CUDA_CHECK(cudaGetLastError());
+  };
+  return {"C shared memory", TRIAL_TEXT, kN, kThreads, 1,
+          reinterpret_cast<const void *>(&bitonic_sort<Key>), shared, launch};
 }
 
 }  // namespace
 
 int main(int argc, char **argv) {
-  const Options options = parse_options(argc, argv);
-  int code = 0;
-  if ((options.widths & 1) != 0) {
-    code |= run_trial(make_kernel<uint32_t>(), options, "u32");
-  }
-  if ((options.widths & 2) != 0) {
-    code |= run_trial(make_kernel<uint64_t>(), options, "u64");
-  }
-  return code;
+  return run_widths(parse_options(argc, argv),
+                    [](auto key) { return make_kernel<decltype(key)>(); });
 }

@@ -3,87 +3,56 @@
 // An array of 64 to 256 keys spans the warps of one block, and the layers that reach
 // across a warp boundary meet in shared memory.
 //
-// build.ps1 compiles map_a.cu once per config, with -DNET_CASE naming the
-// network. Pass --help to map_a.cu to see the timing switches.
-#include <cstdio>
-
+// build.ps1 compiles map_a.cu once per config, with -DNET_CASE naming the network.
 #include "case.h"
 #include "common.cuh"
 #include "kernels.cuh"
 #include "networks.gen.cuh"
 
-#ifndef NET_CASE
-#error "build.ps1 names one generated network with -DNET_CASE=<name>"
-#endif
-
 namespace {
 
-constexpr int kBlock = 256;
-constexpr int kKeysPerThread = 1;
-
-const Ce *g_net = nullptr;        // the compare-exchanges of the network
+const Ce *g_net = nullptr;         // the compare-exchanges of the network
 const uint8_t *g_cross = nullptr;  // the layers that reach across a warp
 
-template <typename Key>
-void launch_warp(Key * /*dst*/, Key *src, int arrays) {
-  const int per_block = kBlock / NET_TYPE::lanes;
-  const int grid = (arrays + per_block - 1) / per_block;
-  warp_sort<Key, NET_TYPE><<<grid, kBlock>>>(src, arrays);
-  CUDA_CHECK(cudaGetLastError());
-}
-
-template <typename Key>
-void launch_block(Key * /*dst*/, Key *src, int arrays) {
-  const int per_block = kBlock / (NET_TYPE::lanes * NET_TYPE::keys);
-  const int grid = (arrays + per_block - 1) / per_block;
-  const size_t shared = 2 * size_t(kBlock) * sizeof(Key);
-  block_sort<Key, NET_TYPE::keys><<<grid, kBlock, shared>>>(src, arrays, g_net, NET_TYPE::count,
-                                                             g_cross, per_block);
-  CUDA_CHECK(cudaGetLastError());
+// `on_device` returns a device copy of a constant table.
+template <typename Entry, size_t Count>
+const Entry *on_device(const Entry (&table)[Count]) {
+  Entry *copy = nullptr;
+  CUDA_CHECK(cudaMalloc(&copy, sizeof table));
+  CUDA_CHECK(cudaMemcpy(copy, table, sizeof table, cudaMemcpyHostToDevice));
+  return copy;
 }
 
 template <typename Key>
 Kernel<Key> make_kernel() {
-  Kernel<Key> kernel{};
-  kernel.mapping = "A one key per thread";
-  kernel.config = NET_NAME;
-  kernel.n = NET_TYPE::lanes * NET_TYPE::keys;
-  kernel.threads = kBlock;
-  if constexpr (NET_TYPE::keys == kKeysPerThread) {
-    kernel.arrays_per_block = kBlock / NET_TYPE::lanes;
-    kernel.function = reinterpret_cast<const void *>(&warp_sort<Key, NET_TYPE>);
-    kernel.shared_bytes = 0;
-    kernel.launch = &launch_warp<Key>;
+  constexpr const char *mapping = "A one key per thread";
+  // The generated type of a network of several warps counts the warps as keys per thread.
+  constexpr int warps = NET_TYPE::keys;
+  if constexpr (warps == 1) {
+    return warp_trial<Key, NET_TYPE>(mapping, NET_NAME);
   } else {
-    kernel.arrays_per_block = kBlock / (NET_TYPE::lanes * NET_TYPE::keys);
-    kernel.function = reinterpret_cast<const void *>(&block_sort<Key, NET_TYPE::keys>);
-    kernel.shared_bytes = 2 * size_t(kBlock) * sizeof(Key);
-    kernel.launch = &launch_block<Key>;
+    constexpr int per_block = kBlock / NET_TYPE::n;
+    constexpr size_t shared = 2 * size_t(kBlock) * sizeof(Key);
+    const auto launch = [](Key *, Key *src, int arrays) {
+      block_sort<Key, NET_TYPE::keys><<<(arrays + per_block - 1) / per_block, kBlock, shared>>>(
+          src, arrays, g_net, NET_TYPE::count, g_cross, per_block);
+      CUDA_CHECK(cudaGetLastError());
+    };
+    return {mapping,   NET_NAME,
+            NET_TYPE::n, kBlock,
+            per_block, reinterpret_cast<const void *>(&block_sort<Key, warps>),
+            shared,    launch};
   }
-  return kernel;
 }
 
 }  // namespace
 
 int main(int argc, char **argv) {
   const Options options = parse_options(argc, argv);
-  if constexpr (NET_TYPE::keys > kKeysPerThread) {
+  if constexpr (NET_TYPE::keys > 1) {
     // The block kernel reads the compare-exchanges and the layer flags from memory.
-    Ce *net = nullptr;
-    uint8_t *cross = nullptr;
-    CUDA_CHECK(cudaMalloc(&net, sizeof NET_LIST));
-    CUDA_CHECK(cudaMemcpy(net, NET_LIST, sizeof NET_LIST, cudaMemcpyHostToDevice));
-    CUDA_CHECK(cudaMalloc(&cross, sizeof NET_CROSS));
-    CUDA_CHECK(cudaMemcpy(cross, NET_CROSS, sizeof NET_CROSS, cudaMemcpyHostToDevice));
-    g_net = net;
-    g_cross = cross;
+    g_net = on_device(NET_LIST);
+    g_cross = on_device(NET_CROSS);
   }
-  int code = 0;
-  if ((options.widths & 1) != 0) {
-    code |= run_trial(make_kernel<uint32_t>(), options, "u32");
-  }
-  if ((options.widths & 2) != 0) {
-    code |= run_trial(make_kernel<uint64_t>(), options, "u64");
-  }
-  return code;
+  return run_widths(options, [](auto key) { return make_kernel<decltype(key)>(); });
 }

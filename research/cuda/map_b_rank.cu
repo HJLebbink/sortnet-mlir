@@ -10,27 +10,17 @@
 // different path. A comparison sort would take a path that depends on the keys.
 //
 // build.ps1 compiles map_b_rank.cu once per size, with -DKEYS_N naming the size.
-#include <cstdio>
-
 #include "case.h"
 #include "common.cuh"
-
-#ifndef KEYS_N
-#error "build.ps1 names the size with -DKEYS_N=<n>"
-#endif
-#ifndef TRIAL_LABEL
-#error "build.ps1 names the row with -DTRIAL_LABEL=<label>"
-#endif
 
 namespace {
 
 constexpr int kN = KEYS_N;
-constexpr int kBlock = 256;
 
 template <typename Key>
-__global__ void rank_sort(Key * /*dst*/, Key *src, int arrays) {
+__global__ void rank_sort(Key *src) {
   const int array = blockIdx.x * blockDim.x + threadIdx.x;
-  const Key *row = src + static_cast<size_t>(array) * kN;
+  Key *row = src + static_cast<size_t>(array) * kN;
   Key v[kN];
 #pragma unroll
   for (int i = 0; i < kN; ++i) {
@@ -47,46 +37,28 @@ __global__ void rank_sort(Key * /*dst*/, Key *src, int arrays) {
     }
     rank[i] = before;
   }
-  Key *to = src + static_cast<size_t>(array) * kN;
 #pragma unroll
   for (int i = 0; i < kN; ++i) {
     // The ranks are a permutation, so each key goes straight to the position of the
     // rank.
-    to[rank[i]] = v[i];
+    row[rank[i]] = v[i];
   }
 }
 
 template <typename Key>
-void launch_rank(Key * /*dst*/, Key *src, int arrays) {
-  const int blocks = (arrays + kBlock - 1) / kBlock;
-  rank_sort<Key><<<blocks, kBlock>>>(nullptr, src, arrays);
-  CUDA_CHECK(cudaGetLastError());
-}
-
-template <typename Key>
 Kernel<Key> make_kernel() {
-  Kernel<Key> kernel{};
-  kernel.mapping = "B one thread per array";
-  kernel.config = TRIAL_TEXT;
-  kernel.n = kN;
-  kernel.threads = kBlock;
-  kernel.arrays_per_block = kBlock;  // one thread sorts one array
-  kernel.function = reinterpret_cast<const void *>(&rank_sort<Key>);
-  kernel.shared_bytes = 0;
-  kernel.launch = &launch_rank<Key>;
-  return kernel;
+  const auto launch = [](Key *, Key *src, int arrays) {
+    rank_sort<Key><<<(arrays + kBlock - 1) / kBlock, kBlock>>>(src);
+    CUDA_CHECK(cudaGetLastError());
+  };
+  // One thread sorts one array.
+  return {"B one thread per array", TRIAL_TEXT, kN, kBlock, kBlock,
+          reinterpret_cast<const void *>(&rank_sort<Key>), 0, launch};
 }
 
 }  // namespace
 
 int main(int argc, char **argv) {
-  const Options options = parse_options(argc, argv);
-  int code = 0;
-  if ((options.widths & 1) != 0) {
-    code |= run_trial(make_kernel<uint32_t>(), options, "u32");
-  }
-  if ((options.widths & 2) != 0) {
-    code |= run_trial(make_kernel<uint64_t>(), options, "u64");
-  }
-  return code;
+  return run_widths(parse_options(argc, argv),
+                    [](auto key) { return make_kernel<decltype(key)>(); });
 }
