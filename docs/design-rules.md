@@ -379,7 +379,7 @@ command that uses the setting.
 | ------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | `CARGO_MANIFEST_DIR`, `OUT_DIR`, `CARGO_CFG_*`, `CARGO_PKG_VERSION` | Cargo gives the variables to a build script and to `env!`              |
 | `CARGO`                                                             | Cargo names the cargo program for the programs that cargo starts       |
-| `USERPROFILE`, `CUDA_PATH`, `TMPDIR`, `VSCMD_ARG_TGT_ARCH`          | The system or an installer sets the variables, and a search reads the variables |
+| `CUDA_PATH`, `TMPDIR`, `VSCMD_ARG_TGT_ARCH`                         | The system or an installer sets the variables, and a search reads the variables |
 | `PATH`, `CC`, `CXX`, `CMAKE_PREFIX_PATH`, `CMAKE_TOOLCHAIN_FILE`    | `tools/mlir/env.ps1` sets the variables for the tools of one PowerShell session |
 | `CARGO_TARGET_DIR`                                                  | Cargo builds into the folder that the variable names, and xtask looks for the programs there |
 

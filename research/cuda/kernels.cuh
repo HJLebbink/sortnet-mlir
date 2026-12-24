@@ -4,6 +4,7 @@
 #ifndef SORTNET_CUDA_KERNELS_CUH
 #define SORTNET_CUDA_KERNELS_CUH
 
+#include "common.cuh"
 #include "net.cuh"
 
 // `warp_sort` sorts the arrays of the grid, one array per group of `Net::lanes` threads.
@@ -58,6 +59,21 @@ __global__ void block_sort(Key *keys, int arrays, const Ce *net, int count, cons
   Key v = row[pos];
   sort_over_warps<Key, Warps>(v, shared, net, count, cross, blockDim.x);
   row[pos] = v;
+}
+
+// `warp_trial` is the trial of the warp kernel of `Net`, under the names `mapping` and
+// `config`.
+template <typename Key, typename Net>
+Kernel<Key> warp_trial(const char *mapping, const char *config) {
+  constexpr int per_block = kBlock / Net::lanes;
+  const auto launch = [](Key *, Key *src, int arrays) {
+    warp_sort<Key, Net><<<(arrays + per_block - 1) / per_block, kBlock>>>(src, arrays);
+    CUDA_CHECK(cudaGetLastError());
+  };
+  return {mapping,   config,
+          Net::n,    kBlock,
+          per_block, reinterpret_cast<const void *>(&warp_sort<Key, Net>),
+          0,         launch};
 }
 
 #endif  // SORTNET_CUDA_KERNELS_CUH

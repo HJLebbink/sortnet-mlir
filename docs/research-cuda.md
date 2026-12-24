@@ -52,12 +52,13 @@ for thrust: see "What is not measured".
   1,000 arrays of random, all-equal, sorted and reversed keys, and compares the
   result with `std::sort` on the host, key by key. The run reports a kernel
   that fails and does not time the kernel.
-- **The timing.** The timing uses CUDA events around each launch, 20 launches
-  after 5 warm-ups, in 3 batches, and keeps the shortest launch. The keys are
-  already on the device, and the two buffers fit in 128 MiB each.
-- **The refill.** The run refills the input between the repetitions only for a
-  kernel whose work depends on the data. A sorting network does equal compares
-  for all keys, so a refill would measure the copy.
+- **The timing.** The timing uses CUDA events around each launch, in 3 batches
+  of 20 launches, and keeps the shortest launch. The first 5 launches of a batch
+  warm the GPU up and count for nothing. The keys are already on the device, and
+  the two buffers fit in 128 MiB each.
+- **No refill.** The run does not refill the input between the repetitions. Every
+  kernel of the study does equal work for all keys, so a refill would measure
+  the copy.
 - **The spread.** The largest difference between two batches of any row is
   7.8 %, which is under the 10 % limit for a new run.
 
@@ -273,9 +274,9 @@ Six things need a new measurement:
   list. The two networks cost about equal at the measured sizes, so the missing
   row is unlikely to change the fastest mapping.
 - **The thrust baseline.** A thrust sort needs the keys and the segment ids
-  sorted together, which permutes two buffers, and the harness refills one
-  buffer. The segmented sort of CUB is the faster of the two library sorts and
-  is the baseline of the tables.
+  sorted together, and the harness hands a trial one buffer to sort. The
+  segmented sort of CUB is the faster of the two library sorts and is the
+  baseline of the tables.
 - **The 64-bit rows above 64 keys, and mapping B at 16 and 32 keys per thread
   with 64-bit keys.** Each row is one line in the trial table.
 - **Counter-level reasons.** The study ran no profiler, so the section "Why"

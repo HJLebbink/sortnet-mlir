@@ -1,7 +1,13 @@
 // case.h turns a -D macro of build.ps1 into a type name and a printed label. One
-// trial source therefore builds any config of the generated table.
+// trial source therefore builds any config of the generated table: -DNET_CASE=<name>
+// names a generated network, and -DKEYS_N=<n> with -DTRIAL_LABEL=<label> names the size
+// and the row of a trial without a generated network.
 #ifndef SORTNET_CUDA_CASE_H
 #define SORTNET_CUDA_CASE_H
+
+#if !defined(NET_CASE) && !(defined(KEYS_N) && defined(TRIAL_LABEL))
+#error "build.ps1 names the case of a trial"
+#endif
 
 #define SORTNET_JOIN2(a, b) a##b
 #define SORTNET_JOIN(a, b) SORTNET_JOIN2(a, b)
@@ -16,7 +22,7 @@
 #define NET_LIST SORTNET_JOIN(NET_CASE, _list)
 #define NET_CROSS SORTNET_JOIN(NET_CASE, _cross)
 
-// The label a trial without a generated network prints, from -DTRIAL_LABEL=<label>.
+// The label a trial without a generated network prints.
 #define TRIAL_TEXT SORTNET_TEXT(TRIAL_LABEL)
 
 #endif  // SORTNET_CUDA_CASE_H

@@ -22,7 +22,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -30,8 +31,11 @@
 
 namespace {
 
-// fail stops the program with the CUDA error text and the call that failed.
-void fail(const char *what, CUresult result) {
+// check stops the program with the CUDA error text unless the call succeeded.
+void check(const char *what, CUresult result) {
+  if (result == CUDA_SUCCESS) {
+    return;
+  }
   const char *text = nullptr;
   cuGetErrorString(result, &text);
   std::printf("FAILED %s: %s (%d)\n", what, text ? text : "unknown",
@@ -39,20 +43,10 @@ void fail(const char *what, CUresult result) {
   std::exit(1);
 }
 
-// check stops the program unless the CUDA call succeeded.
-void check(const char *what, CUresult result) {
-  if (result != CUDA_SUCCESS) {
-    fail(what, result);
-  }
-}
-
 // Rng is the only seeded generator of host.cpp, an xorshift64* generator. A run
 // repeats from the seed that host.cpp printed.
 struct Rng {
   unsigned long long state;
-
-  explicit Rng(unsigned long long seed)
-      : state(seed != 0 ? seed : 0x9e3779b97f4a7c15ull) {}
 
   unsigned int next_u32() {
     state ^= state >> 12;
@@ -62,33 +56,43 @@ struct Rng {
   }
 };
 
-// Descriptor holds the five kernel parameters of one memref argument.
-struct Descriptor {
-  CUdeviceptr base;
-  CUdeviceptr aligned;
-  unsigned long long offset;
+// Memref is device memory for `count` values, passed as the five kernel
+// parameters of one memref argument. A launch reads the parameters through the
+// addresses of the fields, so a Memref outlives the launch.
+struct Memref {
+  CUdeviceptr base = 0;
+  unsigned long long offset = 0;
   unsigned long long size;
-  unsigned long long stride;
+  unsigned long long stride = 1;
+
+  // A null `values` leaves the memory as the driver hands the memory out.
+  Memref(const unsigned int *values, std::size_t count) : size(count) {
+    const std::size_t bytes = count * sizeof(unsigned int);
+    check("cuMemAlloc", cuMemAlloc(&base, bytes));
+    if (values) {
+      check("cuMemcpyHtoD", cuMemcpyHtoD(base, values, bytes));
+    }
+  }
+  Memref(const Memref &) = delete;
+  ~Memref() { check("cuMemFree", cuMemFree(base)); }
+
+  // The base pointer stands twice, because the aligned pointer is the base.
+  void append_to(std::vector<void *> &params) {
+    params.insert(params.end(), {&base, &base, &offset, &size, &stride});
+  }
 };
 
-// fill_params writes the five parameters of one memref argument into params. The
-// descriptor must outlive the launch, so the caller keeps the descriptor alive.
-void fill_params(Descriptor &descriptor, void **params, int first) {
-  params[first + 0] = &descriptor.base;
-  params[first + 1] = &descriptor.aligned;
-  params[first + 2] = &descriptor.offset;
-  params[first + 3] = &descriptor.size;
-  params[first + 4] = &descriptor.stride;
-}
+// lanes is the number of threads of a warp, and so of the values of one array.
+constexpr int lanes = 32;
 
 // layers is the number of layers of the network of warp-net32.mlir.
 constexpr int layers = 14;
 
-// partner_table holds one row of 32 entries per layer of data/sort-032.txt. Row
+// kPartners holds one row of 32 entries per layer of data/sort-032.txt. Row
 // L, column i names the partner of lane i in layer L, or lane i for an idle
 // lane. The kernel of warp-net32.mlir reads the table from a device copy.
 // host.cpp applies the table as the host model of the net32 kernel.
-const unsigned int kPartners[layers][32] = {
+const unsigned int kPartners[layers][lanes] = {
     {/* 1 */ 1,  0,  3,  2,  5,  4,  7,  6,  9,  8,  11, 10, 13, 12, 15, 14,
                 17, 16, 19, 18, 21, 20, 23, 22, 25, 24, 27, 26, 29, 28, 31, 30},
     {/* 2 */ 2,  3,  0,  1,  6,  7,  4,  5,  10, 11, 8,  9,  14, 15, 12, 13,
@@ -124,22 +128,23 @@ const unsigned int kPartners[layers][32] = {
 // lane keeps the larger value when the lane is the higher position of the pair.
 // An idle lane names the lane as the partner, so both branches leave the value
 // of the lane alone.
-void apply_layer(std::vector<unsigned int> &values, const unsigned int *partner) {
+template <typename PartnerOf>
+void apply_layer(std::vector<unsigned int> &values, PartnerOf partner_of) {
   const std::vector<unsigned int> source = values;
-  for (int lane = 0; lane < 32; ++lane) {
-    const int with = static_cast<int>(partner[lane]);
-    const unsigned int mine = source[static_cast<std::size_t>(lane)];
-    const unsigned int theirs = source[static_cast<std::size_t>(with)];
-    values[static_cast<std::size_t>(lane)] =
-        lane < with ? std::min(mine, theirs) : std::max(mine, theirs);
+  for (int lane = 0; lane < lanes; ++lane) {
+    const int with = static_cast<int>(partner_of(lane));
+    values[lane] = lane < with ? std::min(source[lane], source[with])
+                               : std::max(source[lane], source[with]);
   }
 }
 
-// apply_network runs all layers, which is the host model of the net32 kernel.
-void apply_network(std::vector<unsigned int> &values) {
-  for (int layer = 0; layer < layers; ++layer) {
-    apply_layer(values, kPartners[layer]);
+// print_row prints one array behind a label.
+void print_row(const char *label, const unsigned int *row) {
+  std::printf("  %s:", label);
+  for (int lane = 0; lane < lanes; ++lane) {
+    std::printf(" %u", row[lane]);
   }
+  std::printf("\n");
 }
 
 }  // namespace
@@ -159,37 +164,22 @@ int main(int argc, char **argv) {
   }
   const bool network = mode == "net32";
   const int arrays = argc > 4 ? std::atoi(argv[4]) : 1000;
-  constexpr int values_per_array = 32;
   unsigned long long seed = argc > 5 ? std::strtoull(argv[5], nullptr, 10) : 0ull;
   if (seed == 0) {
     seed = 0x5deece66dull;
   }
 
   // The cubin bytes are the image cuModuleLoadData expects.
-  std::FILE *cubin_file = std::fopen(cubin_path, "rb");
-  if (!cubin_file) {
-    std::printf("cannot open %s\n", cubin_path);
-    return 1;
-  }
-  std::fseek(cubin_file, 0, SEEK_END);
-  const long cubin_size = std::ftell(cubin_file);
-  std::fseek(cubin_file, 0, SEEK_SET);
-  std::vector<char> cubin(static_cast<std::size_t>(cubin_size));
-  const bool whole_cubin =
-      std::fread(cubin.data(), 1, static_cast<std::size_t>(cubin_size),
-                 cubin_file) == static_cast<std::size_t>(cubin_size);
-  std::fclose(cubin_file);
-  if (!whole_cubin) {
+  std::ifstream file(cubin_path, std::ios::binary);
+  const std::vector<char> cubin(std::istreambuf_iterator<char>(file), {});
+  if (cubin.empty()) {
     std::printf("cannot read %s\n", cubin_path);
     return 1;
   }
-
-  const int count = arrays * values_per_array;
-  std::vector<unsigned int> input(static_cast<std::size_t>(count));
-  std::vector<unsigned int> output(static_cast<std::size_t>(count), 0xffffffffu);
-  Rng rng(seed);
-  for (int i = 0; i < count; ++i) {
-    input[static_cast<std::size_t>(i)] = rng.next_u32();
+  std::vector<unsigned int> input(static_cast<std::size_t>(arrays) * lanes);
+  Rng rng{seed};
+  for (unsigned int &value : input) {
+    value = rng.next_u32();
   }
 
   check("cuInit", cuInit(0));
@@ -198,101 +188,60 @@ int main(int argc, char **argv) {
   CUcontext context;
   check("cuDevicePrimaryCtxRetain", cuDevicePrimaryCtxRetain(&context, device));
   check("cuCtxSetCurrent", cuCtxSetCurrent(context));
-
   CUmodule module;
   check("cuModuleLoadData", cuModuleLoadData(&module, cubin.data()));
   CUfunction kernel;
   check("cuModuleGetFunction",
         cuModuleGetFunction(&kernel, module, kernel_name));
 
-  CUdeviceptr input_buffer = 0;
-  CUdeviceptr output_buffer = 0;
-  CUdeviceptr partner_buffer = 0;
-  const std::size_t bytes = static_cast<std::size_t>(count) * sizeof(unsigned int);
-  check("cuMemAlloc input", cuMemAlloc(&input_buffer, bytes));
-  check("cuMemAlloc output", cuMemAlloc(&output_buffer, bytes));
-  check("cuMemcpyHtoD input", cuMemcpyHtoD(input_buffer, input.data(), bytes));
-
-  std::vector<void *> params(15, nullptr);
-  Descriptor input_descriptor{input_buffer, input_buffer, 0ull,
-                              static_cast<unsigned long long>(count), 1ull};
-  Descriptor output_descriptor{output_buffer, output_buffer, 0ull,
-                               static_cast<unsigned long long>(count), 1ull};
-  Descriptor partner_descriptor{0, 0, 0ull, 0ull, 1ull};
-  fill_params(input_descriptor, params.data(), 0);
-  fill_params(output_descriptor, params.data(), 5);
-
+  Memref source(input.data(), input.size());
+  Memref target(nullptr, input.size());
+  Memref partners(&kPartners[0][0], layers * lanes);
+  std::vector<void *> params;
+  source.append_to(params);
+  target.append_to(params);
   if (network) {
-    const std::size_t partner_bytes = layers * 32 * sizeof(unsigned int);
-    check("cuMemAlloc partners", cuMemAlloc(&partner_buffer, partner_bytes));
-    check("cuMemcpyHtoD partners",
-          cuMemcpyHtoD(partner_buffer, kPartners, partner_bytes));
-    partner_descriptor = Descriptor{partner_buffer, partner_buffer, 0ull,
-                                    static_cast<unsigned long long>(layers * 32),
-                                    1ull};
-    fill_params(partner_descriptor, params.data(), 10);
+    partners.append_to(params);
   }
-
   check("cuLaunchKernel",
-        cuLaunchKernel(kernel, static_cast<unsigned>(arrays), 1, 1, 32, 1, 1, 0,
-                       nullptr, params.data(), nullptr));
+        cuLaunchKernel(kernel, static_cast<unsigned>(arrays), 1, 1, lanes, 1, 1,
+                       0, nullptr, params.data(), nullptr));
   check("cuCtxSynchronize", cuCtxSynchronize());
-  check("cuMemcpyDtoH output",
-        cuMemcpyDtoH(output.data(), output_buffer, bytes));
+  std::vector<unsigned int> output(input.size());
+  check("cuMemcpyDtoH", cuMemcpyDtoH(output.data(), target.base,
+                                     output.size() * sizeof(unsigned int)));
 
   // The host model applies the rule of the kernel: lane i and the partner of
   // lane i exchange values, and the lower position of the pair keeps the
   // minimum. For "net32" the model must also equal the std::sort result, which
-  // is the proof that partner_table sorts.
+  // is the proof of the table kPartners.
   int failures = 0;
   int model_failures = 0;
   for (int array = 0; array < arrays; ++array) {
-    const std::ptrdiff_t start =
-        static_cast<std::ptrdiff_t>(array) * values_per_array;
-    std::vector<unsigned int> model(input.begin() + start,
-                                    input.begin() + start + values_per_array);
+    const std::size_t start = static_cast<std::size_t>(array) * lanes;
+    const unsigned int *given = input.data() + start;
+    const unsigned int *got = output.data() + start;
+    std::vector<unsigned int> model(given, given + lanes);
     if (network) {
-      apply_network(model);
-      std::vector<unsigned int> sorted = model;
+      for (const auto &partner : kPartners) {
+        apply_layer(model, [&](int lane) { return partner[lane]; });
+      }
+      std::vector<unsigned int> sorted(given, given + lanes);
       std::sort(sorted.begin(), sorted.end());
-      if (model != sorted) {
-        if (model_failures < 3) {
-          std::printf("array %d: the partner table does not sort (seed %llu)\n",
-                      array, seed);
-        }
-        ++model_failures;
+      if (model != sorted && ++model_failures <= 3) {
+        std::printf("array %d: the partner table does not sort (seed %llu)\n",
+                    array, seed);
       }
     } else {
-      const std::vector<unsigned int> source = model;
-      for (int low = 0; low < values_per_array; low += 2) {
-        const unsigned int a = source[static_cast<std::size_t>(low)];
-        const unsigned int b = source[static_cast<std::size_t>(low + 1)];
-        model[static_cast<std::size_t>(low)] = std::min(a, b);
-        model[static_cast<std::size_t>(low + 1)] = std::max(a, b);
-      }
+      apply_layer(model, [](int lane) { return lane ^ 1; });
     }
-    for (int position = 0; position < values_per_array; ++position) {
-      const unsigned int want = model[static_cast<std::size_t>(position)];
-      const unsigned int got = output[static_cast<std::size_t>(start + position)];
-      if (want != got) {
-        if (failures < 3) {
-          std::printf("array %d position %d: expected %u, got %u (seed %llu)\n",
-                      array, position, want, got, seed);
-          std::printf("  input :");
-          for (int p = 0; p < values_per_array; ++p) {
-            std::printf(" %u", input[static_cast<std::size_t>(start + p)]);
-          }
-          std::printf("\n  expect:");
-          for (int p = 0; p < values_per_array; ++p) {
-            std::printf(" %u", model[static_cast<std::size_t>(p)]);
-          }
-          std::printf("\n  got   :");
-          for (int p = 0; p < values_per_array; ++p) {
-            std::printf(" %u", output[static_cast<std::size_t>(start + p)]);
-          }
-          std::printf("\n");
-        }
-        ++failures;
+    for (int position = 0; position < lanes; ++position) {
+      if (model[position] != got[position] && ++failures <= 3) {
+        std::printf("array %d position %d: expected %u, got %u (seed %llu)\n",
+                    array, position, model[position], got[position], seed);
+        print_row("input ", given);
+        print_row("expect", model.data());
+        print_row("got   ", got);
       }
     }
   }
@@ -312,14 +261,9 @@ int main(int argc, char **argv) {
   std::printf(
       "kernel %s on %s (sm_%d%d): %d arrays of %d u32, seed %llu, %d wrong "
       "values, %d model mismatches\n",
-      kernel_name, device_name, major, minor, arrays, values_per_array, seed,
+      kernel_name, device_name, major, minor, arrays, lanes, seed,
       failures, model_failures);
 
-  check("cuMemFree input", cuMemFree(input_buffer));
-  check("cuMemFree output", cuMemFree(output_buffer));
-  if (partner_buffer != 0) {
-    check("cuMemFree partners", cuMemFree(partner_buffer));
-  }
   check("cuModuleUnload", cuModuleUnload(module));
   return failures == 0 && model_failures == 0 ? 0 : 1;
 }
