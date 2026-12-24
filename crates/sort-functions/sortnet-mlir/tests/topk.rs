@@ -968,21 +968,39 @@ fn the_largest_multi_form_of_each_shape_fails_the_check_of_its_smallest_form() {
     );
 }
 
+/// `assert_refuses` fails unless `call` panics with a message that holds `words`. The checks
+/// below make no call on a processor without AVX-512, and a test with `#[should_panic]` fails
+/// when the test makes no call.
+#[cfg(not(sortnet_asm_arm))]
+fn assert_refuses(words: &str, call: impl FnOnce() + std::panic::UnwindSafe) {
+    let refusal = std::panic::catch_unwind(call).expect_err("the method takes the arguments");
+    let message = refusal
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| refusal.downcast_ref::<&str>().copied())
+        .expect("a method panics with a text");
+    assert!(
+        message.contains(words),
+        "the method panics with {message:?}, which does not hold {words:?}"
+    );
+}
+
 /// The strided method refuses a stride with no room for an array, because two arrays
 /// would then share one run of values, and a stride with no room for an answer, because
 /// two answers would then be written over one another.
 #[cfg(not(sortnet_asm_arm))]
 #[test]
-#[should_panic(expected = "has no room for an array of 128 values")]
 fn a_multi_stride_with_no_room_for_an_array_panics() {
     sortnet_testkit::with_token!(
         Avx512 as "AVX-512",
         report "the strided method is not run at that feature set",
         otherwise {},
         |token| {
-            let values = [0_u32; 200];
-            let mut out = [0_u32; 200];
-            token.topk_u32_128_k4_multi_strided(&values, 64, &mut out, 4);
+            assert_refuses("has no room for an array of 128 values", move || {
+                let values = [0_u32; 200];
+                let mut out = [0_u32; 200];
+                token.topk_u32_128_k4_multi_strided(&values, 64, &mut out, 4);
+            });
         }
     );
 }
@@ -991,16 +1009,17 @@ fn a_multi_stride_with_no_room_for_an_array_panics() {
 /// of the listing reaches and no answer could be taken from.
 #[cfg(not(sortnet_asm_arm))]
 #[test]
-#[should_panic(expected = "takes at most 128 values")]
 fn a_pointer_form_asked_for_more_values_than_its_listing_holds_panics() {
     sortnet_testkit::with_token!(
         Avx512 as "AVX-512",
         report "the pointer form is not run at that feature set",
         otherwise {},
         |token| {
-            let values = [0_u32; 200];
-            let mut out = [0_u32; 4];
-            token.topk_u32_128_k4_ptr(&values, &mut out);
+            assert_refuses("takes at most 128 values", move || {
+                let values = [0_u32; 200];
+                let mut out = [0_u32; 4];
+                token.topk_u32_128_k4_ptr(&values, &mut out);
+            });
         }
     );
 }

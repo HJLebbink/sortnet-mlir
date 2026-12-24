@@ -13,6 +13,8 @@
 //! capability token stands behind the counting sort, and every processor counts the two
 //! types of 8 bits (`docs/design-rules.md` rule 10).
 
+use std::ops::AddAssign;
+
 use crate::dropin::{LARGEST_GENERATED, Order};
 
 /// The count of distinct values of a type of 8 bits, which is the count of counters one
@@ -89,6 +91,14 @@ trait Key: Copy {
     fn value(key: usize) -> Self;
 }
 
+/// `Counter` is the integer of one counter of the histogram: `u32` for a slice whose length fits
+/// 32 bits, and `u64` for a longer slice, which can hold more copies of one value than a `u32`
+/// counts.
+trait Counter: Copy + AddAssign + From<u8> + Into<u64> {}
+
+impl Counter for u32 {}
+impl Counter for u64 {}
+
 /// `counted!` writes the [`Counted`] and [`Key`] impls of one type of 8 bits: the key of
 /// a value, which is the bits of the value in the order of the type, and the runs that
 /// write the slice back.
@@ -118,10 +128,12 @@ macro_rules! counted {
                 // the extra banks.
                 if values.len() < BANKS_FROM {
                     let mut counters = [0u32; COUNTERS];
-                    histogram_and_runs::<Self, 1>(values, &mut counters, order);
-                } else {
+                    histogram_and_runs::<Self, u32, 1>(values, &mut counters, order);
+                } else if u32::try_from(values.len()).is_ok() {
                     let mut counters = [0u32; COUNTERS * BANKS];
-                    histogram_and_runs::<Self, BANKS>(values, &mut counters, order);
+                    histogram_and_runs::<Self, u32, BANKS>(values, &mut counters, order);
+                } else {
+                    wide_histogram_and_runs(values, order);
                 }
                 true
             }
@@ -147,13 +159,23 @@ impl Counted for i64 {}
 impl Counted for f32 {}
 impl Counted for f64 {}
 
+/// `wide_histogram_and_runs` is [`histogram_and_runs`] for a slice whose length does not fit 32
+/// bits. The function stands alone, so the wide counters take no room on the stack of the sort
+/// of a shorter slice.
+#[cold]
+#[inline(never)]
+fn wide_histogram_and_runs<T: Key>(values: &mut [T], order: Order) {
+    let mut counters = [0u64; COUNTERS * BANKS];
+    histogram_and_runs::<T, u64, BANKS>(values, &mut counters, order);
+}
+
 /// `histogram_and_runs` counts what `values` holds of each key and writes the answer
 /// back over the slice as one run of equal values per key the slice holds, the smallest
 /// key first for an ascending order. `counters` holds `BANKS` banks of [`COUNTERS`]
-/// counters.
-fn histogram_and_runs<T: Key, const BANKS: usize>(
+/// counters, and a counter of type `C` holds the length of the slice.
+fn histogram_and_runs<T: Key, C: Counter, const BANKS: usize>(
     values: &mut [T],
-    counters: &mut [u32],
+    counters: &mut [C],
     order: Order,
 ) {
     debug_assert_eq!(
@@ -162,7 +184,7 @@ fn histogram_and_runs<T: Key, const BANKS: usize>(
         "the table holds {BANKS} banks of the keys of {}",
         std::any::type_name::<T>()
     );
-    let (low, high) = histogram::<T, BANKS>(values, counters);
+    let (low, high) = histogram::<T, C, BANKS>(values, counters);
     // The banks count the places of the slice that are BANKS apart from one another, so
     // the count of one key is the sum of the counters of the key in every bank.
     for key in low..=high {
@@ -201,7 +223,10 @@ fn histogram_and_runs<T: Key, const BANKS: usize>(
 /// rather than behind none, which is where a histogram of random values spends the
 /// time. The two keys the ends of the slice reach let the runs skip the counters of the
 /// values the slice does not hold.
-fn histogram<T: Key, const BANKS: usize>(values: &[T], counters: &mut [u32]) -> (usize, usize) {
+fn histogram<T: Key, C: Counter, const BANKS: usize>(
+    values: &[T],
+    counters: &mut [C],
+) -> (usize, usize) {
     let mut low = COUNTERS - 1;
     let mut high = 0;
     let mut at = 0;
@@ -213,7 +238,7 @@ fn histogram<T: Key, const BANKS: usize>(values: &[T], counters: &mut [u32]) -> 
             *key = values[at + bank].key();
         }
         for bank in 0..BANKS {
-            counters[bank * COUNTERS + keys[bank]] += 1;
+            counters[bank * COUNTERS + keys[bank]] += C::from(1);
             low = low.min(keys[bank]);
             high = high.max(keys[bank]);
         }
@@ -221,7 +246,7 @@ fn histogram<T: Key, const BANKS: usize>(values: &[T], counters: &mut [u32]) -> 
     }
     while at < values.len() {
         let key = values[at].key();
-        counters[(at % BANKS) * COUNTERS + key] += 1;
+        counters[(at % BANKS) * COUNTERS + key] += C::from(1);
         low = low.min(key);
         high = high.max(key);
         at += 1;
@@ -231,8 +256,9 @@ fn histogram<T: Key, const BANKS: usize>(values: &[T], counters: &mut [u32]) -> 
 
 /// `run` writes the copies that `counters` counted for `key` at place `at` of `values`,
 /// and returns the place behind the last copy.
-fn run<T: Key>(values: &mut [T], counters: &[u32], key: usize, at: usize) -> usize {
-    let copies = counters[key] as usize;
+fn run<T: Key, C: Counter>(values: &mut [T], counters: &[C], key: usize, at: usize) -> usize {
+    let copies: u64 = counters[key].into();
+    let copies = copies as usize;
     if copies == 0 {
         return at;
     }
@@ -265,13 +291,31 @@ mod tests {
         }
     }
 
+    /// The table of 64-bit counters sorts as `sort_unstable` does. A slice that needs the table
+    /// takes more than 4 GiB of memory, so the check calls the function of the table with short
+    /// slices.
+    #[test]
+    fn the_table_of_wide_counters_sorts_as_rusts_sort_does() {
+        fn wide<T: Key>(values: &mut [T], order: Order) -> bool {
+            wide_histogram_and_runs(values, order);
+            true
+        }
+        let mut rng = Rng::new(SEED);
+        for length in [1, 7, 513, 5_000] {
+            for order in [Order::Ascending, Order::Descending] {
+                check_shapes(&mut rng, length, order, wide::<u8>);
+                check_shapes(&mut rng, length, order, wide::<i8>);
+            }
+        }
+    }
+
     /// The histogram counts every value of the slice into one bank of the histogram,
     /// whatever the count of banks, and names the two keys the ends of the slice reach.
     fn check_histogram<T: Key + Element, const BANKS: usize>(length: usize) {
         let mut rng = Rng::new(SEED + length as u64);
         let values: Vec<T> = (0..length).map(|_| T::small(&mut rng)).collect();
         let mut counters = vec![0u32; BANKS * COUNTERS];
-        let (low, high) = histogram::<T, BANKS>(&values, &mut counters);
+        let (low, high) = histogram::<T, u32, BANKS>(&values, &mut counters);
         let counted: u32 = counters.iter().sum();
         assert_eq!(
             counted as usize,

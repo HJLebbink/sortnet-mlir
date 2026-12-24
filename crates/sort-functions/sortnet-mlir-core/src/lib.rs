@@ -78,11 +78,10 @@ macro_rules! float16 {
             /// The bits of everything but the sign of an `f32`, which
             /// [`Self::from_f32`] reads.
             const F32_MAGNITUDE: u32 = 0x7FFF_FFFF;
-            /// The value of the lowest bit of the magnitude: what one of the
-            /// counting units of [`Self::to_f32`] stands for. The exponent of the value
-            /// is the exponent of the smallest subnormal of the format. The code writes
-            /// the bits out, because an `f32` holds the exponent as a subnormal and a
-            /// constant cannot call a routine of `libm` to reach the value.
+            /// The value of the lowest fraction bit of a subnormal value, which is the
+            /// smallest subnormal of the format. The code writes the bits out, because an
+            /// `f32` holds the exponent as a subnormal and a constant cannot call a routine
+            /// of `libm` to reach the value.
             const UNIT: f32 = f32::from_bits({
                 // The exponent of the smallest subnormal. An `f32` names the
                 // exponent of a normal value and counts a subnormal one in steps
@@ -178,17 +177,24 @@ macro_rules! float16 {
             /// `f32` could hold anyway.
             const fn to_f32(self) -> f32 {
                 let magnitude = self.0 & Self::MAGNITUDE;
+                let field = (magnitude >> $mantissa_bits) as u32;
+                let fraction = magnitude & Self::FRAC;
                 let value = if magnitude >= Self::INFINITY_BITS {
                     if magnitude == Self::INFINITY_BITS {
                         f32::INFINITY
                     } else {
                         f32::NAN
                     }
+                } else if field == 0 {
+                    // A subnormal value counts units of the format. The product is exact,
+                    // because the count needs at most the mantissa bits of the format.
+                    (fraction as f32) * Self::UNIT
                 } else {
-                    // The count times the unit of the format: exact, because the count
-                    // needs at most the mantissa bits of the format, and the product of
-                    // two such numbers needs no more bits than an `f32` has.
-                    (magnitude as f32) * Self::UNIT
+                    // A normal value is a normal `f32` too: the exponent field moves by the
+                    // difference of the two biases, and the fraction bits stand in front.
+                    f32::from_bits(
+                        (field + 127 - $bias) << 23 | (fraction as u32) << (23 - $mantissa_bits),
+                    )
                 };
                 if self.is_negative() { -value } else { value }
             }
@@ -213,32 +219,28 @@ macro_rules! float16 {
                         sign | Self::INFINITY_BITS
                     });
                 }
-                // The value as the significand of the value and the exponent of the
-                // lowest bit of the value: a normal value's significand carries the
-                // hidden bit, and the lowest bit of a subnormal value stands where the
-                // smallest subnormal of the format stands, or below.
-                let (significand, low) = if magnitude < 1 << 23 {
-                    (magnitude as u64, 1 - 127 - 23)
+                // The significand of the value, and the exponent field of the value in the
+                // 16-bit format. The significand of a normal `f32` carries the hidden bit. A
+                // subnormal `f32` has no hidden bit and the exponent of the field 1.
+                let (significand, field) = if magnitude < 1 << 23 {
+                    (magnitude as u64, 1 - 127 + $bias)
                 } else {
                     (
                         (magnitude & 0x007F_FFFF) as u64 | 1 << 23,
-                        (magnitude >> 23) as i32 - 127 - 23,
+                        (magnitude >> 23) as i32 - 127 + $bias,
                     )
                 };
-                // The count of [`Self::UNIT`] the value is, rounded to the
-                // nearest, and to the even one at a tie.
-                let shift = low - (1 - $bias as i32 - $mantissa_bits as i32);
-                let count = if shift >= 0 {
-                    let Some(count) = significand.checked_shl(shift as u32) else {
-                        return Self(sign | Self::INFINITY_BITS);
-                    };
-                    count
-                } else if shift <= -64 {
+                // A field below 1 names a subnormal value of the format. Every subnormal value
+                // has the exponent of the field 1, so the significand moves further down.
+                let stored = field.max(1);
+                let shift = (23 - $mantissa_bits + stored - field) as u32;
+                // The significand in the fraction bits of the format, rounded to the nearest,
+                // and to the even one at a tie.
+                let count = if shift >= 64 {
                     // So far below the smallest subnormal that not even a tie
                     // can reach one.
                     0
                 } else {
-                    let shift = -shift as u32;
                     let dropped = significand & ((1 << shift) - 1);
                     let kept = significand >> shift;
                     let halfway = 1 << (shift - 1);
@@ -248,14 +250,15 @@ macro_rules! float16 {
                         kept
                     }
                 };
-                // The count of a normal value is the bits of the value, so the rounding
-                // that reaches the exponent field of an infinity stands beyond the
-                // largest value. A count that carries into the exponent field from below
-                // is the smallest normal value, which the bits of the count say.
-                if count >= Self::INFINITY_BITS as u64 {
+                // The hidden bit of a normal value adds one to the exponent field, so the
+                // field below the count is one less. A count that rounds up past the fraction
+                // carries into the exponent field, which gives the next power of two. Bits
+                // that reach the exponent field of an infinity stand beyond the largest value.
+                let rounded = (((stored - 1) as u64) << $mantissa_bits) + count;
+                if rounded >= Self::INFINITY_BITS as u64 {
                     Self(sign | Self::INFINITY_BITS)
                 } else {
-                    Self(sign | count as u16)
+                    Self(sign | rounded as u16)
                 }
             }
 
@@ -325,7 +328,6 @@ macro_rules! float16 {
                     } else {
                         "inf"
                     }),
-                    value if value == 0.0 && value.is_sign_negative() => f.write_str("-0"),
                     value => std::fmt::Display::fmt(&short(value), f),
                 }
             }
@@ -337,17 +339,20 @@ macro_rules! float16 {
 /// shorter of the fixed and the exponential form, so that a test failure shows
 /// `0.5` and `6.1e-5` rather than a long row of digits.
 fn short(value: f32) -> String {
-    let fixed = format!("{value}");
-    let exact = value.abs() >= 0.001 && value.abs() < 1e6;
-    if exact { fixed } else { format!("{value:e}") }
+    if value == 0.0 || (0.001..1e6).contains(&value.abs()) {
+        format!("{value}")
+    } else {
+        format!("{value:e}")
+    }
 }
 
 float16!(F16, 10, 15);
 float16!(BF16, 7, 127);
 
 // A listing whose stack frame spans more than one 4 KiB page calls `__chkstk`
-// first, because `llc` lowers for Windows (design decision D6). Windows provides the
-// routine, and Linux does not, so the crate defines the routine on Linux. Every feature
+// first, because `llc` lowers for Windows (design decision D6). The Microsoft C runtime
+// provides the routine. Linux, the GNU toolchain of Windows and Cygwin do not, so the crate
+// defines the routine on every target without the Microsoft C runtime. Every feature
 // set crate assembles the listings that call `__chkstk`, and every feature set crate
 // depends on the core crate, so the routine stands in one object file for all the crates
 // together. Like the Windows routine, `__chkstk` touches each page from the caller's
@@ -357,30 +362,115 @@ float16!(BF16, 7, 127);
 // `llc` lowers the listings that call the routine (design decision D13). Every
 // instruction of the copy stands in that file in the same order, with the AT&T
 // punctuation of the assembler there replaced by the Intel punctuation here.
-#[cfg(all(sortnet_asm_x86, not(windows)))]
+//
+// The linker may drop the routine for an equal routine, because `llc` fixes the name
+// `__chkstk`, so the name holds no crate version. A program that links two incompatible
+// versions of the crate (design decision D20) then holds two equal routines, and the linker
+// keeps one routine.
+#[cfg(all(sortnet_asm_x86, not(all(windows, target_env = "msvc"))))]
 #[allow(unsafe_code, reason = "the routine is assembly, as the listings are")]
 mod chkstk {
-    std::arch::global_asm!(
-        ".globl __chkstk",
-        ".type __chkstk, @function",
-        "__chkstk:",
-        "push rcx",
-        "push rax",
-        "cmp rax, 0x1000",
-        "lea rcx, [rsp + 24]",
-        "jb .Lsortnet_chkstk_last",
-        ".Lsortnet_chkstk_page:",
-        "sub rcx, 0x1000",
-        "test qword ptr [rcx], rcx",
-        "sub rax, 0x1000",
-        "cmp rax, 0x1000",
-        "ja .Lsortnet_chkstk_page",
-        ".Lsortnet_chkstk_last:",
-        "sub rcx, rax",
-        "test qword ptr [rcx], rcx",
-        "pop rax",
-        "pop rcx",
-        "ret",
-        ".size __chkstk, . - __chkstk",
-    );
+    /// `probe!` writes the routine between the lines that open and close a function in the
+    /// object format of the target.
+    macro_rules! probe {
+        ([$($open:literal)*] [$($close:literal)*]) => {
+            std::arch::global_asm!(
+                $($open,)*
+                "__chkstk:",
+                "push rcx",
+                "push rax",
+                "cmp rax, 0x1000",
+                "lea rcx, [rsp + 24]",
+                "jb .Lsortnet_chkstk_last",
+                ".Lsortnet_chkstk_page:",
+                "sub rcx, 0x1000",
+                "test qword ptr [rcx], rcx",
+                "sub rax, 0x1000",
+                "cmp rax, 0x1000",
+                "ja .Lsortnet_chkstk_page",
+                ".Lsortnet_chkstk_last:",
+                "sub rcx, rax",
+                "test qword ptr [rcx], rcx",
+                "pop rax",
+                "pop rcx",
+                "ret",
+                $($close,)*
+            );
+        };
+    }
+
+    // A COFF object keeps the routine in a section that the linker may discard for a section
+    // of the name `__chkstk` in another object.
+    #[cfg(any(windows, target_os = "cygwin", target_os = "uefi"))]
+    probe!([
+        ".section .text$__chkstk,\"xr\",discard,__chkstk"
+        ".globl __chkstk"
+    ] []);
+    #[cfg(not(any(windows, target_os = "cygwin", target_os = "uefi")))]
+    probe!([
+        ".weak __chkstk"
+        ".type __chkstk, @function"
+    ] [
+        ".size __chkstk, . - __chkstk"
+    ]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BF16, F16};
+
+    /// `check_format!` checks the two conversions of one 16-bit format: every value that is not
+    /// a NaN returns from the `f32` of the value, the values of `f32` rise with the bits, and the
+    /// middle of two neighbors rounds to the neighbor whose last fraction bit is even.
+    macro_rules! check_format {
+        ($format:ident) => {
+            for bits in 0..=$format::INFINITY.to_bits() {
+                for bits in [bits, bits | $format::SIGN] {
+                    let value = $format::from_bits(bits);
+                    assert_eq!($format::from_f32(value.to_f32()), value);
+                }
+            }
+            for bits in 0..$format::MAX.to_bits() {
+                let low = $format::from_bits(bits).to_f32();
+                let high = $format::from_bits(bits + 1).to_f32();
+                assert!(low < high, "{bits:#06X} stands below the next value");
+                // The halves are exact, and the sum of two whole values could be infinite.
+                let middle = low / 2.0 + high / 2.0;
+                let even = bits + (bits & 1);
+                assert_eq!($format::from_f32(middle).to_bits(), even);
+                assert_eq!($format::from_f32(middle.next_down()).to_bits(), bits);
+                assert_eq!($format::from_f32(middle.next_up()).to_bits(), bits + 1);
+            }
+            assert_eq!($format::ONE.to_f32(), 1.0);
+            assert_eq!($format::from_f32(f32::MAX), $format::INFINITY);
+            assert_eq!($format::from_f32(f32::MIN), $format::NEG_INFINITY);
+            assert!($format::from_f32(f32::NAN).is_nan());
+            assert!($format::NAN.to_f32().is_nan());
+        };
+    }
+
+    #[test]
+    fn the_two_conversions_of_f16_agree_and_round_to_the_nearest_value() {
+        check_format!(F16);
+        assert_eq!(F16::MAX.to_f32(), 65_504.0);
+        assert_eq!(F16::from_f32(65_520.0_f32.next_down()), F16::MAX);
+        assert_eq!(F16::from_f32(65_520.0), F16::INFINITY);
+        assert_eq!(F16::from_f32(f32::MIN_POSITIVE), F16::ZERO);
+        assert_eq!(
+            format!("{} {:?}", F16::ONE, F16::from_f32(-0.5)),
+            "1 F16(-0.5 0xB800)"
+        );
+        let zeros = [F16::ZERO, F16::from_f32(-0.0)].map(|zero| zero.to_string());
+        assert_eq!(zeros, ["0", "-0"]);
+    }
+
+    #[test]
+    fn the_two_conversions_of_bf16_agree_and_round_to_the_nearest_value() {
+        check_format!(BF16);
+        // The 16 bits of a `BF16` are the upper half of the `f32`.
+        for bits in 0..=BF16::INFINITY.to_bits() {
+            let upper = u32::from(bits) << 16;
+            assert_eq!(BF16::from_bits(bits).to_f32().to_bits(), upper);
+        }
+    }
 }

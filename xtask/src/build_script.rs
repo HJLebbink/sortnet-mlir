@@ -320,11 +320,11 @@ mod tests {
             let fields: Vec<&str> = triple.split('-').collect();
             let rule = match arch {
                 Arch::X86 => format!(
-                    "Self::X86 => (\"sortnet_asm_x86\", \"{}\", None, Some(\"apple\")),",
+                    "Self::X86 => (\"sortnet_asm_x86\", \"{}\", \"sse2\", None, Some(\"apple\")),",
                     fields.first().expect("a triple names its processor")
                 ),
                 Arch::Arm => format!(
-                    "Self::Arm => (\"sortnet_asm_arm\", \"{}\", Some(\"{}\"), None),",
+                    "Self::Arm => (\"sortnet_asm_arm\", \"{}\", \"neon\", Some(\"{}\"), None),",
                     fields.first().expect("a triple names its processor"),
                     fields.get(2).expect("a triple names its system")
                 ),

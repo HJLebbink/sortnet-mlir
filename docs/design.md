@@ -690,8 +690,12 @@ feature. The other crates serve the repository only.
   version.
 - **Targets:** the x86 listings build on x86-64 outside Apple targets, and the
   Arm listings on AArch64 Linux. Mach-O expects other symbol names, so Apple
-  targets get no listing. On every other target the tokens exist and offer no
-  sort function. `xtask/src/build_script/asm_cfg.rs` holds the rule.
+  targets get no listing. A big-endian target gets no listing, because `llc`
+  lowers for the opposite order of the lanes. A target with pointers of 32 bits
+  gets no listing, because a listing reads a count as 64 bits. A target without
+  vector registers, such as UEFI, gets no listing either. On every other target
+  the tokens exist and offer no sort function.
+  `xtask/src/build_script/asm_cfg.rs` holds the rule.
 - **What a package holds** is the release rule of D25. The listings in a package
   carry no assembler comments.
 
