@@ -20,7 +20,7 @@ first.
 
 Every MLIR block of the manual copies lines from a file of `dialect/test/`, and
 `cargo xtask test-mlir` runs the file. An HTML comment names the file, and the
-test `the_manual_quotes_the_mlir_of_the_test_file_each_block_names`, in
+test `the_manual_quotes_the_test_files_and_names_what_exists`, in
 `xtask/src/manual.rs`, compares every block with the named file, line for line:
 
 ```text
@@ -32,14 +32,13 @@ A move to a new toolchain therefore finds a stale entry of the manual: the new
 fails. Run the test with `cargo test -p xtask`.
 
 A C++ or TableGen block is an excerpt, not a quote. The comment of the block
-names the file and the function that hold the excerpt. The test
-`the_files_and_functions_the_manual_names_all_exist`, also in
-`xtask/src/manual.rs`, checks three things: every named file exists, every
-named function appears in the named file, and every path and every test file
-that the manual names exists. The test prints the checked list:
+names the file and the function that hold the excerpt. The test checks three
+things beside the blocks of MLIR: every named file exists, every named function
+appears in the named file, and every path and every test file that the manual
+names exists. A comment of an excerpt reads:
 
 ```text
-<!-- code: dialect/lib/Facets.h ElementKind::minimum -->
+<!-- code: dialect/lib/Sortnet.cpp NetworkAttr::verify -->
 ```
 
 Outside a fenced block, every path that the manual names in backticks is a file
@@ -49,7 +48,8 @@ or under `generated/` belongs to `cargo xtask lower` and `cargo xtask gen`, so
 the check of the named paths skips both folders.
 
 Throughout, "the pass" means `--sortnet-to-vector`, and "the driver" means
-`sortnet-opt`, which is `mlir-opt` with the dialect and the two passes added.
+`sortnet-opt`, which is `mlir-opt` with the dialect and the passes of
+`dialect/include/sortnet/Passes.td` added.
 
 # 1. Tested syntax
 
@@ -96,7 +96,11 @@ per rule. Read the list before you add a rule, so that a new message names
 what the attribute does not check yet.
 <!-- code: dialect/lib/Sortnet.cpp NetworkAttr::verify -->
 
-The verifier tries the rules in the order of the list.
+The verifier tries the rules in the order of the list, with two exceptions. The
+verifier checks `keeps` in full before `upper_only`, and `upper_only` in full
+before `lower_only`. The last two rules hold for one layer at a time: the
+verifier walks from the last layer to the first layer, and checks both rules at
+each layer.
 
 - The positions and the layers agree in count: "the network holds 3 positions,
   but its layers count 2 pairs". The parser counts a layer for each bracketed
@@ -110,14 +114,12 @@ The verifier tries the rules in the order of the list.
 - A position is in a layer once: "position 1 appears twice in layer 1".
 - A list of layers comes with kept positions: "names layers that need only one
   side of a pair without naming any kept position".
-- A kept position lies below the input count: "kept position 4 is not below
-  the input count 4".
-- The kept positions ascend: "kept position 3 is not above the one before it".
-- A layer index names a layer the network holds: "upper_only names layer 7,
-  but the network has 3 layers". The message of `lower_only` reads alike.
-- A list of layers ascends: "upper_only names layer 1 out of order".
+- A kept position lies below the input count, and a layer index below the
+  count of layers: "keeps names 4, which is not below the count 4". The
+  messages of `upper_only` and of `lower_only` read alike.
+- Each of the three lists ascends: "upper_only names 1 out of order".
 - One side of a pair is named, never both: "layer 1 is named by upper_only and
-  by the list of the other side".
+  by lower_only".
 - The claim of a one-sided layer holds: "upper_only names layer 0, but
   something after that layer reads position 0 of its pair (0,2)". The message
   of `lower_only` names the upper position of the pair instead.
@@ -217,9 +219,8 @@ the partner of the position, so an unpaired position keeps the value.
 ```
 
 The two source operands are one value, and the index is the identity with each
-pair swapped. The pitfall is in C++: the attribute is a dense i64 array,
-`builder.getDenseI64ArrayAttr(plan.partner)`, and an `ArrayAttr` of integers
-does not build.
+pair swapped. The pitfall is in C++: `vector::ShuffleOp::create` takes the index
+as an `ArrayRef<int64_t>`, and an `ArrayAttr` of integers does not build.
 
 ## The minimum and the maximum of a layer
 
@@ -422,18 +423,18 @@ an error (`docs/code-style.md` section 2), so no code of the dialect uses the
 older form. `create` returns the op, so a single-result op gives the value
 through `.getResult()`.
 
-<!-- code: dialect/lib/Facets.h ElementKind::minimum -->
+<!-- code: dialect/lib/Facets.h minimum -->
 
 ```cpp
-[[nodiscard]] inline Value
-ElementKind::minimum(OpBuilder &builder, Location loc, Value a, Value b) const {
-  if (isFloat()) {
-    return arith::MinNumFOp::create(builder, loc, a, b, nnan(builder))
-        .getResult();
+  [[nodiscard]] Value minimum(OpBuilder &builder, Location loc, Value a,
+                              Value b) const {
+    if (isFloat()) {
+      return arith::MinNumFOp::create(builder, loc, a, b,
+                                      arith::FastMathFlags::nnan);
+    }
+    return isSigned() ? arith::MinSIOp::create(builder, loc, a, b).getResult()
+                      : arith::MinUIOp::create(builder, loc, a, b).getResult();
   }
-  return isSigned() ? arith::MinSIOp::create(builder, loc, a, b).getResult()
-                    : arith::MinUIOp::create(builder, loc, a, b).getResult();
-}
 ```
 
 The location is a `Location`, not a string. `Lowering.h` names the shape that
@@ -450,10 +451,7 @@ in use:
           op.getLoc());
     };
     ...
-    return vector::ShuffleOp::create(
-               builder, named(suffix), source, source,
-               builder.getDenseI64ArrayAttr(plan.partner))
-          .getResult();
+    const Value min = keys.minimum(builder, named("_min"), current, partners);
 ```
 
 Section 2 of `docs/code-style.md` holds the rule that every value of a lowering
@@ -476,15 +474,14 @@ shape: collect, build before the op, replace, erase.
     SmallVector<ApplyOp> applies;
     getOperation()->walk([&](ApplyOp op) { applies.push_back(op); });
     for (ApplyOp op : applies) {
-      facets::ElementKind keys(op);
+      const facets::ElementKind keys(op);
       ...
       OpBuilder builder(op);
-      lowering::Workarounds workarounds{/*permute=*/avx512Permute};
       const maskpolicy::MaskPolicy masks{
           /*hidesHalfMasks=*/avx512HideMask == HalfMask::Hidden,
           /*sharesMasks=*/..., keys};
-      lowering::Lowered lowered =
-          lowerApply(builder, op, workarounds, masks, registerBits);
+      const auto lowerNetwork = [&](OpBuilder &at) { ... };
+      const lowering::Lowered lowered = ...;
       op.getResult().replaceAllUsesWith(lowered.keys);
       if (Value carried = op.getCarried()) {
         carried.replaceAllUsesWith(lowered.carried);
@@ -495,11 +492,10 @@ shape: collect, build before the op, replace, erase.
 ```
 
 The builder is constructed at `op`, so the new ops land before `op`, and the
-pass can erase `op` at the end without a rewriter. `lowerApply` decides which
-lowering an array takes, and `paysToTrack` holds the measured policy of the
-decision.
+pass can erase `op` at the end without a rewriter. `paysToTrack` decides which
+lowering an array takes.
 
-<!-- code: dialect/lib/SortnetToVectorPass.cpp lowerApply -->
+<!-- code: dialect/lib/SortnetToVectorPass.cpp paysToTrack -->
 
 Rule 2 of `docs/design-rules.md` says where a rule belongs that a lowering
 relies on. Both verifiers sit in `Sortnet.cpp`, and each condition has a
@@ -527,10 +523,10 @@ The shared building blocks sit in the modules of the path that owns each
 block.
 <!-- code: dialect/lib/Plan.h planWholeLayer -->
 `Plan.h` answers a question about a layer (`planWholeLayer`),
-<!-- code: dialect/lib/Facets.h ElementKind::maximum -->
+<!-- code: dialect/lib/Facets.h maximum -->
 `Facets.h` about an element or a direction (`ElementKind::maximum`),
 <!-- code: dialect/lib/Payload.h moved -->
-`Payload.h` about a carried vector (`Payload::moved`),
+`Payload.h` about a carried vector (`payload::moved`),
 <!-- code: dialect/lib/TrackedLowering.h lowerTracked -->
 `TrackedLowering.h` for the tracked path (`lowerTracked`),
 <!-- code: dialect/lib/WholeVectorLowering.h lowerWholeVector -->
@@ -542,16 +538,15 @@ block.
 member of the namespace of the module, which keeps the function private to the
 module (`docs/design-rules.md` rule 7). No named function sits inside an
 anonymous namespace. Where a header has an anonymous namespace, the namespace
-holds the helpers that no other file needs, such as `keepsDoublewords` and
-`permuteIndex` of `Workarounds.h` and `buildGroups` of `Plan.h`.
+holds the helpers that no other file needs, such as `keepsDoublewords` of
+`Workarounds.h` and `buildGroups` of `Plan.h`.
 
 ## Declaring an op
 
 `dialect/include/sortnet/Sortnet.td` holds the whole dialect: the dialect
-definition, the two enum attributes, the network attribute, and the op. The op
-declares the operands and the results, and asks for a hand-written assembly
-format and a hand-written verifier, because both need the other attributes to
-print.
+definition, the three enum attributes, the network attribute, and the op. The op
+declares the operands, the results and the text format, and asks for a
+hand-written verifier.
 
 <!-- code: dialect/include/sortnet/Sortnet.td Sortnet_ApplyOp -->
 
@@ -566,19 +561,38 @@ def Sortnet_ApplyOp : Sortnet_Op<"apply", [
     Optional<Sortnet_Payload>:$payload,
     Sortnet_NetworkAttr:$network,
     Sortnet_OrderAttr:$order,
-    Sortnet_SignednessAttr:$signedness);
+    Sortnet_SignednessAttr:$signedness,
+    OptionalAttr<Sortnet_ExpectAttr>:$expect);
   let results = (outs
     FixedVectorOfRankAndType<[1], [Sortnet_Element]>:$result,
     Optional<Sortnet_Payload>:$carried);
-  let hasCustomAssemblyFormat = 1;
+  let assemblyFormat = [{
+    $input `` custom<Payload>($payload) ` ` `{`
+    `network` `=` qualified($network) `,` `order` `=` $order `,`
+    `signedness` `=` $signedness (`,` `expect` `=` $expect^)? `}`
+    `` custom<ExtraAttributes>(attr-dict) `:`
+    custom<OperandTypes>(type($input), type($payload), type($carried))
+  }];
   let hasVerifier = 1;
 }
 ```
 
-The parser and the printer of an op with `hasCustomAssemblyFormat` are written
-by hand in `Sortnet.cpp` beside the verifier: `ApplyOp::parse` and the matching
-print method. The attribute also has a hand-written parser and printer, so the
-layers print in the format of `data/`.
+TableGen writes the parser and the printer of the op from `assemblyFormat`.
+Three parts of the format are written by hand in `Sortnet.cpp`, as a pair of
+functions each. `custom<Payload>` refuses a comma without a payload, because the
+parser that TableGen writes for an optional operand accepts the comma.
+`custom<OperandTypes>` gives the second result the type of the payload, which
+TableGen cannot derive for an optional result. `custom<ExtraAttributes>` refuses
+a second value for an attribute of the op. An empty literal keeps the printer
+from a blank in front of a directive. `qualified` prints the network under the
+alias of the network or in full, never without the name `#sortnet.network`.
+
+<!-- code: dialect/lib/Sortnet.cpp parsePayload -->
+<!-- code: dialect/lib/Sortnet.cpp parseOperandTypes -->
+<!-- code: dialect/lib/Sortnet.cpp parseExtraAttributes -->
+
+The attribute has a hand-written parser and printer, so the layers print in the
+format of `data/`.
 
 An attribute declares the parameters in order, and the generated `verify`
 declaration hands the parameters to `NetworkAttr::verify`:
@@ -616,11 +630,12 @@ def SortnetToVector : Pass<"sortnet-to-vector"> {
   let options = [
     Option<"avx512Permute", "avx512-permute", "::mlir::sortnet::PermuteChoice", ...
     Option<"avx512HideMask", "avx512-hide-mask", "::mlir::sortnet::HalfMask", ...
-    Option<"registerBits", "register-bits", "unsigned", /*default=*/"0", ...
+    Option<"registerBits", "register-bits", "::mlir::sortnet::RegisterWidth", ...
   ];
   let dependentDialects = [
     "::mlir::LLVM::LLVMDialect",
     "::mlir::arith::ArithDialect",
+    "::mlir::scf::SCFDialect",
     "::mlir::vector::VectorDialect"
   ];
 }
@@ -646,6 +661,7 @@ definition of the pass before the file defines the class:
 namespace mlir::sortnet {
 #define GEN_PASS_DEF_SORTNETTOVECTOR
 #include "sortnet/Passes.h.inc"
+...
 } // namespace mlir::sortnet
 ```
 
@@ -689,8 +705,9 @@ def SortnetLowerCpu : Pass<"sortnet-lower-cpu", "mlir::ModuleOp"> {
 }
 ```
 
-`dialect/lib/SortnetLowerCpuPass.cpp` holds the pipeline and the one table the
-passes of the pipeline read. A row of the table names the register width, the
+`dialect/lib/SortnetLowerCpuPass.cpp` holds the pipeline, and
+`dialect/lib/Targets.h` holds the one table that the passes of the pipeline
+read. A row of the table names the register width, the
 count of vector registers, the count of mask registers, the two LLVM workarounds
 and the calling convention of one CPU feature set, so the `sortnet-opt` run that
 writes a listing and the `llvm-mca` run that models it cannot name two different
@@ -720,18 +737,16 @@ dialect: `dialect/lib/CMakeLists.txt` lists `MLIRVectorToLLVMPass`,
 `MLIRArithToLLVM`, `MLIRFuncToLLVM` and `MLIRReconcileUnrealizedCasts` beside
 the dialect library of the project.
 
-The generator keeps no pass order of its own: it names the feature set, the form
-of the listing, the ordering and the two answers of the candidate, and holds the
-`llc` flags, which belong to the run of `llc` and not to the lowering (design
-decision D8).
+The generator keeps no pass order: the generator names the feature set, the
+ordering and the two answers of the candidate, and holds the `llc` flags, which
+belong to the run of `llc` and not to the lowering (design decision D8).
 
 <!-- code: xtask/src/generation/tools.rs pipeline_run -->
 
 ```rust
 pub(crate) fn pipeline_run(
     feature_set: &FeatureSet,
-    form: Form,
-    ordering: Ordering,
+    method: Method,
     shares: bool,
     forcing: Option<ForcedLowering>,
 ) -> String {
@@ -827,7 +842,7 @@ consequences for a test:
   -verify-diagnostics`, one `// -----` chunk per rule, with an
   `expected-error` line beside the broken line.
 
-`TEST_DIRS` is the only list of folders that the runner walks.
+`TEST_DIR` of `xtask/src/test_mlir.rs` is the one folder that the runner walks.
 
 ## A FileCheck prefix counts anywhere on a line
 

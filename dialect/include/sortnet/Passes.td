@@ -56,60 +56,43 @@ def SortnetToVector : Pass<"sortnet-to-vector"> {
     the pair LLVM lowers to one hardware minimum and one hardware maximum of
     the type, such as `vminbf16` (design decision D3).
 
-    With `register-bits` set to a register width, a vector wider than one
-    register is lowered one register at a time. The pass then keeps the table
-    of the array position that each lane of each register holds, so a register
-    may hold its values in any lane order between the layers and the next
-    shuffle absorbs that order (design decision D5). An array of an element
-    narrower than 16 bits is still lowered whole, and so is an array of fewer
-    than three registers, unless its element is 64 bits and its second
-    register holds at least half a register of values. At 256 bits the pass
-    splits only an array of 16-bit values in three to sixteen registers, and
-    an array of 32-bit or 64-bit values in eight registers or more. At 128
-    bits the pass splits only an array of eight registers or more, the count
-    where the models of all three 128-bit levels agree that the split pays.
-    For the arrays it lowers whole, the split that LLVM chooses is the faster
-    one.
+    With `register-bits` set to a register width, the pass lowers a vector wider
+    than one register one register at a time. The pass then keeps the table of
+    the array position that each lane of each register holds, so a register may
+    hold the values in any lane order between the layers and the next shuffle
+    absorbs that order (design decision D5). An array for which `trackLimits` of
+    `dialect/lib/Targets.h` says that LLVM chooses the faster split is still
+    lowered whole.
 
-    With `lowering` set to `tracked` or `whole`, the pass takes that lowering of
-    design decision D5 for every array of the run, whatever the limits above
-    say. Both lowerings sort every network, so the option picks a route and never
-    a result. The generator lowers the two forced answers beside the automatic
-    one at the listings where one of the limits above is the only thing that
-    keeps an array out of the tracked lowering, and keeps the answer that the
-    model of the feature set measures cheaper; `auto`, which every listing of a
-    run keeps by default, leaves the choice to the limits.
+    With `lowering` set to `tracked` or `whole`, the pass takes that lowering for
+    every array of the run, whatever the limits say. Both lowerings sort every
+    network, so the option picks a route and never a result. The generator lowers
+    the forced answers where a limit alone keeps an array out of the tracked
+    lowering, and keeps the answer that the model of the feature set measures
+    cheaper.
 
     With `share-select-masks` set to `shared`, a layer whose pairs leave a
-    position alone takes
-    the bit of that position from a select mask the run has already written, so
-    one mask register serves several layers. The copy changes no value of the
-    sort: at a position no pair touches, the minimum and the maximum are both the
-    value the position holds, so either bit of the mask keeps it. A mask is taken
-    only where it holds the bit that the pairs do decide, and where the run would
-    build it the way it builds the plain mask, so the sharing neither gains nor
-    loses a hidden mask. Only a 512-bit register writes a mask of its own, so the
-    pass shares there alone; at the narrower widths the select folds into the
-    compares of the layer and no mask is written.
+    position alone takes the bit of that position from a select mask the run has
+    already written, so one mask register serves several layers. At such a
+    position the minimum and the maximum are equal, so either bit keeps the value.
+    Only a 512-bit register keeps a mask in a mask register, so the pass shares there
+    alone; at the narrower widths the select folds into the compares of the layer.
 
     Every value the pass creates has a name location such as `layer3_min`, or
     `layer3_r2_min` for one register, so `mlir-opt
     --mlir-use-nameloc-as-prefix` prints readable names.
 
     An apply that carries a payload moves the carried vector beside the keys of
-    every layer. Three ops per layer do it, after the key ops: a compare that says
-    which lane took a new key, a shuffle of the carried vector with the same
-    pattern as the keys, and a select of the two on that mask. The answer comes
-    from the keys alone, so both positions of a pair take one decision, and a pair
-    of equal keys moves nothing, which is what keeps every carried value. Where a
-    layer pairs two whole registers, the compare reads the two keys of a pair
-    against each other and says which side kept its minimum, and the two blends
-    that read that one mask are inverses, so each register takes the carried
-    values beside the keys it holds. LLVM folds the select into the write mask of
-    the permute, so the carried vector costs two instructions per layer where a
-    plain layer costs three. The carried vector may be narrower or wider than the
-    keys: a register of the carried vector holds one register of keys, whatever its
-    element width (design decision D18). A payload beside keys of floats is an error,
+    every layer with three ops after the key ops: a compare that says which lane
+    took a new key, a shuffle of the carried vector with the pattern of the keys,
+    and a select of the two on that mask. The answer comes from the keys alone, so
+    a pair of equal keys moves nothing and keeps both carried values. Where a layer
+    pairs two whole registers, one compare of the two keys of each pair says which
+    side the minimum came from, and two inverse blends read the mask. LLVM folds
+    the select into the write mask of the permute, so the carried vector costs two
+    instructions per layer where a plain layer costs three. A register of the
+    carried vector holds the values of one register of keys, whatever the element
+    width (design decision D18). A payload beside keys of floats is an error,
     because the hardware minimum and maximum of a float type cannot keep a value
     beside its key.
 
@@ -127,11 +110,9 @@ def SortnetToVector : Pass<"sortnet-to-vector"> {
     attribute lists in `upper_only` or `lower_only` needs one position of its
     pairs only, so the pass builds it from a permute and one compare instead of
     four instructions; the value at the position nothing reads is whatever the
-    compare left there. Both belong to a selection network (design decision D26).
-    The pass lowers an array of fewer registers than those limits whole, and
-    there it reads neither list: the ordinary lowering of a layer is correct for
-    a selection as well, and costs only the two instructions the list would have
-    saved.
+    compare left there (design decision D26). The whole-vector lowering reads
+    neither list: the ordinary lowering of a layer is correct for a selection as
+    well, and costs only the two instructions the list would have saved.
   }];
   let options = [
     Option<"avx512Permute", "avx512-permute",
@@ -170,14 +151,9 @@ def SortnetToVector : Pass<"sortnet-to-vector"> {
            SelectMaskSharingAnswers>,
     Option<"registerBits", "register-bits", "::mlir::sortnet::RegisterWidth",
            /*default=*/"::mlir::sortnet::RegisterWidth::Whole",
-           "Lower a vector of an element of at least 16 bits one register at a "
-           "time, tracking the lane order of each register (design decision "
-           "D5), from the register count that llvm-mca measured to pay at that "
-           "width: three registers, two registers of 64-bit values whose "
-           "second holds at least half a register, eight registers of an "
-           "element of 32 or 64 bits at 256 bits, at most 16 registers of "
-           "16-bit values at 256 bits, and eight registers of any element at "
-           "128 bits; with 0 lower the whole vector at once",
+           "Lower a vector one register at a time, tracking the lane order of "
+           "each register (design decision D5), where the measured limits of "
+           "that width say so; with 0 lower the whole vector at once",
            RegisterWidthAnswers>,
     Option<"lowering", "lowering", "::mlir::sortnet::LoweringChoice",
            /*default=*/"::mlir::sortnet::LoweringChoice::Auto",
@@ -236,11 +212,9 @@ def SortnetOrderForRegisters : Pass<"sortnet-order-for-registers"> {
     `--sortnet-split-register-moves` runs before the pass, so a load of one
     register feeds the first op that reads the register, and the last op that
     writes a register feeds the store of the register. The search runs each
-    load right before the first op that reads its value, and each store as soon
-    as its value is ready. A store
-    stays after every load and store of its array that comes before the store,
-    a load stays after every store of its array that comes before the load, and
-    an op whose effects the pass cannot read keeps the place of the op among the
+    load right before the first op that reads the value, and each store as soon
+    as the value is ready. A store stays after every earlier load and store of
+    the array, a load stays after every earlier store of the array, and an op whose effects the pass cannot read keeps the place of the op among the
     loads and the stores. An op that frees a memref value stays after every load
     and store through the memref value.
 
@@ -352,13 +326,11 @@ def SortnetLowerCpu : Pass<"sortnet-lower-cpu", "mlir::ModuleOp"> {
     4. `--sortnet-set-calling-convention` for an x86 feature set, which names the
        convention on the function (design decision D6).
 
-    The row of `feature-set` in the table of the pass holds the register width,
-    the count of vector registers, the count of mask registers and the LLVM
-    workarounds of the feature set, in one place, so the run that writes a listing
-    and the `llvm-mca` run that models it cannot name two different widths for one
-    listing (design decision D22). The generator names `feature-set` and
-    `ordering` and the two answers of the candidate, and keeps no pass order of its
-    own. The `llc` flags stay in the generator (design decision D8).
+    The row of `feature-set` in `dialect/lib/Targets.h` holds the register width,
+    the register counts and the LLVM workarounds of the feature set, so the run
+    that writes a listing and the `llvm-mca` run that models the listing cannot
+    name two different widths (design decision D22). The `llc` flags stay in the
+    generator (design decision D8).
   }];
   let options = [
     Option<"featureSet", "feature-set", "::mlir::sortnet::CpuFeatureSet",

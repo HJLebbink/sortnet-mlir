@@ -36,12 +36,12 @@ register and the index as vectors of one integer type, so a layer of `f16` or
    `vpermw`.
 
 If the search finds no instruction and no row of
-`generated/instruction-counts.md` gets slower, delete the option and
-`buildAvx512Permute` in `dialect/lib/Workarounds.h`, with the calls of
-`buildAvx512Permute` in the two lowering paths. To check that the cast of a
-16-bit float is worth the two instructions of the cast, model the two 16-bit
-float feature sets with and without the option. If the option gains nothing
-for the 16-bit floats, keep 16-bit floats out of `buildAvx512Permute`.
+`generated/instruction-counts.md` gets slower, delete the option, and in
+`dialect/lib/Workarounds.h` the functions `keepsDoublewords` and
+`buildAvx512Permute` and the argument `permute` of `shuffle`. To check that the
+cast of a 16-bit float is worth the two instructions of the cast, model the two
+16-bit float feature sets with and without the option. If the option gains
+nothing for the 16-bit floats, keep 16-bit floats out of `buildAvx512Permute`.
 
 **The quick check at LLVM 23.1.7.** A two-source permute is one of `vpermi2w`,
 `vpermt2w`, `vpermi2b` and `vpermt2b`.
@@ -81,10 +81,10 @@ from LLVM.
 
 If the search finds no instruction and no row of
 `generated/instruction-counts.md` gets slower, delete the option,
-`hiddenHalfMask` and `hideHalfMasks` in `dialect/lib/Workarounds.h`,
-`dialect/lib/HalfSplits.h`, and the questions about a hidden mask in
-`dialect/lib/MaskPolicy.h`. Both lowering paths ask the policy of
-`MaskPolicy.h`, so remove the two calls as well.
+`hiddenHalfMask` and `hideHalfMasks` in `dialect/lib/Workarounds.h`, and
+`splitLanes`, `halfSplits` and `prefersMaximum` in `dialect/lib/MaskPolicy.h`.
+Both lowering paths ask the policy of `MaskPolicy.h`, so remove the calls as
+well.
 
 **The quick check at LLVM 23.1.7.** Every row runs with
 `avx512-permute=intrinsic`.

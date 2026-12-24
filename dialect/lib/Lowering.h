@@ -1,14 +1,11 @@
 //===- Lowering.h - The values the lowering modules share ---------*- C++
 //-*-===//
 //
-// `lowering` holds the three values that pass from one module of
-// --sortnet-to-vector to the next: the name location maker, the pair of results
-// of an apply, and the pass option that selects the permute workaround.
-// `lowering` is the shared vocabulary of the modules. `lowering` adds no rule:
-// `lowering` answers no question about a layer, a register or an element, and
-// `lowering` builds no op. The declarations of every other module sit in the
-// header of that module, and the interface of the dialect library is Passes.h
-// and Sortnet.h (docs/design-rules.md rule 7).
+// `lowering` holds the two values that pass from one module of
+// --sortnet-to-vector to the next: the name location maker and the pair of
+// results of an apply. The declarations of every other module sit in the header
+// of that module, and the interface of the dialect library is Passes.h and
+// Sortnet.h (docs/design-rules.md rule 7).
 //
 //===----------------------------------------------------------------------===//
 
@@ -32,18 +29,6 @@ using NamedLoc = llvm::function_ref<Location(StringRef)>;
 struct Lowered {
   Value keys;
   Value carried;
-};
-
-/// `Workarounds` holds the pass option of `docs/llvm-workarounds.md` that a
-/// path reads as a plain bool: a path reads the option where the workaround
-/// pays and ignores the option otherwise. The option that asks what a select
-/// mask is made of reaches a path as the mask policy of `MaskPolicy.h`, which
-/// holds the answer beside the question. The `workarounds` module holds the
-/// workarounds.
-struct Workarounds {
-  /// `permute` asks for the AVX-512 byte permute intrinsic where LLVM lowers a
-  /// shuffle of 8-bit or 16-bit values slowly.
-  bool permute = false;
 };
 
 } // namespace mlir::sortnet::lowering

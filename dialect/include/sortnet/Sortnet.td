@@ -269,7 +269,14 @@ def Sortnet_ApplyOp : Sortnet_Op<"apply", [
   let results = (outs
     FixedVectorOfRankAndType<[1], [Sortnet_Element]>:$result,
     Optional<Sortnet_Payload>:$carried);
-  let hasCustomAssemblyFormat = 1;
+  // An empty literal keeps the printer from a blank in front of a directive.
+  let assemblyFormat = [{
+    $input `` custom<Payload>($payload) ` ` `{`
+    `network` `=` qualified($network) `,` `order` `=` $order `,`
+    `signedness` `=` $signedness (`,` `expect` `=` $expect^)? `}`
+    `` custom<ExtraAttributes>(attr-dict) `:`
+    custom<OperandTypes>(type($input), type($payload), type($carried))
+  }];
   let hasVerifier = 1;
 }
 
