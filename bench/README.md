@@ -144,7 +144,13 @@ tracked `third_party/x86-simd-sort`.
   sort of the library takes the `float16_t` type of the library, so the `f16`
   and `bf16` functions have no `highway-vqsort` row either.
 - **Order and modes.** Like an `x86-simd-sort` row, a `highway-vqsort` row
-  sorts ascending and is timed in both modes.
+  sorts ascending. A row of either library is timed in the throughput mode, and
+  in the latency mode up to the length that the library sorts with sorting
+  networks alone. A longer sort looks at the values, and the latency mode hands
+  every call an array that the call before left in order. The limit of
+  x86-simd-sort is 512 values, and 256 values of a 64-bit type. The limit of
+  VQSort at a register of 128 bits is 128 values of 16 bits, 64 values of 32
+  bits, and 16 values of 64 bits.
 
 ## How a row is timed
 

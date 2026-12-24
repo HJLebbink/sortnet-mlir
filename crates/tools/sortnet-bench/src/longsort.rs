@@ -158,6 +158,12 @@ const SHAPES: [Shape; 5] = [
 /// The two orders a row can ask for.
 const ORDERS: [Order; 2] = [Order::Ascending, Order::Descending];
 
+/// The element types `--types` can name: every type the drop-in sort takes. A run without the
+/// option times the types of [`TYPES`].
+const DROP_IN_TYPES: [&str; 10] = [
+    "u8", "i8", "u16", "i16", "u32", "i32", "f32", "u64", "i64", "f64",
+];
+
 /// Times the drop-in sort against Rust's unstable sort and the vector library of the
 /// architecture.
 #[derive(Parser)]
@@ -169,7 +175,7 @@ struct Settings {
     ])]
     sizes: Vec<usize>,
     /// The element types.
-    #[arg(long, value_delimiter = ',', value_parser = TYPES, default_values = TYPES)]
+    #[arg(long, value_delimiter = ',', value_parser = DROP_IN_TYPES, default_values = TYPES)]
     types: Vec<String>,
     /// The shapes of the arrays.
     #[arg(long, value_delimiter = ',', value_parser = one_of(&SHAPES, Shape::word),
@@ -420,6 +426,21 @@ mod tests {
                 });
             }
         }
+    }
+
+    /// `--types` names every type the drop-in sort takes, and a run without the option times
+    /// the types that the split takes above the largest generated size.
+    #[test]
+    fn the_types_option_names_every_type_of_the_drop_in_sort() {
+        let types = |words: &[&str]| {
+            Settings::try_parse_from(std::iter::once("longsort").chain(words.iter().copied()))
+                .map(|settings| settings.types)
+                .map_err(|error| error.to_string())
+        };
+        let every = DROP_IN_TYPES.join(",");
+        assert_eq!(types(&["--types", every.as_str()]).unwrap(), DROP_IN_TYPES);
+        assert_eq!(types(&[]).unwrap(), TYPES);
+        assert!(types(&["--types", "f16"]).is_err());
     }
 
     /// The header line names the twelve columns a row prints, in the order the row prints

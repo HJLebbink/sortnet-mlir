@@ -118,8 +118,10 @@ fn the_written_file_reads_back_as_the_same_network() {
                 .to_string(),
         ],
     };
-    let dir = std::env::temp_dir().join("sortnet-network-batcher");
-    std::fs::create_dir_all(&dir).expect("the temporary folder can be made");
+    // The folder lies in the target folder of the checkout, so the tests of two checkouts write
+    // two files.
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("batcher");
+    std::fs::create_dir_all(&dir).expect("the test folder can be made");
     // `data::read` takes the kind and the input count from the file name.
     let path = dir.join("merge-016.txt");
     std::fs::write(&path, data::write(&file)).expect("the file can be written");

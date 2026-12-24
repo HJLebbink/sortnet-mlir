@@ -280,7 +280,7 @@ impl Cuda {
 }
 
 /// `candidates` returns the toolkit folders the search tries: `CUDA_PATH`, which
-/// NVIDIA's installer sets, and every folder of [`CUDA_ROOT`], newest name first.
+/// NVIDIA's installer sets, and every folder of [`CUDA_ROOT`], newest version first.
 /// The toolkit `CUDA_PATH` names is the one Visual Studio builds against, which can
 /// hold no `ptxas`, so no candidate is trusted until [`newest_of`] has read its
 /// tools.
@@ -291,10 +291,18 @@ fn candidates() -> Vec<PathBuf> {
     if let Ok(entries) = std::fs::read_dir(CUDA_ROOT) {
         candidates.extend(entries.flatten().map(|entry| entry.path()));
     }
-    // The versioned folders sort newest first, because their names are `v`
-    // followed by the version.
-    candidates.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+    candidates.sort_by_key(|root| std::cmp::Reverse(cuda_version(root)));
     candidates
+}
+
+/// `cuda_version` returns the numbers in the name of the toolkit folder `root`, such as 12
+/// and 9 for `v12.9`, or no number for a folder without a version. The numbers order two
+/// versions, and the text of the names does not: `v9.2` sorts behind `v12.9` as text.
+fn cuda_version(root: &Path) -> Vec<u32> {
+    let name = root.file_name().unwrap_or_default().to_string_lossy();
+    name.split(|c: char| !c.is_ascii_digit())
+        .filter_map(|number| number.parse().ok())
+        .collect()
 }
 
 /// `newest_of` returns the first folder of `candidates` whose `bin` folder holds
@@ -310,6 +318,25 @@ fn newest_of(candidates: &[PathBuf]) -> Option<Cuda> {
 /// cargo starts.
 pub(crate) fn cargo() -> PathBuf {
     std::env::var_os("CARGO").map_or_else(|| PathBuf::from("cargo"), PathBuf::from)
+}
+
+/// `run_cargo` runs `cargo <subcommand> <args>` in `root`, with the output of cargo on the
+/// terminal. Cargo writes into [`crate::target_dir`], also when the configuration of cargo
+/// names another folder. An error names `subcommand` alone, because `args` can hold the token
+/// of an upload.
+pub(crate) fn run_cargo(root: &Path, subcommand: &str, args: &[&str]) -> Result<(), String> {
+    let status = Command::new(cargo())
+        .arg(subcommand)
+        .args(args)
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", crate::target_dir(root))
+        .status()
+        .map_err(|e| format!("cargo does not start: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("cargo {subcommand} failed: {status}"))
+    }
 }
 
 /// `run_command` runs `program` with `args` in `dir`, or in the current folder
@@ -665,6 +692,17 @@ mod tests {
         let expected = complete.join("bin");
         let found = newest_of(&[partial, complete]).expect("the second candidate holds both");
         assert_eq!(found.bin, expected);
+    }
+
+    /// The numbers of a toolkit folder order the versions, also where the major versions have
+    /// a different count of digits, and a folder without a version stands behind every version.
+    #[test]
+    fn the_numbers_of_a_toolkit_folder_order_the_versions() {
+        let version = |name: &str| cuda_version(&Path::new("CUDA").join(name));
+        assert_eq!(version("v12.9"), [12, 9]);
+        assert!(version("v12.9") > version("v9.2"));
+        assert!(version("v12.10") > version("v12.9"));
+        assert!(version("v9.2") > version("cuda"));
     }
 
     /// `version` returns the three numbers of a release name, so a test compares

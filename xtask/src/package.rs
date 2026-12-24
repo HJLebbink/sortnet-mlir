@@ -26,7 +26,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::bindings::{self, DropInPlan};
 use crate::catalog::Function;
@@ -36,7 +36,7 @@ use crate::generation::{
     listing_name,
 };
 use crate::release::{self, Listings, Scope};
-use crate::toolchain::{self, run_command};
+use crate::toolchain::{run_cargo, run_command};
 
 /// The folder of the copied crate sources, relative to `generated/`. The crate root names one
 /// module of it per crate of the family.
@@ -101,12 +101,12 @@ fn crate_of(line: &str) -> Option<&str> {
     ident.then_some(name)
 }
 
-/// The options of `cargo xtask package`. `--publish` publishes instead of only building;
-/// `--allow-dirty` skips the clean check; every flag after `--` goes to `cargo package` or
-/// `cargo publish` unchanged, such as `--dry-run`.
+/// The options of `cargo xtask package`. `--publish` publishes the package after the build;
+/// `--allow-dirty` skips the clean check; every flag after `--` goes to `cargo package`, or to
+/// `cargo publish` with `--publish`, unchanged, such as `--dry-run`.
 #[derive(clap::Args)]
 pub(crate) struct Args {
-    /// Publish to crates.io instead of only building the package.
+    /// Publish to crates.io after the build and the size check of the package.
     #[arg(short, long)]
     publish: bool,
     /// Package even when the repository has uncommitted changes.
@@ -126,8 +126,9 @@ pub(crate) struct Args {
     cuda: crate::cli::CudaHome,
 }
 
-/// `run` regenerates the files, stages the one package, runs `cargo package` over it, or
-/// `cargo publish` with `--publish`, and reports the compressed size of the package.
+/// `run` regenerates the files, stages the one package, runs the cargo commands of
+/// [`cargo_commands`] over the package, and reports the compressed size of the package. The
+/// size check stands before the upload, because crates.io keeps a published version for good.
 ///
 /// Cargo counts the copies as uncommitted changes, so cargo always gets `--allow-dirty`.
 /// Instead, `run` refuses a repository with uncommitted changes after `gen`, unless the caller
@@ -136,14 +137,8 @@ pub(crate) struct Args {
 /// Cargo also always gets `--no-verify`, which skips the build of the staged copy that cargo
 /// would otherwise check: the command reports the size of a file, and the ignored test of the
 /// module builds the staged copies beside the file list cargo would write for them.
-///
-/// Cargo re-resolves the workspace `Cargo.lock` while the staged manifest names fewer crates
-/// than the checked-in manifest, and the lock file that cargo writes holds no line of a crate
-/// that the staged manifest leaves out. `run` therefore reads the lock before the stage and
-/// writes the saved text back, on every path out, so the command leaves the lock file
-/// unchanged.
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
-    let subcommand = if args.publish { "publish" } else { "package" };
+    let (package, publish) = cargo_commands(args.publish, &args.cargo);
     generation::write(
         root,
         &generation::Args::full(args.llvm.llvm_root.clone(), args.cuda.cuda_home.clone()),
@@ -151,13 +146,6 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     if !args.allow_dirty {
         clean(root)?;
     }
-    let mut cargo_args = vec!["--allow-dirty".to_string(), "--no-verify".to_string()];
-    cargo_args.extend(
-        args.cargo
-            .iter()
-            .filter(|arg| **arg != "--allow-dirty" && **arg != "--no-verify")
-            .cloned(),
-    );
     // The catalog of the run and the listings that the run wrote at each feature set decide
     // what the bindings of the package declare, the two facts that a run of `cargo xtask gen`
     // also reads.
@@ -170,20 +158,98 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let cycles = generation::modelled_cycles_of_last_run()?;
     let plan = DropInPlan::of(&catalog, &cycles)?;
     let (functions, listings) = package_catalog(root, catalog, &plan)?;
-    let lock = save_lock(root)?;
     let target = crate::target_dir(root);
+    with_staged(root, &functions, &listings, &plan, || {
+        remove_crate_file(&target)?;
+        cargo(root, "package", &package)?;
+        report(&target)?;
+        publish.map_or(Ok(()), |flags| cargo(root, "publish", &flags))
+    })
+}
+
+/// `with_staged` runs `work` while the folder of the package holds the copies of [`stage`], and
+/// puts the crate folder and the workspace `Cargo.lock` back when `work` ends, with or without an
+/// error. The crate does not build in the repository while the copies stand in the crate folder.
+/// A panic skips the restore, so `work` returns every failure as an error.
+///
+/// Cargo re-resolves the workspace `Cargo.lock` while the staged manifest names fewer crates
+/// than the checked-in manifest, and the lock file that cargo writes holds no line of a crate
+/// that the staged manifest leaves out. [`with_restored`] therefore covers the lock beside the
+/// manifest.
+///
+/// The copies stand in the crate folder and not in the target folder, because cargo records the
+/// commit of a package only for a manifest that git does not ignore. Ctrl+C has to reach the
+/// restore too, so `with_staged` calls [`outlive_ctrl_c`] first, and a process calls
+/// `with_staged` once.
+fn with_staged(
+    root: &Path,
+    functions: &[Function],
+    listings: &Listings,
+    plan: &DropInPlan,
+    work: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    outlive_ctrl_c()?;
     let crate_dir = root.join(PACKAGE_DIR);
-    // `run` reads the manifest that `stage` replaces before the stage too, so every path out
-    // holds the text to write back.
-    let manifest = crate::files::read_file(&crate_dir.join(MANIFEST))?;
-    let built = stage(root, &crate_dir, &manifest, &functions, &listings, &plan)
-        .and_then(|()| remove_crate_file(&target))
-        .and_then(|()| cargo(root, subcommand, &cargo_args))
-        .and_then(|()| report(&target));
-    // The copies, the manifest and the lock go back on every path out, including the one that
-    // staged or built badly.
-    let removed = unstage(&crate_dir, Some(&manifest)).and(restore_lock(root, &lock));
-    built.and(removed)
+    with_restored(&[root.join(CARGO_LOCK), crate_dir.join(MANIFEST)], || {
+        let built = stage(root, &crate_dir, functions, listings, plan).and_then(|()| work());
+        built.and(unstage(&crate_dir))
+    })
+}
+
+/// `with_restored` runs `work` and writes the texts that `files` held before back when `work`
+/// ends, with or without an error. A file that cannot be read stops the call before `work`
+/// starts, so `work` changes no file without a copy.
+fn with_restored(
+    files: &[PathBuf],
+    work: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let texts = files
+        .iter()
+        .map(|file| crate::files::read_file(file))
+        .collect::<Result<Vec<String>, String>>()?;
+    let done = work();
+    let restored = files
+        .iter()
+        .zip(&texts)
+        .map(|(file, text)| crate::files::write_file(text, file));
+    // The fold writes every file back, also behind a file that takes no text.
+    restored.fold(done, Result::and)
+}
+
+/// Whether the user has pressed Ctrl+C since the call of [`outlive_ctrl_c`].
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
+/// `outlive_ctrl_c` keeps the process alive when the user presses Ctrl+C, and records the key
+/// press in [`STOPPED`]. The terminal sends Ctrl+C to a running cargo too, so cargo ends, and
+/// [`cargo`] then reports the key press as an error.
+fn outlive_ctrl_c() -> Result<(), String> {
+    ctrlc::set_handler(|| STOPPED.store(true, Ordering::SeqCst))
+        .map_err(|e| format!("Ctrl+C gets no handler: {e}"))
+}
+
+/// `go_on` fails when `stopped` records a press of Ctrl+C.
+fn go_on(stopped: &AtomicBool) -> Result<(), String> {
+    if stopped.load(Ordering::SeqCst) {
+        Err("Ctrl+C stopped the command".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+/// `cargo_commands` returns the flags of `cargo package`, and with `publish` also the flags of
+/// `cargo publish`, for the flags `extra` of the caller. A run that publishes calls `cargo
+/// package` first, because `cargo publish` leaves no file of the package where [`crate_file`]
+/// looks. The flags of the caller then go to `cargo publish` alone: `cargo package` refuses
+/// `--dry-run`.
+fn cargo_commands(publish: bool, extra: &[String]) -> (Vec<String>, Option<Vec<String>>) {
+    let own = vec!["--allow-dirty".to_string(), "--no-verify".to_string()];
+    let extra = extra.iter().filter(|flag| !own.contains(flag)).cloned();
+    let all = own.iter().cloned().chain(extra).collect();
+    if publish {
+        (own, Some(all))
+    } else {
+        (all, None)
+    }
 }
 
 /// `package_catalog` returns the two catalog facts that a package reads: the functions with a
@@ -246,18 +312,14 @@ fn clean(root: &Path) -> Result<(), String> {
 /// name the listings that the folder holds and no others, which is why the packaged crate needs
 /// no `cfg` to leave out a method. `stage` stops on a file whose name no listing of the catalog
 /// has, and on a listing the release keeps whose file a folder does not hold.
-///
-/// `manifest` is the text of the `Cargo.toml` of the package. `stage` writes the packaged
-/// manifest from that text, and [`unstage`] writes the text back.
 fn stage(
     root: &Path,
     crate_dir: &Path,
-    manifest: &str,
     functions: &[Function],
     listings: &Listings,
     plan: &DropInPlan,
 ) -> Result<(), String> {
-    unstage(crate_dir, None)?;
+    unstage(crate_dir)?;
     copy_sources(root, &crate_dir.join(GENERATED).join(CRATES))?;
     let mut folders: Vec<Folder> = Vec::new();
     for feature_set in release::packaged_feature_sets() {
@@ -286,7 +348,9 @@ fn stage(
     for license in LICENSES {
         crate::files::copy_file(&root.join(license), &crate_dir.join(license))?;
     }
-    crate::files::write_file(packaged_manifest(manifest), &crate_dir.join(MANIFEST))
+    let manifest = crate_dir.join(MANIFEST);
+    let text = crate::files::read_file(&manifest)?;
+    crate::files::write_file(packaged_manifest(&text), &manifest)
 }
 
 /// `copy_sources` copies the sources of every carried crate into the folder `<name>/` below `to`,
@@ -345,25 +409,8 @@ fn release_rust_files(functions: &[Function], plan: &DropInPlan) -> Vec<(PathBuf
 /// holds no line for such a crate.
 const CARGO_LOCK: &str = "Cargo.lock";
 
-/// `save_lock` reads the workspace `Cargo.lock` as the file stands, before a stage or a cargo
-/// call can change the file, and gives [`restore_lock`] the text to put back. A lock that cannot
-/// be read stops the command before the command stages anything, so every later path holds a
-/// copy of the file to write back.
-fn save_lock(root: &Path) -> Result<String, String> {
-    crate::files::read_file(&root.join(CARGO_LOCK))
-}
-
-/// `restore_lock` writes `text`, as [`save_lock`] read the text, back over the workspace
-/// `Cargo.lock`. The write puts back the lines of the crates that the staged manifest left out
-/// of the resolve.
-fn restore_lock(root: &Path, text: &str) -> Result<(), String> {
-    crate::files::write_file(text, &root.join(CARGO_LOCK))
-}
-
 /// `unstage` removes what `stage` copied, and does nothing when the copies are already gone.
-/// `unstage` writes `manifest` back over the `Cargo.toml` that `stage` replaced, when the
-/// caller passes the text of a manifest.
-fn unstage(crate_dir: &Path, manifest: Option<&str>) -> Result<(), String> {
+fn unstage(crate_dir: &Path) -> Result<(), String> {
     let generated = crate_dir.join(GENERATED);
     if generated.exists() {
         crate::files::remove_dir(&generated)?;
@@ -374,26 +421,19 @@ fn unstage(crate_dir: &Path, manifest: Option<&str>) -> Result<(), String> {
             crate::files::remove_file(&path)?;
         }
     }
-    if let Some(text) = manifest {
-        crate::files::write_file(text, &crate_dir.join(MANIFEST))?;
-    }
     Ok(())
 }
 
-/// `cargo` runs `cargo <subcommand> -p sortnet-mlir <args>` in `root`, with the output of cargo
-/// on the terminal.
+/// `cargo` runs `cargo <subcommand> -p sortnet-mlir <args>` in `root` ([`run_cargo`]).
+///
+/// After a press of Ctrl+C the call starts no cargo, so a run that the user stops during the
+/// build uploads nothing.
 fn cargo(root: &Path, subcommand: &str, args: &[String]) -> Result<(), String> {
-    let status = Command::new(toolchain::cargo())
-        .current_dir(root)
-        .args([subcommand, "-p", PACKAGE])
-        .args(args)
-        .status()
-        .map_err(|e| format!("cargo does not start: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("cargo {subcommand} failed: {status}"))
-    }
+    go_on(&STOPPED)?;
+    let args = args.iter().map(String::as_str);
+    let args: Vec<&str> = ["-p", PACKAGE].into_iter().chain(args).collect();
+    let ran = run_cargo(root, subcommand, &args);
+    go_on(&STOPPED).and(ran)
 }
 
 /// `report` prints the compressed size of the package file cargo wrote, which is what a download
@@ -572,6 +612,20 @@ mod tests {
     /// assembles.
     const OTHER_TARGET: &str = "x86_64-unknown-linux-gnu";
 
+    /// A run that publishes builds the package before the upload, and the flags of the caller
+    /// reach the last command of the run alone.
+    #[test]
+    fn a_run_that_publishes_builds_the_package_first() {
+        let texts = |flags: &[&str]| -> Vec<String> {
+            flags.iter().map(|flag| (*flag).to_string()).collect()
+        };
+        let own = texts(&["--allow-dirty", "--no-verify"]);
+        let all = texts(&["--allow-dirty", "--no-verify", "--dry-run"]);
+        let extra = texts(&["--no-verify", "--dry-run"]);
+        assert_eq!(cargo_commands(true, &extra), (own, Some(all.clone())));
+        assert_eq!(cargo_commands(false, &extra), (all, None));
+    }
+
     /// The packaged manifest names no crate of the repository, because crates.io holds only the
     /// package.
     #[test]
@@ -654,12 +708,23 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
         assert!(error.contains("MiB"), "{error} names the size it measured");
     }
 
+    /// A recorded press of Ctrl+C stops the next step of the command, so a stopped run reaches
+    /// the restore of the crate folder and never the upload.
+    #[test]
+    fn a_press_of_ctrl_c_stops_the_next_step() {
+        let stopped = AtomicBool::new(false);
+        go_on(&stopped).expect("no press of Ctrl+C lets the command go on");
+        stopped.store(true, Ordering::SeqCst);
+        let error = go_on(&stopped).expect_err("a press of Ctrl+C stops the command");
+        assert!(error.contains("Ctrl+C"), "{error} names the key press");
+    }
+
     /// `unstage` of a folder that `stage` never wrote leaves the folder alone, which is the state
     /// a command that failed before staging finds.
     #[test]
     fn unstaging_a_folder_without_copies_leaves_it_alone() {
         let root = crate::fixtures::temp_folder("sortnet-package-test", "unstage");
-        unstage(&root, None).expect("copies that were never written are already gone");
+        unstage(&root).expect("copies that were never written are already gone");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -973,53 +1038,32 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
         );
     }
 
-    /// `lock_of` renders the text of a `Cargo.lock` that holds one `[[package]]` row per name,
-    /// each at the version the workspace gives every crate of the family.
-    fn lock_of(names: &[&str]) -> String {
-        let mut text = String::from(
-            "# This file is automatically @generated by Cargo.\n\
-             # It is not intended for manual editing.\n\
-             version = 6\n",
-        );
-        for name in names {
-            text.push_str(&format!(
-                "\n[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\n"
-            ));
-        }
-        text
-    }
-
-    /// `rows` counts the `[[package]]` rows of the lock file below `root`.
-    fn rows(root: &Path) -> usize {
-        crate::files::read_file(&root.join(CARGO_LOCK))
-            .expect("the folder holds the lock file")
-            .matches("[[package]]")
-            .count()
-    }
-
-    /// The lock that a package build writes back is the lock that the build read: every row of
-    /// every crate, the bytes of each line, and the line feed that ends the file. The staged
-    /// manifest names fewer crates than the checked-in manifest, and the lock that cargo writes
-    /// for that resolve leaves rows out, so the restore has to be exact for `git status` to stay
-    /// quiet about the file.
+    /// The files that a package build writes back hold the bytes that the build read, the end of
+    /// each line included, so `git status` stays quiet about the files. A build that fails
+    /// writes the files back too, and the call reports the failure of the build.
     #[test]
-    fn a_saved_lock_comes_back_as_the_file_stood() {
-        let root = crate::fixtures::temp_folder("sortnet-package-test", "lock");
-        let full = lock_of(&["sortnet-mlir", "sortnet-mlir-core", "sortnet-mlir-sve2"]);
-        let narrow = lock_of(&["sortnet-mlir"]);
-        crate::files::write_file(&full, &root.join(CARGO_LOCK)).expect("the folder is writable");
-        let saved = save_lock(&root).expect("the folder holds the lock file");
-        crate::files::write_file(&narrow, &root.join(CARGO_LOCK)).expect("a narrower lock goes in");
-        assert_eq!(rows(&root), 1, "the narrower lock holds no row of a crate");
-        restore_lock(&root, &saved).expect("the lock file is writable");
-        let text =
-            crate::files::read_file(&root.join(CARGO_LOCK)).expect("the restore wrote the file");
-        assert_eq!(text, full, "the lock comes back byte for byte");
-        assert_eq!(
-            rows(&root),
-            3,
-            "the two crates the resolve left out stand in the lock again"
-        );
+    fn the_files_of_a_build_come_back_byte_for_byte() {
+        let root = crate::fixtures::temp_folder("sortnet-package-test", "restore");
+        let files = [root.join(CARGO_LOCK), root.join(MANIFEST)];
+        let texts = [
+            "version = 6\r\n\r\n[[package]]\r\nname = \"sortnet-mlir\"\r\n",
+            "[package]\nname = \"sortnet-mlir\"\n\n",
+        ];
+        for (file, text) in files.iter().zip(texts) {
+            crate::files::write_file(text, file).expect("the folder is writable");
+        }
+        for build in [Ok(()), Err("the build fails".to_string())] {
+            let answer = with_restored(&files, || {
+                for file in &files {
+                    crate::files::write_file("version = 6\n", file)?;
+                }
+                build.clone()
+            });
+            assert_eq!(answer, build);
+            for (file, text) in files.iter().zip(texts) {
+                assert_eq!(crate::files::read_file(file).as_deref(), Ok(text));
+            }
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1059,26 +1103,19 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
         // environment names.
         let target = crate::target_dir(&root).join("package-test");
         let target_dir = format!("--target-dir={}", crate::shown(&target));
-        // The builds rewrite the workspace lock while the staged manifest is in place, so the
-        // copy that goes back is the copy read here.
-        let lock = save_lock(&root).expect("the workspace holds its Cargo.lock");
-        let crate_dir = root.join(PACKAGE_DIR);
-        let manifest =
-            crate::files::read_file(&crate_dir.join(MANIFEST)).expect("the package has one");
-        let built = stage(&root, &crate_dir, &manifest, &functions, &listings, &plan)
-            .and_then(|()| staged_reaches_the_package(&root))
-            .and_then(|()| build(&root, &target_dir, &host_target()))
-            .and_then(|()| {
-                let other = OTHER_TARGET;
-                if other == host_target() || !installed(other) {
-                    return Ok(());
-                }
-                build(&root, &target_dir, other)
-            });
-        let removed = unstage(&crate_dir, Some(&manifest)).and(restore_lock(&root, &lock));
-        built
-            .and(removed)
-            .expect("the packaged listings assemble and run");
+        // The questions to rustc panic on a failure, and a panic skips the restore of the crate
+        // folder, so the questions come before the stage.
+        let mut targets = vec![host_target()];
+        if targets[0] != OTHER_TARGET && installed(OTHER_TARGET) {
+            targets.push(OTHER_TARGET.to_string());
+        }
+        with_staged(&root, &functions, &listings, &plan, || {
+            staged_reaches_the_package(&root)?;
+            targets
+                .iter()
+                .try_for_each(|target| build(&root, &target_dir, target))
+        })
+        .expect("the packaged listings assemble and run");
     }
 
     /// `build` cleans the package and builds its library for `target`, which is what makes the
@@ -1179,7 +1216,7 @@ sortnet-testkit = { path = \"../../tools/sortnet-testkit\" }
     fn package_list(root: &Path) -> Result<Vec<String>, String> {
         let target = crate::target_dir(root).join("package-test");
         let text = run_command(
-            &toolchain::cargo(),
+            &crate::toolchain::cargo(),
             &[
                 "package",
                 "-p",

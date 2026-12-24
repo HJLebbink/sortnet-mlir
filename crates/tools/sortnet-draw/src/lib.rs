@@ -11,7 +11,9 @@
 //! with the layers of `Network::from_compares`, the compares and wires are byte for byte what
 //! the script `sortingnetwork.py` of `github.com/brianpursley/sorting-network` printed
 //! with its layout optimization. The reference files under
-//! `crates/tools/sortnet-draw/tests/svg/` pin that text.
+//! `crates/tools/sortnet-draw/tests/svg/` pin that text. One case differs: where the compares
+//! of the last column step aside past the right edge of the script's picture, the picture of
+//! [`draw_layers`] is wider and spans every compare.
 
 use std::cmp::Reverse;
 use std::fmt::Write as _;
@@ -159,8 +161,10 @@ pub fn draw_layers(layers: &[Vec<Pair>], wires: Wires) -> Result<String, DrawErr
 
     // The picture spans the wire of every input, from input 0 to the highest
     // one a compare uses, then a row for the layer numbers and an empty row.
-    // Its width ends one column distance after the start of the last column.
-    let width = column_start + X_SCALE;
+    // Its width ends one column distance after the start of the last column, or behind the
+    // last compare of that column when the compares step aside further than that.
+    let last_compare = columns.last().map_or(column_start, |&(_, right)| right);
+    let width = (column_start + X_SCALE).max(last_compare + X_SCALE_THIN);
     let numbers_y = wire_y(last_input) + Y_SCALE;
     let height = numbers_y + Y_SCALE;
     let mut lines = String::new();

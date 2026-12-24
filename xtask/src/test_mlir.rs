@@ -382,7 +382,8 @@ fn check_format(toolchain: &Toolchain, root: &Path) -> Result<(), String> {
 }
 
 /// `run_test` runs every RUN line of `test` and returns the number of lines that
-/// the run executed.
+/// the run executed. The path that stands for `%s` goes in between double quotes, so a folder
+/// with a blank in the name stays one word of [`words`]. A RUN line names `%s` as a whole word.
 fn run_test(
     toolchain: &Toolchain,
     dialect_bin: &Path,
@@ -390,7 +391,7 @@ fn run_test(
     test: &Path,
 ) -> Result<usize, String> {
     let text = crate::files::read_file(test)?;
-    let file = crate::shown(test);
+    let file = quoted(test);
     let dir = test.parent().map_or_else(String::new, crate::shown);
     let mut count = 0;
     for line in text.lines() {
@@ -424,6 +425,11 @@ fn run_test(
     Ok(count)
 }
 
+/// `quoted` returns `path` as one word of a RUN line.
+fn quoted(path: &Path) -> String {
+    format!("\"{}\"", crate::shown(path))
+}
+
 /// `words` returns the words of `command`, one of a RUN line. A blank splits two
 /// words. A word that starts with a double quote runs to the next double quote,
 /// blanks included, and the two quote characters are dropped: a pass names the
@@ -453,7 +459,21 @@ fn words(command: &str) -> Vec<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{substituted, words};
+    use std::path::Path;
+
+    use super::{quoted, substituted, words};
+
+    /// The path of a test file stays one word, also in a folder with a blank in the name.
+    #[test]
+    fn a_path_with_a_blank_stays_one_word_of_a_run_line() {
+        let file = quoted(Path::new("my clones/test.mlir"));
+        let command =
+            substituted("FileCheck %s --check-prefix=A", |_| Some(file.as_str())).unwrap();
+        assert_eq!(
+            words(&command),
+            ["FileCheck", "my clones/test.mlir", "--check-prefix=A"]
+        );
+    }
 
     /// A RUN line takes the text of the whole name behind `%`, also where the name of another
     /// feature set opens the name, and a name without a text is an error.

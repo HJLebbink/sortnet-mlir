@@ -227,13 +227,14 @@ impl Bench {
 /// The drop-in sort and Rust's sort are timed in the throughput mode only: the time of
 /// both sorts depends on the input, and the latency mode sorts input that is already
 /// sorted after the first call.
-/// x86-simd-sort is timed for the ascending order in both modes: for the sizes of the run
-/// the library sorts with sorting networks only, whose time does not depend on the input.
+/// x86-simd-sort is timed for the ascending order: in both modes at the sizes that the library
+/// sorts with sorting networks only, whose time does not depend on the input, and in the
+/// throughput mode alone at the greater sizes.
 ///
 /// The rows of the Arm feature sets of design decision D23 differ from the rows of the
 /// x86 feature sets only in the feature set that the rows name.
 /// Google Highway's `VQSort` has a row on Arm too, timed like x86-simd-sort: the
-/// ascending order in both modes, for the eight types the library sorts
+/// ascending order, in the modes of the same rule, for the eight types the library sorts
 /// (`crates/tools/sortnet-bench/src/vqsort.rs`).
 macro_rules! sort_functions {
     ($($method:ident, $ty:ty, $n:literal, $order:ident, [$($feature_set:ident),* $(,)?], $drop_in:ident;)*) => {
@@ -260,13 +261,17 @@ macro_rules! sort_functions {
                         $(bench_row!(bench, feature_sets, $ty, $n, element, order, mode, $method, $feature_set);)*
                         #[cfg(sortnet_asm_x86)]
                         if let (Some(xss), Order::Ascending) = (feature_sets.xss, order) {
-                            if <$ty as XssElement>::supported(xss) {
+                            if <$ty as XssElement>::supported(xss)
+                                && mode.suits($n, <$ty as XssElement>::NETWORK_LIMIT)
+                            {
                                 bench.measure::<$ty, $n>(element, $n, "x86-simd-sort", order, mode, |values| <$ty as XssElement>::sort(xss, &mut values.0));
                             }
                         }
                         #[cfg(all(sortnet_asm_arm, highway_vqsort))]
                         if let (Some(vqsort), Order::Ascending) = (feature_sets.vqsort, order) {
-                            if <$ty as VqsortElement>::supported(vqsort) {
+                            if <$ty as VqsortElement>::supported(vqsort)
+                                && mode.suits($n, <$ty as VqsortElement>::NETWORK_LIMIT)
+                            {
                                 bench.measure::<$ty, $n>(element, $n, "highway-vqsort", order, mode, |values| <$ty as VqsortElement>::sort(vqsort, &mut values.0));
                             }
                         }

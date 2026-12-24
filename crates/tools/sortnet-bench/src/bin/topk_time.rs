@@ -452,7 +452,7 @@ impl Run {
         let mut case = empty_take::<T, N, K>();
         case.values.0 = input;
         sorted(&mut case);
-        let sorted_array = expected(&case.values.0, Order::Ascending);
+        let sorted_array = expected(&input, Order::Ascending);
         assert!(
             case.values
                 .0
@@ -816,7 +816,7 @@ mod pinned {
     /// The priority class `HIGH_PRIORITY_CLASS`, which `cargo xtask bench` also asks
     /// PowerShell for, so that the timed thread stays ahead of the ordinary work of the
     /// machine.
-    const HIGH_PRIORITY_CLASS: u32 = 0x0040;
+    const HIGH_PRIORITY_CLASS: u32 = 0x0080;
 
     unsafe extern "system" {
         fn GetCurrentProcess() -> *mut c_void;

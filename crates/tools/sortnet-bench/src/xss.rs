@@ -23,6 +23,10 @@ impl Xss {
 
 /// An element type, and whether x86-simd-sort sorts it on this processor.
 pub trait XssElement: Sized {
+    /// The greatest length that the AVX-512 build of the library sorts with sorting networks
+    /// alone, which is `network_sort_threshold` in the sources of the library. The library
+    /// partitions a longer array first.
+    const NETWORK_LIMIT: usize = if size_of::<Self>() == 8 { 256 } else { 512 };
     /// `supported` tells whether `sort` may be called with `xss`.
     fn supported(xss: Xss) -> bool;
     /// `sort` sorts `values` in place, in ascending order. It panics for a

@@ -32,11 +32,8 @@ pub(crate) fn timing_of(
     build: &FeatureSetBuild<'_>,
     form: Form,
 ) -> Timing {
-    let Some(entry) = timed.get(&(
-        symbol.to_string(),
-        build.feature_set.name.to_string(),
-        form.name().to_string(),
-    )) else {
+    let key = select::timing_key(symbol, build.feature_set.name, form.name());
+    let Some(entry) = timed.get(&key) else {
         return Timing::Nothing;
     };
     let today = build.timed_rows(form);

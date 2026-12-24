@@ -138,9 +138,25 @@ fn same_network(timed: &str, today: &str) -> bool {
     files(timed) == files(today) && timed.contains(SHARED_MASKS) == today.contains(SHARED_MASKS)
 }
 
-/// The timings of the search files, by function, the name of a CPU feature set, and the
-/// name of a form. Each form of a function keeps a winner of its own.
-pub(crate) type TimedWinners = BTreeMap<(String, String, String), Timed>;
+/// The names of one timing: the symbol of a function, the name of a CPU feature set, and the
+/// name of a form. The first three columns of a search file hold the names.
+pub(crate) type TimingKey = (String, String, String);
+
+/// `timing_key` returns the key of the timing of `function` at `feature_set` in `form`.
+pub(crate) fn timing_key(function: &str, feature_set: &str, form: &str) -> TimingKey {
+    (
+        function.to_string(),
+        feature_set.to_string(),
+        form.to_string(),
+    )
+}
+
+/// The timings of the search files. Each form of a function keeps a separate winner.
+pub(crate) type TimedWinners = BTreeMap<TimingKey, Timed>;
+
+/// The search file that holds each timing of [`TimedWinners`], as a path from the root of the
+/// repository.
+pub(crate) type Origins = BTreeMap<TimingKey, String>;
 
 /// `holds` tells whether a search file times `function` at `feature_set` in any
 /// form. A run of the generator lowers every candidate of such a pair, because a
@@ -201,8 +217,13 @@ pub(crate) fn search_file(cpu: &str) -> String {
 /// function at one feature set in one form are an error, because the generator could
 /// not tell which winner to keep.
 pub(crate) fn read_timed(root: &Path) -> Result<TimedWinners, String> {
+    read_with_origins(root).map(|(winners, _)| winners)
+}
+
+/// `read_with_origins` returns the answer of [`read_timed`], and the file of every timing.
+pub(crate) fn read_with_origins(root: &Path) -> Result<(TimedWinners, Origins), String> {
     let Ok(entries) = std::fs::read_dir(root.join(SEARCH_DIR)) else {
-        return Ok(TimedWinners::new());
+        return Ok((TimedWinners::new(), Origins::new()));
     };
     let mut names: Vec<String> = entries
         .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
@@ -210,7 +231,7 @@ pub(crate) fn read_timed(root: &Path) -> Result<TimedWinners, String> {
         .collect();
     names.sort();
     let mut winners = TimedWinners::new();
-    let mut origins: BTreeMap<(String, String, String), String> = BTreeMap::new();
+    let mut origins = Origins::new();
     for name in names {
         let file = format!("{SEARCH_DIR}/{name}");
         let text = crate::files::read_file(&root.join(&file))?;
@@ -225,7 +246,30 @@ pub(crate) fn read_timed(root: &Path) -> Result<TimedWinners, String> {
             winners.insert(key, timed);
         }
     }
-    Ok(winners)
+    Ok((winners, origins))
+}
+
+/// `check_origins` fails when a file other than `own` times a row of `to_time`. A search that
+/// wrote such a row into `own` too would leave two timings of one listing, which
+/// [`read_timed`] refuses, so the search stops before the first timing.
+pub(crate) fn check_origins(
+    origins: &Origins,
+    own: &str,
+    to_time: &[TimingKey],
+) -> Result<(), String> {
+    let mut elsewhere = to_time
+        .iter()
+        .filter_map(|key| Some((key, origins.get(key).filter(|file| *file != own)?)));
+    let Some(((function, feature_set, form), file)) = elsewhere.next() else {
+        return Ok(());
+    };
+    Err(format!(
+        "{file} times {} of the {} rows that this run would write to {own}, such as {function} \
+         at {feature_set} in the {form} form. One file alone may time a row. Delete the rows \
+         from {file}, or name other functions with --filter.",
+        elsewhere.count() + 1,
+        to_time.len()
+    ))
 }
 
 /// `needs_timing` tells whether `cargo xtask search` times the candidates of one form of
@@ -242,11 +286,7 @@ pub(crate) fn needs_timing(
     candidates: usize,
 ) -> bool {
     timings
-        .get(&(
-            function.to_string(),
-            feature_set.to_string(),
-            form.to_string(),
-        ))
+        .get(&timing_key(function, feature_set, form))
         .is_none_or(|timed| timed.winner(fingerprint, candidates).is_none())
 }
 
@@ -261,7 +301,7 @@ pub(crate) fn needs_timing(
 /// [`TimedWinners`].
 pub(crate) fn merge_timings(text: &str, timings: &TimedWinners) -> Result<String, String> {
     // The rows of every triple of the file, keyed by the three first columns of a row.
-    let mut blocks: BTreeMap<(String, String, String), Vec<String>> = BTreeMap::new();
+    let mut blocks: BTreeMap<TimingKey, Vec<String>> = BTreeMap::new();
     if !text.is_empty() {
         for (index, line) in rows_of_file(text)?.enumerate() {
             let problem = |what: &str| format!("line {}: {what}: {line}", index + 2);
@@ -306,10 +346,7 @@ fn rows_of_file(text: &str) -> Result<impl Iterator<Item = &str>, String> {
 /// `rows` returns the lines that one function at one feature set in one form occupies in
 /// a search file: one line per timed listing and ask, in the order the run timed them,
 /// with the kept listing marked.
-fn rows<'a>(
-    key: &'a (String, String, String),
-    timed: &'a Timed,
-) -> impl Iterator<Item = String> + 'a {
+fn rows<'a>(key: &'a TimingKey, timed: &'a Timed) -> impl Iterator<Item = String> + 'a {
     timed.rows.iter().enumerate().map(move |(index, row)| {
         let mark = if index == timed.kept { "yes" } else { "" };
         format!(
@@ -330,7 +367,7 @@ fn rows<'a>(
 /// `parse_timed` reads the text of one search file.
 fn parse_timed(text: &str) -> Result<TimedWinners, String> {
     // The kept index of each triple, while its rows are read.
-    let mut kept: BTreeMap<(String, String, String), Option<usize>> = BTreeMap::new();
+    let mut kept: BTreeMap<TimingKey, Option<usize>> = BTreeMap::new();
     let mut winners: TimedWinners = BTreeMap::new();
     for (index, line) in rows_of_file(text)?.enumerate() {
         let problem = |what: &str| format!("line {}: {what}: {line}", index + 2);
@@ -350,14 +387,8 @@ fn parse_timed(text: &str) -> Result<TimedWinners, String> {
         else {
             return Err(problem("not ten columns"));
         };
-        let key = (
-            function.to_string(),
-            feature_set.to_string(),
-            Form::from_name(form)
-                .map_err(|_| problem("no form of a function"))?
-                .name()
-                .to_string(),
-        );
+        let form = Form::from_name(form).map_err(|_| problem("no form of a function"))?;
+        let key = timing_key(function, feature_set, form.name());
         let candidate: usize = candidate
             .parse()
             .map_err(|_| problem("no candidate index"))?;
@@ -548,7 +579,7 @@ mod tests {
             fingerprint: fingerprint(["one", "two"]),
         };
         TimedWinners::from([(
-            triple("sortnet_sort_u32_17_asc", "avx512", "aligned"),
+            timing_key("sortnet_sort_u32_17_asc", "avx512", "aligned"),
             timed,
         )])
     }
@@ -563,15 +594,6 @@ mod tests {
             ns,
             network: network.to_string(),
         }
-    }
-
-    /// The three names of one function, at one feature set, in one form.
-    fn triple(function: &str, feature_set: &str, form: &str) -> (String, String, String) {
-        (
-            function.to_string(),
-            feature_set.to_string(),
-            form.to_string(),
-        )
     }
 
     /// A search file starts with its fixed header, holds one row per timed listing in
@@ -591,7 +613,7 @@ mod tests {
             )
         );
         let read = parse_timed(&text).unwrap();
-        let timed = &read[&triple("sortnet_sort_u32_17_asc", "avx512", "aligned")];
+        let timed = &read[&timing_key("sortnet_sort_u32_17_asc", "avx512", "aligned")];
         assert_eq!(timed.kept, 1);
         assert_eq!(
             timed.rows.iter().map(|row| row.ns).collect::<Vec<_>>(),
@@ -736,22 +758,22 @@ mod tests {
     fn a_search_run_rewrites_only_the_rows_of_the_pairs_it_timed() {
         let before = TimedWinners::from([
             (
-                triple("sortnet_sort_u32_16_asc", "avx2", "aligned"),
+                timing_key("sortnet_sort_u32_16_asc", "avx2", "aligned"),
                 two_candidates(&fingerprint(["a", "b"])),
             ),
             (
-                triple("sortnet_sort_u32_17_asc", "avx2", "aligned"),
+                timing_key("sortnet_sort_u32_17_asc", "avx2", "aligned"),
                 one_candidate("0000000000000000"),
             ),
         ]);
         let text = merge_timings("", &before).unwrap();
         let fresh = TimedWinners::from([
             (
-                triple("sortnet_sort_u32_17_asc", "avx2", "aligned"),
+                timing_key("sortnet_sort_u32_17_asc", "avx2", "aligned"),
                 one_candidate(&fingerprint(["one", "two"])),
             ),
             (
-                triple("sortnet_sort_u32_18_asc", "avx2", "aligned"),
+                timing_key("sortnet_sort_u32_18_asc", "avx2", "aligned"),
                 one_candidate(&fingerprint(["one", "two"])),
             ),
         ]);
@@ -772,6 +794,27 @@ mod tests {
             "the row with no entry before stands last: {merged}"
         );
         assert_eq!(merged.lines().count(), 5, "one row per listing: {merged}");
+    }
+
+    /// One file alone may time a row, so a search that would time a row of another file fails,
+    /// and a row of the search's own file and a new row pass.
+    #[test]
+    fn a_search_stops_before_a_row_that_another_file_times() {
+        let key = |function| timing_key(function, "avx2", "aligned");
+        let own = "search/own.csv";
+        let origins = Origins::from([
+            (key("mine"), own.to_string()),
+            (key("theirs"), "search/other.csv".to_string()),
+        ]);
+        assert_eq!(
+            check_origins(&origins, own, &[key("mine"), key("new")]),
+            Ok(())
+        );
+        let problem = check_origins(&origins, own, &[key("mine"), key("theirs")]).unwrap_err();
+        assert!(
+            problem.starts_with("search/other.csv times 1 of the 2 rows"),
+            "{problem}"
+        );
     }
 
     /// A search run that times nothing leaves the file as it stands, so the run can
