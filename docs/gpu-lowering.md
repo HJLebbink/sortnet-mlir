@@ -40,8 +40,8 @@ An array of 16 keys therefore runs 8 keys on 2 threads, 32 keys runs 16 keys on
 2 threads, and 64 keys runs 16 keys on 4 threads.
 
 The threads of an array are neighbors in the warp, so the partner of lane `l`
-is always `l ^ (lowLane ^ highLane)` for a compare of lanes `lowLane` and
-`highLane`. One `gpu.shuffle xor` serves both ends of a compare that crosses
+is always `l ^ (a ^ b)` for a compare of the lanes `a` and `b`. One
+`gpu.shuffle xor` serves both ends of a compare that crosses
 lanes. A compare whose two positions lie in one lane uses two registers of one
 thread and needs no shuffle. Of the 14 layers of the 32-key network, 9 layers
 hold only such compares: every thread runs one layer of `data/sort-016.txt` on
@@ -168,9 +168,10 @@ also use. The `--compare` flag of the script builds and times the hand-written
 kernel of the network in one run with the generated kernel, so the two rows of
 a pair come from one process on one GPU.
 
-Each number is the shortest of 20 timed launches after 5 warmups, of 3 batches,
-on 1,048,576 arrays of 32 `u32` keys. The table holds the best of four runs of
-the script for each kernel:
+Each number is the shortest launch of 3 batches of 20 launches, on 1,048,576
+arrays of 32 `u32` keys. The first 5 launches of a batch warm the GPU up and
+count for nothing. The table holds the best of four runs of the script for each
+kernel:
 
 | Kernel | Arrays per second | Registers | SASS instructions | Shuffles |
 | --- | --- | --- | --- | --- |

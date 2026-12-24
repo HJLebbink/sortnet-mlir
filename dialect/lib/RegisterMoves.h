@@ -24,14 +24,16 @@
 #include "mlir/Dialect/Utils/StaticValueUtils.h"
 #include "mlir/Dialect/Vector/IR/VectorOps.h"
 #include "mlir/IR/Builders.h"
+#include "mlir/IR/Iterators.h"
 #include "mlir/IR/Operation.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
+#include "mlir/Interfaces/VectorInterfaces.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/Sequence.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/Support/MathExtras.h"
 
-#include <algorithm>
 #include <cstdint>
 #include <optional>
 
@@ -101,11 +103,12 @@ struct Division {
     if (!result.hasOneUse()) {
       break;
     }
-    auto next = dyn_cast<vector::InsertStridedSliceOp>(*result.user_begin());
-    insert = next && next.getDest() == result ? next
-                                              : vector::InsertStridedSliceOp();
+    insert = dyn_cast<vector::InsertStridedSliceOp>(*result.user_begin());
+    if (insert && insert.getDest() != result) {
+      break;
+    }
   }
-  return llvm::all_of(written, [](bool slot) { return slot; });
+  return !llvm::is_contained(written, false);
 }
 
 /// `readsWholeRegisters` tells whether every op that reads `value` takes one
@@ -157,7 +160,8 @@ struct Division {
 }
 
 /// `registerMask` returns the mask of register `slot` of a masked move of
-/// `length` places, in registers of `lanes` lanes. A read and a write of one
+/// `length` places, in registers of `lanes` lanes, or null where `length` is
+/// null because the move has no mask. A read and a write of one
 /// register take the mask in two forms that the compiler cannot merge: a read
 /// compares the length with the places of the register, a write compares the
 /// places left for the register with the lanes. One merged mask would stay
@@ -165,6 +169,9 @@ struct Division {
 /// seven masks, so the merged masks would leave the registers for memory.
 [[nodiscard]] Value registerMask(OpBuilder &builder, Location loc, Value length,
                                  int64_t lanes, int64_t slot, bool forWrite) {
+  if (!length) {
+    return {};
+  }
   const Type word = builder.getI32Type();
   const auto words = VectorType::get({lanes}, word);
   Value left = forWrite ? indexAt(builder, loc, length, -slot * lanes) : length;
@@ -181,63 +188,80 @@ struct Division {
                                placesValue);
 }
 
-/// `splitRead` replaces a read of a whole array, `read`, with one read per
-/// register, and returns whether it did. The reads of the registers keep the
-/// meaning of the wide read: the same places, the same padding behind the mask.
-[[nodiscard]] bool splitRead(Operation *read, unsigned registerBits) {
-  auto load = dyn_cast<vector::LoadOp>(read);
-  auto transfer = dyn_cast<vector::TransferReadOp>(read);
-  Value result = read->getResult(0);
-  auto type = dyn_cast<VectorType>(result.getType());
-  std::optional<Division> division = divisionOf(type, registerBits);
-  if (!division || !readsWholeRegisters(result, *division)) {
-    return false;
-  }
+/// `WideMove` is what the moves of the registers take from the read or the
+/// write of a whole array.
+struct WideMove {
+  /// The place in memory where the array starts.
+  Value index;
+  /// The count of places that a masked move reaches, or null for a move
+  /// without a mask.
   Value length;
-  if (transfer) {
+};
+
+/// `wideMoveOf` returns the `WideMove` of `move`, a read or a write of a
+/// vector, or `std::nullopt` for a move that does not split into registers: a
+/// move of more than one index, a transfer that permutes places or leaves the
+/// bounds, a mask of unknown origin, or a write that returns a tensor.
+[[nodiscard]] std::optional<WideMove> wideMoveOf(Operation *move) {
+  if (auto transfer = dyn_cast<VectorTransferOpInterface>(move)) {
+    const Value length = lengthOf(transfer.getMask());
     if (transfer.getIndices().size() != 1 ||
         !transfer.getPermutationMap().isMinorIdentity() ||
-        !transfer.getInBoundsValues().front()) {
-      return false;
+        transfer.hasOutOfBoundsDim() || (transfer.getMask() && !length) ||
+        (isa<vector::TransferWriteOp>(move) && move->getNumResults() != 0)) {
+      return std::nullopt;
     }
-    length = lengthOf(transfer.getMask());
-    if (transfer.getMask() && !length) {
-      return false;
-    }
-  } else if (!load || load.getIndices().size() != 1) {
-    return false;
+    return WideMove{transfer.getIndices().front(), length};
+  }
+  auto load = dyn_cast<vector::LoadOp>(move);
+  const OperandRange indices =
+      load ? load.getIndices() : cast<vector::StoreOp>(move).getIndices();
+  if (indices.size() != 1) {
+    return std::nullopt;
+  }
+  return WideMove{indices.front(), {}};
+}
+
+/// `alignPart` gives `part`, the move of one register, the alignment that
+/// remains of the alignment of `whole` at `distance` bytes behind the start of
+/// the array.
+template <typename MoveOp>
+void alignPart(MoveOp whole, MoveOp part, int64_t distance) {
+  if (const std::optional<uint64_t> alignment = whole.getAlignment()) {
+    part.setAlignment(llvm::MinAlign(*alignment, uint64_t(distance)));
+  }
+}
+
+/// `splitRead` replaces a read of a whole array, `read`, with one read per
+/// register, where the code reads the array one register at a time. The reads
+/// of the registers keep the meaning of the wide read: the same places, the
+/// same padding behind the mask.
+void splitRead(Operation *read, unsigned registerBits) {
+  Value result = read->getResult(0);
+  auto type = dyn_cast<VectorType>(result.getType());
+  const std::optional<Division> division = divisionOf(type, registerBits);
+  const std::optional<WideMove> wide = wideMoveOf(read);
+  if (!division || !wide || !readsWholeRegisters(result, *division)) {
+    return;
   }
   OpBuilder builder(read);
   const Location loc = read->getLoc();
   const auto registerType =
       VectorType::get({division->lanes}, type.getElementType());
-  const int64_t bytes =
-      division->lanes * type.getElementType().getIntOrFloatBitWidth() / 8;
   SmallVector<Value> parts;
   for (int64_t slot : llvm::seq<int64_t>(0, division->count)) {
-    if (load) {
-      Value index = indexAt(builder, loc, load.getIndices().front(),
-                            slot * division->lanes);
+    const Value index =
+        indexAt(builder, loc, wide->index, slot * division->lanes);
+    if (auto load = dyn_cast<vector::LoadOp>(read)) {
       auto part = vector::LoadOp::create(builder, loc, registerType,
                                          load.getBase(), ValueRange{index});
-      if (std::optional<uint64_t> alignment = load.getAlignment()) {
-        // A register at a multiple of the alignment keeps the alignment; any
-        // other register keeps the alignment its distance allows.
-        const uint64_t distance = static_cast<uint64_t>(slot * bytes);
-        const uint64_t kept =
-            distance == 0
-                ? *alignment
-                : std::min<uint64_t>(*alignment, distance & (~distance + 1));
-        part.setAlignment(kept);
-      }
+      alignPart(load, part, slot * registerBits / 8);
       parts.push_back(part);
       continue;
     }
-    Value index = indexAt(builder, loc, transfer.getIndices().front(),
-                          slot * division->lanes);
-    Value mask = length ? registerMask(builder, loc, length, division->lanes,
-                                       slot, /*forWrite=*/false)
-                        : Value();
+    auto transfer = cast<vector::TransferReadOp>(read);
+    const Value mask = registerMask(builder, loc, wide->length, division->lanes,
+                                    slot, /*forWrite=*/false);
     parts.push_back(vector::TransferReadOp::create(
         builder, loc, registerType, transfer.getBase(), ValueRange{index},
         transfer.getPermutationMapAttr(), transfer.getPadding(), mask,
@@ -258,76 +282,44 @@ struct Division {
     slice->erase();
   }
   read->erase();
-  return true;
 }
 
 /// `splitWrite` replaces a write of a whole array, `write`, with one write per
-/// register, and returns whether it did. Only a vector that the tracked
-/// lowering builds one register at a time is split: the slice of each
-/// register then folds to the register.
-[[nodiscard]] bool splitWrite(Operation *write, unsigned registerBits) {
+/// register. Only a vector that the tracked lowering builds one register at a
+/// time is split: the slice of each register then folds to the register.
+void splitWrite(Operation *write, unsigned registerBits) {
   auto store = dyn_cast<vector::StoreOp>(write);
   auto transfer = dyn_cast<vector::TransferWriteOp>(write);
-  Value written = store ? store.getValueToStore()
-                        : (transfer ? transfer.getVector() : Value());
-  if (!written || !written.getDefiningOp<vector::InsertStridedSliceOp>()) {
-    return false;
-  }
-  auto type = dyn_cast<VectorType>(written.getType());
-  std::optional<Division> division = divisionOf(type, registerBits);
-  if (!division) {
-    return false;
-  }
-  Value length;
-  if (transfer) {
-    if (transfer.getIndices().size() != 1 ||
-        !transfer.getPermutationMap().isMinorIdentity() ||
-        !transfer.getInBoundsValues().front() ||
-        transfer->getNumResults() != 0) {
-      return false;
-    }
-    length = lengthOf(transfer.getMask());
-    if (transfer.getMask() && !length) {
-      return false;
-    }
-  } else if (store.getIndices().size() != 1) {
-    return false;
+  Value written = store ? store.getValueToStore() : transfer.getVector();
+  const std::optional<Division> division =
+      divisionOf(cast<VectorType>(written.getType()), registerBits);
+  const std::optional<WideMove> wide = wideMoveOf(write);
+  if (!division || !wide ||
+      !written.getDefiningOp<vector::InsertStridedSliceOp>()) {
+    return;
   }
   OpBuilder builder(write);
   const Location loc = write->getLoc();
-  const int64_t bytes =
-      division->lanes * type.getElementType().getIntOrFloatBitWidth() / 8;
   for (int64_t slot : llvm::seq<int64_t>(0, division->count)) {
+    const int64_t start = slot * division->lanes;
     Value part = vector::ExtractStridedSliceOp::create(
-        builder, loc, written, ArrayRef<int64_t>{slot * division->lanes},
+        builder, loc, written, ArrayRef<int64_t>{start},
         ArrayRef<int64_t>{division->lanes}, ArrayRef<int64_t>{1});
+    const Value index = indexAt(builder, loc, wide->index, start);
     if (store) {
-      Value index = indexAt(builder, loc, store.getIndices().front(),
-                            slot * division->lanes);
       auto partStore = vector::StoreOp::create(
           builder, loc, part, store.getBase(), ValueRange{index});
-      if (std::optional<uint64_t> alignment = store.getAlignment()) {
-        const uint64_t distance = static_cast<uint64_t>(slot * bytes);
-        const uint64_t kept =
-            distance == 0
-                ? *alignment
-                : std::min<uint64_t>(*alignment, distance & (~distance + 1));
-        partStore.setAlignment(kept);
-      }
+      alignPart(store, partStore, slot * registerBits / 8);
       continue;
     }
-    Value index = indexAt(builder, loc, transfer.getIndices().front(),
-                          slot * division->lanes);
-    Value mask = length ? registerMask(builder, loc, length, division->lanes,
-                                       slot, /*forWrite=*/true)
-                        : Value();
+    const Value mask = registerMask(builder, loc, wide->length, division->lanes,
+                                    slot, /*forWrite=*/true);
     vector::TransferWriteOp::create(builder, loc, Type(), part,
                                     transfer.getBase(), ValueRange{index},
                                     transfer.getPermutationMapAttr(), mask,
                                     builder.getBoolArrayAttr({true}));
   }
   write->erase();
-  return true;
 }
 
 } // namespace
@@ -346,9 +338,9 @@ inline void splitWideMoves(Operation *root, unsigned registerBits) {
   });
   for (Operation *move : moves) {
     if (isa<vector::LoadOp, vector::TransferReadOp>(move)) {
-      (void)splitRead(move, registerBits);
+      splitRead(move, registerBits);
     } else {
-      (void)splitWrite(move, registerBits);
+      splitWrite(move, registerBits);
     }
   }
 }
@@ -380,33 +372,20 @@ inline void foldRegisterCopies(Operation *root) {
       if (folded.empty()) {
         continue;
       }
-      if (folded.size() != 1) {
-        break;
-      }
-      auto value = dyn_cast<Value>(folded.front());
-      if (!value) {
-        break;
-      }
-      if (value != slice.getResult()) {
+      if (auto value = dyn_cast<Value>(folded.front())) {
         slice.getResult().replaceAllUsesWith(value);
-        break;
       }
+      break;
     }
   }
-  bool erased = true;
-  while (erased) {
-    erased = false;
-    SmallVector<Operation *> dead;
-    root->walk([&](Operation *op) {
-      if (op != root && op->use_empty() && isOpTriviallyDead(op)) {
-        dead.push_back(op);
-      }
-    });
-    for (Operation *op : dead) {
+  // The pass runs on structured code, where a reader stands behind the value.
+  // The reverse walk meets the reader first, so one walk erases every chain of
+  // ops that nothing reads.
+  root->walk<WalkOrder::PostOrder, ReverseIterator>([&](Operation *op) {
+    if (op != root && isOpTriviallyDead(op)) {
       op->erase();
-      erased = true;
     }
-  }
+  });
 }
 
 } // namespace mlir::sortnet::registermoves

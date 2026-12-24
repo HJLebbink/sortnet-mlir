@@ -28,9 +28,6 @@
 namespace mlir::sortnet {
 #define GEN_PASS_DEF_SORTNETORDERFORREGISTERS
 #include "sortnet/Passes.h.inc"
-} // namespace mlir::sortnet
-
-namespace mlir::sortnet {
 
 namespace {
 

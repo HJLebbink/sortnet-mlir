@@ -261,9 +261,8 @@ value back. A trip computes nothing. The project does not leave the trips to LLV
   order with the fewest trips that its search finds, for the count of vector
   registers and mask registers of the feature set. The search counts the trips of an
   order by Belady's rule: the value that leaves the registers is the value whose next
-  read lies farthest ahead. The search sits behind one interface
-  (`dialect/lib/RegisterOrder.h`), so a better method replaces the first, greedy one
-  without a change to the pass. The pass keeps the order of a block where the search
+  read lies farthest ahead. The class `GreedySearch` of `dialect/lib/RegisterOrder.h`
+  is the search. The pass keeps the order of a block where the search
   finds no order with fewer trips. The search counts the trips alone, not the overlap
   of independent instructions, so the order with the fewest trips is sometimes the
   slower order.

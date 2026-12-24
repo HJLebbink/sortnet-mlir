@@ -3,12 +3,9 @@
 //
 // The two temporary LLVM workarounds of `docs/llvm-workarounds.md`, which says
 // when to remove each. Both workarounds answer one question about one layer. A
-// path reaches the permute workaround through the pass option alone, and the
-// mask workaround through the mask policy of `MaskPolicy.h`, which the pass
-// builds from the option. The module builds the constant of a workaround and
-// names the register the constant applies to. `HalfSplits.h` holds the
-// questions about the bits of a mask that the mask workaround answers. The
-// module reads no pass option, chooses no lowering and emits no ops of a layer.
+// path reaches the permute workaround through the pass option, and the mask
+// workaround through the mask policy of `MaskPolicy.h`. The module chooses no
+// lowering.
 //
 //===----------------------------------------------------------------------===//
 
@@ -16,27 +13,29 @@
 #define SORTNET_LIB_WORKAROUNDS_H
 
 #include "Facets.h"
-#include "HalfSplits.h"
 #include "Lowering.h"
 #include "MaskPolicy.h"
 
-#include "mlir/IR/Builders.h"
-
-#include "llvm/ADT/ArrayRef.h"
-#include "llvm/ADT/SmallVector.h"
-
-#include <array>
-#include <optional>
+#include "sortnet/Passes.h"
 
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/LLVMIR/LLVMDialect.h"
 #include "mlir/Dialect/Vector/IR/VectorOps.h"
+#include "mlir/IR/Builders.h"
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/Sequence.h"
-#include <algorithm>
+#include "llvm/ADT/SmallVector.h"
 
 namespace mlir::sortnet::workarounds {
 
 namespace {
+
+/// `permuteLaneBits` is the width of one lane of an x86 register. LLVM moves a
+/// byte or a word inside a lane with one shuffle, and across two lanes with a
+/// permute.
+constexpr int64_t permuteLaneBits = 128;
 
 /// `keepsDoublewords` reports whether `partner` moves whole doublewords of
 /// 16-bit values, with each doubleword keeping the order of the two words of
@@ -44,93 +43,14 @@ namespace {
 /// `vpermd`, `vpermq` or `vshufi64x2` of the doublewords, instead of the
 /// `vpermw` that a shuffle of single words needs.
 [[nodiscard]] bool keepsDoublewords(ArrayRef<int64_t> partner) {
-  int64_t width = partner.size();
+  const int64_t width = partner.size();
   if (width % 2 != 0 && partner[width - 1] != width - 1) {
     return false;
   }
-  for (int64_t pair : llvm::seq<int64_t>(0, width / 2)) {
-    if (partner[2 * pair] % 2 != 0 ||
-        partner[2 * pair + 1] != partner[2 * pair] + 1) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/// `intrinsicLanes` returns how many values of `bits` bits the register of the
-/// intrinsic permutes, or 0 when the shuffle does not need the intrinsic.
-///
-/// The register LLVM keeps the values in, in values of `bits` bits: up to a
-/// 256-bit register of 8-bit values, up to a 512-bit register of 16-bit values.
-/// Beyond that LLVM splits the vector into separate registers, and a register
-/// of the intrinsic would reach past the values.
-[[nodiscard]] int64_t intrinsicLanes(unsigned bits, int64_t width) {
-  return bits == 8 ? 32 : bits == 16 ? (width <= 16 ? 16 : 32) : 0;
-}
-
-/// `permuteLaneBits` is the width of one lane of an x86 byte or word permute:
-/// the intrinsic permutes inside each 128-bit lane, or across lanes by a
-/// separate instruction.
-constexpr unsigned permuteLaneBits = 128;
-
-/// `crossesLanes` reports whether `partner` moves one of the `width` values of
-/// `bits` bits between the 128-bit lanes of a register.
-[[nodiscard]] bool crossesLanes(ArrayRef<int64_t> partner, unsigned bits,
-                                int64_t width) {
-  return llvm::any_of(llvm::seq<int64_t>(0, width), [&](int64_t at) {
-    return at / (permuteLaneBits / bits) !=
-           partner[at] / (permuteLaneBits / bits);
+  return llvm::all_of(llvm::seq<int64_t>(0, width / 2), [&](int64_t pair) {
+    return partner[2 * pair] % 2 == 0 &&
+           partner[2 * pair + 1] == partner[2 * pair] + 1;
   });
-}
-
-/// `permuteIndex` returns the constant index of the intrinsic: the element
-/// positions the shuffle of `partner` names, in units of `permuteBits` bits, in
-/// a register of `lanes` values of the type of `current`. The intrinsic takes a
-/// full register, so a position past the end of `partner` keeps the element of
-/// the position. A lane that the shuffle leaves undefined holds the poison
-/// index of `vector.shuffle`, a negative number. No later op reads such a
-/// lane, so the index of the lane keeps the low bits of the number.
-[[nodiscard]] Value permuteIndex(OpBuilder &builder, lowering::NamedLoc named,
-                                 VectorType type, ArrayRef<int64_t> partner,
-                                 unsigned permuteBits, int64_t lanes) {
-  int64_t width = type.getDimSize(0);
-  int64_t valuesOf = type.getElementTypeBitWidth() / permuteBits;
-  int64_t elements = lanes * valuesOf;
-  auto permuteType =
-      VectorType::get({elements}, builder.getIntegerType(permuteBits));
-  SmallVector<APInt> pattern;
-  for (int64_t at : llvm::seq<int64_t>(0, elements)) {
-    int64_t value = at / valuesOf;
-    int64_t from = value < width ? partner[value] : value;
-    pattern.push_back(APInt(permuteBits, from * valuesOf + at % valuesOf,
-                            /*isSigned=*/false, /*implicitTrunc=*/true));
-  }
-  return arith::ConstantOp::create(
-      builder, named("_partner_index"),
-      cast<TypedAttr>(DenseElementsAttr::get(permuteType, pattern)));
-}
-
-/// `narrowToValues` returns the permuted register as the `width` values of the
-/// layer before the permute. A matching bitcast turns the register back into
-/// the element type of the layer, so the minimum and the maximum of the layer
-/// see floats, and a final shuffle drops the lanes that the intrinsic filled.
-[[nodiscard]] Value narrowToValues(OpBuilder &builder, lowering::NamedLoc named,
-                                   Value permuted, VectorType wideType,
-                                   bool casts, int64_t width, int64_t lanes) {
-  if (casts) {
-    permuted =
-        vector::BitCastOp::create(
-            builder, named(width == lanes ? "_partner" : "_partner_words"),
-            wideType, permuted)
-            .getResult();
-  }
-  if (width == lanes) {
-    return permuted;
-  }
-  return vector::ShuffleOp::create(builder, named("_partner"), permuted,
-                                   permuted,
-                                   builder.getDenseI64ArrayAttr(llvm::to_vector(
-                                       llvm::seq<int64_t>(0, width))));
 }
 
 } // namespace
@@ -153,84 +73,116 @@ constexpr unsigned permuteLaneBits = 128;
 /// `buildAvx512Permute` returns `current` shuffled by `partner` with the
 /// permute intrinsic, or a null value when the shuffle does not need the
 /// intrinsic or when `partner` holds another count of lanes than `current`.
-/// The intrinsic returns as many lanes as the intrinsic reads, so a shuffle
-/// that narrows a register keeps the `vector.shuffle`. `buildAvx512Permute`
-/// permutes 16-bit values as bytes, whose index takes the bytes `2w` and
-/// `2w + 1` of the register for word `w`, because the byte permute of a
-/// 512-bit register costs port 0 nothing. The intrinsic takes a full register,
-/// so `buildAvx512Permute` widens a shorter vector first and narrows the
-/// result after, and casts the bytes to and from the words.
+/// The tracked lowering asks for such a count where the array fills a register
+/// in part.
+///
+/// The intrinsic takes a full register, so `buildAvx512Permute` widens a
+/// shorter vector first and narrows the result after. The intrinsic takes the
+/// register and the index as one integer vector type, so floats, and words that
+/// permute as bytes, go to the intrinsic as bits and come back as values.
 [[nodiscard]] inline Value buildAvx512Permute(OpBuilder &builder,
                                               lowering::NamedLoc named,
                                               Value current,
                                               ArrayRef<int64_t> partner) {
   const auto type = cast<VectorType>(current.getType());
-  const unsigned bits = type.getElementTypeBitWidth();
-  int64_t width = type.getDimSize(0);
-  int64_t lanes = intrinsicLanes(bits, width);
-  // Below half a 256-bit register LLVM uses a 128-bit register, and the
-  // intrinsic takes a full register.
-  if (lanes == 0 || width <= permuteLaneBits / bits || width > lanes) {
+  const int64_t bits = type.getElementTypeBitWidth();
+  const int64_t width = type.getDimSize(0);
+  if (bits != 8 && bits != 16) {
     return {};
   }
-  // The tracked lowering gathers the partners of a register that the array
-  // fills in part from a whole register, with a pattern of fewer lanes than
-  // the whole register holds.
-  if (int64_t(partner.size()) != width) {
-    return {};
-  }
-  if (!crossesLanes(partner, bits, width) ||
+  // The values of the register that LLVM keeps the vector in: up to a 256-bit
+  // register of 8-bit values, up to a 512-bit register of 16-bit values. LLVM
+  // splits a longer vector into separate registers, and keeps a vector of at
+  // most 128 bits in one lane of a register.
+  const int64_t lanes = bits == 8 || width > 16 ? 32 : 16;
+  const int64_t inLane = permuteLaneBits / bits;
+  const auto crosses = [&](int64_t at) {
+    return at / inLane != partner[at] / inLane;
+  };
+  if (width <= inLane || width > lanes || int64_t(partner.size()) != width ||
+      llvm::none_of(llvm::seq<int64_t>(0, width), crosses) ||
       (bits == 16 && keepsDoublewords(partner))) {
     return {};
   }
 
-  // The element type the intrinsic permutes: bytes, except for 16-bit values
-  // of one 256-bit register. There `vpermw` costs one micro-operation per port,
-  // as `vpermb` does, and the model of every sort of 16 values gives the word
-  // permute 17.29 cycles against the 17.51 of the byte permute.
-  const unsigned permuteBits = bits == 16 && lanes == 16 ? 16 : 8;
-  int64_t elements = lanes * (bits / permuteBits);
+  // The intrinsic permutes bytes, because the byte permute of a 512-bit
+  // register costs port 0 nothing: word `w` is the bytes `2w` and `2w + 1`. The
+  // exception is a 256-bit register of 16-bit values. There `vpermw` costs one
+  // micro-operation per port, as `vpermb` does, and the model of every sort of
+  // 16 values gives the word permute 17.29 cycles against the 17.51 of the byte
+  // permute.
+  const bool words = bits == 16 && lanes == 16;
+  const int64_t permuteBits = words ? 16 : 8;
+  const int64_t parts = bits / permuteBits;
   const auto wideType = VectorType::get({lanes}, type.getElementType());
-  auto permuteType =
-      VectorType::get({elements}, builder.getIntegerType(permuteBits));
-  const Value index =
-      permuteIndex(builder, named, type, partner, permuteBits, lanes);
-  SmallVector<int64_t> widen = llvm::to_vector(llvm::seq<int64_t>(0, width));
-  widen.resize(lanes, vector::ShuffleOp::kPoisonIndex);
-  // The intrinsic takes the register operand and the index operand as one
-  // integer vector type, so a vector of floats goes to the intrinsic as the
-  // bits of the values and comes back as floats again. Casting only when the
-  // width changes would leave a float layer holding an integer vector, which
-  // `arith.minnumf` rejects.
-  const bool casts =
-      permuteBits != bits || isa<FloatType>(type.getElementType());
+  const auto permuteType =
+      VectorType::get({lanes * parts}, builder.getIntegerType(permuteBits));
+  // A value past the end of `partner` keeps the place of the value. A lane that
+  // the shuffle leaves undefined holds the poison index of `vector.shuffle`, a
+  // negative number. No later op reads such a lane, so the index of the lane
+  // keeps the low bits of the number.
+  SmallVector<APInt> pattern;
+  for (int64_t at : llvm::seq<int64_t>(0, lanes * parts)) {
+    const int64_t value = at / parts;
+    const int64_t from = value < width ? partner[value] : value;
+    pattern.push_back(APInt(permuteBits, from * parts + at % parts,
+                            /*isSigned=*/false, /*implicitTrunc=*/true));
+  }
+  const Value index = arith::ConstantOp::create(
+      builder, named("_partner_index"),
+      DenseIntElementsAttr::get(permuteType, pattern));
+
   Value wide = current;
   if (width < lanes) {
+    auto widen = llvm::to_vector(llvm::seq<int64_t>(0, width));
+    widen.resize(lanes, vector::ShuffleOp::kPoisonIndex);
     wide = vector::ShuffleOp::create(builder, named("_wide"), current, current,
-                                     builder.getDenseI64ArrayAttr(widen));
+                                     widen);
   }
+  const bool casts = parts != 1 || isa<FloatType>(type.getElementType());
   if (casts) {
     wide = vector::BitCastOp::create(
-               builder, named(permuteBits == bits ? "_as_bits" : "_as_bytes"),
-               permuteType, wide)
-               .getResult();
+        builder, named(parts == 1 ? "_as_bits" : "_as_bytes"), permuteType,
+        wide);
   }
-  const StringRef name =
-      permuteBits != 8 ? "llvm.x86.avx512.permvar.hi.256"
-                       : (elements == 32 ? "llvm.x86.avx512.permvar.qi.256"
-                                         : "llvm.x86.avx512.permvar.qi.512");
-  // A byte permute of 8-bit values already returns the partners, because a
-  // value is one byte there.
-  const StringRef permutedName =
-      permuteBits == bits ? (width == lanes ? "_partner" : "_partner_wide")
-                          : "_partner_bytes";
-  const Value permuted =
+  const StringRef intrinsic = words        ? "llvm.x86.avx512.permvar.hi.256"
+                              : parts == 1 ? "llvm.x86.avx512.permvar.qi.256"
+                                           : "llvm.x86.avx512.permvar.qi.512";
+  const StringRef permutedName = parts != 1       ? "_partner_bytes"
+                                 : width == lanes ? "_partner"
+                                                  : "_partner_wide";
+  Value permuted =
       LLVM::CallIntrinsicOp::create(builder, named(permutedName), permuteType,
-                                    builder.getStringAttr(name),
+                                    builder.getStringAttr(intrinsic),
                                     ValueRange{wide, index})
           ->getResult(0);
-  return narrowToValues(builder, named, permuted, wideType, casts, width,
-                        lanes);
+  if (casts) {
+    permuted = vector::BitCastOp::create(
+        builder, named(width == lanes ? "_partner" : "_partner_words"),
+        wideType, permuted);
+  }
+  if (width < lanes) {
+    permuted = vector::ShuffleOp::create(
+        builder, named("_partner"), permuted, permuted,
+        llvm::to_vector(llvm::seq<int64_t>(0, width)));
+  }
+  return permuted;
+}
+
+/// `shuffle` returns the lanes of `first` and `second` that `mask` names, under
+/// the name `suffix`: with the permute intrinsic where `permute` asks for the
+/// workaround and the shuffle needs the intrinsic, and as a `vector.shuffle`
+/// everywhere else.
+[[nodiscard]] inline Value shuffle(OpBuilder &builder, lowering::NamedLoc named,
+                                   StringRef suffix, Value first, Value second,
+                                   ArrayRef<int64_t> mask,
+                                   PermuteChoice permute) {
+  if (permute == PermuteChoice::Intrinsic && first == second) {
+    if (Value permuted = buildAvx512Permute(builder, named, first, mask)) {
+      return permuted;
+    }
+  }
+  return vector::ShuffleOp::create(builder, named(suffix), first, second, mask);
 }
 
 // NOTE: temporary workaround for a slow lowering of LLVM.
@@ -245,78 +197,50 @@ constexpr unsigned permuteLaneBits = 128;
 // `lowerShuffleAsBlend`. An empty inline assembly statement that passes the
 // mask through a mask register hides the value of the mask from the lowering.
 //
-/// `hiddenHalfMask` returns the mask of one 512-bit register of `lanes` lanes
-/// that holds one value in the half `lowIsTrue` names and the other value in
-/// the other half, made as the constant of that pattern read through an empty
-/// inline assembly statement.
+/// `hiddenHalfMask` returns the mask `bits` of one 512-bit register, made as a
+/// constant read through an empty inline assembly statement.
 [[nodiscard]] inline Value hiddenHalfMask(OpBuilder &builder,
                                           lowering::NamedLoc named,
-                                          bool lowIsTrue, int64_t lanes) {
-  SmallVector<bool> halves(lanes, !lowIsTrue);
-  std::fill_n(halves.begin(), lanes / 2, lowIsTrue);
+                                          ArrayRef<bool> bits) {
   const Value constant =
-      facets::maskConstant(builder, named("_half_mask"), halves);
-  return LLVM::InlineAsmOp::create(
-             builder, named("_half_mask_hidden"),
-             cast<VectorType>(constant.getType()), ValueRange{constant},
-             /*asm_string=*/"", /*constraints=*/"=k,0",
-             /*has_side_effects=*/false,
-             /*is_align_stack=*/false, LLVM::tailcallkind::TailCallKind::None,
-             LLVM::AsmDialectAttr(), ArrayAttr())
+      facets::maskConstant(builder, named("_half_mask"), bits);
+  return LLVM::InlineAsmOp::create(builder, named("_half_mask_hidden"),
+                                   constant.getType(), ValueRange{constant},
+                                   /*asm_string=*/"", /*constraints=*/"=k,0",
+                                   /*has_side_effects=*/false,
+                                   /*is_align_stack=*/false,
+                                   LLVM::tailcallkind::TailCallKind::None,
+                                   LLVM::AsmDialectAttr(), ArrayAttr())
       .getRes();
 }
 
-/// `hideHalfMasks` returns `mask` with the part of every register in `splits`
-/// taken from that statement. `keys` is the kind of key the layer compares,
-/// which says how many keys fill a register. The mask holds one bit per lane of
-/// the layer, so the width of the mask is the width the hidden parts join into.
-[[nodiscard]] inline Value hideHalfMasks(OpBuilder &builder,
-                                         lowering::NamedLoc named, Value mask,
-                                         const halfsplits::HalfSplits &splits,
-                                         const facets::ElementKind &keys) {
-  int64_t lanes = halfsplits::splitLanes(keys);
-  int64_t width = cast<VectorType>(mask.getType()).getDimSize(0);
-  SmallVector<int64_t> repeat;
-  for (int64_t at : llvm::seq<int64_t>(0, width)) {
-    repeat.push_back(at % lanes);
-  }
-  for (bool lowIsTrue : {false, true}) {
-    ArrayRef<int64_t> starts = splits[lowIsTrue];
-    if (starts.empty()) {
-      continue;
-    }
-    const Value hidden = hiddenHalfMask(builder, named, lowIsTrue, lanes);
-    Value wide =
-        vector::ShuffleOp::create(builder, named("_half_mask_wide"), hidden,
-                                  hidden, builder.getDenseI64ArrayAttr(repeat));
-    SmallVector<int64_t> select = llvm::to_vector(llvm::seq<int64_t>(0, width));
-    for (int64_t start : starts) {
-      for (int64_t at : llvm::seq<int64_t>(start, start + lanes)) {
-        select[at] = width + at;
-      }
-    }
-    mask = vector::ShuffleOp::create(builder, named("_mask_hidden"), mask, wide,
-                                     builder.getDenseI64ArrayAttr(select));
-  }
-  return mask;
-}
-
-/// `hideHalfMasks(builder, named, mask, policy, bits)` returns the select mask
-/// `mask` of a layer as the mask policy `policy` of the run asks for the mask:
-/// with the part of every register that splits taken from the hidden constant
-/// of that half. `bits` are the bits of `mask`, which say which registers
-/// split. A run that hides no mask, and a layer whose mask splits no register,
-/// get `mask` back.
+/// `hideHalfMasks` returns the select mask `mask` of a layer with the part of
+/// every register that splits taken from a hidden constant, where `policy` asks
+/// for that. `bits` are the bits of `mask`.
 [[nodiscard]] inline Value hideHalfMasks(OpBuilder &builder,
                                          lowering::NamedLoc named, Value mask,
                                          const maskpolicy::MaskPolicy &policy,
                                          ArrayRef<bool> bits) {
-  if (!policy.hidesHalfMasks()) {
-    return mask;
+  const int64_t lanes = policy.splitLanes();
+  for (const SmallVector<int64_t> &starts : policy.halfSplits(bits)) {
+    if (starts.empty()) {
+      continue;
+    }
+    const Value hidden =
+        hiddenHalfMask(builder, named, bits.slice(starts[0], lanes));
+    SmallVector<int64_t> repeat;
+    SmallVector<int64_t> select;
+    for (int64_t at : llvm::seq<int64_t>(0, bits.size())) {
+      repeat.push_back(at % lanes);
+      const bool splits = llvm::is_contained(starts, at - at % lanes);
+      select.push_back(splits ? int64_t(bits.size()) + at : at);
+    }
+    const Value wide = vector::ShuffleOp::create(
+        builder, named("_half_mask_wide"), hidden, hidden, repeat);
+    mask = vector::ShuffleOp::create(builder, named("_mask_hidden"), mask, wide,
+                                     select);
   }
-  return hideHalfMasks(builder, named, mask,
-                       halfsplits::findHalfSplits(bits, policy.keyKind()),
-                       policy.keyKind());
+  return mask;
 }
 
 } // namespace mlir::sortnet::workarounds

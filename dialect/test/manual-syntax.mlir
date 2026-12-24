@@ -1,7 +1,7 @@
 // The file holds the hand-written syntax of the dialect in one place. Every
 // lowering of the project builds the ops, and `docs/mlir-manual.md` quotes
 // the lines below: the test
-// `the_manual_quotes_the_mlir_of_the_test_file_each_block_names` of
+// `the_manual_quotes_the_test_files_and_names_what_exists` of
 // `xtask/src/manual.rs` fails when a quoted block stops matching the file.
 // Each function holds one
 // form, and `sortnet-opt` reads the form and prints the form with no pass

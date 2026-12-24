@@ -116,3 +116,16 @@ func.func @second_of_two(%input: vector<32xi32>) -> vector<32xi32> {
 %keys = arith.constant dense<0> : vector<32xi32>
 // expected-error @+1 {{lowers an apply of a function of the module alone}}
 %sorted = sortnet.apply %keys {network = #network32, order = ascending, signedness = unsigned} : vector<32xi32>
+
+// -----
+#network32 = #sortnet.network<32, [(0,1)]>
+
+// The kernel replaces the holder of the apply. A module inside the module is no
+// function, and can hold other functions beside the one with the apply.
+gpu.module @helpers {
+  func.func @sort(%input: vector<32xi32>) -> vector<32xi32> {
+    // expected-error @+1 {{lowers an apply of a function of the module alone}}
+    %sorted = sortnet.apply %input {network = #network32, order = ascending, signedness = unsigned} : vector<32xi32>
+    return %sorted : vector<32xi32>
+  }
+}

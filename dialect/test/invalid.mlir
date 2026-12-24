@@ -47,7 +47,8 @@ func.func @width(%values: vector<8xi32>) -> vector<8xi32> {
 // -----
 
 func.func @order(%values: vector<4xi32>) -> vector<4xi32> {
-  // expected-error @+1 {{expected ascending or descending}}
+  // expected-error @+2 {{expected ::mlir::sortnet::Order to be one of: ascending, descending}}
+  // expected-error @+1 {{failed to parse Sortnet_OrderAttr}}
   %sorted = sortnet.apply %values {network = #sortnet.network<4, [(0,1)]>, order = upward, signedness = signed} : vector<4xi32>
   return %sorted : vector<4xi32>
 }
@@ -55,7 +56,8 @@ func.func @order(%values: vector<4xi32>) -> vector<4xi32> {
 // -----
 
 func.func @signedness(%values: vector<4xi32>) -> vector<4xi32> {
-  // expected-error @+1 {{expected signed or unsigned}}
+  // expected-error @+2 {{expected ::mlir::sortnet::Signedness to be one of: signed, unsigned}}
+  // expected-error @+1 {{failed to parse Sortnet_SignednessAttr}}
   %sorted = sortnet.apply %values {network = #sortnet.network<4, [(0,1)]>, order = ascending, signedness = positive} : vector<4xi32>
   return %sorted : vector<4xi32>
 }
@@ -63,7 +65,8 @@ func.func @signedness(%values: vector<4xi32>) -> vector<4xi32> {
 // -----
 
 func.func @expect(%values: vector<4xi32>) -> vector<4xi32> {
-  // expected-error @+1 {{expected sorted}}
+  // expected-error @+2 {{expected ::mlir::sortnet::Expect to be one of: sorted}}
+  // expected-error @+1 {{failed to parse Sortnet_ExpectAttr}}
   %sorted = sortnet.apply %values {network = #sortnet.network<4, [(0,1)]>, order = ascending, signedness = signed, expect = ordered} : vector<4xi32>
   return %sorted : vector<4xi32>
 }
@@ -79,7 +82,7 @@ func.func @scalable(%values: vector<[4]xi32>) -> vector<[4]xi32> {
 // -----
 
 func.func @kept_out_of_range(%values: vector<4xi32>) -> vector<4xi32> {
-  // expected-error @+1 {{kept position 4 is not below the input count 4}}
+  // expected-error @+1 {{keeps names 4, which is not below the count 4}}
   %sorted = sortnet.apply %values {network = #sortnet.network<4, [(0,2),(1,3)], [(0,1),(2,3)], [(1,2)], keeps=[4], upper_only=[1]>, order = ascending, signedness = signed} : vector<4xi32>
   return %sorted : vector<4xi32>
 }
@@ -87,7 +90,7 @@ func.func @kept_out_of_range(%values: vector<4xi32>) -> vector<4xi32> {
 // -----
 
 func.func @kept_out_of_order(%values: vector<4xi32>) -> vector<4xi32> {
-  // expected-error @+1 {{kept position 3 is not above the one before it}}
+  // expected-error @+1 {{keeps names 3 out of order}}
   %sorted = sortnet.apply %values {network = #sortnet.network<4, [(0,2),(1,3)], [(0,1),(2,3)], [(1,2)], keeps=[3,3], upper_only=[1]>, order = ascending, signedness = signed} : vector<4xi32>
   return %sorted : vector<4xi32>
 }
@@ -103,7 +106,7 @@ func.func @one_sided_without_keeps(%values: vector<4xi32>) -> vector<4xi32> {
 // -----
 
 func.func @one_sided_layer_missing(%values: vector<4xi32>) -> vector<4xi32> {
-  // expected-error @+1 {{upper_only names layer 7, but the network has 3 layers}}
+  // expected-error @+1 {{upper_only names 7, which is not below the count 3}}
   %sorted = sortnet.apply %values {network = #sortnet.network<4, [(0,2),(1,3)], [(0,1),(2,3)], [(1,2)], keeps=[3], upper_only=[7]>, order = ascending, signedness = signed} : vector<4xi32>
   return %sorted : vector<4xi32>
 }
@@ -111,7 +114,7 @@ func.func @one_sided_layer_missing(%values: vector<4xi32>) -> vector<4xi32> {
 // -----
 
 func.func @one_sided_out_of_order(%values: vector<4xi32>) -> vector<4xi32> {
-  // expected-error @+1 {{upper_only names layer 1 out of order}}
+  // expected-error @+1 {{upper_only names 1 out of order}}
   %sorted = sortnet.apply %values {network = #sortnet.network<4, [(0,2),(1,3)], [(0,1),(2,3)], [(1,2)], keeps=[3], upper_only=[2,1]>, order = ascending, signedness = signed} : vector<4xi32>
   return %sorted : vector<4xi32>
 }
@@ -119,7 +122,7 @@ func.func @one_sided_out_of_order(%values: vector<4xi32>) -> vector<4xi32> {
 // -----
 
 func.func @both_sides(%values: vector<4xi32>) -> vector<4xi32> {
-  // expected-error @+1 {{layer 1 is named by upper_only and by the list of the other side}}
+  // expected-error @+1 {{layer 1 is named by upper_only and by lower_only}}
   %sorted = sortnet.apply %values {network = #sortnet.network<4, [(0,2),(1,3)], [(0,1),(2,3)], [(1,2)], keeps=[3], upper_only=[1], lower_only=[1]>, order = ascending, signedness = signed} : vector<4xi32>
   return %sorted : vector<4xi32>
 }
@@ -170,17 +173,15 @@ func.func @payload_of_the_same_length(%keys: vector<4xi32>,
 }
 
 // The type list after the colon names the operands: the keys, plus the payload
-// when the op carries one. The two cases below spell the list and the operands
-// apart, which the printer can never produce. The parser notices a type that no
-// operand answers only after the whole list, and it notices a missing type the
-// same way, so the message of the second case stands on the line that follows the
-// op.
+// when the op carries one. The first two cases below spell the list and the
+// operands apart, and the third case lacks the operand behind the comma. The
+// printer can never produce the three texts.
 
 // -----
 
 func.func @a_payload_type_without_an_operand(%keys: vector<4xi32>)
     -> vector<4xi32> {
-  // expected-error @+1 {{names a payload type, but no payload operand}}
+  // expected-error @+1 {{operation defines 2 results but was provided 1 to bind}}
   %sorted = sortnet.apply %keys {network = #sortnet.network<4, [(0,2),(1,3)], [(0,1),(2,3)], [(1,2)]>, order = ascending, signedness = signed} : vector<4xi32>, vector<4xi8>
   return %sorted : vector<4xi32>
 }
@@ -190,8 +191,16 @@ func.func @a_payload_type_without_an_operand(%keys: vector<4xi32>)
 func.func @a_payload_operand_without_a_type(%keys: vector<4xi32>,
                                             %index: vector<4xi8>)
     -> vector<4xi32> {
+  // expected-error @+1 {{number of operands and types do not match: got 1 operands and 0 types}}
   %sorted = sortnet.apply %keys, %index {network = #sortnet.network<4, [(0,2),(1,3)], [(0,1),(2,3)], [(1,2)]>, order = ascending, signedness = signed} : vector<4xi32>
-  // expected-error @+1 {{names a payload operand, but no payload type}}
+  return %sorted : vector<4xi32>
+}
+
+// -----
+
+func.func @a_comma_without_a_payload(%keys: vector<4xi32>) -> vector<4xi32> {
+  // expected-error @+1 {{expected SSA operand}}
+  %sorted = sortnet.apply %keys, {network = #sortnet.network<4, [(0,2),(1,3)], [(0,1),(2,3)], [(1,2)]>, order = ascending, signedness = signed} : vector<4xi32>
   return %sorted : vector<4xi32>
 }
 

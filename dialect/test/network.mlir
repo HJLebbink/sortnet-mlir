@@ -5,6 +5,11 @@
 
 // RUN: sortnet-opt %s | FileCheck %s
 // RUN: sortnet-opt %s | sortnet-opt | FileCheck %s
+// RUN: sortnet-opt %s | FileCheck %s --check-prefix=EXACT --strict-whitespace
+
+// One blank stands between two parts of the op, and none in front of a comma.
+// EXACT: sortnet.apply %{{[^ ,]+}} {network = #network4, order = ascending, signedness = signed} : vector<4xi32>
+// EXACT: sortnet.apply %{{[^ ,]+}}, %{{[^ ,]+}} {network = #network4, order = ascending, signedness = unsigned} : vector<4xi32>, vector<4xi8>
 
 // CHECK-DAG: #network1 = #sortnet.network<1>
 // CHECK-DAG: #network4 = #sortnet.network<4, [(0,2),(1,3)], [(0,1),(2,3)], [(1,2)]>
