@@ -113,15 +113,8 @@ struct Batch<'a> {
 /// themselves.
 fn batches<'a>(to_time: &[TimingRow<'a>], limit: usize) -> Vec<Batch<'a>> {
     let mut plan: Vec<Batch<'a>> = Vec::new();
-    let mut next = 0;
-    while next < to_time.len() {
-        let symbol = to_time[next].0.symbol.as_str();
-        let width = to_time[next..]
-            .iter()
-            .take_while(|(function, _, _)| function.symbol == symbol)
-            .count();
-        let run = &to_time[next..next + width];
-        next += width;
+    for run in to_time.chunk_by(|(a, ..), (b, ..)| a.symbol == b.symbol) {
+        let symbol = run[0].0.symbol.as_str();
         let asked = run
             .iter()
             .map(|(_, build, form)| build.timed_rows(*form).len())
@@ -130,9 +123,7 @@ fn batches<'a>(to_time: &[TimingRow<'a>], limit: usize) -> Vec<Batch<'a>> {
             Some(batch) if batch.asked + asked <= limit => {
                 batch.rows.extend_from_slice(run);
                 batch.asked += asked;
-                if !batch.symbols.contains(&symbol) {
-                    batch.symbols.push(symbol);
-                }
+                batch.symbols.push(symbol);
             }
             _ => plan.push(Batch {
                 symbols: vec![symbol],
@@ -191,6 +182,11 @@ fn timed_family(family: catalog::Kind) -> bool {
 /// model. The run times one [`Batch`] of functions per run of the timing program and
 /// writes the search file when a batch ends.
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
+    let say = |text: String| {
+        if !args.quiet {
+            println!("{text}");
+        }
+    };
     let mut functions = catalog::sorted_by_symbol(generation::catalog_functions(root)?);
     if let Some(text) = &args.filter {
         let filter = sortnet_cli::Filter::new(text).map_err(|problem| problem.to_string())?;
@@ -259,13 +255,11 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         })
         .collect();
     if to_time.is_empty() {
-        if !args.quiet {
-            println!(
-                "nothing to time: every one of the {} rows of candidates holds a timing \
-                 whose fingerprint matches its listings",
-                rows.len()
-            );
-        }
+        say(format!(
+            "nothing to time: every one of the {} rows of candidates holds a timing \
+             whose fingerprint matches its listings",
+            rows.len()
+        ));
         return Ok(());
     }
     // A dry run writes no row, so a row that another file times stops only a run that times.
@@ -279,27 +273,25 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let mut fresh = select::TimedWinners::new();
     let mut changed = 0;
     for (number, batch) in plan.iter().enumerate() {
-        if !args.quiet {
-            println!("{}", batch_line(number, total, batch));
-        }
+        say(batch_line(number, total, batch));
         if args.dry_run {
-            if !args.quiet {
-                for &(function, build, form) in &batch.rows {
-                    println!(
-                        "    {} at {} in the {} form: {} candidates, {} listings of the \
+            for &(function, build, form) in &batch.rows {
+                say(format!(
+                    "    {} at {} in the {} form: {} candidates, {} listings of the \
                          three asks",
-                        function.symbol,
-                        build.feature_set.name,
-                        form.name(),
-                        build.form(form).len(),
-                        build.timed_rows(form).len(),
-                    );
-                }
+                    function.symbol,
+                    build.feature_set.name,
+                    form.name(),
+                    build.form(form).len(),
+                    build.timed_rows(form).len(),
+                ));
             }
-            build_program(root, &batch.rows)?;
+            // The build answers whether the candidates of the batch assemble.
+            with_candidates(root, &batch.rows, || dynamic::build(root))?;
             continue;
         }
-        let times = time(root, &batch.rows, args.core)?;
+        let timing = || dynamic::time(root, &batch.rows, args.core);
+        let times = with_candidates(root, &batch.rows, timing)?;
         changed += keep_rows(batch, times, &mut fresh);
         // The file is written when a batch ends, so a run that a reader stops or that
         // the limit of a run stops keeps every row it timed.
@@ -310,25 +302,21 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         return Ok(());
     }
     if fresh.is_empty() {
-        if !args.quiet {
-            println!(
-                "the timing program timed none of the {} rows of candidates, because this \
+        say(format!(
+            "the timing program timed none of the {} rows of candidates, because this \
                  processor has none of their feature sets",
-                to_time.len()
-            );
-        }
+            to_time.len()
+        ));
         return Ok(());
     }
-    if !args.quiet {
-        println!(
-            "timed {} of the {} rows of candidates of {} functions in {total} batches; the \
+    say(format!(
+        "timed {} of the {} rows of candidates of {} functions in {total} batches; the \
              timing keeps another listing than the model for {changed} of them; wrote \
              {relative}",
-            fresh.len(),
-            to_time.len(),
-            functions.len(),
-        );
-    }
+        fresh.len(),
+        to_time.len(),
+        functions.len(),
+    ));
     Ok(())
 }
 
@@ -377,41 +365,24 @@ fn key_of((function, build, form): &TimingRow) -> select::TimingKey {
     select::timing_key(&function.symbol, build.feature_set.name, form.name())
 }
 
-/// `time` writes the candidate listings of `rows` beside the empty pair that
-/// `cargo xtask gen` keeps there, runs the timing program around them, and empties
-/// the two files again. The files stand empty outside a run that times, so a build
-/// of the timing program for its own tests never assembles listings that a finished
-/// search left behind.
-fn time(
-    root: &Path,
-    rows: &[TimingRow],
-    core: Option<u32>,
-) -> Result<BTreeMap<usize, Vec<f64>>, String> {
-    with_candidates(root, rows, || dynamic::time(root, rows, core))
-}
-
-/// `build_program` writes the candidate listings of `rows`, builds the timing program
-/// around them, and empties the two files again without running the program. A
-/// `--dry-run` uses it to answer whether the candidates of a batch assemble.
-fn build_program(root: &Path, rows: &[TimingRow]) -> Result<(), String> {
-    with_candidates(root, rows, || dynamic::build(root))
-}
-
 /// `with_candidates` writes the candidate listings of `rows` beside the empty pair that
 /// `cargo xtask gen` keeps there, hands the run to `then`, and empties the two files
-/// again, whatever `then` answers.
+/// again, whatever `then` answers. The files stand empty outside a run that times, so a build
+/// of the timing program for the tests of the program never assembles listings that a finished
+/// search left behind.
 fn with_candidates<T>(
     root: &Path,
     rows: &[TimingRow],
     then: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    let (listings, list) = dynamic::files(rows);
-    crate::files::write_file(&listings, &root.join(CANDIDATES_S))?;
-    crate::files::write_file(&list, &root.join(CANDIDATES_RS))?;
+    let put = |rows: &[TimingRow]| {
+        let (listings, list) = dynamic::files(rows);
+        crate::files::write_file(&listings, &root.join(CANDIDATES_S))?;
+        crate::files::write_file(&list, &root.join(CANDIDATES_RS))
+    };
+    put(rows)?;
     let answer = then();
-    let (nothing, empty) = dynamic::files(&[]);
-    crate::files::write_file(&nothing, &root.join(CANDIDATES_S))?;
-    crate::files::write_file(&empty, &root.join(CANDIDATES_RS))?;
+    put(&[])?;
     answer
 }
 

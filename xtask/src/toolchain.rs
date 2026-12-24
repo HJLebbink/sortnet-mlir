@@ -5,11 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The file that holds the LLVM releases this project has run on, newest first, one
-/// release on a line of its own. Both routes to the tools read it: this module for
-/// cargo, and `tools/mlir/env.ps1` for PowerShell. A release joins the list only after
-/// the project has built the dialect and run its tests on it, so a new release is one
-/// new line of this one file. A folder of a release the list does not name is never
-/// taken. `docs/development.md` explains the move to a new release.
+/// release on a line of its own. A release joins the list only after the project has
+/// built the dialect and run the tests of the dialect on the release, so a new release is
+/// one new line of the file. A folder of a release the list does not name is never taken.
+/// `docs/development.md` explains the move to a new release.
 const RELEASE_LIST: &str = "tools/mlir/llvm-releases.txt";
 
 /// `releases_of` returns the releases of the release-list `text`, in the order of its
@@ -103,9 +102,7 @@ const DOC: &str = "docs/development.md";
 /// system, holds a toolchain in: the folder `LLVM-<release>` there whose
 /// `bin` folder holds every tool of [`TOOLS`].
 ///
-/// The folder of the option arrives as an argument rather than as a read of the
-/// environment, so a test hands it over directly. An empty value names no folder,
-/// as in `tools/mlir/env.ps1`. The function fails when the named folder holds no
+/// An empty value names no folder. The function fails when the named folder holds no
 /// tool, and when no release of the list is installed; either message names the
 /// folders it looked for and the option that names one.
 fn llvm_root(
@@ -182,7 +179,7 @@ pub(crate) struct Toolchain {
 }
 
 impl Toolchain {
-    /// `find` locates the toolchain as `tools/mlir/env.ps1` does: the folder the
+    /// `find` locates the toolchain: the folder the
     /// `--llvm-root` option names, else the newest release of [`RELEASE_LIST`] that
     /// the home folder of the system holds a toolchain in. See [`llvm_root`].
     pub(crate) fn find(named: Option<&Path>) -> Result<Toolchain, String> {
@@ -233,9 +230,7 @@ impl Cuda {
     /// `ptxas` and `cuobjdump` alone: no nvcc and no CUDA runtime take part in a
     /// kernel this project builds (see `docs/research-cuda-route.md`).
     ///
-    /// The folder of the option arrives as an argument rather than as a read of the
-    /// environment, so a test hands it over directly. An empty value names no
-    /// folder, as in `tools/mlir/env.ps1`. A named folder wins over the search and
+    /// An empty value names no folder. A named folder wins over the search and
     /// is trusted no further than its tools: a folder that holds neither of them,
     /// or only one, leaves the run with no toolkit, which is a warning and never
     /// an error (`crate::gpu`).
@@ -262,15 +257,10 @@ impl Cuda {
         exe_path(&self.bin, name)
     }
 
-    /// `holds` tells whether the toolkit holds the tool `name`.
-    fn holds(&self, name: &str) -> bool {
-        self.path(name).is_file()
-    }
-
     /// `holds_all` tells whether the toolkit holds every tool of [`CUDA_TOOLS`], which is
     /// the one test that makes a folder the toolkit of a run.
     fn holds_all(&self) -> bool {
-        CUDA_TOOLS.iter().all(|tool| self.holds(tool))
+        CUDA_TOOLS.iter().all(|tool| self.path(tool).is_file())
     }
 
     /// `run` runs the tool `name` of the toolkit, as [`Toolchain::run`] does.
@@ -291,15 +281,17 @@ fn candidates() -> Vec<PathBuf> {
     if let Ok(entries) = std::fs::read_dir(CUDA_ROOT) {
         candidates.extend(entries.flatten().map(|entry| entry.path()));
     }
-    candidates.sort_by_key(|root| std::cmp::Reverse(cuda_version(root)));
+    candidates.sort_by_key(|root| {
+        let name = root.file_name().unwrap_or_default();
+        std::cmp::Reverse(numbers_of(&name.to_string_lossy()))
+    });
     candidates
 }
 
-/// `cuda_version` returns the numbers in the name of the toolkit folder `root`, such as 12
-/// and 9 for `v12.9`, or no number for a folder without a version. The numbers order two
-/// versions, and the text of the names does not: `v9.2` sorts behind `v12.9` as text.
-fn cuda_version(root: &Path) -> Vec<u32> {
-    let name = root.file_name().unwrap_or_default().to_string_lossy();
+/// `numbers_of` returns the numbers in `name`, such as 12 and 9 for the toolkit folder
+/// `v12.9`. The numbers order two versions, and the text does not: `v9.2` sorts behind `v12.9`
+/// as text.
+fn numbers_of(name: &str) -> Vec<u32> {
     name.split(|c: char| !c.is_ascii_digit())
         .filter_map(|number| number.parse().ok())
         .collect()
@@ -438,18 +430,6 @@ mod tests {
     use super::*;
     use crate::fixtures::temp_folder;
 
-    /// `tools/mlir/env.ps1` counts a release as installed on the same tools as
-    /// [`TOOLS`], so the PowerShell route and the cargo route take the same folder.
-    #[test]
-    fn the_powershell_route_asks_for_the_same_tools_as_the_cargo_route() {
-        let script = include_str!("../../tools/mlir/env.ps1");
-        let listed = TOOLS.map(|tool| format!("'{tool}'")).join(", ");
-        assert!(
-            script.contains(&format!("$SortnetTools = {listed}")),
-            "env.ps1 must name the tools {listed} in $SortnetTools"
-        );
-    }
-
     /// The newer and the older release of the list one test hands the finder. A
     /// list of two makes the order of the list the thing under test.
     const NEWER: &str = "23.2.0";
@@ -467,14 +447,12 @@ mod tests {
     /// file for every name of `tools`. An empty `tools` leaves the folder of the
     /// release standing with no tool in it.
     fn install(home: &Path, release: &str, tools: &[&str]) {
-        let bin = home.join(format!("{FOLDER_PREFIX}{release}")).join("bin");
-        std::fs::create_dir_all(&bin)
-            .unwrap_or_else(|e| panic!("{} is not creatable: {e}", bin.display()));
-        for tool in tools {
-            let exe = bin.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX));
-            std::fs::write(&exe, b"")
-                .unwrap_or_else(|e| panic!("{} is not writable: {e}", exe.display()));
-        }
+        toolkit(&release_folder(home, release), tools);
+    }
+
+    /// `release_folder` returns the folder of `release` in `home`.
+    fn release_folder(home: &Path, release: &str) -> PathBuf {
+        home.join(format!("{FOLDER_PREFIX}{release}"))
     }
 
     /// `root_in` returns what the finder makes of a home folder, a list and the
@@ -493,7 +471,7 @@ mod tests {
         install(&home, NEWER, &TOOLS);
         install(&home, OLDER, &TOOLS);
         let root = root_in(&home, &[NEWER, OLDER], None);
-        assert_eq!(root, home.join(format!("{FOLDER_PREFIX}{NEWER}")));
+        assert_eq!(root, release_folder(&home, NEWER));
     }
 
     /// A folder of a release the project never ran on stays out of the run,
@@ -506,7 +484,7 @@ mod tests {
         let root = root_in(&home, &[OLDER], None);
         assert_eq!(
             root,
-            home.join(format!("{FOLDER_PREFIX}{OLDER}")),
+            release_folder(&home, OLDER),
             "the finder took a folder of a release no list holds"
         );
     }
@@ -518,7 +496,7 @@ mod tests {
         let home = temp_folder(HOME_FOLDER, "next-of-list");
         install(&home, OLDER, &TOOLS);
         let root = root_in(&home, &[NEWER, OLDER], None);
-        assert_eq!(root, home.join(format!("{FOLDER_PREFIX}{OLDER}")));
+        assert_eq!(root, release_folder(&home, OLDER));
     }
 
     /// The folder of the `--llvm-root` option decides on its own, whatever the list
@@ -529,19 +507,18 @@ mod tests {
         install(&home, NEWER, &TOOLS);
         install(&home, OLDER, &TOOLS);
         install(&home, UNLISTED, &TOOLS);
-        let named = home.join(format!("{FOLDER_PREFIX}{UNLISTED}"));
+        let named = release_folder(&home, UNLISTED);
         let root = root_in(&home, &[NEWER, OLDER], Some(&named));
         assert_eq!(root, named);
     }
 
     /// An empty `--llvm-root` value names no folder, so the list still decides.
-    /// `tools/mlir/env.ps1` reads its parameter the same way.
     #[test]
     fn an_empty_llvm_root_option_value_names_no_folder() {
         let home = temp_folder(HOME_FOLDER, "option-empty");
         install(&home, OLDER, &TOOLS);
         let root = root_in(&home, &[NEWER, OLDER], Some(Path::new("")));
-        assert_eq!(root, home.join(format!("{FOLDER_PREFIX}{OLDER}")));
+        assert_eq!(root, release_folder(&home, OLDER));
     }
 
     /// A release whose `bin` folder holds one tool and not the rest is not a
@@ -555,10 +532,10 @@ mod tests {
         let root = root_in(&home, &[NEWER, OLDER], None);
         assert_eq!(
             root,
-            home.join(format!("{FOLDER_PREFIX}{OLDER}")),
+            release_folder(&home, OLDER),
             "the finder took a release that holds no llc, no FileCheck and no clang-format"
         );
-        let partial = home.join(format!("{FOLDER_PREFIX}{NEWER}"));
+        let partial = release_folder(&home, NEWER);
         let message = llvm_root(Some(&home), &[NEWER, OLDER], Some(&partial))
             .expect_err("a folder of one tool is no toolchain");
         assert!(
@@ -629,16 +606,13 @@ mod tests {
     const CUDA_FOLDER: &str = "sortnet-cuda-test";
 
     /// `toolkit` puts an executable file of every name of `tools` into the `bin`
-    /// folder of the CUDA toolkit folder `folder`. An empty `tools` leaves the `bin`
-    /// folder standing with no tool in it.
+    /// folder of `folder`. An empty `tools` leaves the `bin` folder standing with no tool.
     fn toolkit(folder: &Path, tools: &[&str]) -> PathBuf {
         let bin = folder.join("bin");
-        std::fs::create_dir_all(&bin)
-            .unwrap_or_else(|e| panic!("{} is not creatable: {e}", bin.display()));
+        std::fs::create_dir_all(&bin).expect("the test folder can be made");
         for tool in tools {
-            let exe = bin.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX));
-            std::fs::write(&exe, b"")
-                .unwrap_or_else(|e| panic!("{} is not writable: {e}", exe.display()));
+            let file = bin.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX));
+            crate::files::write_file("", &file).expect("the file can be written");
         }
         folder.to_path_buf()
     }
@@ -671,7 +645,6 @@ mod tests {
     }
 
     /// An empty `--cuda-home` value names no folder, so the search still decides.
-    /// `tools/mlir/env.ps1` reads its parameter the same way.
     #[test]
     fn an_empty_cuda_home_option_value_names_no_folder() {
         let found = |named: Option<&Path>| Cuda::find(named).map(|cuda| cuda.bin);
@@ -698,30 +671,10 @@ mod tests {
     /// a different count of digits, and a folder without a version stands behind every version.
     #[test]
     fn the_numbers_of_a_toolkit_folder_order_the_versions() {
-        let version = |name: &str| cuda_version(&Path::new("CUDA").join(name));
-        assert_eq!(version("v12.9"), [12, 9]);
-        assert!(version("v12.9") > version("v9.2"));
-        assert!(version("v12.10") > version("v12.9"));
-        assert!(version("v9.2") > version("cuda"));
-    }
-
-    /// `version` returns the three numbers of a release name, so a test compares
-    /// two releases by their values and not by the order of their digits in the
-    /// text, where `23.10.0` sits below `23.9.0`.
-    fn version(release: &str) -> [u32; 3] {
-        let fields: Vec<&str> = release.split('.').collect();
-        assert_eq!(
-            fields.len(),
-            3,
-            "{release} is not a release of major, minor and patch"
-        );
-        let mut numbers = [0u32; 3];
-        for (number, field) in numbers.iter_mut().zip(&fields) {
-            *number = field
-                .parse()
-                .unwrap_or_else(|e| panic!("{release} holds no number: {e}"));
-        }
-        numbers
+        assert_eq!(numbers_of("v12.9"), [12, 9]);
+        assert!(numbers_of("v12.9") > numbers_of("v9.2"));
+        assert!(numbers_of("v12.10") > numbers_of("v12.9"));
+        assert!(numbers_of("v9.2") > numbers_of("cuda"));
     }
 
     /// The root of a toolchain is the folder above its `bin` folder, which is the
@@ -736,7 +689,8 @@ mod tests {
     }
 
     /// The finder takes the first release of the list that the machine holds, so
-    /// a line added below an older release would never be reached.
+    /// a line added below an older release would never be reached. A release is the end of a
+    /// folder name, so a line holds the three numbers of the release and no other text.
     #[test]
     fn the_list_of_accepted_releases_is_newest_first() {
         let releases = accepted_releases().expect("the release list of the project is readable");
@@ -744,20 +698,22 @@ mod tests {
             !releases.is_empty(),
             "{RELEASE_LIST} names no release, so no run finds a toolchain"
         );
-        for pair in releases.windows(2) {
-            assert!(
-                version(&pair[0]) > version(&pair[1]),
-                "{} sits above {} in {RELEASE_LIST}, which is newest first",
-                pair[0],
-                pair[1]
-            );
-        }
+        let version = |release: &String| {
+            let numbers = numbers_of(release);
+            let [major, minor, patch] = numbers[..] else {
+                panic!("{release} has a major, a minor and a patch");
+            };
+            assert_eq!(*release, format!("{major}.{minor}.{patch}"));
+            numbers
+        };
+        assert!(
+            releases.is_sorted_by(|newer, older| version(newer) > version(older)),
+            "{RELEASE_LIST} is newest first: {releases:?}"
+        );
     }
 
     /// The file that names the releases holds one on a line, and a blank line or a
-    /// line of comments names none, because both routes to the tools read those lines
-    /// and have to reach the same releases in the same order
-    /// (rule 9 of `docs/design-rules.md`).
+    /// line of comments names none (rule 9 of `docs/design-rules.md`).
     #[test]
     fn the_release_reader_drops_blanks_and_comments_and_keeps_the_order() {
         let text = "# the releases this project has run on\n\n23.2.0\n   \n23.1.6\n  # 22.1.0\n";

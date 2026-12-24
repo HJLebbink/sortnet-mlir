@@ -750,7 +750,7 @@ The verifier of a `cargo xtask gen` run lives in `sortnet-opt`. The stage that
 turns a stage-1 file into the LLVM dialect names `sortnet-opt`, and the run
 pipes the text of the stage-1 file into `sortnet-opt`, so the driver verifies
 the network attribute while the driver parses the text.
-<!-- code: xtask/src/cache.rs Stage::holder -->
+<!-- code: xtask/src/cache.rs Holder::SortnetOpt -->
 `mlir-translate` and `llc` know no dialect of the project, so a network that
 breaks a rule stops the run at the `sortnet-opt` stage. The driver also
 verifies the IR after every pass. A stage-1 file whose last layer names a

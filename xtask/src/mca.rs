@@ -64,48 +64,26 @@ IPC:               1.81
 Block RThroughput: 1380.0
 ";
 
-    /// One call costs the total cycles divided by the iterations modelled.
+    /// One call costs the total cycles divided by the iterations that the report says the tool
+    /// ran, which can be fewer than the run asked for.
     #[test]
     fn total_cycles_divided_by_the_iterations_is_the_cost_of_one_call() {
         assert_eq!(cycles_in_report(U64_128), Ok(1387.45));
-    }
-
-    /// `llvm-mca` may run fewer iterations than asked for, and the division
-    /// uses the iterations that the report says the tool ran.
-    #[test]
-    fn the_iterations_the_report_ran_are_the_ones_divided_by() {
         let report = "Iterations:        3\nTotal Cycles:      21\n";
         assert_eq!(cycles_in_report(report), Ok(7.0));
     }
 
-    /// A report without the cycles says nothing, so the parse is an error and not a
-    /// zero.
+    /// A report without one of the two numbers, and a report of a listing without an
+    /// instruction, say nothing, so the answer is an error and not a call that costs no cycle.
     #[test]
-    fn a_report_without_total_cycles_fails() {
-        let report = "Iterations:        100\nInstructions:      250800\n";
-        assert!(cycles_in_report(report).is_err());
-    }
-
-    /// A report without the iterations cannot be turned into a cost per call.
-    #[test]
-    fn a_report_without_iterations_fails() {
-        let report = "Instructions:      250800\nTotal Cycles:      138745\n";
-        assert!(cycles_in_report(report).is_err());
-    }
-
-    /// A line that holds text where the number belongs is an error, because
-    /// such a report comes from a tool that did not understand the listing.
-    #[test]
-    fn a_cycles_line_without_a_number_fails() {
-        let report = "Iterations:        100\nTotal Cycles:      not a number\n";
-        assert!(cycles_in_report(report).is_err());
-    }
-
-    /// The summary of a listing that holds no instruction models nothing, so
-    /// the answer is an error rather than a call that costs no cycle.
-    #[test]
-    fn a_report_that_models_no_iteration_fails() {
-        let report = "Iterations:        0\nTotal Cycles:      0\n";
-        assert!(cycles_in_report(report).is_err());
+    fn a_report_without_two_numbers_and_an_iteration_fails() {
+        for report in [
+            "Iterations:        100\nInstructions:      250800\n",
+            "Instructions:      250800\nTotal Cycles:      138745\n",
+            "Iterations:        100\nTotal Cycles:      not a number\n",
+            "Iterations:        0\nTotal Cycles:      0\n",
+        ] {
+            assert!(cycles_in_report(report).is_err(), "{report}");
+        }
     }
 }

@@ -56,20 +56,15 @@ const CHOICES_ACROSS_FEATURE_SETS: [(&str, &str, &str); 2] = [
 
 /// `warn_unmade_choices` warns about a choice between two listings that the run
 /// cannot make, because [`CHOICES_ACROSS_FEATURE_SETS`] names two feature sets and
-/// `only` leaves one of them out. The run still writes the listings of the feature
-/// sets it lowers, and the generated files keep the answer of the last full run. A
-/// warning, so it goes to standard error and survives `--quiet`: the reader may
-/// otherwise take a partial run for a full one.
+/// `only` holds one of the two. The run writes the listings of the feature sets
+/// that the run lowers, also over a listing that the last full run took from the other
+/// feature set of the pair. The warning goes to standard error and survives `--quiet`,
+/// because the reader may otherwise take a partial run for a full run.
 pub(crate) fn warn_unmade_choices(only: &[&'static FeatureSet]) {
-    if only.is_empty() {
-        return;
-    }
     let holds = |name: &str| only.iter().any(|feature_set| feature_set.name == name);
     let unanswered: Vec<&str> = CHOICES_ACROSS_FEATURE_SETS
         .iter()
-        .filter(|(first, second, _)| {
-            (holds(first) || holds(second)) && !(holds(first) && holds(second))
-        })
+        .filter(|(first, second, _)| holds(first) != holds(second))
         .map(|(_, _, decision)| *decision)
         .collect();
     if unanswered.is_empty() {
@@ -77,8 +72,9 @@ pub(crate) fn warn_unmade_choices(only: &[&'static FeatureSet]) {
     }
     anstream::eprintln!(
         "warning: this run makes no choice between {}, because it lowers one feature set \
-         of each pair. The generated files keep the answer of the last full run. Run \
-         cargo xtask gen without --feature-set to make {} again.",
+         of each pair. The run writes the listings of that feature set, also where the last \
+         full run kept a listing of the other feature set. Run cargo xtask gen without \
+         --feature-set to make {} again.",
         unanswered.join(" and "),
         if unanswered.len() == 1 { "it" } else { "them" },
     );
@@ -657,37 +653,25 @@ impl<'a> FeatureSetBuild<'a> {
     /// because the ranking decides among networks (design decision D22).
     fn forced_pair_stays(&self, form: Form) -> Vec<bool> {
         let built = self.form(form);
-        (0..built.len())
-            .map(|index| {
-                let partner = (0..built.len()).find(|&other| {
-                    other != index
-                        && built[other].forcing.is_some() != built[index].forcing.is_some()
-                        && built[other].shares == built[index].shares
-                        && std::ptr::eq(built[other].variant, built[index].variant)
-                });
-                let Some(partner) = partner else {
-                    return true;
-                };
-                let (forced, other) = if built[index].forcing.is_some() {
-                    (index, partner)
+        // One listing of the pair joins the choice of the ranking, so the rule answers the
+        // pair once and hands the answer to the two candidates.
+        let stays = |own: &Built<'_>| {
+            let forced = own.forcing.is_some();
+            let partner = built.iter().find(|other| {
+                other.forcing.is_some() != forced
+                    && other.shares == own.shares
+                    && std::ptr::eq(other.variant, own.variant)
+            });
+            partner.is_none_or(|partner| {
+                let (a, b) = if forced {
+                    (own, partner)
                 } else {
-                    (partner, index)
+                    (partner, own)
                 };
-                let forced_stays = fewer_trips_then_cycles(
-                    built[forced].kept_listing().trips,
-                    built[forced].kept_listing().cycles,
-                    built[other].kept_listing().trips,
-                    built[other].kept_listing().cycles,
-                );
-                // One listing of the pair joins the choice of the ranking, so the rule
-                // answers the pair once and hands it to the two candidates.
-                if built[index].forcing.is_some() {
-                    forced_stays
-                } else {
-                    !forced_stays
-                }
+                fewer_trips_then_cycles(a.kept_listing(), b.kept_listing()) == forced
             })
-            .collect()
+        };
+        built.iter().map(stays).collect()
     }
 
     /// `static_kept` returns the listing of `form` that the ranking of
@@ -761,23 +745,6 @@ impl<'a> FeatureSetBuild<'a> {
         Self::of_modelled_listings(feature_set, variant, listings, None)
     }
 
-    /// `of_named_listings` is [`Self::of_listings`] with the name every listing carries,
-    /// which is the name `llc` wrote into the raw text. A test that reads the link names
-    /// of [`crate::dynamic::files`] back needs the name, because the renaming starts from
-    /// it.
-    pub(crate) fn of_named_listings(
-        feature_set: &'static FeatureSet,
-        variant: &'a catalog::Variant,
-        name: &str,
-        listings: &[&str],
-    ) -> Self {
-        let mut build = Self::of_listings(feature_set, variant, listings);
-        for built in build.forms.get_mut(Form::Aligned) {
-            built.name = name.to_string();
-        }
-        build
-    }
-
     /// `of_modelled_listings` returns candidates of `variant` at `feature_set` that
     /// have the given listings and the given cycles per call, `None` for a
     /// listing that no model measured, for tests.
@@ -790,45 +757,6 @@ impl<'a> FeatureSetBuild<'a> {
         let built = listings
             .iter()
             .map(|raw| Built::fake(variant, raw, cycles, false, None))
-            .collect();
-        FeatureSetBuild::new(feature_set, [(Form::Aligned, built)])
-    }
-
-    /// `of_shared_pair` returns the two candidates of one network at `feature_set`:
-    /// the listing of the run that leaves the option off, and the listing of the run
-    /// that lets a layer take the bits no pair of its layer decides from a select
-    /// mask it already wrote, each with the cycles the model gave it, for tests.
-    pub(crate) fn of_shared_pair(
-        feature_set: &'static FeatureSet,
-        variant: &'a catalog::Variant,
-        plain: (&str, f64),
-        shared: (&str, f64),
-    ) -> Self {
-        let built = [(plain, false), (shared, true)]
-            .into_iter()
-            .map(|((raw, cycles), shares)| Built::fake(variant, raw, Some(cycles), shares, None))
-            .collect();
-        FeatureSetBuild::new(feature_set, [(Form::Aligned, built)])
-    }
-
-    /// `of_forced_pair` returns the two candidates of one network at
-    /// `feature_set` that answer the `lowering` option of the pass differently and
-    /// share no select mask: the listing of the run that left the route to the
-    /// measured limits of the pass, and the listing of the run that forced
-    /// `forcing` on the array. Each holds the memory trips and the cycles the model
-    /// gave it, for tests.
-    pub(crate) fn of_forced_pair(
-        feature_set: &'static FeatureSet,
-        variant: &'a catalog::Variant,
-        limits: (&str, usize, f64),
-        forcing: ForcedLowering,
-        forced: (&str, usize, f64),
-    ) -> Self {
-        let built = [(limits, None), (forced, Some(forcing))]
-            .into_iter()
-            .map(|((raw, trips, cycles), forcing)| {
-                Built::fake(variant, raw, Some(cycles), false, forcing).with_trips(trips)
-            })
             .collect();
         FeatureSetBuild::new(feature_set, [(Form::Aligned, built)])
     }
@@ -856,7 +784,7 @@ pub(crate) fn earlier_of_network(candidates: &[Candidate]) -> Vec<Vec<usize>> {
         .collect()
 }
 
-/// `drops_shared` answers, per candidate of `candidates`, whether the run leaves it
+/// `drops_shared` answers, per candidate of a feature set, whether the run leaves the candidate
 /// out of the list of candidates. A candidate that answers one of the two options of
 /// the pass goes when every listing it gave is the code an earlier candidate of its
 /// own network gave. Two listings that read alike through every tool are one listing:
@@ -864,26 +792,19 @@ pub(crate) fn earlier_of_network(candidates: &[Candidate]) -> Vec<Vec<usize>> {
 /// table it writes into `generated/selection.md`, nor the timing of
 /// `cargo xtask search`.
 ///
-/// `earlier` is the answer of [`earlier_of_network`] for the same candidates.
+/// `earlier` is the answer of [`earlier_of_network`] for the candidates.
 /// `listings` holds the listing of every candidate in each of the forms the feature
-/// set writes, each list in the order of `candidates`. A form the feature set writes
+/// set writes, each list in the order of the candidates. A form the feature set writes
 /// nothing for holds an empty list and says nothing.
-pub(crate) fn drops_shared(
-    candidates: &[Candidate],
-    earlier: &[Vec<usize>],
-    listings: &[&[Built]],
-) -> Vec<bool> {
-    candidates
-        .iter()
-        .enumerate()
-        .map(|(index, _)| {
-            earlier[index].iter().any(|&at| {
-                listings
-                    .iter()
-                    .all(|list| list.is_empty() || list[index].covered_by(&list[at]))
-            })
+pub(crate) fn drops_shared(earlier: &[Vec<usize>], listings: &[&[Built]]) -> Vec<bool> {
+    let gives_no_code = |(index, earlier): (usize, &Vec<usize>)| {
+        earlier.iter().any(|&at| {
+            listings
+                .iter()
+                .all(|list| list.is_empty() || list[index].covered_by(&list[at]))
         })
-        .collect()
+    };
+    earlier.iter().enumerate().map(gives_no_code).collect()
 }
 
 /// Which candidates of a function a run lowers at one CPU feature set. A run that
@@ -949,34 +870,20 @@ pub(crate) fn candidates_to_lower<'a>(
     } else {
         &candidates[..1]
     };
-    let shares = feature_set.shares_masks();
-    let mut list = Vec::with_capacity(networks.len() * 4);
+    let sharing: &[bool] = if feature_set.shares_masks() {
+        &[false, true]
+    } else {
+        &[false]
+    };
+    let mut list = Vec::new();
     for variant in networks {
-        list.push(Candidate {
-            variant,
-            shares: false,
-            forcing: None,
-        });
-        if shares {
-            list.push(Candidate {
+        let another = another_lowering_pays(function.element(), feature_set, variant);
+        for forcing in std::iter::once(None).chain(another.map(Some)) {
+            list.extend(sharing.iter().map(|&shares| Candidate {
                 variant,
-                shares: true,
-                forcing: None,
-            });
-        }
-        if let Some(forcing) = another_lowering_pays(function.element(), feature_set, variant) {
-            list.push(Candidate {
-                variant,
-                shares: false,
-                forcing: Some(forcing),
-            });
-            if shares {
-                list.push(Candidate {
-                    variant,
-                    shares: true,
-                    forcing: Some(forcing),
-                });
-            }
+                shares,
+                forcing,
+            }));
         }
     }
     list
@@ -1142,10 +1049,8 @@ pub(crate) fn masked_candidate(
     if function.family() != catalog::Kind::Sort {
         return kept;
     }
-    let Some(own) = build.form(Form::Aligned).get(kept) else {
-        return kept;
-    };
-    let Some(straddling) = build.form(Form::Pointer).get(kept) else {
+    let (aligned, masked) = (build.form(Form::Aligned), build.form(Form::Pointer));
+    let (Some(own), Some(straddling)) = (aligned.get(kept), masked.get(kept)) else {
         return kept;
     };
     let lanes = u64::from(feature_set.register_bits) / u64::from(function.element().bits());
@@ -1153,34 +1058,26 @@ pub(crate) fn masked_candidate(
     if inputs <= lanes || inputs % lanes == 0 {
         return kept;
     }
-    let fills = |built: &Built<'_>| {
-        let wider = u64::from(built.variant.inputs());
-        wider >= inputs && wider % lanes == 0
+    // A listing no model measured stands behind every measured listing.
+    let key = |padded: &Built<'_>| {
+        let listing = padded.kept_listing();
+        (
+            listing.trips,
+            listing.cycles.unwrap_or(f64::INFINITY),
+            listing.instructions,
+            padded.variant.inputs(),
+        )
     };
-    build
-        .form(Form::Aligned)
+    aligned
         .iter()
+        .zip(masked)
         .enumerate()
-        .filter(|(_, padded)| fills(padded))
-        .filter_map(|(index, _)| {
-            let padded = build.form(Form::Pointer).get(index)?;
-            takes_the_padding(straddling, padded).then_some((index, padded))
+        .filter(|(_, (aligned, padded))| {
+            let wider = u64::from(aligned.variant.inputs());
+            wider >= inputs && wider % lanes == 0 && takes_the_padding(straddling, padded)
         })
-        .min_by(|(_, padded), (_, other)| {
-            let (kept, other_kept) = (padded.kept_listing(), other.kept_listing());
-            kept.trips
-                .cmp(&other_kept.trips)
-                .then_with(|| match (kept.cycles, other_kept.cycles) {
-                    (Some(cost), Some(other_cost)) => cost.total_cmp(&other_cost),
-                    // A listing no model measured stands behind every measured
-                    // listing: nothing priced its cycles.
-                    (None, None) => std::cmp::Ordering::Equal,
-                    (None, Some(_)) => std::cmp::Ordering::Greater,
-                    (Some(_), None) => std::cmp::Ordering::Less,
-                })
-                .then_with(|| kept.instructions.cmp(&other_kept.instructions))
-                .then_with(|| padded.variant.inputs().cmp(&other.variant.inputs()))
-        })
+        .map(|(index, (_, padded))| (index, key(padded)))
+        .min_by(|(_, a), (_, b)| a.partial_cmp(b).expect("a model gives a number of cycles"))
         .map_or(kept, |(index, _)| index)
 }
 
@@ -1203,12 +1100,7 @@ pub(crate) fn takes_the_padding(straddling: &Built<'_>, padded: &Built<'_>) -> b
     let (straddling, padded) = (straddling.kept_listing(), padded.kept_listing());
     padded.instructions <= straddling.instructions
         && matches!((straddling.cycles, padded.cycles), (Some(_), Some(_)))
-        && fewer_trips_then_cycles(
-            padded.trips,
-            padded.cycles,
-            straddling.trips,
-            straddling.cycles,
-        )
+        && fewer_trips_then_cycles(padded, straddling)
 }
 
 /// `worth_the_padding` tells whether the masked listing of a wider network is worth
@@ -1225,9 +1117,6 @@ pub(crate) fn worth_the_padding(straddling: &Built<'_>, padded: &Built<'_>) -> b
     let (straddling, padded) = (straddling.kept_listing(), padded.kept_listing());
     let (before, after) = (straddling.instructions, padded.instructions);
     after * 16 <= before * 15
-        || padded.cycles.is_some_and(|padded| {
-            straddling
-                .cycles
-                .is_some_and(|straddling| padded < straddling && after <= before)
-        })
+        || matches!((padded.cycles, straddling.cycles), (Some(padded), Some(straddling))
+            if padded < straddling && after <= before)
 }

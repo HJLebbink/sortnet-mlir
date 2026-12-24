@@ -60,18 +60,14 @@ fn two_parts_of_a_power_of_two_need_the_logarithm_plus_one_of_layers() {
 #[test]
 fn exchanging_the_parts_keeps_the_compare_and_layer_counts() {
     for (left, right) in [(1, 2), (3, 5), (6, 10), (7, 7), (13, 19), (31, 32)] {
-        let one = parts(left, right);
-        let other = parts(right, left);
-        assert_eq!(
-            one.network().compare_count(),
-            other.network().compare_count(),
-            "{left} + {right} against {right} + {left}"
-        );
-        assert_eq!(
-            one.network().layers().len(),
-            other.network().layers().len(),
-            "{left} + {right} against {right} + {left}"
-        );
+        let [one, other] = [(left, right), (right, left)].map(|(first, second)| {
+            let merge = parts(first, second);
+            (
+                merge.network().compare_count(),
+                merge.network().layers().len(),
+            )
+        });
+        assert_eq!(one, other, "{left} + {right} against {right} + {left}");
     }
 }
 
@@ -143,11 +139,8 @@ fn every_compare_of_a_merge_is_needed_to_prove_it() {
     let compares: Vec<Pair> = whole.network().compares().collect();
     assert_eq!(compares.len(), 9);
     for remove in 0..compares.len() {
-        let damaged = compares
-            .iter()
-            .enumerate()
-            .filter(|(keep, _)| *keep != remove)
-            .map(|(_, &pair)| pair);
+        let mut damaged = compares.clone();
+        damaged.remove(remove);
         let network = Network::from_compares(8, damaged).expect("a smaller network");
         let error = MergeNetwork::prove(network, 4).unwrap_err();
         let CheckError::UnsortedZeroOne { input, .. } = error else {

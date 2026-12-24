@@ -196,33 +196,20 @@ const TOPK_CHECKS: [(u16, Element, u16); 2] = [(4, Element::U32, 64), (16, Eleme
 /// group of one, whose symbol names the feature set, the way design decision D24
 /// named the family.
 fn topk_groups() -> Vec<Vec<&'static FeatureSet>> {
-    let sets: Vec<&'static FeatureSet> = FEATURE_SETS
-        .iter()
-        .filter(|feature_set| topk_at(feature_set))
-        .collect();
+    let sets = feature_sets_where(topk_at);
     let mut groups: Vec<Vec<&'static FeatureSet>> = Vec::new();
-    for candidate in &sets {
-        if delegate_row(candidate).is_some() {
-            continue;
+    for &candidate in &sets {
+        if delegate_row(candidate).is_none() {
+            // `other` runs the listing of `candidate` in place of a listing of `other`, so the
+            // choice between the two listings of a form reads both (design decision D23).
+            let shares = |other: &&FeatureSet| {
+                delegate_row(other).is_some_and(|listing| std::ptr::eq(listing, candidate))
+            };
+            let others = sets.iter().copied().filter(shares);
+            groups.push(std::iter::once(candidate).chain(others).collect());
         }
-        let mut group = vec![*candidate];
-        group.extend(
-            sets.iter()
-                .filter(|other| shares_one_listing(candidate, other))
-                .copied(),
-        );
-        groups.push(group);
     }
     groups
-}
-
-/// `shares_one_listing` tells whether the family holds the shape of `other` beside
-/// the shape of `candidate`, because the listing of `other` stands in for the
-/// listing of `candidate`. `other` runs the listing of `candidate` in place of the
-/// listing of `other`, so the choice between the two listings of a form reads the
-/// two listings (design decision D23).
-fn shares_one_listing(candidate: &FeatureSet, other: &FeatureSet) -> bool {
-    delegate_row(other).is_some_and(|listing| std::ptr::eq(listing, candidate))
 }
 
 /// `topk_holds` tells whether the family builds a listing of `registers` registers
@@ -244,8 +231,7 @@ pub(crate) fn topk_at(feature_set: &FeatureSet) -> bool {
 /// feature set holds. Every lane of every register of a function takes part in the
 /// network of the function, and one lane of the last register holds one kept value.
 fn topk_lanes(feature_set: &FeatureSet, element: Element) -> u16 {
-    let bits = element.bits();
-    feature_set.register_bits / bits
+    feature_set.register_bits / element.bits()
 }
 
 /// `topk_shapes` returns the functions of the two top-k families at `feature_sets`. For
@@ -335,32 +321,18 @@ pub(crate) fn topk_functions(inputs: &mut Inputs) -> Result<Vec<Function>, Strin
 /// `topk_check_functions` returns the top-k functions of [`TOPK_CHECKS`], which
 /// `cargo xtask gen` lowers and binds like a row of the family table and which only
 /// the parameter check of `crates/sort-functions/sortnet-mlir/tests/topk.rs` calls.
-/// A shape of the check that the builder cannot prove is an error rather than
-/// nothing at all: the check names the two methods of a shape, and a missing method
-/// has to say why.
+/// A row of the check that is no shape of the feature set stops the run, because the
+/// check names the two methods of a shape.
 pub(crate) fn topk_check_functions(inputs: &mut Inputs) -> Result<Vec<Function>, String> {
     let mut functions = Vec::new();
     for (k, element, length) in TOPK_CHECKS {
         let sorter = inputs.group_sorter(k)?;
         let lanes = topk_lanes(top_avx512(), element);
-        let name = element.name();
-        if lanes < k {
-            return Err(format!(
-                "the check of the {k} largest of {length} {name} needs a register of {k} lanes, \
-                 and {} holds {lanes} of {name}",
-                top_avx512().name
-            ));
-        }
-        let registers = length.checked_div(lanes).filter(|&registers| {
-            length % lanes == 0 && registers != 0 && registers.is_power_of_two()
-        });
-        let Some(registers) = registers else {
-            return Err(format!(
-                "the check of the {k} largest of {length} {name} names a size that is no power \
-                 of two of the {lanes} lanes of {}",
-                top_avx512().name
-            ));
-        };
+        let registers = length / lanes;
+        assert!(
+            lanes >= k && length == registers * lanes && registers.is_power_of_two(),
+            "TOPK_CHECKS names the {k} largest of {length} values in registers of {lanes}"
+        );
         let selection = selection_network(&sorter, k, registers, lanes, &mut inputs.selections)?;
         // The parameter check builds a shape to prove the contract of the shape, at
         // the aligned listing alone: nothing dispatches the two extra forms of a
@@ -652,25 +624,26 @@ fn kv_avx2() -> &'static FeatureSet {
 /// pair sorts the counts of the pair over five per cent faster than the network of
 /// 16, which is the range that the drop-in sort reaches: a caller of the family names
 /// a size and can name the short size too. A pair that gains nothing keeps no row.
-const KV_SHORT_LENGTHS: [((Element, Element), &[u16]); 6] = [
-    ((Element::U32, Element::U32), &KV_SHORT_4_8),
-    ((Element::I32, Element::U32), &KV_SHORT_4_8),
-    ((Element::F32, Element::U32), &KV_SHORT_4_8),
-    ((Element::U64, Element::U64), &KV_SHORT_4_8),
-    ((Element::I64, Element::U64), &KV_SHORT_4_8),
-    ((Element::F64, Element::U64), &KV_SHORT_4_8),
+const KV_SHORT_PAIRS: [(Element, Element); 6] = [
+    (Element::U32, Element::U32),
+    (Element::I32, Element::U32),
+    (Element::F32, Element::U32),
+    (Element::U64, Element::U64),
+    (Element::I64, Element::U64),
+    (Element::F64, Element::U64),
 ];
-/// The two short counts of the pairs above. Eight pairs of the widest key of the
+/// The two short counts of [`KV_SHORT_PAIRS`]. Eight pairs of the widest key of the
 /// family fill one register, and four pairs fill half of the register.
-const KV_SHORT_4_8: [u16; 2] = [4, 8];
+const KV_SHORT_LENGTHS: [u16; 2] = [4, 8];
 
 /// `kv_short_lengths` returns the key counts `pair` has below the shortest count of the
 /// family, and nothing for a pair that has none.
 fn kv_short_lengths(pair: (Element, Element)) -> &'static [u16] {
-    KV_SHORT_LENGTHS
-        .iter()
-        .find(|(short_pair, _)| *short_pair == pair)
-        .map_or(&[], |(_, lengths)| *lengths)
+    if KV_SHORT_PAIRS.contains(&pair) {
+        &KV_SHORT_LENGTHS
+    } else {
+        &[]
+    }
 }
 
 /// `kv_family_at` tells whether the key-value family of design decision D18 builds the
@@ -716,34 +689,27 @@ fn kv_at(feature_set: &FeatureSet, pair: (Element, Element), length: u16) -> boo
 /// listings of the function reads the two listings (design decision D23).
 pub(crate) fn kv_functions(inputs: &mut Inputs) -> Result<Vec<Function>, String> {
     let mut functions = Vec::new();
-    for (element, carried) in KV_PAIRS {
-        let pair = (element, carried);
-        let short = kv_short_lengths(pair);
-        for length in KV_LENGTHS.iter().copied().chain(short.iter().copied()) {
-            let feature_sets: Vec<&'static FeatureSet> = FEATURE_SETS
-                .iter()
-                .filter(|candidate| kv_at(candidate, pair, length))
-                .collect();
+    for pair @ (key, carried) in KV_PAIRS {
+        for &length in KV_LENGTHS.iter().chain(kv_short_lengths(pair)) {
+            let feature_sets = feature_sets_where(|candidate| kv_at(candidate, pair, length));
             if feature_sets.is_empty() {
                 continue;
             }
-            let candidates = inputs.candidate_lists(length, element, &feature_sets)?;
+            let candidates = inputs.candidate_lists(length, key, &feature_sets)?;
             for order in Order::ALL {
                 // The splits sort the parts of every pair of slices in ascending order, so the
                 // drop-in sort calls no descending function. Keys and values of one width share
                 // the counts of the parts.
-                let calls = order == Order::Ascending && element.bits() == carried.bits();
-                let lengths = KV_LENGTHS.into_iter();
+                let calls = order == Order::Ascending && key.bits() == carried.bits();
+                let kind = ListingKind::KeyValue {
+                    key,
+                    carried,
+                    length,
+                };
+                let (sets, lists) = (feature_sets.clone(), candidates.clone());
                 functions.push(Function {
-                    front: calls.then(|| front_of(element, length, lengths)).flatten(),
-                    ..Function::key_value(
-                        candidates.clone(),
-                        feature_sets.clone(),
-                        element,
-                        carried,
-                        length,
-                        order,
-                    )
+                    front: front_of(key, length, KV_LENGTHS.into_iter()).filter(|_| calls),
+                    ..Function::base(kind, order, true, sets, lists)
                 });
             }
         }
@@ -832,33 +798,17 @@ pub(crate) enum Move {
 /// values at two registers ranks the two moves the other way round from the ascending
 /// sort of one cell, which is why the order is an argument.
 pub(super) fn stable_move(key: Element, carried: Element, registers: u16, order: Order) -> Move {
-    match carried.bits() {
-        32 => {
-            // The mapping of design decision D3 is worth a register of permutes.
-            if key == Element::F32 && carried == Element::U32 {
-                return match registers {
-                    1 | 4 => Move::Tree,
-                    _ => Move::Gather,
-                };
-            }
-            // At two registers the descending sort measured 141.64 cycles for the
-            // gather and 145.25 for the tree, and the ascending sort reverses the two
-            // results.
-            if registers >= 4 || (registers == 2 && order == Order::Descending) {
-                Move::Gather
-            } else {
-                Move::Tree
-            }
-        }
-        64 => {
-            if registers >= 4 {
-                Move::Gather
-            } else {
-                Move::Tree
-            }
-        }
-        _ => Move::Tree,
-    }
+    let gather = match carried.bits() {
+        // The mapping of design decision D3 is worth a register of permutes.
+        32 if key == Element::F32 => !matches!(registers, 1 | 4),
+        // At two registers the descending sort measured 141.64 cycles for the
+        // gather and 145.25 for the tree, and the ascending sort reverses the two
+        // results.
+        32 => registers >= 4 || (registers == 2 && order == Order::Descending),
+        64 => registers >= 4,
+        _ => false,
+    };
+    if gather { Move::Gather } else { Move::Tree }
 }
 
 /// `stable_kv_at` tells whether the family has a function of `length` keys of `key`
@@ -899,23 +849,26 @@ pub(crate) fn stable_kv_functions(inputs: &mut Inputs) -> Result<Vec<Function>, 
     let mut functions = Vec::new();
     for (key, carried) in STABLE_KV_PAIRS {
         for &length in &KV_LENGTHS {
-            let feature_sets: Vec<&'static FeatureSet> = FEATURE_SETS
-                .iter()
-                .filter(|candidate| stable_kv_at(candidate, key, length))
-                .collect();
+            // The low half of the packed word counts the positions, and the pack of a
+            // descending sort counts the positions back to front, which needs the count
+            // to be the width of that half.
+            assert!(
+                length.is_power_of_two() && carried_counts_positions(carried, length),
+                "a {carried:?} value counts no position of an array of {length} keys"
+            );
+            let feature_sets = feature_sets_where(|candidate| stable_kv_at(candidate, key, length));
             if feature_sets.is_empty() {
                 continue;
             }
             let candidates = inputs.candidate_lists(length, packed_key(key), &feature_sets)?;
             for order in Order::ALL {
-                functions.push(Function::stable_key_value(
-                    candidates.clone(),
-                    feature_sets.clone(),
+                let kind = ListingKind::StableKeyValue {
                     key,
                     carried,
                     length,
-                    order,
-                ));
+                };
+                let (sets, lists) = (feature_sets.clone(), candidates.clone());
+                functions.push(Function::base(kind, order, false, sets, lists));
             }
         }
     }
@@ -988,29 +941,36 @@ pub(crate) fn gpu_functions(root: &Path) -> Result<Vec<Function>, String> {
                 })?;
                 let network =
                     matrix_network(registers, lanes, columns, &base.phrase(), &mut matrices)?;
-                let variant = Variant {
-                    network,
-                    source: Source::Matrix {
-                        columns: base.clone(),
-                        registers,
-                        lanes,
-                    },
-                    selection: None,
+                let source = Source::Matrix {
+                    columns: base.clone(),
+                    registers,
+                    lanes,
                 };
-                functions.push(Function::gpu_sort(element, length, order, variant));
+                let variant = Variant::new(network, source);
+                let kind = ListingKind::GpuSort {
+                    key: element,
+                    length,
+                };
+                let candidates = Function::single_candidate(variant, 1);
+                functions.push(Function::base(kind, order, false, Vec::new(), candidates));
             }
         }
     }
     Ok(sorted_by_symbol(functions))
 }
 
-/// `feature_sets_of` returns the CPU feature sets that build `element`, in the order of
-/// [`FEATURE_SETS`]. A function indexes the candidate lists of the function by the
-/// feature sets, so both constructors of [`Function`] get the feature sets in one way.
+/// `feature_sets_of` returns the CPU feature sets that build `element`.
 pub(super) fn feature_sets_of(element: Element) -> Vec<&'static FeatureSet> {
+    feature_sets_where(|feature_set| feature_set.builds(element))
+}
+
+/// `feature_sets_where` returns the CPU feature sets that `holds` accepts, in the order of
+/// [`FEATURE_SETS`]. A function indexes the candidate lists of the function by the feature
+/// sets, so every family gets the feature sets in one way.
+fn feature_sets_where(holds: impl Fn(&FeatureSet) -> bool) -> Vec<&'static FeatureSet> {
     FEATURE_SETS
         .iter()
-        .filter(|feature_set| feature_set.builds(element))
+        .filter(|feature_set| holds(feature_set))
         .collect()
 }
 
@@ -1111,11 +1071,8 @@ impl Function {
             "the merge of two sorted parts of {half} values is a network of {} inputs",
             network.inputs(),
         );
-        let variant = Variant {
-            network: network.clone(),
-            source: Source::Batcher { parts: half },
-            selection: None,
-        };
+        let source = Source::Batcher { parts: half };
+        let variant = Variant::new(network.clone(), source);
         let feature_sets = feature_sets_of(element);
         let count = feature_sets.len();
         Function::base(
@@ -1127,142 +1084,6 @@ impl Function {
             false,
             feature_sets,
             Function::single_candidate(variant, count),
-        )
-    }
-
-    /// `key_value` returns the key-value function of `element` keys and `carried`
-    /// carried values, `length` of each, over `candidates` at `feature_sets`, in
-    /// `order` (design decision D18). The function sorts one array of keys and moves
-    /// the array beside the keys, so the family has neither the drop-in form nor the
-    /// multi form: a caller that hands a slice, or many arrays at a stride, has said
-    /// nothing about where the carried values of each array start.
-    ///
-    /// The two extra forms of the family answer the question the array form leaves
-    /// open, where the carried values of each array start: the pointer form takes the
-    /// first place of two slices and the length of the arrays, and the multi form
-    /// takes the first array of each pair, a count, and the distance from one array
-    /// to the next in values of that array. Both stand at the single feature set with
-    /// a [`FeatureSet::masked_move`], where the mask of the pointer form exists and
-    /// where the family holds the widest arrays (design decisions D17, D18 and D21).
-    ///
-    /// `feature_sets` and `candidates` follow the order of [`FEATURE_SETS`], one
-    /// candidate list per feature set, the way a value sort names the feature sets
-    /// that build the sort. The name of a listing adds the feature set after the
-    /// symbol (see [`crate::generation::listing_name`]), so the symbol of the family
-    /// stays the symbol design decision D18 writes. The method names the
-    /// order only when the sort is descending: the plain name of a pair and a count
-    /// is the ascending sort of the pair.
-    fn key_value(
-        candidates: Vec<Arc<[Variant]>>,
-        feature_sets: Vec<&'static FeatureSet>,
-        element: Element,
-        carried: Element,
-        length: u16,
-        order: Order,
-    ) -> Function {
-        // The ascending sort of a pair and a count answers with the plain name;
-        // the descending one answers with the smallest end, whose marker
-        // `Order::selection_suffix` holds.
-        let marked = order.selection_suffix();
-        Function {
-            method: format!(
-                "sort_kv_{}_{}_{}{marked}",
-                element.name(),
-                carried.name(),
-                length,
-            ),
-            ..Function::base(
-                ListingKind::KeyValue {
-                    key: element,
-                    carried,
-                    length,
-                },
-                order,
-                true,
-                feature_sets,
-                candidates,
-            )
-        }
-    }
-
-    /// `stable_key_value` returns the stable key-value function of `key` keys and
-    /// `carried` carried values, `length` of each, over `candidates` at
-    /// `feature_sets`, in `order` (design decision D18). The function sorts the keys
-    /// and moves each carried value to the position the paired key takes, so two
-    /// equal keys leave with the carried values in the order the values entered in.
-    ///
-    /// The family holds the aligned form alone: the pointer form would have to say
-    /// what the position field of a slice counts, and the multi form what the
-    /// position field of the last array of a batch counts, and neither question is
-    /// answered for a single array yet. `feature_sets` and `candidates` follow the
-    /// order of [`FEATURE_SETS`], one candidate list per feature set, as a value sort
-    /// names the feature sets that build the sort. The name of a listing adds the
-    /// feature set after the symbol (see [`crate::generation::listing_name`]). The
-    /// method names the order only when the sort is descending.
-    fn stable_key_value(
-        candidates: Vec<Arc<[Variant]>>,
-        feature_sets: Vec<&'static FeatureSet>,
-        key: Element,
-        carried: Element,
-        length: u16,
-        order: Order,
-    ) -> Function {
-        // The low half of the packed word counts the positions, and the pack of a
-        // descending sort counts the positions back to front, which needs the count
-        // to be the width of that half.
-        assert!(
-            length.is_power_of_two(),
-            "the stable key-value family holds no array of {length} keys",
-        );
-        assert!(
-            carried_counts_positions(carried, length),
-            "a {} value counts no position of an array of {length} keys",
-            carried.name(),
-        );
-        // The ascending sort of a pair and a count answers with the plain name;
-        // the descending one answers with the smallest end, whose marker
-        // `Order::selection_suffix` holds.
-        let marked = order.selection_suffix();
-        Function {
-            method: format!(
-                "sort_kvs_{}_{}_{}{marked}",
-                key.name(),
-                carried.name(),
-                length,
-            ),
-            ..Function::base(
-                ListingKind::StableKeyValue {
-                    key,
-                    carried,
-                    length,
-                },
-                order,
-                false,
-                feature_sets,
-                candidates,
-            )
-        }
-    }
-
-    /// `gpu_sort` returns the GPU kernel function of `element` keys, `length` of the
-    /// keys in `order`, which applies `variant` (design decision D11, option B).
-    ///
-    /// The function holds no CPU feature set. `cargo xtask gen` walks the function
-    /// through the GPU route of [`crate::gpu`] to one PTX file, and no crate holds a
-    /// listing of the function (design decision D25). The candidate list holds the
-    /// network of the kernel alone, which [`Function::gpu_variant`] returns: the
-    /// layout of a case follows from the size of the case, so the list holds no
-    /// candidate to choose among.
-    fn gpu_sort(element: Element, length: u16, order: Order, variant: Variant) -> Function {
-        Function::base(
-            ListingKind::GpuSort {
-                key: element,
-                length,
-            },
-            order,
-            false,
-            Vec::new(),
-            Function::single_candidate(variant, 1),
         )
     }
 }

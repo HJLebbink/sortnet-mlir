@@ -6,37 +6,16 @@ use sortnet_network::data::{self, DataFile, DataNetwork};
 use sortnet_network::{Layout, Network, NetworkError, Rng};
 use sortnet_testkit::data::{count, plain};
 
-const SORT_4: &str = "\
-# Sorting network for 4 inputs, 5 CEs, 3 layers.
-[(0,2),(1,3)]
-[(0,1),(2,3)]
-[(1,2)]
-";
-
-fn network(text: &str) -> Network {
-    data::parse(text)
-        .expect("a valid file")
-        .network
-        .network()
-        .clone()
-}
-
 /// The layers of `network` in the data format, one line each.
 fn layer_lines(network: &Network) -> Vec<String> {
-    let file = DataFile {
-        network: DataNetwork::Plain(network.clone()),
-        notes: Vec::new(),
-    };
-    data::write(&file)
-        .lines()
-        .skip(1)
-        .map(str::to_string)
-        .collect()
+    network.layers().iter().map(data::layer_text).collect()
 }
 
 #[test]
 fn blocks_put_each_copy_on_neighbouring_positions() {
-    let composed = network(SORT_4).parallel(count(4), Layout::Blocks).unwrap();
+    let composed = plain("sort-004.txt")
+        .parallel(count(4), Layout::Blocks)
+        .unwrap();
     assert_eq!(composed.inputs(), 16);
     assert_eq!(
         layer_lines(&composed),
@@ -50,7 +29,7 @@ fn blocks_put_each_copy_on_neighbouring_positions() {
 
 #[test]
 fn interleaved_puts_each_copy_on_every_fourth_position() {
-    let composed = network(SORT_4)
+    let composed = plain("sort-004.txt")
         .parallel(count(4), Layout::Interleaved)
         .unwrap();
     assert_eq!(
@@ -97,7 +76,7 @@ fn every_copy_sorts_its_group() {
 
 #[test]
 fn too_many_inputs_fail() {
-    let error = network(SORT_4)
+    let error = plain("sort-004.txt")
         .parallel(count(20_000), Layout::Blocks)
         .unwrap_err();
     assert_eq!(error, NetworkError::TooWide);
@@ -107,7 +86,9 @@ fn too_many_inputs_fail() {
 /// (`docs/design-rules.md` rule 9).
 #[test]
 fn plain_network_reads_back_to_the_same_text() {
-    let composed = network(SORT_4).parallel(count(2), Layout::Blocks).unwrap();
+    let composed = plain("sort-004.txt")
+        .parallel(count(2), Layout::Blocks)
+        .unwrap();
     let file = DataFile {
         network: DataNetwork::Plain(composed),
         notes: vec!["2 copies of sort-004.txt".to_string()],

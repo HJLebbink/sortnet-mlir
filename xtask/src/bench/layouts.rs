@@ -36,8 +36,10 @@ const PAGE: usize = 4096;
 /// folder of the builds holds `<program>-0` to `<program>-7`, and build 0 keeps the order
 /// of the compiler.
 pub(crate) struct Layouts {
-    folder: PathBuf,
-    programs: Vec<PathBuf>,
+    /// The folder that holds the builds.
+    pub(crate) folder: PathBuf,
+    /// The builds in the order of the numbers.
+    pub(crate) programs: Vec<PathBuf>,
 }
 
 impl Layouts {
@@ -60,9 +62,7 @@ impl Layouts {
         options: &[&str],
     ) -> Result<Layouts, String> {
         let folder = target.join("layouts").join(bin);
-        if folder.is_dir() {
-            crate::files::remove_dir(&folder)?;
-        }
+        crate::files::remove_if_there(&folder)?;
         crate::files::make_dir(&folder)?;
         let built = toolchain::exe_path(&target.join("release"), bin);
         let target = target.display().to_string();
@@ -80,16 +80,6 @@ impl Layouts {
             programs.push(program);
         }
         Ok(Layouts { folder, programs })
-    }
-
-    /// `folder` returns the folder that holds the builds.
-    pub(crate) fn folder(&self) -> &Path {
-        &self.folder
-    }
-
-    /// `programs` returns the builds in the order of the numbers.
-    pub(crate) fn programs(&self) -> &[PathBuf] {
-        &self.programs
     }
 }
 

@@ -59,18 +59,17 @@ fn odd_even_merge(compares: &mut Vec<Pair>, slots: &[u16], left: usize) {
     }
     // The odd items of both parts keep their order within each part, so they
     // are two sorted parts again, and so are the even items.
-    let mut odd: Vec<u16> = slots[..left].iter().step_by(2).copied().collect();
-    odd.extend(slots[left..].iter().step_by(2).copied());
-    let mut even: Vec<u16> = slots[..left].iter().skip(1).step_by(2).copied().collect();
-    even.extend(slots[left..].iter().skip(1).step_by(2).copied());
-    odd_even_merge(compares, &odd, left.div_ceil(2));
-    odd_even_merge(compares, &even, left / 2);
+    let every_second = |from: usize| -> Vec<u16> {
+        let parts = [&slots[..left], &slots[left..]].into_iter();
+        let items = parts.flat_map(|part| part.iter().skip(from).step_by(2));
+        items.copied().collect()
+    };
+    odd_even_merge(compares, &every_second(0), left.div_ceil(2));
+    odd_even_merge(compares, &every_second(1), left / 2);
     // The clean-up pass: the 2nd item with the 3rd, the 4th with the 5th, and
     // so on, which is where such a merge can still hold a larger value first.
-    for neighbours in slots[1..].chunks(2) {
-        if let [low, high] = neighbours {
-            compares.push(pair(*low, *high));
-        }
+    for &[low, high] in slots[1..].as_chunks::<2>().0 {
+        compares.push(pair(low, high));
     }
 }
 

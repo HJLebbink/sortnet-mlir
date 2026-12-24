@@ -204,21 +204,14 @@ mod tests {
         let packaged = crate_folder.join("generated").join("rust");
         std::fs::create_dir_all(&packaged).expect("the test folder can be made");
         std::fs::write(packaged.join("dispatch.rs"), "").expect("the copy can be made");
-        assert_eq!(
-            generated_dir_rule::folder(&crate_folder, Some("dispatch.rs")),
-            crate_folder.join("generated"),
-            "a crate that carries its copy was sent to another folder"
-        );
-        assert_eq!(
-            generated_dir_rule::folder(&crate_folder, Some("avx512.rs")),
-            crate_folder.join("../../../generated"),
-            "a crate that carries no such copy was kept from the root folder"
-        );
-        assert_eq!(
-            generated_dir_rule::folder(&crate_folder, None),
-            crate_folder.join("../../../generated"),
-            "a crate whose generated file is never packaged was kept from the root folder"
-        );
+        for (probe, folder) in [
+            (Some("dispatch.rs"), "generated"),
+            (Some("avx512.rs"), "../../../generated"),
+            (None, "../../../generated"),
+        ] {
+            let answer = generated_dir_rule::folder(&crate_folder, probe);
+            assert_eq!(answer, crate_folder.join(folder), "{probe:?}");
+        }
         let _ = std::fs::remove_dir_all(&crate_folder);
     }
 
@@ -244,12 +237,16 @@ mod tests {
     /// whose script never runs the rule would compile none of the listings.
     #[test]
     fn a_crate_reads_a_word_of_the_rule_exactly_where_its_script_declares_the_words() {
-        let root = crate::repository_root();
-        let folders = |holds: &dyn Fn(&Path) -> bool| -> BTreeSet<String> {
-            crate_folders(&root)
-                .into_iter()
-                .filter(|folder| holds(&root.join("crates").join(folder)))
-                .collect()
+        let below = |dir: PathBuf| {
+            let entries =
+                std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", crate::shown(&dir)));
+            let paths = entries.flatten().map(|entry| entry.path());
+            paths.filter(|path| path.is_dir())
+        };
+        let roles = below(crate::repository_root().join("crates"));
+        let crates: BTreeSet<PathBuf> = roles.flat_map(below).collect();
+        let folders = |holds: &dyn Fn(&Path) -> bool| -> Vec<&PathBuf> {
+            crates.iter().filter(|folder| holds(folder)).collect()
         };
         let readers = folders(&|folder| {
             let code = crate_code(folder);
@@ -258,45 +255,15 @@ mod tests {
         let owners = folders(&|folder| {
             let script = std::fs::read_to_string(folder.join("build.rs")).unwrap_or_default();
             let holds_rule = script.contains("build_script/asm_cfg.rs") || script.contains(ASM_CFG);
-            holds_rule && script.contains("declare_asm_cfgs();") || includes_program(&script)
+            holds_rule && script.contains("declare_asm_cfgs();")
+                || script.contains("build_script/program.rs")
         });
         assert_eq!(readers, owners);
-    }
-
-    /// `includes_program` tells whether a script includes the shared program, whose `main`
-    /// declares the words.
-    fn includes_program(script: &str) -> bool {
-        script.contains("build_script/program.rs")
     }
 
     /// `ASM_WORDS` holds the two words of the rule that a crate reads to ask whose listings its
     /// build target assembles.
     const ASM_WORDS: [&str; 2] = ["sortnet_asm_x86", "sortnet_asm_arm"];
-
-    /// `crate_folders` returns the folder of every crate below `crates/`, as `role/name`,
-    /// sorted.
-    fn crate_folders(root: &Path) -> Vec<String> {
-        let dir = root.join("crates");
-        let folders = |dir: &Path| -> Vec<std::fs::DirEntry> {
-            std::fs::read_dir(dir)
-                .unwrap_or_else(|e| panic!("{}: {e}", crate::shown(dir)))
-                .flatten()
-                .filter(|entry| entry.path().is_dir())
-                .collect()
-        };
-        let mut out: Vec<String> = folders(&dir)
-            .iter()
-            .flat_map(|role| {
-                let role_name = role.file_name().to_string_lossy().into_owned();
-                folders(&role.path())
-                    .iter()
-                    .map(|entry| format!("{role_name}/{}", entry.file_name().to_string_lossy()))
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        out.sort();
-        out
-    }
 
     /// `crate_code` returns the text of every Rust file of the crate folder, its build script
     /// aside: the script hands the words to the code and is not the code that reads them.
@@ -318,15 +285,13 @@ mod tests {
         for arch in [Arch::X86, Arch::Arm] {
             let triple = arch.triple().trim_start_matches("-mtriple=").to_string();
             let fields: Vec<&str> = triple.split('-').collect();
+            let (cpu, system) = (fields[0], fields[2]);
             let rule = match arch {
                 Arch::X86 => format!(
-                    "Self::X86 => (\"sortnet_asm_x86\", \"{}\", \"sse2\", None, Some(\"apple\")),",
-                    fields.first().expect("a triple names its processor")
+                    "Self::X86 => (\"sortnet_asm_x86\", \"{cpu}\", \"sse2\", None, Some(\"apple\")),"
                 ),
                 Arch::Arm => format!(
-                    "Self::Arm => (\"sortnet_asm_arm\", \"{}\", \"neon\", Some(\"{}\"), None),",
-                    fields.first().expect("a triple names its processor"),
-                    fields.get(2).expect("a triple names its system")
+                    "Self::Arm => (\"sortnet_asm_arm\", \"{cpu}\", \"neon\", Some(\"{system}\"), None),"
                 ),
             };
             assert!(

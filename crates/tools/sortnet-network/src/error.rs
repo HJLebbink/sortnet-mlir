@@ -31,13 +31,14 @@ pub enum NetworkError {
     /// Two networks that run one after the other need the same inputs.
     #[error("a network of {first} inputs cannot be followed by one of {next} inputs")]
     UnequalInputs { first: u16, next: u16 },
-    /// The matrix construction halves the registers in its merges, so their
-    /// number must be a power of two.
-    #[error("the matrix construction needs a power of two registers, not {registers}")]
+    /// The selection construction joins the candidates two at a time until one is left,
+    /// so the number of registers must be a power of two.
+    #[error("the selection construction needs a power of two registers, not {registers}")]
     RegistersNotPowerOfTwo { registers: u16 },
-    /// The matrix construction doubles the merged lanes in each round, so
-    /// their number must be a power of two.
-    #[error("the matrix construction needs a power of two lanes, not {lanes}")]
+    /// The matrix construction doubles the merged lanes in each round, and the selection
+    /// construction doubles the joined blocks, so both need a number of lanes that is a
+    /// power of two.
+    #[error("the construction needs a power of two lanes, not {lanes}")]
     LanesNotPowerOfTwo { lanes: u16 },
     /// The selection construction joins candidates two at a time and sorts the
     /// survivor with a bitonic merge, so the count it keeps must be a power of
@@ -150,8 +151,8 @@ pub enum DataError {
     #[error("{}: {source}", path.display())]
     Parse { path: PathBuf, source: ParseError },
     /// The file name does not name a kind the `data/` reader accepts. The
-    /// message lists the accepted forms, which `data::file_forms` owns.
-    #[error("{}: the file name is not {}", path.display(), crate::data::file_forms())]
+    /// message lists the accepted forms, which `data::FILE_FORMS` holds.
+    #[error("{}: the file name is not {}", path.display(), crate::data::FILE_FORMS)]
     FileName { path: PathBuf },
     /// The kind or the input count in the file name differs from the header.
     #[error("{}: the file name does not match the kind or the input count in the header", path.display())]

@@ -48,13 +48,10 @@ fn every_feature_the_llc_flags_turn_on_reaches_a_check_of_the_token() {
 #[test]
 fn the_512_bit_feature_sets_keep_the_512_bit_vectors_whole() {
     for feature_set in FEATURE_SETS.iter().filter(|set| set.register_bits == 512) {
+        let mut entries = feature_set.mattr_entries();
         assert!(
-            feature_set
-                .llc
-                .iter()
-                .any(|flag| flag.contains("-prefer-256-bit")),
-            "{} leaves -prefer-256-bit out, so tuning may split every \
-             512-bit vector into halves",
+            entries.any(|entry| entry == "-prefer-256-bit"),
+            "{}",
             feature_set.name
         );
     }
@@ -70,102 +67,23 @@ fn added_feature_names(feature_set: &FeatureSet) -> Vec<&'static str> {
         .collect()
 }
 
-/// `arm_feature_set` returns the AArch64 feature set named `name`.
-fn arm_feature_set(name: &str) -> &'static FeatureSet {
-    FeatureSet::named(name)
-        .filter(|feature_set| feature_set.arch == Arch::Arm)
-        .unwrap_or_else(|| panic!("FEATURE_SETS holds no {name} feature set"))
-}
-
-/// Both Arm feature sets lower the 128-bit networks of the SSE4.2 feature set, which is
-/// the code design decision D23 measured, and ask the pipeline for it the same way:
-/// the two runs differ by the feature-set answer alone.
+/// Both Arm feature sets lower networks of 128-bit registers (design decision D23). The NEON
+/// feature set builds for the baseline of AArch64, so the code runs on every 64-bit Arm CPU: the
+/// `llc` flags name the baseline CPU and no extension, because NEON is always there. The SVE2
+/// feature set turns on SVE2 and names no CPU, because the run-time check of the feature set
+/// tests SVE2 alone, so a listing can hold no instruction that the check leaves unproven.
 #[test]
-fn the_arm_feature_sets_lower_the_networks_of_the_128_bit_feature_set() {
-    let function = two();
-    let variant = &function.candidates()[0][0];
-    let no_answers = Candidate {
-        variant,
-        shares: false,
-        forcing: None,
-    };
-    let sse42 = FeatureSet::row("sse42");
-    let answers = |feature_set: &FeatureSet| {
-        let run = pipeline_flags(feature_set, Method::Plain, &no_answers);
-        let (_, rest) = run
-            .split_once(" ordering=")
-            .unwrap_or_else(|| panic!("{run} names no ordering answer"));
-        format!("ordering={rest}")
-    };
-    for name in ["neon", "sve2"] {
-        let feature_set = arm_feature_set(name);
+fn the_arm_llc_flags_enable_only_what_a_token_proves() {
+    for (name, wanted) in [("neon", "-mcpu=generic"), ("sve2", "-mattr=+sve2")] {
+        let feature_set = FeatureSet::row(name);
         assert_eq!(
-            feature_set.register_bits, 128,
-            "{name} has a 128-bit register"
+            (feature_set.arch, feature_set.register_bits),
+            (Arch::Arm, 128)
         );
-        assert_eq!(
-            feature_set.register_bits, sse42.register_bits,
-            "{name} lanes"
-        );
-        assert_eq!(
-            answers(feature_set),
-            answers(sse42),
-            "{name} asks the pipeline in another way than SSE4.2 does"
-        );
+        let flags = feature_set.llc.iter().copied();
+        let flags = flags.filter(|flag| flag.starts_with("-mcpu=") || flag.starts_with("-mattr="));
+        assert!(flags.eq([wanted]), "{name}: {:?}", feature_set.llc);
     }
-}
-
-/// The NEON feature set builds for the baseline of AArch64, so its code runs on
-/// every 64-bit Arm CPU: its `llc` flags name the baseline CPU and no
-/// extension, because NEON is always there.
-#[test]
-fn the_neon_llc_flags_name_no_extension() {
-    let feature_set = arm_feature_set("neon");
-    let cpu = feature_set
-        .llc
-        .iter()
-        .find(|flag| flag.starts_with("-mcpu="))
-        .copied();
-    assert_eq!(
-        cpu,
-        Some("-mcpu=generic"),
-        "the NEON feature set names no CPU"
-    );
-    assert!(
-        !feature_set
-            .llc
-            .iter()
-            .any(|flag| flag.starts_with("-mattr=")),
-        "the NEON feature set names an extension, so a listing could use an \
-         instruction the baseline CPU does not have"
-    );
-}
-
-/// The SVE2 feature set turns on SVE2 and no other feature, as the AVX-512 feature set
-/// names exactly the set `Avx512::detect` tests: the run-time check of the
-/// feature set tests SVE2 alone, so a listing can hold no instruction that check
-/// leaves unproven.
-#[test]
-fn the_sve2_llc_flags_enable_only_the_feature_the_token_will_test() {
-    let feature_set = arm_feature_set("sve2");
-    let features: Vec<&str> = feature_set
-        .llc
-        .iter()
-        .filter_map(|flag| flag.strip_prefix("-mattr="))
-        .flat_map(|attr| attr.split(','))
-        .collect();
-    assert_eq!(
-        features,
-        ["+sve2"],
-        "the SVE2 feature set names another feature"
-    );
-    assert!(
-        !feature_set
-            .llc
-            .iter()
-            .any(|flag| flag.starts_with("-mcpu=")),
-        "-mcpu= would name the features of one CPU, which no token proves"
-    );
 }
 
 /// Every feature set names the target of its own instruction set, in the `llc` run

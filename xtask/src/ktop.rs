@@ -20,7 +20,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use sortnet_network::SelectionNetwork;
 use sortnet_network::data::DataNetwork;
 
 use crate::cache::Cache;
@@ -45,43 +44,6 @@ const INPUTS: u16 = 512;
 const FEATURE_SET: &str = "avx512";
 /// The element types of the research.
 const ELEMENTS: [Element; 2] = [Element::U32, Element::U64];
-/// The two ways a round writes its answer.
-const STORES: [Store; 2] = [Store::Whole, Store::Kept];
-
-/// How a selection function writes its answer to memory.
-#[derive(Clone, Copy)]
-enum Store {
-    /// The whole array. The rounds of the benchmark read all 512 values back
-    /// and refill them from the input, so this is the form they assemble.
-    Whole,
-    /// The kept values alone, as the end of the array. Only the kept positions
-    /// mean anything after a round, so this form lets the pass shorten a
-    /// compare whose lower position no later compare reads (design decision
-    /// D26).
-    Kept,
-}
-
-impl Store {
-    /// The part of the file name that tells the two listings apart. The form
-    /// that writes the whole array keeps the name the benchmark uses today.
-    fn suffix(self) -> &'static str {
-        match self {
-            Store::Whole => "",
-            Store::Kept => "_tail",
-        }
-    }
-
-    /// The promise the network carries. A function that writes every position
-    /// needs every position of every layer, so its network names nothing more
-    /// than its pairs. Only the function that writes the kept values alone can
-    /// leave a position behind.
-    fn network(self, selection: &SelectionNetwork) -> DataNetwork {
-        match self {
-            Store::Whole => DataNetwork::Plain(selection.network().clone()),
-            Store::Kept => DataNetwork::Selecting(selection.clone()),
-        }
-    }
-}
 
 /// `outputs` lowers, for each element type of the research and each way of
 /// writing the answer, the network that moves the [`TOP`] largest of 512 values
@@ -110,24 +72,27 @@ pub(crate) fn outputs(
         let lanes = feature_set.register_bits / bits;
         let registers = INPUTS / lanes;
         let selection = catalog::selection_network(&sorter, TOP, registers, lanes, &mut built)?;
-        for store in STORES {
-            let what = match store {
-                Store::Whole => "the whole array",
-                Store::Kept => "the kept values alone",
-            };
+        // The rounds of the benchmark read all 512 values back and refill the values from the
+        // input, so the benchmark assembles the form that writes the whole array. That form
+        // needs every position of every layer, so the network names the pairs alone. Only the
+        // form that writes the kept values can leave a position behind (design decision D26).
+        let whole = DataNetwork::Plain(selection.network().clone());
+        for (suffix, what, network) in [
+            ("", "the whole array", whole),
+            (
+                "_tail",
+                "the kept values alone",
+                DataNetwork::Selecting(selection),
+            ),
+        ] {
             let source = format!(
                 "the selection network of {} over {registers} registers of {lanes} lanes, \
                  storing {what}",
                 catalog::sorter_file(TOP)
             );
-            let name = format!("select_512_k{TOP}{}", store.suffix());
-            let function = Function::experiment(
-                store.network(&selection),
-                element,
-                Order::Ascending,
-                &name,
-                source.clone(),
-            );
+            let name = format!("select_512_k{TOP}{suffix}");
+            let function =
+                Function::experiment(network, element, Order::Ascending, &name, source.clone());
             let file = format!(
                 "{}.s",
                 generation::listing_name(&function.symbol, feature_set)

@@ -5,8 +5,8 @@
 use sortnet_network::check::{self, MAX_PROOF_INPUTS};
 use sortnet_network::data::{self, DataNetwork};
 use sortnet_network::{
-    CheckError, Count, DataError, MergeNetwork, Network, NetworkError, Pair, ParseError,
-    ParseProblem, Rng, SortingNetwork,
+    CheckError, DataError, MergeNetwork, Network, NetworkError, Pair, ParseError, ParseProblem,
+    Rng, SortingNetwork,
 };
 use sortnet_testkit::data::{count, pair, plain};
 
@@ -16,10 +16,6 @@ const SORT_4: &str = "\
 [(0,1),(2,3)]
 [(1,2)]
 ";
-
-fn parse_problem(text: &str) -> ParseError {
-    data::parse(text).expect_err("the text is broken")
-}
 
 /// `without_compare` returns `network` with the compare at `index` of its flat
 /// list removed.
@@ -41,152 +37,82 @@ fn a_valid_text_parses() {
 
 #[test]
 fn a_pair_needs_its_first_position_below_its_second() {
-    assert_eq!(
-        Pair::new(2, 1),
-        Err(NetworkError::PairOrder { lo: 2, hi: 1 })
-    );
-    assert_eq!(
-        Pair::new(3, 3),
-        Err(NetworkError::PairOrder { lo: 3, hi: 3 })
-    );
-    let text = SORT_4.replace("[(1,2)]", "[(2,1)]");
-    assert_eq!(
-        parse_problem(&text),
-        ParseError {
-            line: 4,
-            problem: ParseProblem::Network(NetworkError::PairOrder { lo: 2, hi: 1 }),
-        }
-    );
+    for (lo, hi) in [(2, 1), (3, 3)] {
+        assert_eq!(Pair::new(lo, hi), Err(NetworkError::PairOrder { lo, hi }));
+    }
 }
 
+/// The first line is a header whose counts match the network. Every other line is a comment
+/// or a layer of at least one pair. The two positions of a pair ascend, lie below the input
+/// count, and stand in one pair of the layer.
 #[test]
-fn a_position_must_be_below_the_input_count() {
-    let text = SORT_4.replace("[(1,2)]", "[(1,4)]");
-    assert_eq!(
-        parse_problem(&text),
-        ParseError {
-            line: 4,
-            problem: ParseProblem::Network(NetworkError::OutOfRange {
-                position: 4,
-                inputs: 4
-            }),
-        }
-    );
-}
-
-#[test]
-fn a_position_appears_at_most_once_in_a_layer() {
-    let text = SORT_4.replace("[(0,1),(2,3)]", "[(0,1),(1,3)]");
-    assert_eq!(
-        parse_problem(&text),
-        ParseError {
-            line: 3,
-            problem: ParseProblem::Network(NetworkError::RepeatedInLayer { position: 1 }),
-        }
-    );
-}
-
-#[test]
-fn a_layer_holds_at_least_one_pair() {
-    let text = SORT_4.replace("[(1,2)]", "[]");
-    assert_eq!(
-        parse_problem(&text).problem,
-        ParseProblem::Network(NetworkError::EmptyLayer)
-    );
-}
-
-#[test]
-fn the_header_counts_must_match_the_network() {
-    let text = SORT_4.replace("5 CEs", "6 CEs");
-    assert_eq!(
-        parse_problem(&text),
-        ParseError {
-            line: 1,
-            problem: ParseProblem::Count {
-                count: Count::Compares,
-                header: 6,
-                actual: 5
-            },
-        }
-    );
-    let text = SORT_4.replace("3 layers", "4 layers");
-    assert!(matches!(
-        parse_problem(&text).problem,
-        ParseProblem::Count {
-            count: Count::Layers,
-            header: 4,
-            actual: 3
-        }
-    ));
-}
-
-#[test]
-fn the_first_line_must_be_a_header() {
-    let text = SORT_4.replacen(
-        "# Sorting network for 4 inputs",
-        "# Sorting net for 4 inputs",
-        1,
-    );
-    assert_eq!(
-        parse_problem(&text),
-        ParseError {
-            line: 1,
-            problem: ParseProblem::Header
-        }
-    );
-    assert_eq!(parse_problem("").problem, ParseProblem::Header);
-}
-
-#[test]
-fn every_other_line_is_a_comment_or_a_layer() {
-    let text = SORT_4.replace("[(1,2)]", "(1,2)");
-    assert_eq!(
-        parse_problem(&text),
-        ParseError {
-            line: 4,
-            problem: ParseProblem::Layer
-        }
-    );
-    let text = SORT_4.replace("[(1,2)]", "[(1,x)]");
-    assert_eq!(parse_problem(&text).problem, ParseProblem::Layer);
+fn a_broken_text_names_the_line_and_the_broken_rule() {
+    for (whole, broken, message) in [
+        (
+            "[(1,2)]",
+            "[(2,1)]",
+            "line 4: pair (2,1) does not have its first position below its second",
+        ),
+        (
+            "[(1,2)]",
+            "[(1,4)]",
+            "line 4: position 4 is not below the input count 4",
+        ),
+        ("[(1,2)]", "[]", "line 4: a layer holds no pair"),
+        (
+            "[(1,2)]",
+            "(1,2)",
+            "line 4: the line is not a layer such as \"[(0,2),(1,3)]\"",
+        ),
+        (
+            "[(1,2)]",
+            "[(1,x)]",
+            "line 4: the line is not a layer such as \"[(0,2),(1,3)]\"",
+        ),
+        (
+            "(2,3)]",
+            "(1,3)]",
+            "line 3: position 1 appears twice in one layer",
+        ),
+        (
+            "5 CEs",
+            "6 CEs",
+            "line 1: the header states 6 CEs, but the network has 5",
+        ),
+        (
+            "3 layers",
+            "4 layers",
+            "line 1: the header states 4 layers, but the network has 3",
+        ),
+        (
+            "Sorting network",
+            "Sorting net",
+            "line 1: the line is not a header",
+        ),
+        (SORT_4, "", "line 1: the line is not a header"),
+    ] {
+        let error = data::parse(&SORT_4.replace(whole, broken)).expect_err(broken);
+        assert!(error.to_string().starts_with(message), "{error}");
+    }
 }
 
 #[test]
 fn a_merging_network_states_its_two_parts() {
-    let merge_4 = "\
-# Merging network for 4 inputs, 3 CEs, 2 layers.
-# Inputs 0 to 1 and inputs 2 to 3 must each be sorted already.
-[(0,2),(1,3)]
-[(1,2)]
-";
-    let file = data::parse(merge_4).expect("a valid merging network");
+    let parts = "# Inputs 0 to 1 and inputs 2 to 3 must each be sorted already.\n";
+    let merge_4 = format!(
+        "# Merging network for 4 inputs, 3 CEs, 2 layers.\n{parts}[(0,2),(1,3)]\n[(1,2)]\n"
+    );
+    let file = data::parse(&merge_4).expect("a valid merging network");
     let DataNetwork::Merging(merging) = &file.network else {
         panic!("a merging network reads as one");
     };
     assert_eq!((merging.left(), merging.right()), (2, 2));
     assert_eq!(data::write(&file), merge_4);
 
-    for broken in [
-        merge_4.replace(
-            "# Inputs 0 to 1 and inputs 2 to 3",
-            "# Inputs 0 to 1 and inputs 3 to 3",
-        ),
-        merge_4.replace(
-            "# Inputs 0 to 1 and inputs 2 to 3",
-            "# Inputs 0 to 1 and inputs 2 to 4",
-        ),
-        merge_4.replace(
-            "# Inputs 0 to 1 and inputs 2 to 3 must each be sorted already.\n",
-            "",
-        ),
-    ] {
-        assert_eq!(
-            parse_problem(&broken),
-            ParseError {
-                line: 2,
-                problem: ParseProblem::Split
-            }
-        );
+    for (whole, broken) in [("2 to 3", "3 to 3"), ("2 to 3", "2 to 4"), (parts, "")] {
+        let (line, problem) = (2, ParseProblem::Split);
+        let error = data::parse(&merge_4.replace(whole, broken));
+        assert_eq!(error, Err(ParseError { line, problem }), "{broken}");
     }
 }
 
@@ -194,23 +120,20 @@ fn a_merging_network_states_its_two_parts() {
 fn a_file_name_must_state_the_kind_and_the_input_count() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("broken-data");
     std::fs::create_dir_all(&dir).expect("the test folder can be made");
-    for (name, expect_mismatch) in [
-        ("sort-008.txt", true),
-        ("merge-004.txt", true),
-        ("net-4.txt", false),
-    ] {
+    let read = |name: &str| {
         let path = dir.join(name);
         std::fs::write(&path, SORT_4).expect("the test file can be written");
-        let error = data::read(&path).expect_err("the name does not match the content");
-        match error {
-            DataError::NameMismatch { .. } => assert!(expect_mismatch, "{name}"),
-            DataError::FileName { .. } => assert!(!expect_mismatch, "{name}"),
-            other @ (DataError::Io { .. } | DataError::Parse { .. }) => panic!("{name}: {other}"),
-        }
+        data::read(&path)
+    };
+    read("sort-004.txt").expect("the name matches the content");
+    for name in ["sort-008.txt", "merge-004.txt"] {
+        let answer = read(name);
+        assert!(
+            matches!(answer, Err(DataError::NameMismatch { .. })),
+            "{answer:?}"
+        );
     }
-    let path = dir.join("sort-004.txt");
-    std::fs::write(&path, SORT_4).expect("the test file can be written");
-    data::read(&path).expect("the name matches the content");
+    assert!(matches!(read("net-4.txt"), Err(DataError::FileName { .. })));
 }
 
 #[test]
@@ -264,29 +187,15 @@ fn a_merging_network_that_misses_a_compare_fails_its_proof() {
         MergeNetwork::prove(broken, 8),
         Err(CheckError::UnsortedZeroOne { .. })
     ));
-    assert_eq!(
-        MergeNetwork::prove(network.clone(), 0),
-        Err(CheckError::Split {
-            left: 0,
-            inputs: 16
-        })
-    );
-    assert_eq!(
-        MergeNetwork::prove(network, 16),
-        Err(CheckError::Split {
-            left: 16,
-            inputs: 16
-        })
-    );
+    for left in [0, 16] {
+        let error = CheckError::Split { left, inputs: 16 };
+        assert_eq!(MergeNetwork::prove(network.clone(), left), Err(error));
+    }
 }
 
 #[test]
 fn two_networks_side_by_side_sort_their_own_inputs() {
-    let sort_4 = data::parse(SORT_4)
-        .expect("a valid network")
-        .network
-        .network()
-        .clone();
+    let sort_4 = plain("sort-004.txt");
     let joined = sort_4.beside(&sort_4).expect("8 inputs fit");
     assert_eq!(joined.inputs(), 8);
     assert_eq!(joined.layers().len(), 3);
@@ -303,18 +212,8 @@ fn two_networks_side_by_side_sort_their_own_inputs() {
 fn regrouping_puts_each_compare_in_the_earliest_layer() {
     let compares = [pair(0, 1), pair(2, 3), pair(1, 2), pair(0, 3), pair(4, 5)];
     let network = Network::from_compares(6, compares).expect("valid compares");
-    let layers: Vec<Vec<Pair>> = network
-        .layers()
-        .iter()
-        .map(|l| l.pairs().to_vec())
-        .collect();
-    assert_eq!(
-        layers,
-        vec![
-            vec![pair(0, 1), pair(2, 3), pair(4, 5)],
-            vec![pair(1, 2), pair(0, 3)]
-        ]
-    );
+    let layers: Vec<String> = network.layers().iter().map(data::layer_text).collect();
+    assert_eq!(layers, ["[(0,1),(2,3),(4,5)]", "[(1,2),(0,3)]"]);
     assert_eq!(
         Network::from_compares(4, [pair(1, 4)]),
         Err(NetworkError::OutOfRange {

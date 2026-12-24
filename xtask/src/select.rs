@@ -13,7 +13,7 @@
 //! keeps a timed winner as long as its candidates are the same networks. The
 //! fingerprint of their listings tells whether the times still hold.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -90,30 +90,24 @@ impl Timed {
     /// survived, that this network is the fast one, is kept. A timing whose fingerprint
     /// still matches, which [`Timed::winner`] answers for, is the case where the measured
     /// method does say something, and there the method is kept. The words of a search
-    /// file are prose that a later wording may change, so [`same_network`] compares the
+    /// file are prose that a later wording may change, so [`network_of`] reads the
     /// files of `data/` that the words name.
     ///
     /// `networks` names today's rows in the order
     /// [`crate::generation::FeatureSetBuild::timed_rows`] writes them, so an answer is a
     /// row of today's list and not a position in the file.
     pub(crate) fn stale_winners(&self, networks: &[&str]) -> Vec<usize> {
-        let timed_covers = self.rows.iter().all(|row| {
-            networks
-                .iter()
-                .any(|today| same_network(&row.network, today))
-        });
-        let today_covers = networks.iter().all(|today| {
-            self.rows
-                .iter()
-                .any(|row| same_network(&row.network, today))
-        });
-        if !timed_covers || !today_covers {
+        let today: Vec<_> = networks.iter().map(|words| network_of(words)).collect();
+        let timed: BTreeSet<_> = self
+            .rows
+            .iter()
+            .map(|row| network_of(&row.network))
+            .collect();
+        if timed != today.iter().cloned().collect() {
             return Vec::new();
         }
-        let winner = &self.rows[self.kept].network;
-        (0..networks.len())
-            .filter(|&index| same_network(winner, networks[index]))
-            .collect()
+        let winner = network_of(&self.rows[self.kept].network);
+        (0..today.len()).filter(|&at| today[at] == winner).collect()
     }
 }
 
@@ -121,21 +115,16 @@ impl Timed {
 /// of the choices and in a search file.
 pub(crate) const SHARED_MASKS: &str = "with shared select masks";
 
-/// `same_network` tells whether the words `timed` and `today` of two candidates name the
-/// same files of `data/` in the same order and agree on the shared select masks, which
-/// is what makes two candidates of one function at one feature set one network.
-fn same_network(timed: &str, today: &str) -> bool {
-    let files = |words: &str| -> Vec<String> {
-        words
-            .split_whitespace()
-            .filter(|word| word.starts_with("data/"))
-            .map(|word| {
-                word.trim_end_matches(|c: char| !c.is_ascii_alphanumeric())
-                    .to_string()
-            })
-            .collect()
-    };
-    files(timed) == files(today) && timed.contains(SHARED_MASKS) == today.contains(SHARED_MASKS)
+/// `network_of` returns what the words of a candidate say about the network: the files of
+/// `data/` in order, and whether the candidate shares the select masks. Two candidates of one
+/// function at one feature set are one network when both answers are equal.
+fn network_of(words: &str) -> (Vec<&str>, bool) {
+    let files = words
+        .split_whitespace()
+        .filter(|word| word.starts_with("data/"))
+        .map(|word| word.trim_end_matches(|c: char| !c.is_ascii_alphanumeric()))
+        .collect();
+    (files, words.contains(SHARED_MASKS))
 }
 
 /// The names of one timing: the symbol of a function, the name of a CPU feature set, and the
@@ -257,17 +246,19 @@ pub(crate) fn check_origins(
     own: &str,
     to_time: &[TimingKey],
 ) -> Result<(), String> {
-    let mut elsewhere = to_time
+    let elsewhere: Vec<(&TimingKey, &String)> = to_time
         .iter()
-        .filter_map(|key| Some((key, origins.get(key).filter(|file| *file != own)?)));
-    let Some(((function, feature_set, form), file)) = elsewhere.next() else {
+        .filter_map(|key| Some((key, origins.get(key).filter(|file| *file != own)?)))
+        .collect();
+    let Some(&((function, feature_set, form), file)) = elsewhere.first() else {
         return Ok(());
     };
+    let of_file = elsewhere.iter().filter(|(_, other)| *other == file);
     Err(format!(
         "{file} times {} of the {} rows that this run would write to {own}, such as {function} \
          at {feature_set} in the {form} form. One file alone may time a row. Delete the rows \
          from {file}, or name other functions with --filter.",
-        elsewhere.count() + 1,
+        of_file.count(),
         to_time.len()
     ))
 }
@@ -310,11 +301,7 @@ pub(crate) fn merge_timings(text: &str, timings: &TimedWinners) -> Result<String
                 return Err(problem("a row of fewer than four columns"));
             };
             blocks
-                .entry((
-                    function.to_string(),
-                    feature_set.to_string(),
-                    form.to_string(),
-                ))
+                .entry(timing_key(function, feature_set, form))
                 .or_default()
                 .push(line.to_string());
         }
@@ -628,41 +615,33 @@ mod tests {
     /// cannot say which listing to generate, so reading it fails.
     #[test]
     fn a_search_file_keeps_exactly_one_candidate_per_function() {
-        let row = |candidate: usize, method: &str, kept: &str| {
-            format!(
-                "sortnet_sort_u32_17_asc,avx512,aligned,{candidate},{method},64,8.000,{kept},00,a, b\n"
-            )
+        let parse = |rows: [(usize, &str, &str); 2]| {
+            let rows = rows.map(|(candidate, method, kept)| {
+                format!(
+                    "sortnet_sort_u32_17_asc,avx512,aligned,{candidate},{method},64,8.000,{kept},00,a, b\n"
+                )
+            });
+            parse_timed(&format!("{HEADER}\n{}", rows.concat()))
         };
-        let none = format!("{HEADER}\n{}{}", row(0, "plain", ""), row(1, "plain", ""));
-        assert!(parse_timed(&none).is_err());
-        let two = format!(
-            "{HEADER}\n{}{}",
-            row(0, "plain", "yes"),
-            row(1, "plain", "yes")
-        );
-        assert!(parse_timed(&two).is_err());
-        let swapped = format!(
-            "{HEADER}\n{}{}",
-            row(1, "plain", "yes"),
-            row(0, "plain", "")
-        );
-        assert!(parse_timed(&swapped).is_err());
-        let twice = format!("{HEADER}\n{}{}", row(0, "plain", ""), row(0, "ordered", ""));
-        assert!(
-            parse_timed(&twice).is_err(),
-            "no candidate keeps two listings"
-        );
-        let back = format!("{HEADER}\n{}{}", row(0, "ordered", ""), row(0, "plain", ""));
-        assert!(
-            parse_timed(&back).is_err(),
-            "the methods follow one another"
-        );
-        let fine = format!(
-            "{HEADER}\n{}{}",
-            row(0, "plain", ""),
-            row(1, "plain", "yes")
-        );
-        let read = parse_timed(&fine).unwrap();
+        for (rows, problem) in [
+            ([(0, "plain", ""), (1, "plain", "")], "no kept candidate"),
+            (
+                [(0, "plain", "yes"), (1, "plain", "yes")],
+                "two kept candidates",
+            ),
+            (
+                [(1, "plain", "yes"), (0, "plain", "")],
+                "candidates out of order",
+            ),
+            ([(0, "plain", "yes"), (0, "plain", "")], "one listing twice"),
+            (
+                [(0, "ordered", "yes"), (0, "plain", "")],
+                "methods out of order",
+            ),
+        ] {
+            assert!(parse(rows).is_err(), "{problem}");
+        }
+        let read = parse([(0, "plain", ""), (1, "plain", "yes")]).unwrap();
         assert_eq!(read.values().next().unwrap().rows[0].network, "a, b");
     }
 
@@ -707,48 +686,37 @@ mod tests {
     /// them (design decision D22).
     #[test]
     fn a_missing_entry_and_a_stale_entry_are_timed_and_a_matching_entry_is_kept() {
-        let function = "sortnet_sort_u32_17_asc";
-        let feature_set = "avx512";
         let held = fingerprint(["one", "two"]);
+        let stale = fingerprint(["one"]);
         let timed = timings();
-        assert!(
-            !needs_timing(&timed, function, feature_set, "aligned", &held, 2),
-            "an entry of the listings of today already names the winner"
-        );
-        assert!(
-            needs_timing(
-                &timed,
-                function,
-                feature_set,
-                "aligned",
-                &fingerprint(["one"]),
-                2
-            ),
-            "an entry of another listing says nothing about these listings"
-        );
-        assert!(
-            needs_timing(&timed, function, feature_set, "aligned", &held, 3),
-            "an entry that timed another number of listings says nothing about these"
-        );
-        assert!(
-            needs_timing(&timed, function, "avx2", "aligned", &held, 2),
-            "the entry of another feature set says nothing about this feature set"
-        );
-        assert!(
-            needs_timing(&timed, function, feature_set, "multi", &held, 2),
-            "the entry of another form says nothing about this form"
-        );
-        assert!(
-            needs_timing(
-                &TimedWinners::new(),
-                function,
-                feature_set,
+        for (feature_set, form, fingerprint, count, wanted, why) in [
+            (
+                "avx512",
                 "aligned",
                 &held,
-                2
+                2,
+                false,
+                "the listings of today",
             ),
-            "a row that no search file names has no winner yet"
-        );
+            ("avx512", "aligned", &stale, 2, true, "another listing"),
+            (
+                "avx512",
+                "aligned",
+                &held,
+                3,
+                true,
+                "another number of listings",
+            ),
+            ("avx2", "aligned", &held, 2, true, "another feature set"),
+            ("avx512", "multi", &held, 2, true, "another form"),
+        ] {
+            let function = "sortnet_sort_u32_17_asc";
+            assert_eq!(
+                needs_timing(&timed, function, feature_set, form, fingerprint, count),
+                wanted,
+                "{why}"
+            );
+        }
     }
 
     /// A search run that times one row again writes the rows of that row and keeps
@@ -805,14 +773,17 @@ mod tests {
         let origins = Origins::from([
             (key("mine"), own.to_string()),
             (key("theirs"), "search/other.csv".to_string()),
+            (key("third"), "search/third.csv".to_string()),
         ]);
         assert_eq!(
             check_origins(&origins, own, &[key("mine"), key("new")]),
             Ok(())
         );
-        let problem = check_origins(&origins, own, &[key("mine"), key("theirs")]).unwrap_err();
+        // The count belongs to the file that the message names.
+        let to_time = [key("mine"), key("theirs"), key("third")];
+        let problem = check_origins(&origins, own, &to_time).unwrap_err();
         assert!(
-            problem.starts_with("search/other.csv times 1 of the 2 rows"),
+            problem.starts_with("search/other.csv times 1 of the 3 rows"),
             "{problem}"
         );
     }

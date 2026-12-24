@@ -5,7 +5,8 @@ use crate::fixtures;
 /// first candidate network of the feature set.
 struct Listing {
     function: &'static Function,
-    feature_set: &'static FeatureSet,
+    /// The name of the function at the CPU feature set.
+    name: String,
     /// Whether the final move is the tree of [`Move::Tree`] in place of a gather.
     tree: bool,
     text: String,
@@ -17,15 +18,16 @@ fn listings() -> Vec<Listing> {
     let mut listings = Vec::new();
     for function in fixtures::stable_key_values() {
         for (feature_set, candidates) in function.feature_sets().iter().zip(&function.candidates) {
-            let variant = candidates
-                .first()
-                .expect("a function stands at a feature set that holds a network");
             let name = function.name_at(feature_set);
+            let tree = function.packed_move(&name) == Move::Tree;
+            // The measured page prices the tree at registers of 512 bits alone, and the tree
+            // reads one register at a time.
+            assert!(!tree || feature_set.name == top_avx512().name, "{name}");
             listings.push(Listing {
                 function,
-                feature_set,
-                tree: function.packed_move(&name) == Move::Tree,
-                text: function.stage1_named(variant, Form::Aligned, &name),
+                tree,
+                text: function.stage1_named(&candidates[0], Form::Aligned, &name),
+                name,
             });
         }
     }
@@ -34,11 +36,6 @@ fn listings() -> Vec<Listing> {
 }
 
 impl Listing {
-    /// `name` names the listing in the message of a failure.
-    fn name(&self) -> String {
-        self.function.name_at(self.feature_set)
-    }
-
     /// `lines` returns the lines that hold `needle`.
     fn lines<'a>(&'a self, needle: &'a str) -> impl Iterator<Item = &'a str> {
         self.text.lines().filter(move |line| line.contains(needle))
@@ -49,7 +46,7 @@ impl Listing {
         self.text
             .lines()
             .position(|line| line.contains(needle))
-            .unwrap_or_else(|| panic!("{}: no line holds {needle}:\n{}", self.name(), self.text))
+            .unwrap_or_else(|| panic!("{}: no line holds {needle}:\n{}", self.name, self.text))
     }
 
     /// `registers` returns the lanes of one register of carried values of the tree, and the
@@ -68,7 +65,7 @@ impl Listing {
 #[test]
 fn every_stable_key_value_listing_masks_the_position_before_the_move() {
     for listing in listings() {
-        let (name, text) = (listing.name(), &listing.text);
+        let (name, text) = (&listing.name, &listing.text);
         let function = listing.function;
         let length = function.length();
         let count = |needle: &str| listing.lines(needle).count();
@@ -102,17 +99,12 @@ fn every_stable_key_value_listing_masks_the_position_before_the_move() {
         assert_eq!(count(&mask), 1, "{name}: the mask counts {length} keys");
         // The keys leave by a route that reads no masked word, so the one mask is the
         // mask of the move.
-        for store in listing
-            .lines("vector.store")
-            .filter(|line| line.contains("%values"))
-        {
-            assert!(!store.contains("%low"), "{name}: {store}");
-        }
-        for access in listing
-            .lines("vector.store")
-            .chain(listing.lines("vector.load"))
-        {
+        let stores = || listing.lines("vector.store");
+        for access in stores().chain(listing.lines("vector.load")) {
             assert!(access.contains("{alignment = 64}"), "{name}: {access}");
+        }
+        for store in stores().filter(|line| line.contains("%values")) {
+            assert!(!store.contains("%low"), "{name}: {store}");
         }
         assert!(
             text.contains("in the order they entered in"),
@@ -143,7 +135,7 @@ fn every_index_of_a_stable_tree_descends_from_the_mask() {
         .filter(|listing| listing.tree)
         .collect();
     for listing in &trees {
-        let name = listing.name();
+        let name = &listing.name;
         // Between the mask and the index stand the flip of a descending position field and
         // the truncation of a pack wider than the key, and each line reads what a line before
         // produced.
@@ -159,10 +151,8 @@ fn every_index_of_a_stable_tree_descends_from_the_mask() {
             );
             defined.push(made);
         }
-        for line in listing
-            .lines("arith.index_cast")
-            .filter(|line| line.contains("%ix"))
-        {
+        let casts = listing.lines("arith.index_cast");
+        for line in casts.filter(|line| line.contains("%ix")) {
             let from = line.split_whitespace().nth(3).unwrap_or_default();
             assert!(
                 from.starts_with("%pos") || from == "%low_sorted",
@@ -197,21 +187,6 @@ fn every_index_of_a_stable_tree_descends_from_the_mask() {
     );
 }
 
-/// No feature set narrower than the machine of 512-bit registers takes the tree. The
-/// gather is one operation over the whole array, so the width of a register says
-/// nothing about the cost of the gather, while the tree reads a register at a time
-/// and the measured page prices the tree at the machine alone.
-#[test]
-fn no_narrower_feature_set_holds_the_tree() {
-    for listing in listings() {
-        assert!(
-            !listing.tree || listing.feature_set.name == top_avx512().name,
-            "{} holds the tree",
-            listing.name(),
-        );
-    }
-}
-
 /// `llvm.call_intrinsic` takes the name of the intrinsic as an opaque string and
 /// verifies nothing about the operand types, and `llc` assembles whatever the name
 /// says, so a permute of another element or of a narrower register reaches the
@@ -222,7 +197,7 @@ fn no_narrower_feature_set_holds_the_tree() {
 #[test]
 fn every_tree_permute_names_the_intrinsic_of_its_values() {
     for listing in listings().iter().filter(|listing| listing.tree) {
-        let name = listing.name();
+        let name = &listing.name;
         let carried = listing.function.carried_type();
         let (lanes, _) = listing.registers();
         let one = format!("vector<{lanes}x{}>", carried.memory_type());

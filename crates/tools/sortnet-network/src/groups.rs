@@ -63,22 +63,17 @@ impl GroupSorter {
                 inputs,
             });
         }
-        let layers = sorter
-            .network()
-            .layers()
-            .iter()
-            .map(|layer| {
-                layer
-                    .pairs()
-                    .iter()
-                    .flat_map(|pair| {
-                        groups.iter().map(move |group| {
-                            Pair::new(group[usize::from(pair.lo())], group[usize::from(pair.hi())])
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .collect::<Result<Vec<Vec<Pair>>, _>>()?;
+        // A group is ascending, so a pair keeps the first position below the second.
+        let copies = |pair: &Pair| -> Vec<Pair> {
+            let groups = groups.iter();
+            groups
+                .map(|group| pair.placed(|at| group[usize::from(at)]))
+                .collect()
+        };
+        let layers = sorter.network().layers().iter();
+        let layers = layers
+            .map(|layer| layer.pairs().iter().flat_map(copies).collect())
+            .collect();
         Ok(GroupSorter {
             network: Network::new(inputs, layers)?,
             groups,
@@ -109,18 +104,16 @@ impl GroupSorter {
                 next: round.inputs(),
             });
         }
-        if !self.groups.len().is_multiple_of(2) {
+        let (pairs, []) = self.groups.as_chunks::<2>() else {
             return Err(NetworkError::OddGroups {
                 groups: self.groups.len(),
             });
-        }
+        };
         let compares: Vec<Pair> = round.compares().collect();
-        let mut merged = Vec::with_capacity(self.groups.len() / 2);
-        for pair in self.groups.chunks(2) {
-            let (low, high) = (&pair[0], &pair[1]);
+        let mut merged = Vec::with_capacity(pairs.len());
+        for [low, high] in pairs {
             prove_pair(&compares, usize::from(inputs), low, high)?;
-            let mut group = low.clone();
-            group.extend_from_slice(high);
+            let mut group = [&low[..], high].concat();
             group.sort_unstable();
             merged.push(group);
         }
@@ -166,25 +159,11 @@ pub(crate) fn column_groups(registers: usize, lanes: usize) -> Vec<Vec<u16>> {
 /// `is_partition` reports whether the groups each hold `size` positions in
 /// ascending order, and whether together they hold every position below
 /// `inputs` exactly once.
-pub(crate) fn is_partition(groups: &[Vec<u16>], size: usize, inputs: usize) -> bool {
-    let mut seen = vec![false; inputs];
-    for group in groups {
-        if group.len() != size {
-            return false;
-        }
-        let mut last: Option<u16> = None;
-        for &position in group {
-            let Some(slot) = seen.get_mut(usize::from(position)) else {
-                return false;
-            };
-            if *slot || last.is_some_and(|last| position <= last) {
-                return false;
-            }
-            *slot = true;
-            last = Some(position);
-        }
-    }
-    seen.iter().all(|seen| *seen)
+fn is_partition(groups: &[Vec<u16>], size: usize, inputs: usize) -> bool {
+    let ascending = |group: &Vec<u16>| group.len() == size && group.is_sorted_by(|a, b| a < b);
+    let mut positions = groups.concat();
+    positions.sort_unstable();
+    groups.iter().all(ascending) && positions.into_iter().map(usize::from).eq(0..inputs)
 }
 
 /// `compares_inside_pair` returns the compares of `compares` whose two positions
@@ -225,13 +204,7 @@ fn prove_pair(
     high: &[u16],
 ) -> Result<(), NetworkError> {
     let pair = compares_inside_pair(compares, inputs, low, high)?;
-    match check::first_unsorted_pair(&pair, low, high) {
-        Some((low_ones, high_ones)) => Err(NetworkError::Unproved(check::unsorted(
-            &pair,
-            sorted_run_input(inputs, low, high, low_ones, high_ones),
-        ))),
-        None => Ok(()),
-    }
+    check::sorts_two_runs(&pair, inputs, low, high).map_err(NetworkError::from)
 }
 
 /// `set_sorted_run` writes an ascending 0/1 run, `ones` of them 1, over the
@@ -320,15 +293,16 @@ mod tests {
     #[test]
     fn groups_that_are_not_a_partition_of_the_positions_are_an_error() {
         let (sorter, _, _) = grid();
-        // Position 1 stands in both groups, so the second position is missing.
-        let groups = vec![vec![0, 1], vec![1, 3]];
-        assert_eq!(
-            GroupSorter::columns(&sorter, groups).unwrap_err(),
-            NetworkError::GroupsNotPartition {
-                groups: 2,
-                inputs: 4
-            }
-        );
+        // Position 1 stands in both groups, so the second position is missing. The groups
+        // behind hold every position, and not two each.
+        for groups in [[vec![0, 1], vec![1, 3]], [vec![0, 1, 2], vec![3]]] {
+            let (groups, inputs) = (groups.to_vec(), 4);
+            let error = GroupSorter::columns(&sorter, groups).unwrap_err();
+            assert_eq!(
+                error,
+                NetworkError::GroupsNotPartition { groups: 2, inputs }
+            );
+        }
     }
 
     #[test]
@@ -363,6 +337,20 @@ mod tests {
         );
     }
 
+    /// The proof reaches the pairs of counts behind the first word of 64 inputs. The compares
+    /// move a 0 down past 32 1s, so the run of 33 1s is the single input that stays unsorted.
+    #[test]
+    fn a_round_that_fails_only_behind_the_first_word_is_not_proved() {
+        let low: Vec<u16> = (0..33).collect();
+        let compares: Vec<(u16, u16)> = (1..33).rev().map(|lo| (lo, lo + 1)).collect();
+        let compares = pairs(&compares);
+        let input = (0..34).map(|position| position < 33).collect();
+        assert_eq!(
+            prove_pair(&compares, 34, &low, &[33]).unwrap_err(),
+            NetworkError::Unproved(check::unsorted(&compares, input))
+        );
+    }
+
     /// The counter example of a round names the first pair of counts that leaves the
     /// pair unsorted, counting with the count of the lower run outside and the count
     /// of the upper run inside. The test walks the pairs in that order on its own, so
@@ -377,7 +365,7 @@ mod tests {
             .flat_map(|low_ones| (0..=high.len()).map(move |high_ones| (low_ones, high_ones)))
             .find(|&(low_ones, high_ones)| {
                 let mut values = sorted_run_input(6, &low, &high, low_ones, high_ones);
-                check::exchange_zero_one(&mut values, compare);
+                check::exchange(&mut values, compare);
                 !values.is_sorted()
             })
             .expect("a pair of counts leaves the runs unsorted");

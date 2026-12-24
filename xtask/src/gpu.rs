@@ -32,10 +32,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::cache::{Cache, Stage};
-use crate::catalog::{self, Order, gpu_keys_per_thread, gpu_threads_per_array};
+use crate::catalog::{self, Function, gpu_keys_per_thread, gpu_threads_per_array};
 use crate::generation::{Comment, MLIR_DIR, Origin, Output, TO_LLVM_IR, Tools, banner};
 use crate::select::fingerprint;
-use crate::toolchain::{Cuda, Toolchain};
+use crate::toolchain::Cuda;
 
 /// The folder of the PTX files, one per kernel.
 const PTX_DIR: &str = "generated/ptx";
@@ -90,20 +90,10 @@ pub(crate) struct Written {
 }
 
 /// One kernel of the family and what the tools reported for it.
-struct Kernel {
-    /// The symbol, which is the name of the kernel inside the PTX and the name of
-    /// its PTX file.
-    symbol: String,
-    /// The Rust type of one key, as the execution check names it.
-    keys_type: &'static str,
-    /// The keys of one array.
-    length: u16,
-    /// The keys one thread holds.
-    keys_per_thread: u16,
-    /// The neighbouring threads that hold one array.
-    threads: u16,
-    /// The order the kernel sorts in.
-    order: Order,
+struct Kernel<'a> {
+    /// The function of the kernel, whose symbol is the name of the kernel inside the PTX and
+    /// the name of the PTX file.
+    function: &'a Function,
     /// What the CUDA tools reported, or `None` when the machine holds no toolkit.
     measures: Option<Measures>,
 }
@@ -133,20 +123,10 @@ struct Measures {
 /// the whole catalog.
 pub(crate) fn outputs(
     root: &Path,
-    toolchain: &Toolchain,
-    sortnet_opt: &Path,
-    cache: &Cache,
+    tools: &Tools<'_>,
     cuda: Option<&Cuda>,
 ) -> Result<Written, String> {
     let functions = catalog::gpu_functions(root)?;
-    let route = Route {
-        tools: Tools {
-            toolchain,
-            sortnet_opt,
-            cache,
-        },
-        cuda,
-    };
     let mut outputs = Vec::new();
     let mut kernels = Vec::new();
     for (index, function) in functions.iter().enumerate() {
@@ -164,11 +144,11 @@ pub(crate) fn outputs(
         // apply operation, and a host loads the kernel by the name the catalog gives the
         // case, so the text carries that name (design decision D11).
         let stage1 = function.stage1_named(variant, catalog::Form::Multi, &function.symbol);
-        let kernel = route.run(Stage::Gpu, &TO_GPU, &stage1)?;
-        let nvvm = route.run(Stage::Nvvm, &GPU_TO_LLVM, &kernel)?;
+        let kernel = tools.run(Stage::Gpu, &TO_GPU, &stage1)?;
+        let nvvm = tools.run(Stage::Nvvm, &GPU_TO_LLVM, &kernel)?;
         let flat = unwrap_kernel(&nvvm);
-        let ll = route.run(Stage::Translate, &[TO_LLVM_IR], &flat)?;
-        let ptx = route.run(Stage::Llc, &GPU_LLC_FLAGS, &ll)?;
+        let ll = tools.run(Stage::Translate, &[TO_LLVM_IR], &flat)?;
+        let ptx = tools.run(Stage::Llc, &GPU_LLC_FLAGS, &ll)?;
         let name = function.symbol.as_str();
         let network = variant.describe();
         let [stage1_mlir, kernel_mlir, nvvm_mlir, translated] =
@@ -187,22 +167,19 @@ pub(crate) fn outputs(
             ),
         ]);
         kernels.push(Kernel {
-            symbol: function.symbol.clone(),
-            keys_type: function.element().rust_type(),
-            length: function.length(),
-            keys_per_thread: gpu_keys_per_thread(function.length()),
-            threads: gpu_threads_per_array(function.length()),
-            order: function.order,
-            measures: route.measures(&ptx)?,
+            function,
+            measures: cuda
+                .map(|cuda| measures(tools.cache, cuda, &ptx))
+                .transpose()?,
         });
     }
-    let warning = cuda.map(|_| None).unwrap_or_else(|| {
-        Some(format!(
+    let warning = cuda.is_none().then(|| {
+        format!(
             "no CUDA toolkit with bin/ptxas and bin/cuobjdump: the {} kernels of {PTX_DIR}/ \
              were written, and the counts of {GPU_COUNTS_MD} were not. Run with --cuda-home \
              <folder> to name the folder of a toolkit that holds both tools.",
             kernels.len(),
-        ))
+        )
     });
     if kernels.iter().any(|kernel| kernel.measures.is_some()) {
         outputs.push(Output {
@@ -217,92 +194,66 @@ pub(crate) fn outputs(
     Ok(Written { outputs, warning })
 }
 
-/// The programs one kernel's route runs, which every stage of the run shares, beside
-/// the CUDA toolkit of the machine. The programs come from the one place a run gets its
-/// tools, [`crate::generation::tools`], and the route of a CPU listing runs the same
-/// ones.
-struct Route<'a> {
-    /// The toolchain, the `mlir-opt` of the dialect, and the cache of the run.
-    tools: Tools<'a>,
-    /// The CUDA toolkit, or `None` for a machine that holds none.
-    cuda: Option<&'a Cuda>,
+/// `measures` returns what the two tools of the CUDA toolkit say about `ptx`. Both answers
+/// are kept for the next run under the PTX text, the flags, and the bytes of the
+/// tool that wrote the answer.
+fn measures(cache: &Cache, cuda: &Cuda, ptx: &str) -> Result<Measures, String> {
+    let report_inputs: Vec<&str> = PTXAS_FLAGS.iter().copied().chain([ptx]).collect();
+    let sass_inputs: Vec<&str> = [SASS_FLAG, ptx].into();
+    let held = cache
+        .get(Stage::Ptxas, &report_inputs)
+        .zip(cache.get(Stage::Sass, &sass_inputs));
+    let (report, sass) = match held {
+        Some(both) => both,
+        None => {
+            let both = assemble(cache, cuda, ptx)?;
+            cache.put(Stage::Ptxas, &report_inputs, &both.0);
+            cache.put(Stage::Sass, &sass_inputs, &both.1);
+            both
+        }
+    };
+    let (registers, stack, spills) = ptxas_report(&report)?;
+    Ok(Measures {
+        ptx: ptx_instructions(ptx),
+        sass: sass_instructions(&sass),
+        registers,
+        stack,
+        spills,
+    })
 }
 
-impl Route<'_> {
-    /// `run` returns the text that the tool of `stage` writes for `stdin` under
-    /// `args`, kept and read back by the cache of the run. The two stages of the
-    /// CUDA toolkit answer through [`Route::measures`] instead, over a cubin file.
-    fn run(&self, stage: Stage, args: &[&str], stdin: &str) -> Result<String, String> {
-        self.tools.run(stage, args, stdin)
-    }
-
-    /// `measures` returns what the two tools of the CUDA toolkit say about `ptx`,
-    /// and `None` when the machine holds no toolkit. Both answers are kept for the
-    /// next run under the same PTX text, the same flags, and the same bytes of the
-    /// tool that wrote it.
-    fn measures(&self, ptx: &str) -> Result<Option<Measures>, String> {
-        let Some(cuda) = self.cuda else {
-            return Ok(None);
-        };
-        let report_inputs: Vec<&str> = PTXAS_FLAGS.iter().copied().chain([ptx]).collect();
-        let sass_inputs: Vec<&str> = [SASS_FLAG, ptx].into();
-        let cache = self.tools.cache;
-        let held = cache
-            .get(Stage::Ptxas, &report_inputs)
-            .zip(cache.get(Stage::Sass, &sass_inputs));
-        let (report, sass) = match held {
-            Some(both) => both,
-            None => {
-                let both = self.assemble(cuda, ptx)?;
-                cache.put(Stage::Ptxas, &report_inputs, &both.0);
-                cache.put(Stage::Sass, &sass_inputs, &both.1);
-                both
-            }
-        };
-        let (registers, stack, spills) = ptxas_report(&report)?;
-        Ok(Some(Measures {
-            ptx: ptx_instructions(ptx),
-            sass: sass_instructions(&sass),
-            registers,
-            stack,
-            spills,
-        }))
-    }
-
-    /// `assemble` runs `ptxas` over `ptx` into a cubin outside the repository, and
-    /// `cuobjdump` over that cubin. It returns the `-v` report `ptxas` wrote and the
-    /// SASS listing of the cubin; both tools answer on standard output, which is why
-    /// neither needs its standard error read. The cubin is a step of the route and
-    /// not a file of the run, so it goes, together with the folder that held it, as
-    /// soon as both tools have read it.
-    fn assemble(&self, cuda: &Cuda, ptx: &str) -> Result<(String, String), String> {
-        let folder = std::env::temp_dir()
-            .join("sort-network-mlir")
-            .join("gpu-cubins");
-        crate::files::make_dir(&folder)?;
-        let cubin = folder.join(format!(
-            "{}-{}.cubin",
-            std::process::id(),
-            fingerprint([ptx])
-        ));
-        let cubin_text = cubin.to_string_lossy().replace('\\', "/");
-        let mut args = PTXAS_FLAGS.to_vec();
-        args.push("-o");
-        args.push(&cubin_text);
-        // The `-` stands for the PTX on standard input, which is where the run
-        // holds it.
-        args.push("-");
-        let began = Instant::now();
-        let report = cuda.run("ptxas", &args, ptx.as_bytes())?;
-        let ptxas_secs = began.elapsed().as_secs_f64();
-        let began = Instant::now();
-        let sass = cuda.run("cuobjdump", &[SASS_FLAG, &cubin_text], b"")?;
-        let sass_secs = began.elapsed().as_secs_f64();
-        self.tools.cache.ran(Stage::Ptxas, ptxas_secs);
-        self.tools.cache.ran(Stage::Sass, sass_secs);
-        let _ = std::fs::remove_file(&cubin);
-        Ok((report, sass))
-    }
+/// `assemble` runs `ptxas` over `ptx` into a cubin outside the repository, and
+/// `cuobjdump` over the cubin. `assemble` returns the `-v` report of `ptxas` and the SASS
+/// listing of the cubin. Both tools answer on standard output, so nothing reads the standard
+/// error of either tool. The cubin is a step of the route and not a file of the run, so
+/// `assemble` removes the cubin as soon as both tools have ended.
+fn assemble(cache: &Cache, cuda: &Cuda, ptx: &str) -> Result<(String, String), String> {
+    let folder = std::env::temp_dir()
+        .join("sort-network-mlir")
+        .join("gpu-cubins");
+    crate::files::make_dir(&folder)?;
+    let cubin = folder.join(format!(
+        "{}-{}.cubin",
+        std::process::id(),
+        fingerprint([ptx])
+    ));
+    let cubin_text = cubin.to_string_lossy().replace('\\', "/");
+    let mut args = PTXAS_FLAGS.to_vec();
+    args.push("-o");
+    args.push(&cubin_text);
+    // The `-` stands for the PTX on standard input, which is where the run
+    // holds the text.
+    args.push("-");
+    let began = Instant::now();
+    let report = cuda.run("ptxas", &args, ptx.as_bytes())?;
+    let ptxas_secs = began.elapsed().as_secs_f64();
+    let began = Instant::now();
+    let sass = cuda.run("cuobjdump", &[SASS_FLAG, &cubin_text], b"")?;
+    let sass_secs = began.elapsed().as_secs_f64();
+    cache.ran(Stage::Ptxas, ptxas_secs);
+    cache.ran(Stage::Sass, sass_secs);
+    let _ = std::fs::remove_file(&cubin);
+    Ok((report, sass))
 }
 
 /// `unwrap_kernel` returns the kernel of the `gpu.module` that `mlir-opt` printed,
@@ -419,15 +370,16 @@ fn table(kernels: &[Kernel]) -> String {
     let cell =
         |value: Option<usize>| value.map_or_else(|| "-".to_string(), |value| value.to_string());
     for kernel in kernels {
+        let length = kernel.function.length();
         let measured = |get: fn(&Measures) -> usize| kernel.measures.as_ref().map(get);
         // Writing to a String cannot fail.
         let _ = writeln!(
             text,
             "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} |",
-            kernel.symbol,
-            kernel.length,
-            kernel.keys_per_thread,
-            kernel.threads,
+            kernel.function.symbol,
+            length,
+            gpu_keys_per_thread(length),
+            gpu_threads_per_array(length),
             cell(measured(|m| m.ptx)),
             cell(measured(|m| m.sass)),
             cell(measured(|m| m.registers)),
@@ -446,13 +398,17 @@ fn table(kernels: &[Kernel]) -> String {
 fn kernel_list(kernels: &[Kernel]) -> String {
     let mut text = banner(MLIR_COMMENT, Some(Origin::MadeFrom(PTX_DIR)));
     text.push_str("gpu_kernels! {\n");
-    for kernel in kernels {
-        let order = kernel.order.word();
+    for Kernel { function, .. } in kernels {
+        let length = function.length();
         // Writing to a String cannot fail.
         let _ = writeln!(
             text,
             "    {}, {}, {}, {}, {};",
-            kernel.symbol, kernel.keys_type, kernel.length, kernel.threads, order,
+            function.symbol,
+            function.element().rust_type(),
+            length,
+            gpu_threads_per_array(length),
+            function.order.word(),
         );
     }
     text.push_str("}\n");
@@ -462,6 +418,7 @@ fn kernel_list(kernels: &[Kernel]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cache::CacheOptions;
     use crate::{fixtures, repository_root};
 
     /// The kernel MLIR one case of the family reaches after the two passes, as
@@ -610,10 +567,7 @@ mod tests {
     /// names the kernel after that function, so the two names are one name.
     #[test]
     fn the_stage_one_of_a_kernel_is_the_multi_form_the_pass_reads() {
-        let function = fixtures::gpus()
-            .iter()
-            .find(|function| function.symbol == "sortnet_gpu_sort_u32_32_asc_sm75_v0_1")
-            .expect("the 32-key unsigned ascending case is a case of the family");
+        let function = fixtures::find(fixtures::gpus(), "sortnet_gpu_sort_u32_32_asc_sm75_v0_1");
         let variant = function.gpu_variant().expect("one network");
         let stage1 = function.stage1_named(variant, catalog::Form::Multi, &function.symbol);
         assert!(
@@ -641,12 +595,7 @@ mod tests {
     #[test]
     fn the_list_names_every_kernel_and_what_the_check_cannot_read_from_the_ptx() {
         let kernels = [Kernel {
-            symbol: "sortnet_gpu_sort_i32_16_desc_sm75_v0_1".to_string(),
-            keys_type: "i32",
-            length: 16,
-            keys_per_thread: 8,
-            threads: 2,
-            order: Order::Descending,
+            function: fixtures::find(fixtures::gpus(), "sortnet_gpu_sort_i32_16_desc_sm75_v0_1"),
             measures: None,
         }];
         assert_eq!(
@@ -660,8 +609,9 @@ mod tests {
     /// Every tool of the route answers for every kernel of the family, and the PTX
     /// of each kernel names the kernel the host loads it by. The plain test run
     /// cannot ask this, because it may run on a machine that holds no LLVM and no
-    /// CUDA toolkit; `cargo test -p xtask --bin xtask -- --ignored` asks it on the
-    /// machine that holds both.
+    /// CUDA toolkit. On the machine that holds both, run
+    /// `cargo test -p xtask -- --ignored every_tool_of_the_route`. The command names the
+    /// test, because another ignored test of xtask rewrites a checked-in file.
     #[test]
     #[ignore = "runs sortnet-opt, mlir-opt, mlir-translate, llc, ptxas and cuobjdump"]
     fn every_tool_of_the_route_answers_for_every_kernel() {
@@ -669,8 +619,13 @@ mod tests {
         let (toolchain, sortnet_opt) =
             crate::generation::tools(&root, None).expect("the toolchain and sortnet-opt stand");
         let cuda = Cuda::find(None);
-        let cache = Cache::off(&toolchain, &sortnet_opt, cuda.as_ref());
-        let written = outputs(&root, &toolchain, &sortnet_opt, &cache, cuda.as_ref())
+        let cache = CacheOptions::OFF.open(&toolchain, &sortnet_opt, cuda.as_ref(), None);
+        let tools = Tools {
+            toolchain: &toolchain,
+            sortnet_opt: &sortnet_opt,
+            cache: &cache,
+        };
+        let written = outputs(&root, &tools, cuda.as_ref())
             .expect("the route answers for every kernel of the family");
         let table = usize::from(cuda.is_some());
         assert_eq!(

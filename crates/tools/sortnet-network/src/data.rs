@@ -92,23 +92,8 @@ const FILE_PREFIXES: [(Kind, &str); 3] = [
     (Kind::Selecting, "select-"),
 ];
 
-/// `file_forms` returns the file names the reader above accepts, in words: for
-/// example `sort-NNN.txt, merge-NNN.txt or select-NNN.txt`. A message that tells
-/// a reader how to name a file takes them from here, so the advice cannot name
-/// fewer forms than the reader reads.
-pub(crate) fn file_forms() -> String {
-    let forms: Vec<String> = FILE_PREFIXES
-        .iter()
-        .map(|(_, prefix)| format!("{prefix}NNN.txt"))
-        .collect();
-    let Some((last, rest)) = forms.split_last() else {
-        return String::new();
-    };
-    if rest.is_empty() {
-        return last.clone();
-    }
-    format!("{} or {}", rest.join(", "), last)
-}
+/// The file names that the reader accepts, in words, for the message of a wrong file name.
+pub(crate) const FILE_FORMS: &str = "sort-NNN.txt, merge-NNN.txt or select-NNN.txt";
 
 /// A written remark is at most this wide behind the `# ` of the line. [`wrap`] breaks a
 /// longer remark at spaces, never inside a word.
@@ -178,11 +163,10 @@ fn name_facts(path: &Path) -> Option<(Kind, u16)> {
             }
             Some(_) => return None,
         };
-        let all_digits = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
-        all_digits
-            .then(|| digits.parse().ok())
-            .flatten()
-            .map(|n| (kind, n))
+        // `parse` also takes a sign.
+        let all_digits = digits.bytes().all(|b| b.is_ascii_digit());
+        let inputs = digits.parse().ok()?;
+        all_digits.then_some((kind, inputs))
     })
 }
 
@@ -198,24 +182,22 @@ pub fn parse(text: &str) -> Result<DataFile, ParseError> {
     let (_, first) = lines.next().unwrap_or((1, ""));
     let header = parse_header(first).ok_or_else(|| at(1)(ParseProblem::Header))?;
 
-    let left = match header.kind {
-        Kind::Sorting | Kind::Plain | Kind::Selecting => None,
+    let mut second = || lines.next().map_or("", |(_, line)| line);
+    let network_of: Box<dyn FnOnce(Network) -> DataNetwork> = match header.kind {
+        Kind::Sorting => Box::new(|network| DataNetwork::Sorting(SortingNetwork::trusted(network))),
+        Kind::Plain => Box::new(DataNetwork::Plain),
         Kind::Merging => {
-            let (_, second) = lines.next().unwrap_or((2, ""));
-            let left =
-                parse_split(second, header.inputs).ok_or_else(|| at(2)(ParseProblem::Split))?;
-            Some(left)
+            let left = parse_split(second(), header.inputs);
+            let left = left.ok_or_else(|| at(2)(ParseProblem::Split))?;
+            Box::new(move |network| DataNetwork::Merging(MergeNetwork::trusted(network, left)))
         }
-    };
-    let outputs = match header.kind {
-        Kind::Sorting | Kind::Plain | Kind::Merging => None,
         Kind::Selecting => {
-            let (_, second) = lines.next().unwrap_or((2, ""));
-            let channels = parse_outputs(second).ok_or_else(|| at(2)(ParseProblem::Outputs))?;
-            Some(
-                select::channels(channels, header.inputs)
-                    .map_err(|_| at(2)(ParseProblem::Outputs))?,
-            )
+            let outputs = parse_outputs(second());
+            let outputs = outputs.and_then(|list| select::channels(list, header.inputs).ok());
+            let outputs = outputs.ok_or_else(|| at(2)(ParseProblem::Outputs))?;
+            Box::new(move |network| {
+                DataNetwork::Selecting(SelectionNetwork::trusted(network, outputs))
+            })
         }
     };
 
@@ -245,20 +227,7 @@ pub fn parse(text: &str) -> Result<DataFile, ParseError> {
         }
     }
 
-    let network = match (header.kind, left, outputs) {
-        (Kind::Sorting, _, _) => DataNetwork::Sorting(SortingNetwork::trusted(network)),
-        (Kind::Merging, Some(left), _) => {
-            DataNetwork::Merging(MergeNetwork::trusted(network, left))
-        }
-        (Kind::Merging, None, _) => unreachable!("a merging header always reads its split line"),
-        (Kind::Selecting, _, Some(outputs)) => {
-            DataNetwork::Selecting(SelectionNetwork::trusted(network, outputs))
-        }
-        (Kind::Selecting, _, None) => {
-            unreachable!("a selection header always reads its channel line")
-        }
-        (Kind::Plain, _, _) => DataNetwork::Plain(network),
-    };
+    let network = network_of(network);
     Ok(DataFile { network, notes })
 }
 
@@ -329,15 +298,9 @@ fn parse_outputs(line: &str) -> Option<Vec<u16>> {
         .strip_suffix(", in any order.")?;
     let (list, rest) = rest.split_once(" hold the ")?;
     let (count, values) = rest.split_once(" largest ")?;
-    (values == "values" && !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| {
-            let channels = list
-                .split(',')
-                .map(|channel| channel.trim().parse().ok())
-                .collect::<Option<Vec<u16>>>()?;
-            (count.parse::<usize>().ok()? == channels.len()).then_some(channels)
-        })
-        .flatten()
+    let channels = list.split(',').map(|channel| channel.trim().parse().ok());
+    let channels: Vec<u16> = channels.collect::<Option<_>>()?;
+    (values == "values" && count == channels.len().to_string()).then_some(channels)
 }
 
 /// `parse_layer` reads a line such as `[(0,2),(1,3)]` into its number pairs.
@@ -429,7 +392,6 @@ pub fn write(file: &DataFile) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::network::Pair;
 
     /// The invariant `wrap` keeps: a line, its `# ` prefix included, never
     /// exceeds the width, and no word is broken.
@@ -442,54 +404,31 @@ mod tests {
         for line in &lines {
             assert!(line.len() <= REMARK_WIDTH, "{line}");
         }
-        assert_eq!(lines.join(" "), note);
-        assert!(
-            lines
-                .iter()
-                .all(|line| line.split(' ').all(|w| w.len() <= REMARK_WIDTH)),
-            "no line breaks a word"
-        );
+        assert_eq!(lines.join(" "), note, "no line breaks a word");
     }
 
+    /// A short remark and an empty remark stay one line. A word alone wider than the line
+    /// stays whole: the width is a target, and breaking a word would garble the remark.
     #[test]
-    fn short_and_empty_remarks_stay_one_line() {
-        assert_eq!(
-            wrap("2 copies of sort-004.txt", REMARK_WIDTH),
-            ["2 copies of sort-004.txt"]
-        );
-        assert_eq!(wrap("", REMARK_WIDTH), [""]);
-        assert_eq!(wrap("   ", REMARK_WIDTH), [""]);
-    }
-
-    /// A word alone wider than the line stays whole: the width is a target,
-    /// and breaking a word would garble the remark.
-    #[test]
-    fn a_word_wider_than_the_line_stays_whole() {
+    fn a_remark_without_a_place_to_break_stays_one_line() {
         let word = "x".repeat(REMARK_WIDTH + 10);
-        assert_eq!(wrap(&word, REMARK_WIDTH), [word.as_str()]);
+        for remark in ["2 copies of sort-004.txt", "", &word] {
+            assert_eq!(wrap(remark, REMARK_WIDTH), [remark]);
+        }
+        assert_eq!(wrap("   ", REMARK_WIDTH), [""]);
     }
 
     /// The advice for a wrong file name names every form `name_facts` accepts,
     /// so a reader is never told to rename a good file to another kind.
     #[test]
     fn the_file_name_advice_names_every_form_the_reader_accepts() {
-        let advice = file_forms();
         for (kind, prefix) in FILE_PREFIXES {
             let form = format!("{prefix}NNN.txt");
-            assert!(advice.contains(&form), "{advice} leaves out {form}");
-            let name = format!("{prefix}004.txt");
-            let stated = name_facts(Path::new(&name));
-            assert_eq!(
-                stated,
-                Some((kind, 4)),
-                "{name} is a form the advice offers"
-            );
+            assert!(FILE_FORMS.contains(&form), "{FILE_FORMS} leaves out {form}");
+            let name = form.replace("NNN", "004");
+            assert_eq!(name_facts(Path::new(&name)), Some((kind, 4)), "{name}");
         }
-        assert!(
-            !file_forms().contains("NNN.txt, NNN.txt"),
-            "a kind without a file of its own is not offered: {}",
-            file_forms()
-        );
+        assert_eq!(FILE_FORMS.matches("NNN").count(), FILE_PREFIXES.len());
     }
 
     /// A second network of a size has the plain name and one lowercase word. The
@@ -506,6 +445,7 @@ mod tests {
             "sort-006-masks-two.txt",
             "sort-006-2masks.txt",
             "sort--masks.txt",
+            "sort-+16.txt",
             "merge-008-masks.txt",
             "select-008-masks.txt",
         ] {
@@ -518,15 +458,10 @@ mod tests {
     /// attribute of a stage-1 file (`docs/design-rules.md` rule 9).
     #[test]
     fn the_line_of_a_layer_reads_back_as_its_pairs() {
-        let pairs = vec![Pair::new(0, 2).unwrap(), Pair::new(1, 3).unwrap()];
-        let layer = Layer::new(4, pairs.clone()).unwrap();
-        assert_eq!(layer_text(&layer), "[(0,2),(1,3)]");
-        assert_eq!(
-            parse_layer(&layer_text(&layer)).unwrap(),
-            pairs
-                .iter()
-                .map(|pair| (pair.lo(), pair.hi()))
-                .collect::<Vec<_>>()
-        );
+        let pairs = vec![(0, 2), (1, 3)];
+        let layer = Layer::new(4, pairs_of(pairs.clone()).unwrap()).unwrap();
+        let text = layer_text(&layer);
+        assert_eq!(text, "[(0,2),(1,3)]");
+        assert_eq!(parse_layer(&text), Some(pairs));
     }
 }

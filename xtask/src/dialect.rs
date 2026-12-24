@@ -13,14 +13,8 @@ use crate::toolchain::run_command;
 /// keeps rebuildable output, `cargo clean` empties it, and git ignores it. The name
 /// of the workspace keeps two worktrees apart when both share one target folder.
 pub(crate) fn build_dir(root: &Path) -> PathBuf {
-    dialect_dir(&crate::target_dir(root), root)
-}
-
-/// `dialect_dir` returns the build folder of the worktree `root` below the target
-/// folder `target`. Taking both folders as arguments leaves the pair testable.
-fn dialect_dir(target: &Path, root: &Path) -> PathBuf {
     let workspace = root.file_name().unwrap_or_default();
-    target.join(format!("dialect-{}", workspace.to_string_lossy()))
+    crate::target_dir(root).join(format!("dialect-{}", workspace.display()))
 }
 
 /// `build` configures the dialect when its build folder has no build files yet,
@@ -64,19 +58,14 @@ fn build_with_powershell(root: &Path, llvm_root: &Path, build_dir: &Path) -> Res
         source = source.display(),
         build = build_dir.display(),
     );
-    run_command(
-        Path::new("powershell"),
-        &[
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &script,
-        ],
-        &[],
-        None,
-    )
-    .map(|_| ())
+    let options = [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        &script,
+    ];
+    run_command(Path::new("powershell"), &options, &[], None).map(|_| ())
 }
 
 /// `build_with_cmake` configures and builds the dialect with no PowerShell between
@@ -86,35 +75,26 @@ fn build_with_powershell(root: &Path, llvm_root: &Path, build_dir: &Path) -> Res
 /// on Windows. Ninja does the build, and `ninja_has_work` has already said it has
 /// work to do.
 fn build_with_cmake(root: &Path, llvm_root: &Path, build_dir: &Path) -> Result<(), String> {
-    let source = root.join("dialect").display().to_string();
+    let cmake = |options: &[&str]| run_command(Path::new("cmake"), options, &[], None);
     let build = build_dir.display().to_string();
-    let bin = llvm_root.join("bin");
-    let clang = bin.join("clang").display().to_string();
-    let clangxx = bin.join("clang++").display().to_string();
-    let cmake_folder = llvm_root.join("lib").join("cmake");
-    let mlir_dir = cmake_folder.join("mlir").display().to_string();
-    let llvm_dir = cmake_folder.join("llvm").display().to_string();
     if !build_dir.join("build.ninja").is_file() {
-        run_command(
-            Path::new("cmake"),
-            &[
-                "-G",
-                "Ninja",
-                "-S",
-                &source,
-                "-B",
-                &build,
-                "-DCMAKE_BUILD_TYPE=Release",
-                &format!("-DCMAKE_C_COMPILER={clang}"),
-                &format!("-DCMAKE_CXX_COMPILER={clangxx}"),
-                &format!("-DMLIR_DIR={mlir_dir}"),
-                &format!("-DLLVM_DIR={llvm_dir}"),
-            ],
-            &[],
-            None,
-        )?;
+        let source = root.join("dialect").display().to_string();
+        let set = |name: &str, place: &str| format!("-D{name}={}", llvm_root.join(place).display());
+        cmake(&[
+            "-G",
+            "Ninja",
+            "-S",
+            &source,
+            "-B",
+            &build,
+            "-DCMAKE_BUILD_TYPE=Release",
+            &set("CMAKE_C_COMPILER", "bin/clang"),
+            &set("CMAKE_CXX_COMPILER", "bin/clang++"),
+            &set("MLIR_DIR", "lib/cmake/mlir"),
+            &set("LLVM_DIR", "lib/cmake/llvm"),
+        ])?;
     }
-    run_command(Path::new("cmake"), &["--build", &build], &[], None).map(|_| ())
+    cmake(&["--build", &build]).map(|_| ())
 }
 
 /// The line Ninja prints when every output of the build folder is newer than
@@ -140,50 +120,18 @@ fn ninja_has_work(build_dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsStr;
 
-    /// A worktree builds in a folder of its own below the target folder, so two
-    /// worktrees that share one target folder never share a CMake cache.
+    /// A worktree builds below the cargo target folder in a folder with the name of the
+    /// worktree, so two worktrees that share one target folder never share a CMake cache,
+    /// and git never sees the build.
     #[test]
     fn every_worktree_builds_below_the_target_folder_in_a_folder_of_its_own() {
-        let target = Path::new("/shared/target");
-        assert_eq!(
-            dialect_dir(target, Path::new("/work/sortnet-mlir")),
-            target.join("dialect-sortnet-mlir")
-        );
-        assert_eq!(
-            dialect_dir(target, Path::new("/work/wt-gpu1")),
-            target.join("dialect-wt-gpu1")
-        );
-    }
-
-    /// The build folder of this worktree is an absolute folder in the cargo target
-    /// folder and carries the name of the worktree, so the entries of the gen cache
-    /// sit beside the build folder and git never sees either one.
-    #[test]
-    fn the_build_folder_of_a_worktree_lies_in_the_target_folder() {
-        let root = crate::repository_root();
-        let workspace = root
-            .file_name()
-            .expect("the repository root is a named folder");
-        let build_dir = build_dir(&root);
-        assert!(
-            build_dir.is_absolute(),
-            "{} is not an absolute folder",
-            build_dir.display()
-        );
-        assert_eq!(
-            build_dir.parent(),
-            Some(crate::target_dir(&root).as_path()),
-            "{} does not sit in the target folder",
-            build_dir.display()
-        );
-        assert_eq!(
-            build_dir.file_name(),
-            Some(OsStr::new(&format!(
-                "dialect-{}",
-                workspace.to_string_lossy()
-            )))
-        );
+        let folder = build_dir(&crate::repository_root());
+        assert!(folder.is_absolute(), "{}", folder.display());
+        for name in ["sortnet-mlir", "wt-gpu1"] {
+            let root = Path::new("/work").join(name);
+            let expected = crate::target_dir(&root).join(format!("dialect-{name}"));
+            assert_eq!(build_dir(&root), expected);
+        }
     }
 }

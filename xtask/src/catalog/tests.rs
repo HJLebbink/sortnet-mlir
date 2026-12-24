@@ -6,18 +6,16 @@ use crate::fixtures;
 /// compared as signed integers.
 #[test]
 fn the_padding_key_sorts_last() {
-    assert_eq!(Element::U32.last_key(Order::Ascending), -1);
-    assert_eq!(Element::U32.last_key(Order::Descending), 0);
-    assert_eq!(Element::I8.last_key(Order::Ascending), 127);
-    assert_eq!(Element::I8.last_key(Order::Descending), -128);
-    assert_eq!(
-        Element::F64.last_key(Order::Ascending),
-        i128::from(i64::MAX)
-    );
-    assert_eq!(
-        Element::F32.last_key(Order::Descending),
-        i128::from(i32::MIN)
-    );
+    for (element, order, key) in [
+        (Element::U32, Order::Ascending, -1),
+        (Element::U32, Order::Descending, 0),
+        (Element::I8, Order::Ascending, 127),
+        (Element::I8, Order::Descending, -128),
+        (Element::F64, Order::Ascending, i128::from(i64::MAX)),
+        (Element::F32, Order::Descending, i128::from(i32::MIN)),
+    ] {
+        assert_eq!(element.last_key(order), key, "{element:?} {order:?}");
+    }
 }
 
 /// Every listing file the run writes is named by one listing of the catalog, and
@@ -29,18 +27,13 @@ fn the_padding_key_sorts_last() {
 /// decisions D11 and D25).
 #[test]
 fn the_map_holds_the_name_of_every_listing_file_the_run_writes() {
-    let mut names = std::collections::BTreeSet::new();
+    let mut names = BTreeSet::new();
     let mut written = 0;
-    for family in fixtures::cpu_families()
-        .into_iter()
-        .chain([fixtures::gpus()])
-    {
+    let families = fixtures::cpu_families().into_iter();
+    for family in families.chain([fixtures::gpus()]) {
         for function in family {
             for feature_set in function.feature_sets() {
                 for form in function.forms(feature_set) {
-                    // The name the generator words for the file of the form: the
-                    // symbol of the form with the feature-set suffix after the
-                    // symbol.
                     let symbol = function.form_symbol(form);
                     let file = crate::generation::listing_name(&symbol, feature_set);
                     let listing = function

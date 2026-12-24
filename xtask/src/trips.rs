@@ -83,15 +83,11 @@ pub(crate) fn row_of(
     let catalog::ListingKind::Sort { element, length } = listing.kind else {
         return None;
     };
-    let of_shown_type = ELEMENTS.contains(&element);
-    if !ships
-        || listing.form != Form::Aligned
-        || listing.order != Order::Ascending
-        || !of_shown_type
-    {
-        return None;
-    }
-    Some(Row {
+    let shown = ships
+        && listing.form == Form::Aligned
+        && listing.order == Order::Ascending
+        && ELEMENTS.contains(&element);
+    shown.then_some(Row {
         element,
         feature_set: listing.feature_set.title,
         size: length,
@@ -106,7 +102,9 @@ pub(crate) fn row_of(
 /// set of listings gives one file (`docs/design-rules.md` rule 8).
 pub(crate) fn table(rows: &[Row]) -> String {
     let mut text = banner(Comment::Html, None) + TABLE_INTRO + TABLE_HEAD;
-    for row in ordered(rows) {
+    let mut rows: Vec<&Row> = rows.iter().collect();
+    rows.sort_by_key(|row| rank(row));
+    for row in rows {
         // Writing to a String cannot fail.
         let _ = writeln!(
             text,
@@ -121,16 +119,7 @@ pub(crate) fn table(rows: &[Row]) -> String {
     text
 }
 
-/// `ordered` returns `rows` in the order of the table: the element type of
-/// [`ELEMENTS`], then the CPU feature set of [`FEATURE_SETS`], then the count of
-/// values.
-fn ordered(rows: &[Row]) -> Vec<&Row> {
-    let mut ordered = rows.iter().collect::<Vec<&Row>>();
-    ordered.sort_by_key(|row| rank(row));
-    ordered
-}
-
-/// `rank` returns the place of `row` in the order of [`ordered`]: the place of the
+/// `rank` returns the place of `row` in the table: the place of the
 /// element type in [`ELEMENTS`], the place of the CPU feature set in [`FEATURE_SETS`],
 /// and the count of values.
 fn rank(row: &Row) -> (usize, usize, u16) {
@@ -151,77 +140,6 @@ mod tests {
     use crate::catalog::{ListingId, ListingKind};
     use crate::generation::FeatureSet;
 
-    /// The cells of a row of [`MEMORY_TRIPS_MD`]: the element type, the CPU feature set,
-    /// the count of values, and the two counts of trips. A row line splits on `|` into
-    /// the five cells with an empty piece in front of the first and behind the last, so the
-    /// first cell of a row is `1` (`docs/design-rules.md` rule 9).
-    const ELEMENT_COLUMN: usize = 1;
-    const FEATURE_SET_COLUMN: usize = 2;
-    const SIZE_COLUMN: usize = 3;
-    const LLVM_COLUMN: usize = 4;
-    const KEPT_COLUMN: usize = 5;
-    const ROW_CELLS: usize = 5;
-
-    /// `rows_of_table` returns the rows of the table in `text`, the text that [`table`]
-    /// wrote. A line that is no row of the table is skipped, so only the table needs to
-    /// stand in the file. A row that names no element type, no CPU feature set, or no
-    /// number is no row, so a reader of an edited file takes no line of prose for a
-    /// listing.
-    fn rows_of_table(text: &str) -> Vec<Row> {
-        let mut rows = Vec::new();
-        for line in text.lines().filter(|line| line.starts_with("| `")) {
-            let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-            if cells.len() != ROW_CELLS + 2 {
-                continue;
-            }
-            let element = Element::ALL
-                .iter()
-                .copied()
-                .find(|element| element.name() == cells[ELEMENT_COLUMN].trim_matches('`'));
-            let feature_set = FEATURE_SETS
-                .iter()
-                .find(|feature_set| feature_set.title == cells[FEATURE_SET_COLUMN])
-                .map(|feature_set| feature_set.title);
-            let (Ok(size), Ok(trips_of_llvm), Ok(trips)) = (
-                cells[SIZE_COLUMN].parse::<u16>(),
-                cells[LLVM_COLUMN].parse::<usize>(),
-                cells[KEPT_COLUMN].parse::<usize>(),
-            ) else {
-                continue;
-            };
-            let (Some(element), Some(feature_set)) = (element, feature_set) else {
-                continue;
-            };
-            rows.push(Row {
-                element,
-                feature_set,
-                size,
-                trips_of_llvm,
-                trips,
-            });
-        }
-        rows
-    }
-
-    /// The AVX-512 row of `size`, with the two counts of trips.
-    fn row(element: Element, feature_set: &FeatureSet, size: u16, llvm: usize, kept: usize) -> Row {
-        Row {
-            element,
-            feature_set: feature_set.title,
-            size,
-            trips_of_llvm: llvm,
-            trips: kept,
-        }
-    }
-
-    /// `set_of` returns the CPU feature set named `name`.
-    fn set_of(name: &str) -> &'static FeatureSet {
-        FEATURE_SETS
-            .iter()
-            .find(|feature_set| feature_set.name == name)
-            .expect("the named CPU feature set exists")
-    }
-
     /// `aligned_sort` returns the aligned listing of an ascending sort of `element` and
     /// `length` values at `feature_set`.
     fn aligned_sort(element: Element, length: u16, feature_set: &'static FeatureSet) -> ListingId {
@@ -233,66 +151,37 @@ mod tests {
         }
     }
 
-    /// The rows that the run writes: two sizes at AVX-512, one at AVX2, and one of
-    /// `u64`, out of the order of the table.
-    fn rows() -> Vec<Row> {
-        let avx512 = set_of("avx512");
-        let avx2 = set_of("avx2");
-        vec![
-            row(Element::U64, avx2, 512, 2_310, 1_980),
-            row(Element::U32, avx512, 128, 12, 6),
-            row(Element::U32, avx2, 512, 1_228, 300),
-            row(Element::U32, avx512, 512, 629, 100),
-        ]
-    }
-
     /// The table holds one row per listing, in the order of the element type, the CPU
-    /// feature set, and the size, and the separator line has the cells of the header
+    /// feature set, and the size, below a header line and a separator line of as many cells
     /// (`docs/design-rules.md` rule 9).
     #[test]
     fn the_trips_table_holds_one_row_per_listing_in_a_fixed_order() {
-        let text = table(&rows());
-        let listing: Vec<&str> = text
-            .lines()
-            .filter(|line| line.starts_with("| `"))
-            .collect();
+        let row = |element, name, size, trips_of_llvm, trips| Row {
+            element,
+            feature_set: FeatureSet::row(name).title,
+            size,
+            trips_of_llvm,
+            trips,
+        };
+        let text = table(&[
+            row(Element::U64, "avx512", 512, 2_310, 1_980),
+            row(Element::U32, "avx512", 128, 12, 6),
+            row(Element::U32, "avx2", 512, 1_228, 300),
+            row(Element::U32, "avx512", 512, 629, 100),
+        ]);
+        let lines: Vec<&str> = text.lines().filter(|line| line.starts_with('|')).collect();
         assert_eq!(
-            listing,
+            lines[2..],
             [
                 "| `u32` | AVX-512 | 128 | 12 | 6 |",
                 "| `u32` | AVX-512 | 512 | 629 | 100 |",
                 "| `u32` | AVX2 | 512 | 1228 | 300 |",
-                "| `u64` | AVX2 | 512 | 2310 | 1980 |",
+                "| `u64` | AVX-512 | 512 | 2310 | 1980 |",
             ]
         );
-        let head: Vec<&str> = text
-            .lines()
-            .filter(|line| line.starts_with("| Element"))
-            .collect();
-        assert_eq!(
-            head[0].matches('|').count(),
-            listing[0].matches('|').count()
-        );
-    }
-
-    /// Reading the table back gives the rows that [`table`] was handed, in the order of
-    /// the table, so a check of the trips can read the file alone.
-    #[test]
-    fn every_row_of_the_trips_table_reads_back() {
-        let mut expected = rows();
-        expected.sort_by_key(rank);
-        assert_eq!(rows_of_table(&table(&rows())), expected);
-    }
-
-    /// A line that is no row of the table, and a row that names no element type, no CPU
-    /// feature set, or no number, answer with no row.
-    #[test]
-    fn a_line_that_is_no_row_of_the_trips_table_answers_with_no_row() {
-        assert!(rows_of_table("The \"Spill\" column counts `u32` listings.\n").is_empty());
-        assert!(rows_of_table("| `u32` | AVX-512 | x | 1 | 1 |\n").is_empty());
-        assert!(rows_of_table("| `zz` | AVX-512 | 32 | 1 | 1 |\n").is_empty());
-        assert!(rows_of_table("| `u32` | PPC | 32 | 1 | 1 |\n").is_empty());
-        assert!(rows_of_table("| `u32` | AVX-512 | 32 | 1 |\n").is_empty());
+        for line in lines {
+            assert_eq!(line.matches('|').count(), 6, "{line}");
+        }
     }
 
     /// Only the plain ascending aligned sort of an element type of [`ELEMENTS`] has a
@@ -300,31 +189,18 @@ mod tests {
     /// element type of no table, or a feature set with no listing of its own.
     #[test]
     fn only_a_plain_ascending_aligned_sort_of_a_shown_type_has_a_row() {
-        let avx512 = set_of("avx512");
+        let avx512 = FeatureSet::row("avx512");
         let listing = aligned_sort(Element::U32, 128, avx512);
-        assert!(row_of(&listing, true, 12, 6).is_some());
-        let descending = ListingId {
-            order: Order::Descending,
-            ..listing.clone()
-        };
-        assert!(row_of(&descending, true, 12, 6).is_none());
-        let multi = ListingId {
-            form: Form::Multi,
-            ..listing.clone()
-        };
-        assert!(row_of(&multi, true, 12, 6).is_none());
-        let f32_sort = aligned_sort(Element::F32, 128, avx512);
-        assert!(row_of(&f32_sort, true, 12, 6).is_none());
-        let selected = ListingId {
-            kind: ListingKind::TopK {
-                element: Element::U32,
-                length: 128,
-                k: 8,
-            },
-            ..listing.clone()
-        };
-        assert!(row_of(&selected, true, 12, 6).is_none());
-        assert!(row_of(&listing, false, 12, 6).is_none());
+        let has_row = |listing: &ListingId, ships| row_of(listing, ships, 12, 6).is_some();
+        assert!(has_row(&listing, true));
+        assert!(!has_row(&listing, false));
+        assert!(!has_row(&aligned_sort(Element::F32, 128, avx512), true));
+        let (element, length, k) = (Element::U32, 128, 8);
+        let mut others = vec![listing.clone(); 3];
+        others[0].order = Order::Descending;
+        others[1].form = Form::Multi;
+        others[2].kind = ListingKind::TopK { element, length, k };
+        assert!(others.iter().all(|other| !has_row(other, true)));
     }
 
     /// The order pass never costs a trip: the kept listing of a row makes as few trips
@@ -335,16 +211,13 @@ mod tests {
         let root = crate::fixtures::root();
         let table = crate::files::read_file(&root.join(MEMORY_TRIPS_MD))
             .unwrap_or_else(|e| panic!("cargo xtask gen wrote no memory trips table: {e}"));
-        for row in rows_of_table(&table) {
-            assert!(
-                row.trips <= row.trips_of_llvm,
-                "{} of {} at {} makes {} trips against {} with the order of LLVM",
-                row.element.name(),
-                row.feature_set,
-                row.size,
-                row.trips,
-                row.trips_of_llvm,
-            );
+        let mut rows = 0;
+        for line in table.lines().filter(|line| line.starts_with("| `")) {
+            let cells = line.trim_matches('|').split('|').skip(3);
+            let trips: Vec<usize> = cells.map(|cell| cell.trim().parse().unwrap()).collect();
+            assert!(trips[1] <= trips[0], "{line}");
+            rows += 1;
         }
+        assert!(rows > 0, "the table holds no row");
     }
 }

@@ -174,6 +174,19 @@ pub(super) fn pick_of(
     }
 }
 
+/// `row_name` returns the name that the tables of a run give the listing of `form` of
+/// `function` at `feature_set`. Each form is a listing with a separate symbol, so the row of
+/// the form names the listing a reader finds under `generated/asm/`. The aligned listing
+/// carries the name of the function.
+fn row_name(function: &catalog::Function, form: Form, feature_set: &'static FeatureSet) -> String {
+    match form {
+        Form::Aligned => function.name_at(feature_set),
+        Form::Pointer | Form::Multi | Form::Parts => {
+            catalog::ListingId::of_form(function, form, feature_set).symbol()
+        }
+    }
+}
+
 /// `choice_row` returns the row of `generated/selection.md` that names the candidates of
 /// `form` of `function` at the feature set and the candidate the run keeps. `kept` is the
 /// index of that candidate, which the row uses where no timing chose. A timing of today's
@@ -185,20 +198,10 @@ pub(super) fn pick_of(
 pub(crate) fn choice_row(
     function: &catalog::Function,
     build: &FeatureSetBuild<'_>,
-    feature_set: &'static FeatureSet,
     form: Form,
     timing: &Timing,
     kept: usize,
 ) -> select::Choice {
-    // A form is a listing of its own with a symbol of its own, so its row names the
-    // listing a reader finds under `generated/asm/`. The aligned listing carries the name
-    // of the function alone.
-    let named = match form {
-        Form::Aligned => function.name_at(feature_set),
-        Form::Pointer | Form::Multi | Form::Parts => {
-            catalog::ListingId::of_form(function, form, feature_set).symbol()
-        }
-    };
     let (candidates, times, kept_row) = match timing {
         Timing::Timed(timed) => {
             let today = build.timed_rows(form);
@@ -240,8 +243,8 @@ pub(crate) fn choice_row(
         }
     };
     select::Choice {
-        function: named,
-        feature_set: feature_set.title,
+        function: row_name(function, form, build.feature_set),
+        feature_set: build.feature_set.title,
         candidates,
         times,
         kept: kept_row,
@@ -262,12 +265,7 @@ pub(crate) fn emit(
     timed: &select::TimedWinners,
 ) -> Lowered {
     let symbol = &function.symbol;
-    let mut outputs = Vec::new();
-    let mut counts = Vec::new();
-    let mut trip_rows = Vec::new();
-    let mut choices = Vec::new();
-    let mut networks = Vec::new();
-    let mut stale = 0;
+    let mut lowered = Lowered::default();
     // The kept listing of every form of every feature set, with the times of the timed
     // rows of the aligned form that chose it. The choice between the two Arm listings
     // reads the listings of two feature sets at once, so it needs both before either of
@@ -276,7 +274,7 @@ pub(crate) fn emit(
     let mut timings: Vec<PerForm<Timing>> = Vec::with_capacity(feature_sets.len());
     for build in feature_sets {
         let timing = PerForm::from_fn(|form| timing_of(timed, symbol, build, form));
-        stale += Form::ALL
+        lowered.stale += Form::ALL
             .iter()
             .filter(|&&form| matches!(timing.get(form), Timing::Stale(_) | Timing::Changed))
             .count();
@@ -302,128 +300,79 @@ pub(crate) fn emit(
     // function (design decision D27). The families below it name a CPU feature set in
     // their symbol, so a listing of one of them stays the listing of the feature set
     // the symbol names.
-    let x86 = match function.family() {
-        catalog::Kind::Sort => BorrowedListing::of(feature_sets, &chosen),
-        // The merge family reads two arrays and answers through a third, and D27
-        // measured its margin between the two listings of a value sort alone; the
-        // borrow stays closed here until the model is read at a merge listing as
-        // well.
-        catalog::Kind::Merge
-        | catalog::Kind::TopK
-        | catalog::Kind::KeyValue
-        | catalog::Kind::StableKeyValue
-        | catalog::Kind::TopKKeyValue
-        | catalog::Kind::GpuSort => None,
-    };
+    //
+    // The merge family reads two arrays and answers through a third, and D27 measured the
+    // margin between the two listings of a value sort alone; the borrow stays closed there
+    // until the model is read at a merge listing as well.
+    let x86 = (function.family() == catalog::Kind::Sort)
+        .then(|| BorrowedListing::of(feature_sets, &chosen))
+        .flatten();
     for (build, (picks, timing)) in feature_sets.iter().zip(chosen.iter().zip(&timings)) {
         let feature_set = build.feature_set;
         let aligned = *picks.get(Form::Aligned);
-        let kept = &build.form(Form::Aligned)[aligned.candidate];
-        networks.push(kept.variant.spec());
-        if build.form(Form::Aligned).len() > 1 {
-            choices.push(choice_row(
-                function,
-                build,
-                feature_set,
-                Form::Aligned,
-                timing.get(Form::Aligned),
-                aligned.candidate,
-            ));
-            // A form that keeps another candidate than the aligned form gets a row of its
-            // own, because the table otherwise names one network per function and feature
-            // set while the package holds two (design decision D22).
-            for form in [Form::Pointer, Form::Multi, Form::Parts] {
-                let of_form = picks.get(form);
-                if of_form.candidate != aligned.candidate && build.form(form).len() > 1 {
-                    choices.push(choice_row(
-                        function,
-                        build,
-                        feature_set,
-                        form,
-                        timing.get(form),
-                        of_form.candidate,
-                    ));
-                }
-            }
-        }
+        let networks = build.form(Form::Aligned);
+        lowered
+            .networks
+            .push(networks[aligned.candidate].variant.spec());
         // The AVX-512 feature set sorts with the AVX2 listing when the model makes
         // that code the cheaper of the two (design decision D27).
         let borrowed = x86.as_ref().filter(|borrow| {
             borrow.borrowed && delegation(feature_set, StandsIn::Rename).is_some()
         });
-        let aligned_id = catalog::ListingId::of_form(function, Form::Aligned, feature_set);
-        let (own_built, own_listing) = build
-            .listing(aligned, Form::Aligned)
-            .expect("every function has the aligned form");
-        // The listing that the feature set runs, which is the AVX2 listing of the
-        // function at the AVX-512 feature set when the model makes that code the cheaper
-        // of the two (design decision D27).
-        let (shipped, shipped_listing) =
-            borrowed.map_or((own_built, own_listing), |borrow| borrow.plain);
-        let ships = arm.ships(feature_set, Form::Aligned);
-        let (files, row) = form_files(
-            &aligned_id,
-            &function.name_at(feature_set),
-            shipped,
-            shipped_listing,
-            aligned.align,
-            ships,
-        );
-        outputs.extend(files);
-        counts.push(match borrowed {
-            Some(_) => row.standing_in(StandsIn::Rename),
-            None => row,
-        });
-        // The aligned listing of a plain sort is the listing whose trips the table of
-        // memory trips records, both with the order of LLVM and with the order that the
-        // search of the order pass found (design decision D5).
-        if let Some(trip) = crate::trips::row_of(
-            &aligned_id,
-            ships,
-            shipped.trips_without_order(),
-            shipped_listing.trips,
-        ) {
-            trip_rows.push(trip);
-        }
-        for form in [Form::Pointer, Form::Multi, Form::Parts] {
+        for form in Form::ALL {
             let pick = *picks.get(form);
             let Some(own) = build.listing(pick, form) else {
                 continue;
             };
-            let (built, listing) = borrowed
-                .filter(|_| form == Form::Multi)
-                .and_then(|borrow| borrow.multi)
-                .unwrap_or(own);
+            // A form that keeps another candidate than the aligned form gets a row of its
+            // own, because the table otherwise names one network per function and feature
+            // set while the package holds two (design decision D22).
+            let another = form == Form::Aligned || pick.candidate != aligned.candidate;
+            if another && networks.len() > 1 && build.form(form).len() > 1 {
+                let row = choice_row(function, build, form, timing.get(form), pick.candidate);
+                lowered.choices.push(row);
+            }
+            let lent = borrowed.and_then(|borrow| match form {
+                Form::Aligned => Some(borrow.plain),
+                Form::Multi => borrow.multi,
+                Form::Pointer | Form::Parts => None,
+            });
+            let (built, listing) = lent.unwrap_or(own);
             let id = catalog::ListingId::of_form(function, form, feature_set);
             let ships = arm.ships(feature_set, form);
-            let (files, row) = form_files(&id, &id.symbol(), built, listing, pick.align, ships);
-            outputs.extend(files);
+            let name = row_name(function, form, feature_set);
+            let (files, mut row) = form_files(&id, &name, built, listing, pick.align, ships);
+            lowered.outputs.extend(files);
+            if form == Form::Aligned {
+                if borrowed.is_some() {
+                    row = row.standing_in(StandsIn::Rename);
+                }
+                // The aligned listing of a plain sort is the listing whose trips the table of
+                // memory trips records, both with the order of LLVM and with the order that the
+                // search of the order pass found (design decision D5).
+                let trips = built.trips_without_order();
+                let row = crate::trips::row_of(&id, ships, trips, listing.trips);
+                lowered.trips.extend(row);
+            }
             // The multi listing sorts its arrays inside a loop, so the instruction counts
             // of one call say nothing about it: `generated/instruction-counts.md` keeps no
             // row for the form (design decision D17).
             if form != Form::Multi {
-                counts.push(row);
+                lowered.counts.push(row);
             }
         }
     }
-    choices.extend(arm.choices(symbol, &function.form_symbol(Form::Multi)));
+    let of_arm = arm.choices(symbol, &function.form_symbol(Form::Multi));
+    lowered.choices.extend(of_arm);
     if let Some(borrow) = x86.filter(|borrow| !borrow.same_code) {
         // The row compares the two listings a function has across the x86 feature
         // sets and names the function by its symbol, as the row of the two Arm
         // listings does: neither names one listing.
-        choices.push(borrow.delegate.choice(
+        lowered.choices.push(borrow.delegate.choice(
             symbol,
             [borrow.own.cycles, borrow.plain.1.cycles],
             borrow.borrowed,
         ));
     }
-    Lowered {
-        outputs,
-        written: Vec::new(),
-        counts,
-        trips: trip_rows,
-        networks,
-        choices,
-        stale,
-    }
+    lowered
 }

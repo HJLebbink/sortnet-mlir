@@ -241,11 +241,11 @@ fn fetch_through(
         download(&digest.url(), &archive)?;
     }
     let unpacked = root.join(UNPACKED);
-    if unpacked.is_dir() {
-        files::remove_dir(&unpacked)?;
-    }
+    files::remove_if_there(&unpacked)?;
     files::make_dir(&unpacked)?;
-    let checked = tar(&["-xzf", &name, "-C", &crate::shown(&unpacked)], archives)
+    // `-m` gives every file the time of the fetch. Cargo reruns a build script only for a file
+    // that is newer than the last run of the script, and the archive holds older times.
+    let checked = tar(&["-xzmf", &name, "-C", &crate::shown(&unpacked)], archives)
         .and_then(|()| Digest::of_folder(&unpacked.join(GENERATED)))
         .and_then(|found| {
             if found == digest {
@@ -263,9 +263,7 @@ fn fetch_through(
              generated/ is unchanged. Run cargo xtask fetch again."
         ));
     }
-    if generated.is_dir() {
-        files::remove_dir(&generated)?;
-    }
+    files::remove_if_there(&generated)?;
     files::rename(&unpacked.join(GENERATED), &generated)?;
     files::remove_dir(&unpacked)?;
     Ok(Fetched::Replaced)
@@ -318,6 +316,9 @@ pub(crate) fn warn_when_unpublished(root: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
+    use std::time::{Duration, SystemTime};
+
     use super::*;
     use crate::fixtures::temp_folder;
 
@@ -428,6 +429,25 @@ mod tests {
         );
         assert_eq!(digest(&root), packed);
         assert!(!root.join(UNPACKED).exists());
+        files::remove_dir(&root).unwrap();
+    }
+
+    /// A fetched file carries the time of the fetch and not the time of the packed file, so cargo
+    /// reruns the build scripts that ran before the fetch.
+    #[test]
+    fn a_fetched_file_is_newer_than_the_packed_file() {
+        let root = repository("times");
+        let archives = root.join("archives");
+        let listing = root.join(GENERATED).join(FILES[0].0);
+        let packed = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        let file = File::options().write(true).open(&listing).unwrap();
+        file.set_modified(packed).unwrap();
+        drop(file);
+        pack_into(&root, &archives).unwrap();
+        files::remove_dir(&root.join(GENERATED)).unwrap();
+        fetch_through(&root, &archives, no_download).unwrap();
+        let fetched = std::fs::metadata(&listing).unwrap().modified().unwrap();
+        assert!(fetched > packed, "{fetched:?}");
         files::remove_dir(&root).unwrap();
     }
 

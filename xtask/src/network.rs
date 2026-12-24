@@ -144,6 +144,17 @@ struct Out {
     out: Option<PathBuf>,
 }
 
+impl Out {
+    /// `write` writes `text` to the file of the flag, or to stdout.
+    fn write(&self, text: &str) -> Result<(), String> {
+        if let Some(path) = &self.out {
+            return crate::files::write_file(text, path);
+        }
+        print!("{text}");
+        Ok(())
+    }
+}
+
 #[derive(Args)]
 pub(crate) struct Parallel {
     /// The network file to copy. Without it, or with -, the network comes from
@@ -262,7 +273,7 @@ fn parallel(args: &Parallel) -> Result<(), String> {
         ),
     };
     let note = format!("{n} copies of {}, {placement}.", file_name(&input));
-    emit(args.out.out.as_deref(), DataNetwork::Plain(composed), note)
+    emit(&args.out, DataNetwork::Plain(composed), note)
 }
 
 /// `merge_split` replaces every compare of a network with a merge of two
@@ -288,7 +299,7 @@ fn merge_split(args: &MergeSplit) -> Result<(), String> {
         merge.left(),
         merge.left(),
     );
-    emit(args.out.out.as_deref(), DataNetwork::Plain(split), note)
+    emit(&args.out, DataNetwork::Plain(split), note)
 }
 
 /// `serial` runs networks one after another on the same inputs.
@@ -305,7 +316,7 @@ fn serial(args: &Serial) -> Result<(), String> {
     }
     let names: Vec<String> = args.files.iter().map(|path| file_name(path)).collect();
     let note = format!("{}, one after another.", names.join(", then "));
-    emit(args.out.out.as_deref(), DataNetwork::Plain(joined), note)
+    emit(&args.out, DataNetwork::Plain(joined), note)
 }
 
 /// `matrix` builds the matrix network of the columns in `FILE` over the lanes
@@ -328,7 +339,7 @@ fn matrix(args: &Matrix) -> Result<(), String> {
         columns.network().inputs(),
         file_name(&input),
     );
-    emit(args.out.out.as_deref(), DataNetwork::Sorting(sorting), note)
+    emit(&args.out, DataNetwork::Sorting(sorting), note)
 }
 
 /// `batcher` builds Batcher's odd-even merge of two sorted parts. The
@@ -336,14 +347,14 @@ fn matrix(args: &Matrix) -> Result<(), String> {
 fn batcher(args: &Batcher) -> Result<(), String> {
     let (left, right) = (args.left, args.right);
     let merging = MergeNetwork::batcher(left, right)
-        .map_err(|e| format!("batcher of {} and {} inputs: {e}", left.get(), right.get()))?;
+        .map_err(|e| format!("batcher of {left} and {right} inputs: {e}"))?;
     let part = |inputs: u16| format!("{inputs} input{}", if inputs == 1 { "" } else { "s" });
     let note = format!(
         "Batcher's odd-even merge of a sorted part of {} and a sorted part of {} after it.",
         part(left.get()),
         part(right.get()),
     );
-    emit(args.out.out.as_deref(), DataNetwork::Merging(merging), note)
+    emit(&args.out, DataNetwork::Merging(merging), note)
 }
 
 /// `select` builds the network that moves the largest values of a matrix of
@@ -355,28 +366,14 @@ fn select(root: &Path, args: &Select) -> Result<(), String> {
     let selection = crate::catalog::read_sorter(&root.join(&file))?
         .selection(registers, lanes)
         .map_err(|e| format!("{file}: {e}"))?;
-    let channels = selection
-        .outputs()
-        .iter()
-        .map(|channel| channel.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
+    let channels: Vec<String> = selection.outputs().iter().map(u16::to_string).collect();
     let note = format!(
-        "Selection of the {} largest of {} registers x {} lanes, the values of one register in \
-         its {} lanes. The largest values come out in any order on channels {}, the {} highest \
-         lanes of the last register.",
-        top.get(),
-        registers.get(),
-        lanes.get(),
-        lanes.get(),
-        channels,
-        top.get(),
+        "Selection of the {top} largest of {registers} registers x {lanes} lanes, the values of one \
+         register in its {lanes} lanes. The largest values come out in any order on channels {}, \
+         the {top} highest lanes of the last register.",
+        channels.join(","),
     );
-    emit(
-        args.out.out.as_deref(),
-        DataNetwork::Selecting(selection),
-        note,
-    )
+    emit(&args.out, DataNetwork::Selecting(selection), note)
 }
 
 /// `fewer_masks` gives the layers of a sorting network as few different select
@@ -399,11 +396,7 @@ fn fewer_masks(args: &FewerMasks) -> Result<(), String> {
         found.masks_after, found.masks_before, found.added
     );
     eprintln!("{}: {census}", file_name(&input));
-    emit(
-        args.out.out.as_deref(),
-        DataNetwork::Sorting(found.network),
-        census,
-    )
+    emit(&args.out, DataNetwork::Sorting(found.network), census)
 }
 
 /// `draw` writes a network as an SVG image.
@@ -422,13 +415,7 @@ fn draw(args: &Draw) -> Result<(), String> {
         .collect();
     let image = sortnet_draw::draw_layers(&layers, wires)
         .map_err(|e| format!("{}: {e}", input.display()))?;
-    match args.out.out.as_deref() {
-        Some(path) => crate::files::write_file(&image, path),
-        None => {
-            print!("{image}");
-            Ok(())
-        }
-    }
+    args.out.write(&image)
 }
 
 /// `read` reads the network at `path`, of any kind. The name `-` reads
@@ -454,18 +441,9 @@ fn file_name(path: &Path) -> String {
 /// `emit` writes `network` with `note` as a network file to `out`, or to
 /// stdout. The header states the promise that the type of `network` carries,
 /// and the writer wraps the remark to the file's line width.
-fn emit(out: Option<&Path>, network: DataNetwork, note: String) -> Result<(), String> {
-    let text = data::write(&DataFile {
-        network,
-        notes: vec![note],
-    });
-    match out {
-        Some(path) => crate::files::write_file(text, path),
-        None => {
-            print!("{text}");
-            Ok(())
-        }
-    }
+fn emit(out: &Out, network: DataNetwork, note: String) -> Result<(), String> {
+    let notes = vec![note];
+    out.write(&data::write(&DataFile { network, notes }))
 }
 
 #[cfg(test)]
@@ -473,24 +451,29 @@ mod tests {
     use super::*;
     use crate::repository_root;
 
-    fn out(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join("xtask-network");
-        std::fs::create_dir_all(&dir).expect("the temporary folder can be made");
-        dir.join(name)
+    /// `file` returns the file that `command` writes to a temporary file named `name`. The
+    /// remark of the file starts with `note`.
+    fn file(
+        name: &str,
+        note: &str,
+        command: impl FnOnce(Out) -> Result<(), String>,
+    ) -> DataNetwork {
+        let out = crate::fixtures::temp_folder("xtask-network", name).join(name);
+        command(Out {
+            out: Some(out.clone()),
+        })
+        .expect("the command writes its file");
+        let file = data::read(&out).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(file.notes[0].starts_with(note), "{:?}", file.notes);
+        file.network
     }
 
-    fn data(name: &str) -> PathBuf {
-        repository_root().join("data").join(name)
+    fn data(name: &str) -> Option<PathBuf> {
+        Some(repository_root().join("data").join(name))
     }
 
     fn count(inputs: u16) -> NonZeroU16 {
         NonZeroU16::new(inputs).expect("a positive number of inputs")
-    }
-
-    fn out_arg(path: &Path) -> Out {
-        Out {
-            out: Some(path.to_path_buf()),
-        }
     }
 
     /// The remark of a composed network names the network it read. A piped
@@ -505,101 +488,66 @@ mod tests {
     /// registers of sixteen lanes make, so it reads back as `sort-064.txt` does.
     #[test]
     fn matrix_writes_a_file_that_reads_back_as_a_sorting_network() {
-        let out = out("sort-064.txt");
-        matrix(&Matrix {
-            file: Some(data("sort-004.txt")),
-            lanes: count(16),
-            out: out_arg(&out),
-        })
-        .expect("the matrix command writes its file");
-        let file = data::read(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
-        let DataNetwork::Sorting(sorting) = file.network else {
-            panic!("{} does not read back as a sorting network", out.display());
+        let note = "Matrix sort of 4 registers x 16 lanes";
+        let network = file("sort-064.txt", note, |out| {
+            matrix(&Matrix {
+                file: data("sort-004.txt"),
+                lanes: count(16),
+                out,
+            })
+        });
+        let DataNetwork::Sorting(sorting) = network else {
+            panic!("the file does not read back as a sorting network");
         };
         assert_eq!(sorting.network().inputs(), 64);
-        assert!(
-            file.notes
-                .iter()
-                .any(|note| note.starts_with("Matrix sort of 4 registers x 16 lanes")),
-            "the note does not name the matrix shape: {:?}",
-            file.notes
-        );
     }
 
     #[test]
     fn batcher_writes_a_file_that_reads_back_as_the_same_merge() {
-        let out = out("merge-024.txt");
-        batcher(&Batcher {
-            left: count(9),
-            right: count(15),
-            out: out_arg(&out),
-        })
-        .expect("the batcher command writes its file");
-        let file = data::read(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
-        let DataNetwork::Merging(merging) = file.network else {
-            panic!("{} does not read back as a merging network", out.display());
+        let note = "Batcher's odd-even merge of a sorted part of 9";
+        let (left, right) = (count(9), count(15));
+        let network = file("merge-024.txt", note, |out| {
+            batcher(&Batcher { left, right, out })
+        });
+        let DataNetwork::Merging(merging) = network else {
+            panic!("the file does not read back as a merging network");
         };
-        assert_eq!(
-            merging,
-            MergeNetwork::batcher(count(9), count(15)).expect("9 + 15")
-        );
-        assert_eq!(merging.left(), 9);
-        assert_eq!(merging.right(), 15);
-        assert!(
-            file.notes
-                .iter()
-                .any(|note| note.starts_with("Batcher's odd-even merge of a sorted part of 9")),
-            "the note does not name the construction: {:?}",
-            file.notes
-        );
+        assert_eq!(merging, MergeNetwork::batcher(left, right).unwrap());
+        assert_eq!((merging.left(), merging.right()), (9, 15));
     }
 
     #[test]
     fn select_writes_a_file_that_reads_back_as_the_same_selection() {
-        let out = out("select-512.txt");
-        select(
-            &repository_root(),
-            &Select {
+        let note = "Selection of the 8 largest of 32 registers";
+        let network = file("select-512.txt", note, |out| {
+            let args = Select {
                 registers: count(32),
                 lanes: count(16),
                 top: count(8),
-                out: out_arg(&out),
-            },
-        )
-        .expect("the select command writes its file");
-        let file = data::read(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
-        let DataNetwork::Selecting(selection) = file.network else {
-            panic!(
-                "{} does not read back as a selection network",
-                out.display()
-            );
+                out,
+            };
+            select(&repository_root(), &args)
+        });
+        let DataNetwork::Selecting(selection) = network else {
+            panic!("the file does not read back as a selection network");
         };
         assert_eq!(selection.network().inputs(), 512);
         assert_eq!(selection.top(), 8);
-        assert_eq!(
-            selection.outputs(),
-            [504, 505, 506, 507, 508, 509, 510, 511]
-        );
-        assert!(
-            file.notes
-                .iter()
-                .any(|note| note.starts_with("Selection of the 8 largest of 32 registers")),
-            "the note does not name the construction: {:?}",
-            file.notes
-        );
+        let outputs: Vec<u16> = (504..512).collect();
+        assert_eq!(selection.outputs(), outputs);
     }
-
     #[test]
     fn draw_writes_one_wire_per_input_and_one_line_per_compare() {
-        let out = out("sort-016.svg");
+        let out = crate::fixtures::temp_folder("xtask-network", "draw").join("sort-016.svg");
         draw(&Draw {
-            file: Some(data("sort-016.txt")),
+            file: data("sort-016.txt"),
             lanes: None,
-            out: out_arg(&out),
+            out: Out {
+                out: Some(out.clone()),
+            },
         })
         .expect("the draw command writes its file");
-        let image =
-            std::fs::read_to_string(&out).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
+        let image = crate::files::read_file(&out).expect("the image is there");
         assert!(
             image.starts_with("<?xml version='1.0' encoding='utf-8'?><!DOCTYPE svg><svg "),
             "{image}"

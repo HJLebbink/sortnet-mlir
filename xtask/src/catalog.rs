@@ -740,7 +740,7 @@ impl ListingKind {
     /// `words` returns the whole name of one listing of the kind but for the CPU
     /// feature set of the listing: the family word, the types, the size, the order
     /// `order` and the word of `form`. [`ListingId::stem`] adds the feature set, and
-    /// [`Function::named`] builds the symbol of a function from the words of one
+    /// [`Function::symbol_of`] builds the symbol of a function from the words of one
     /// listing too.
     fn words(&self, order: Order, form: Form) -> String {
         let element = self.element().name();
@@ -972,8 +972,11 @@ impl Function {
     /// `base` returns the function that `kind` and `order` describe: the function is
     /// built at `feature_sets` and answers from `candidates`. The flag says whether
     /// the function holds the two extra forms of design decisions D21 and D17.
-    /// [`Function::named`] words the symbol and the Rust method of the function from
-    /// the kind, so every family names the listings of the family in one way.
+    ///
+    /// The symbol and the Rust method are the words of [`ListingKind::words`] for the
+    /// aligned form. The method of a key-value function starts with `sort_` and names the
+    /// order only when the sort is descending: the plain name of a pair and a count is the
+    /// ascending sort of the pair.
     fn base(
         kind: ListingKind,
         order: Order,
@@ -981,9 +984,17 @@ impl Function {
         feature_sets: Vec<&'static FeatureSet>,
         candidates: Vec<Arc<[Variant]>>,
     ) -> Function {
-        let (symbol, method) = Function::named(&kind, order, &feature_sets);
+        let words = kind.words(order, Form::Aligned);
+        let words = words
+            .strip_prefix("sortnet_")
+            .expect("every listing name starts with the project's prefix");
+        let method = if matches!(kind.family(), Kind::KeyValue | Kind::StableKeyValue) {
+            format!("sort_{}", words.trim_end_matches("_asc"))
+        } else {
+            words.to_string()
+        };
         Function {
-            symbol,
+            symbol: Function::symbol_of(&kind, order, Form::Aligned, &feature_sets),
             method,
             order,
             kind,
@@ -993,32 +1004,6 @@ impl Function {
             candidates,
             own_forms: None,
         }
-    }
-
-    /// `named` returns the symbol and the Rust method of a function of `kind` and
-    /// `order` whose listings stand at `feature_sets`. Both are the words of
-    /// [`ListingKind::words`] for the aligned form, with the CPU feature set after the
-    /// words for the two selection families whose function holds the listing of the
-    /// function at one feature set alone. Design decision D24 named the family that
-    /// way, because every function of the family holds one feature set. A function of
-    /// the two Arm feature sets holds one shape at the two Arm feature sets, so the
-    /// symbol of the function names neither Arm feature set, and
-    /// [`crate::generation::listing_name`] adds the feature set that each of the two
-    /// listings of the function stands at.
-    fn named(
-        kind: &ListingKind,
-        order: Order,
-        feature_sets: &[&'static FeatureSet],
-    ) -> (String, String) {
-        let method = kind
-            .words(order, Form::Aligned)
-            .strip_prefix("sortnet_")
-            .expect("every listing name starts with the project's prefix")
-            .to_string();
-        (
-            Function::symbol_of(kind, order, Form::Aligned, feature_sets),
-            method,
-        )
     }
 
     /// `symbol_of` returns the name the listing of `form` of a function of `kind` and
@@ -1081,9 +1066,9 @@ impl Function {
     /// family needs. The constructor of the family is the only thing that fills the
     /// type in, so the answer of [`Function::carried`] is never empty for a function
     /// built there.
-    fn carried_type(&self) -> Element {
+    pub(crate) fn carried_type(&self) -> Element {
         self.carried()
-            .expect("a stable key-value function names the type of its values")
+            .expect("a key-value function names the type of the values")
     }
 
     /// `part` returns the count of values of each of the two sorted arrays a merge

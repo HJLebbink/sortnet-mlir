@@ -22,7 +22,8 @@ use crate::{
 };
 
 use crate::generation::{
-    Built, FeatureSet, Listing, Rustfmt, StandsIn, Tools, VERSION, calling_row, with_own_listings,
+    Built, FEATURE_SETS, FeatureSet, Listing, StandsIn, Tools, VERSION, calling_row,
+    formatted_files, with_own_listings,
 };
 
 /// The one folder that holds every generated file.
@@ -36,104 +37,6 @@ pub(crate) const ASM_DIR: &str = "generated/asm";
 
 /// The folder of the generated Rust files.
 pub(crate) const RUST_DIR: &str = "generated/rust";
-
-/// One line per function, included by the execution checks and the benchmark.
-const SORT_FUNCTIONS_RS: &str = "generated/rust/sort_functions.rs";
-
-/// One line per multi function, included by the execution checks.
-const MULTI_FUNCTIONS_RS: &str = "generated/rust/multi_functions.rs";
-
-/// One line per function of the drop-in sort, included by the check that no
-/// masked listing moves a value outside the slice (design decision D21).
-const DROP_IN_FUNCTIONS_RS: &str = "generated/rust/drop_in_functions.rs";
-
-/// One line per function of the top-k family of design decision D24, included by
-/// the check that each answers with the largest values of its array.
-const TOPK_FUNCTIONS_RS: &str = "generated/rust/topk_functions.rs";
-
-/// One line per function of the same family that answers with the smallest values
-/// of its array, included by the check of those forms.
-const TOPK_SMALLEST_FUNCTIONS_RS: &str = "generated/rust/topk_smallest_functions.rs";
-
-/// One line per function of the top-k family that has the pointer form of design
-/// decision D21, included by the check that the masked listing answers from the
-/// values it is given and reads no byte beside them.
-const TOPK_POINTER_FUNCTIONS_RS: &str = "generated/rust/topk_pointer_functions.rs";
-
-/// One line per function of the top-k family that has the multi form of design
-/// decision D17, included by the check of that form.
-const TOPK_MULTI_FUNCTIONS_RS: &str = "generated/rust/topk_multi_functions.rs";
-
-/// The list the execution checks of the key-value family of design decision D18
-/// include, one line per function that sorts integer keys. The benchmark reads
-/// this list too, because its row beside a listing sorts `(key, value)` pairs with
-/// Rust, which needs keys that are `Ord`.
-const KV_FUNCTIONS_RS: &str = "generated/rust/kv_functions.rs";
-
-/// The list the execution checks of the same family include for the functions that
-/// sort float keys, one line per function (design decisions D18 and D3).
-const KV_FLOAT_FUNCTIONS_RS: &str = "generated/rust/kv_float_functions.rs";
-
-/// The list the stability checks of the stable key-value family include, one line per
-/// function (design decision D18). The release holds no listing of the family, so no
-/// package copies this file (design decision D25).
-const KVS_FUNCTIONS_RS: &str = "generated/rust/kvs_functions.rs";
-
-/// The list the execution checks of the two extra forms of the key-value family
-/// include, one line per function whose pointer form and multi form the run builds
-/// (design decisions D17, D18 and D21).
-const KV_FORM_FUNCTIONS_RS: &str = "generated/rust/kv_form_functions.rs";
-
-/// The list the execution checks of the top-k family that carries values include,
-/// one line per function that answers with the `k` largest keys (design decisions D24
-/// and D18).
-const TOPK_KV_FUNCTIONS_RS: &str = "generated/rust/topk_kv_functions.rs";
-
-/// The list the execution checks of the same family include for the functions that
-/// answer with the `k` smallest keys, one line per function.
-const TOPK_KV_SMALLEST_FUNCTIONS_RS: &str = "generated/rust/topk_kv_smallest_functions.rs";
-
-/// The list the execution checks of the merge family include, one line per function
-/// that merges two sorted arrays into the array of the caller's own.
-const MERGE_FUNCTIONS_RS: &str = "generated/rust/merge_functions.rs";
-
-/// The dispatchers of the drop-in sort, included by `crates/sort-functions/sortnet-mlir`.
-pub(crate) const DISPATCH_RS: &str = "generated/rust/dispatch.rs";
-
-/// The element types of the drop-in sort, one per line of the `element_sort!`
-/// call `crates/sort-functions/sortnet-mlir/src/dropin.rs` includes, each beside the dispatcher and
-/// the reference sort of its type, and the largest length a listing holds (design
-/// decision D21).
-pub(crate) const DISPATCH_STUB_RS: &str = "generated/rust/dispatch_stub.rs";
-
-/// One entry per element type and size of the drop-in sort of a CPU feature set without a
-/// masked move, included by `crates/sort-functions/sortnet-mlir/src/padded.rs` (design
-/// decision D21).
-pub(crate) const PADDED_SORTS_RS: &str = "generated/rust/padded_sorts.rs";
-
-/// One line per element type and size that an arm of the drop-in dispatchers calls,
-/// included by the check that the masked listings of the run are exactly those
-/// (`crates/sort-functions/sortnet-mlir/tests/listings.rs`, design decisions D21 and D25).
-const DROP_IN_CALLS_RS: &str = "generated/rust/drop_in_calls.rs";
-
-/// The dispatchers of the key-value drop-in sort of design decision D21, which the key
-/// and the value beside it go to together. `crates/sort-functions/sortnet-mlir/src/kvdropin.rs` includes the
-/// file as its `kv_dispatch` module.
-pub(crate) const KV_DISPATCH_RS: &str = "generated/rust/kv_dispatch.rs";
-
-/// The pairs of the key-value drop-in sort, one per line of the `sort_kv_pairs!` call
-/// `crates/sort-functions/sortnet-mlir/src/kvdropin.rs` includes, each beside its dispatcher, the compare that
-/// orders its keys and the two keys that sort last (design decision D21).
-pub(crate) const KV_DISPATCH_STUB_RS: &str = "generated/rust/kv_dispatch_stub.rs";
-
-/// The two arrays of CPU feature set names, one per instruction-set family, which
-/// the checks of the listings walk folder by folder
-/// (`crates/sort-functions/sortnet-mlir/tests/listings.rs`).
-const FEATURE_SET_NAMES_RS: &str = "generated/rust/feature_set_names.rs";
-
-/// The table of CPU feature sets that `sortnet_testkit::offer_at!` reads, one arm per
-/// row of [`FEATURE_SETS`] (`crates/tools/sortnet-testkit/src/offer.rs`).
-const OFFER_TABLE_RS: &str = "generated/rust/offer_table.rs";
 
 /// The version that wrote the files beside it, on one line. Every build script
 /// that copies a generated file compares that line with its own crate version.
@@ -155,13 +58,6 @@ pub(crate) const CANDIDATES_S: &str = "generated/select/candidates.s";
 /// [`crate::search`] writes beside that file around a run that times, and empties
 /// again (design decision D22).
 pub(crate) const CANDIDATES_RS: &str = "generated/select/candidates.rs";
-
-/// `feature_set_bindings_rs` returns the path of the bindings file of one CPU feature set:
-/// the declarations of its listings and the methods of its token, which the crate
-/// of that feature set copies with its build script (design decision D20).
-fn feature_set_bindings_rs(feature_set: &FeatureSet) -> PathBuf {
-    Path::new(RUST_DIR).join(format!("{}.rs", feature_set.name))
-}
 
 /// `version_file` returns the text of [`VERSION_TXT`]: the version of the run on
 /// one line and nothing else. A build script that copies a generated file reads
@@ -393,6 +289,36 @@ pub(crate) fn write_stages(
     Ok(lowered)
 }
 
+/// `rust_file` returns the path of the generated Rust file `name` beside the text of the file.
+fn rust_file((name, text): (&'static str, String)) -> (PathBuf, String) {
+    (Path::new(RUST_DIR).join(format!("{name}.rs")), text)
+}
+
+/// `crate_files` returns the generated Rust files that the sort crates compile, before
+/// rustfmt: the bindings of each feature set of `feature_sets`, the two dispatchers of the
+/// drop-in sort with the two element lists, and the sizes of the padded drop-in sorts. The
+/// module [`crate::bindings`] describes each file. The files declare the listings that `scope`
+/// holds, so a package declares exactly the listings that the package carries (design decision
+/// D25).
+pub(crate) fn crate_files(
+    functions: &[catalog::Function],
+    feature_sets: impl Iterator<Item = &'static FeatureSet>,
+    scope: Scope,
+) -> Vec<(PathBuf, String)> {
+    let plan = scope.plan();
+    feature_sets
+        .map(|set| (set.name, bindings::feature_set_rs(functions, set, scope)))
+        .chain([
+            ("dispatch", bindings::dispatch_rs(functions, plan)),
+            ("dispatch_stub", bindings::dispatch_stub_rs(functions)),
+            ("kv_dispatch", bindings::kv_dispatch_rs(functions)),
+            ("kv_dispatch_stub", bindings::kv_dispatch_stub_rs()),
+            ("padded_sorts", bindings::padded_sorts_rs(functions)),
+        ])
+        .map(rust_file)
+        .collect()
+}
+
 /// `aggregate` makes the generated files that describe every function: the Rust
 /// bindings, the instruction counts, the table of the choices among candidates, and
 /// the empty candidate listings that the timing program of `cargo xtask search` fills
@@ -406,12 +332,7 @@ pub(crate) fn aggregate(
     lowered: impl Iterator<Item = Lowered>,
     full: bool,
 ) -> Result<Made, String> {
-    let mut outputs = Vec::new();
-    let mut written = Vec::new();
-    let mut counts = Vec::new();
-    let mut trip_rows = Vec::new();
-    let mut choices = Vec::new();
-    let mut stale = 0;
+    let mut all = Lowered::default();
     let mut kv_networks: BTreeMap<(String, &'static str), String> = BTreeMap::new();
     for (function, lowered) in functions.iter().zip(lowered) {
         if function.family() == catalog::Kind::KeyValue
@@ -427,13 +348,14 @@ pub(crate) fn aggregate(
                 kv_networks.insert((function.symbol.clone(), feature_set.name), network.clone());
             }
         }
-        outputs.extend(lowered.outputs);
-        written.extend(lowered.written);
-        counts.extend(lowered.counts);
-        trip_rows.extend(lowered.trips);
-        choices.extend(lowered.choices);
-        stale += lowered.stale;
+        all.outputs.extend(lowered.outputs);
+        all.written.extend(lowered.written);
+        all.counts.extend(lowered.counts);
+        all.trips.extend(lowered.trips);
+        all.choices.extend(lowered.choices);
+        all.stale += lowered.stale;
     }
+    let (mut outputs, written, stale) = (all.outputs, all.written, all.stale);
     // The name of every listing file is the name of one listing of the catalog, which
     // [`catalog::listing_map`] holds by that name. A file that no listing answers to
     // means that a second route worded its name, and the run says so with the file.
@@ -458,7 +380,7 @@ pub(crate) fn aggregate(
     }
     // The table of this run, whose cycles column is what the picker of the drop-in
     // sort compares when it chooses the size a slice goes to (design decision D21).
-    let counts_table = counts::table(&counts);
+    let counts_table = counts::table(&all.counts);
     let modelled =
         counts::ModelledCycles::of_table(&counts_table, bindings::drop_in_feature_set().title);
     // The answer of that picker, read once from the costs of this run and passed to the
@@ -476,135 +398,75 @@ pub(crate) fn aggregate(
     // The catalog itself stays borrowed by the timing rows that `cargo xtask search`
     // hands the timing program, so the answer goes on a copy of it that the bindings
     // of the listings walk.
-    let written: Vec<PathBuf> = calling_row().map_or(Vec::new(), |caller| {
-        let dir = Path::new(ASM_DIR).join(caller.name);
-        outputs
-            .iter()
-            .filter(|output| output.path.starts_with(&dir))
-            .map(|output| output.path.clone())
-            .collect()
-    });
-    let listed = with_own_listings(functions, &written);
-    let scope = Scope::All(&plan);
-    let dispatch = bindings::dispatch_rs(functions, &plan);
-    let mut rust_files: Vec<(PathBuf, String)> = bindings::bound_feature_sets()
-        .map(|feature_set| {
-            (
-                feature_set_bindings_rs(feature_set),
-                bindings::feature_set_rs(&listed, feature_set, scope),
-            )
-        })
-        .chain(
-            [
-                (SORT_FUNCTIONS_RS, bindings::sort_functions_rs(functions)),
-                (MULTI_FUNCTIONS_RS, bindings::multi_functions_rs(functions)),
-                (
-                    DROP_IN_FUNCTIONS_RS,
-                    bindings::drop_in_functions_rs(functions),
-                ),
-                (
-                    TOPK_FUNCTIONS_RS,
-                    bindings::topk_list(functions, "topk_functions", Order::Ascending),
-                ),
-                (
-                    TOPK_SMALLEST_FUNCTIONS_RS,
-                    bindings::topk_list(functions, "topk_smallest_functions", Order::Descending),
-                ),
-                (
-                    TOPK_POINTER_FUNCTIONS_RS,
-                    bindings::topk_form_list(functions, "topk_pointer_functions", Form::Pointer),
-                ),
-                (
-                    TOPK_MULTI_FUNCTIONS_RS,
-                    bindings::topk_form_list(functions, "topk_multi_functions", Form::Multi),
-                ),
-                (
-                    KV_FUNCTIONS_RS,
-                    bindings::kv_functions_rs(&listed, &kv_networks),
-                ),
-                (
-                    KV_FLOAT_FUNCTIONS_RS,
-                    bindings::kv_float_functions_rs(&listed, &kv_networks),
-                ),
-                (KVS_FUNCTIONS_RS, bindings::kvs_functions_rs(functions)),
-                (
-                    KV_FORM_FUNCTIONS_RS,
-                    bindings::kv_form_functions_rs(functions),
-                ),
-                (
-                    TOPK_KV_FUNCTIONS_RS,
-                    bindings::topk_kv_list(
-                        functions,
-                        &kv_networks,
-                        "topk_kv_functions",
-                        Order::Ascending,
-                    ),
-                ),
-                (
-                    TOPK_KV_SMALLEST_FUNCTIONS_RS,
-                    bindings::topk_kv_list(
-                        functions,
-                        &kv_networks,
-                        "topk_kv_smallest_functions",
-                        Order::Descending,
-                    ),
-                ),
-                (MERGE_FUNCTIONS_RS, bindings::merge_functions_rs(functions)),
-                (DISPATCH_RS, dispatch),
-                (DISPATCH_STUB_RS, bindings::dispatch_stub_rs(functions)),
-                (PADDED_SORTS_RS, bindings::padded_sorts_rs(functions)),
-                (
-                    DROP_IN_CALLS_RS,
-                    bindings::drop_in_calls_rs(functions, &plan),
-                ),
-                (KV_DISPATCH_RS, bindings::kv_dispatch_rs(functions)),
-                (KV_DISPATCH_STUB_RS, bindings::kv_dispatch_stub_rs()),
-                (FEATURE_SET_NAMES_RS, bindings::feature_set_names_rs()),
-                (OFFER_TABLE_RS, bindings::offer_table_rs()),
-            ]
-            .into_iter()
-            .map(|(path, text)| (PathBuf::from(path), text)),
-        )
+    let dir = Path::new(ASM_DIR).join(calling_row().name);
+    let of_caller: Vec<PathBuf> = outputs
+        .iter()
+        .map(|output| output.path.clone())
+        .filter(|path| path.starts_with(&dir))
         .collect();
+    let listed = with_own_listings(functions, &of_caller);
+    let topk = |name, order| (name, bindings::topk_list(functions, name, order));
+    let topk_form = |name, form| (name, bindings::topk_form_list(functions, name, form));
+    let kv = |name, float| (name, bindings::kv_list(&listed, &kv_networks, name, float));
+    let topk_kv = |name, order| {
+        let list = bindings::topk_kv_list(functions, &kv_networks, name, order);
+        (name, list)
+    };
+    let lists = [
+        ("sort_functions", bindings::sort_functions_rs(functions)),
+        ("multi_functions", bindings::multi_functions_rs(functions)),
+        (
+            "drop_in_functions",
+            bindings::drop_in_functions_rs(functions),
+        ),
+        topk("topk_functions", Order::Ascending),
+        topk("topk_smallest_functions", Order::Descending),
+        topk_form("topk_pointer_functions", Form::Pointer),
+        topk_form("topk_multi_functions", Form::Multi),
+        kv("kv_functions", false),
+        kv("kv_float_functions", true),
+        ("kvs_functions", bindings::kvs_functions_rs(functions)),
+        (
+            "kv_form_functions",
+            bindings::kv_form_functions_rs(functions),
+        ),
+        topk_kv("topk_kv_functions", Order::Ascending),
+        topk_kv("topk_kv_smallest_functions", Order::Descending),
+        ("merge_functions", bindings::merge_functions_rs(functions)),
+        (
+            "drop_in_calls",
+            bindings::drop_in_calls_rs(functions, &plan),
+        ),
+        ("feature_set_names", bindings::feature_set_names_rs()),
+        ("offer_table", bindings::offer_table_rs()),
+    ];
+    let mut rust_files = crate_files(&listed, FEATURE_SETS.iter(), Scope::All(&plan));
+    rust_files.extend(lists.map(rust_file));
     // The build script of each feature set crate, which is one program written from
     // the row of that crate, and which a package carries beside its sources.
     rust_files.extend(build_script::scripts());
-    outputs.extend(Rustfmt::of(root, tools.cache).all(&rust_files)?);
-    // The stamp of this run, which every build script that copies a generated file
-    // compares with its own crate version. It holds no Rust, so it joins the files
-    // after the pass that formats them.
-    outputs.push(Output {
-        path: PathBuf::from(VERSION_TXT),
-        text: version_file(),
-    });
+    outputs.extend(formatted_files(root, tools.cache, &rust_files)?);
     // A run of `gen` times nothing, so it hands the timing program the empty list of
     // candidates. `cargo xtask search` writes the list of the candidates it times
     // beside these two paths, and the next run of `gen` empties them again.
     let (candidate_listings, candidate_list) = dynamic::files(&[]);
-    outputs.extend([
-        Output {
-            path: PathBuf::from(COUNTS_MD),
-            text: counts_table,
-        },
-        Output {
-            path: PathBuf::from(SELECTION_MD),
-            text: select::table(&choices),
-        },
-        Output {
-            path: PathBuf::from(CANDIDATES_S),
-            text: candidate_listings,
-        },
-        Output {
-            path: PathBuf::from(CANDIDATES_RS),
-            text: candidate_list,
-        },
-    ]);
-    // The memory trips of the plain ascending sorts beside the trips of the listings
-    // that the order pass of design decision D5 left alone.
-    outputs.push(Output {
-        path: PathBuf::from(trips::MEMORY_TRIPS_MD),
-        text: trips::table(&trip_rows),
-    });
+    let texts = [
+        // The stamp of this run, which every build script that copies a generated file
+        // compares with its own crate version. It holds no Rust, so it joins the files
+        // after the pass that formats them.
+        (VERSION_TXT, version_file()),
+        (COUNTS_MD, counts_table),
+        (SELECTION_MD, select::table(&all.choices)),
+        (CANDIDATES_S, candidate_listings),
+        (CANDIDATES_RS, candidate_list),
+        // The memory trips of the plain ascending sorts beside the trips of the listings
+        // that the order pass of design decision D5 left alone.
+        (trips::MEMORY_TRIPS_MD, trips::table(&all.trips)),
+    ];
+    outputs.extend(texts.map(|(path, text)| Output {
+        path: path.into(),
+        text,
+    }));
     Ok(Made {
         outputs,
         written,

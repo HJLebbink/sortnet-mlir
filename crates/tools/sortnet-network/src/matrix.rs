@@ -70,7 +70,12 @@ impl SortingNetwork {
 /// the registers, then those inside them. The grid has a power of two of registers,
 /// and a round leaves out the compares that touch a register behind `registers`.
 pub(crate) fn rounds(registers: usize, lanes: usize) -> Result<Vec<Network>, NetworkError> {
-    let mut grid = Grid::new(registers.next_power_of_two(), lanes);
+    let whole = registers.next_power_of_two();
+    let mut grid = Grid {
+        registers: whole,
+        lanes,
+        positions: positions_below(whole * lanes),
+    };
     let mut rounds = Vec::new();
     let mut scale = 2;
     while scale <= lanes {
@@ -78,13 +83,16 @@ pub(crate) fn rounds(registers: usize, lanes: usize) -> Result<Vec<Network>, Net
         scale *= 2;
     }
     assert!(
-        grid.positions
-            .iter()
-            .enumerate()
-            .all(|(slot, &position)| usize::from(position) == slot),
+        grid.positions.is_sorted(),
         "the matrix construction must end with every lane at its own position"
     );
     Ok(rounds)
+}
+
+/// `positions_below` returns the positions from 0 to `count - 1`.
+fn positions_below(count: usize) -> Vec<u16> {
+    let count = u16::try_from(count).expect("the caller checked the input count");
+    (0..count).collect()
 }
 
 /// The registers and lanes of the construction. `positions[r * lanes + l]`
@@ -96,18 +104,6 @@ struct Grid {
 }
 
 impl Grid {
-    fn new(registers: usize, lanes: usize) -> Grid {
-        let slots = registers * lanes;
-        let positions = (0..slots)
-            .map(|slot| u16::try_from(slot).expect("the caller checked the input count"))
-            .collect();
-        Grid {
-            registers,
-            lanes,
-            positions,
-        }
-    }
-
     /// `round` returns the merge round at `scale` lanes on the first `registers` registers:
     /// the layers of `merge_across`, then those of `merge_inside`.
     fn round(&mut self, scale: usize, registers: usize) -> Result<Network, NetworkError> {
