@@ -10,8 +10,9 @@
 //! `cargo xtask search` times the candidates of a processor and writes the winners
 //! into the search file of that processor, `search/<processor>.csv`, which is
 //! checked in. Every search file is a source of the generator: `cargo xtask gen`
-//! keeps a timed winner as long as its candidates are the same networks. The
-//! fingerprint of their listings tells whether the times still hold.
+//! keeps a timed winner as long as the candidates of the winner are the same networks.
+//! The fingerprint of the listings of the candidates tells whether the times still
+//! hold.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -32,15 +33,15 @@ pub(crate) const SEARCH_DIR: &str = "search";
 /// The end of the name of every search file.
 const SEARCH_SUFFIX: &str = ".csv";
 
-/// The columns of a search file. The network comes last, so that its words
-/// may hold any character, a comma too. The `align` column holds the ask of the
+/// The columns of a search file. The network comes last, so that the words of the
+/// network may hold any character, a comma too. The `align` column holds the ask of the
 /// assembler, in bytes, that the timed listing stood at.
 const HEADER: &str =
     "function,feature_set,form,candidate,method,align,min_ns,kept,fingerprint,network";
 
-/// One timed listing of one candidate network: the candidate it belongs to, the
-/// ordering method that wrote it, the start that the listing stood at, the words that
-/// name the network, and the time of the listing per call.
+/// One timed listing of one candidate network: the candidate that the listing belongs
+/// to, the ordering method that wrote the listing, the start that the listing stood at,
+/// the words that name the network, and the time of the listing per call.
 #[derive(Clone, Debug)]
 pub(crate) struct TimedRow {
     /// The index of the candidate network, in the order of the candidates of the
@@ -61,7 +62,8 @@ pub(crate) struct TimedRow {
 /// [`crate::generation::Method::ALL`] and then of [`Align::ALL`] within a candidate.
 #[derive(Clone)]
 pub(crate) struct Timed {
-    /// Every timed listing, in the order the timing program was given them.
+    /// Every timed listing, in the order that the timing program was given the
+    /// listings.
     pub(crate) rows: Vec<TimedRow>,
     /// The index of the kept row.
     pub(crate) kept: usize,
@@ -70,8 +72,8 @@ pub(crate) struct Timed {
 }
 
 impl Timed {
-    /// `winner` returns the kept row when this timing is of `count` listings whose
-    /// listings have `fingerprint`, which means that it timed the listings of today.
+    /// `winner` returns the kept row when the timing covers `count` listings that carry
+    /// `fingerprint`, so the timing is a timing of today's listings.
     pub(crate) fn winner(&self, fingerprint: &str, count: usize) -> Option<usize> {
         (self.fingerprint == fingerprint && self.rows.len() == count).then_some(self.kept)
     }
@@ -82,20 +84,20 @@ impl Timed {
     /// keeps the networks, such as another order of the steps or another calling
     /// convention, changes the time of every listing alike, so the timed network stays a
     /// better choice than the choice of the model until the next timing (design decision
-    /// D22). Today's list may hold several rows of one network, such as the two routes of
-    /// the lowering of design decision D5 and the four ordering methods of one network,
-    /// and the static rule of that decision chooses among the rows this returns. The
-    /// answer names no ordering method of its own: the timings of the methods are the
-    /// thing that no longer describes the code in front of us, so only the claim that
-    /// survived, that this network is the fast one, is kept. A timing whose fingerprint
-    /// still matches, which [`Timed::winner`] answers for, is the case where the measured
-    /// method does say something, and there the method is kept. The words of a search
-    /// file are prose that a later wording may change, so [`network_of`] reads the
-    /// files of `data/` that the words name.
+    /// D22). Today's list may hold several rows of one network, such as the two routes
+    /// of the lowering of design decision D5 and the four ordering methods of one
+    /// network, and the static rule of that decision chooses among the rows that
+    /// `stale_winners` returns. The answer names no ordering method: the timings of the
+    /// methods are the thing that no longer describes the code in front of us, so only
+    /// the claim that survived, that the timed network is the fast one, is kept. A
+    /// timing whose fingerprint still matches, which [`Timed::winner`] answers for, is
+    /// the case where the measured method does say something, and there the method is
+    /// kept. The words of a search file are prose that a later wording may change, so
+    /// [`network_of`] reads the files of `data/` that the words name.
     ///
-    /// `networks` names today's rows in the order
-    /// [`crate::generation::FeatureSetBuild::timed_rows`] writes them, so an answer is a
-    /// row of today's list and not a position in the file.
+    /// `networks` names today's rows in the order that
+    /// [`crate::generation::FeatureSetBuild::timed_rows`] writes the rows, so an answer
+    /// is a row of today's list and not a position in the file.
     pub(crate) fn stale_winners(&self, networks: &[&str]) -> Vec<usize> {
         let today: Vec<_> = networks.iter().map(|words| network_of(words)).collect();
         let timed: BTreeSet<_> = self
@@ -160,10 +162,10 @@ pub(crate) fn holds(timed: &TimedWinners, function: &str, feature_set: &str) -> 
 /// table `generated/selection.md`.
 pub(crate) struct Choice {
     pub(crate) function: String,
-    /// The feature set as the documentation names it, such as `AVX-512`.
+    /// The feature set as the documentation names the feature set, such as `AVX-512`.
     pub(crate) feature_set: &'static str,
-    /// Each candidate in words, with the cycles one call of its listing costs
-    /// in the `llvm-mca` model, at a feature set that has a model.
+    /// Each candidate in words, with the cycles that one call of the listing of the
+    /// candidate costs in the `llvm-mca` model, at a feature set that has a model.
     pub(crate) candidates: Vec<(String, Option<f64>)>,
     /// The fastest time per call of each candidate, when a search file
     /// holds a timing that still matches the candidates.
@@ -173,13 +175,14 @@ pub(crate) struct Choice {
 }
 
 /// `timed_choice` returns the row of `costs` to keep after a timing. Each cost holds the
-/// counts of its listing and the time the timing gave it. [`crate::cost::rank`] decides
-/// the rows: a listing that costs the processor [`crate::cost::MARGIN`] times the fastest
-/// of them stands behind that one, and the counts decide the rows that the times leave
-/// alike. Two runs of one row differ by 3% to 19% on an idle machine (design decision D9),
-/// so a choice between two rows inside that band would be a choice of noise, and the counts
-/// say which of them the generator would have kept without any timing at all. An empty list
-/// answers zero, which is the row a run that timed nothing keeps.
+/// counts of the listing of the cost and the time that the timing gave the listing.
+/// [`crate::cost::rank`] decides the rows: a listing that costs the processor
+/// [`crate::cost::MARGIN`] times the fastest listing stands behind the fastest listing,
+/// and the counts decide the rows that the times leave alike. Two runs of one row differ
+/// by 3% to 19% on an idle machine (design decision D9), so a choice between two rows
+/// inside that band would be a choice of noise, and the counts say which row the
+/// generator would have kept without any timing at all. An empty list answers zero,
+/// which is the row a run that timed nothing keeps.
 pub(crate) fn timed_choice(costs: &[Cost]) -> usize {
     cost::pick(costs).unwrap_or(0)
 }
@@ -267,7 +270,8 @@ pub(crate) fn check_origins(
 /// one function at one CPU feature set again. A triple that no search file names has no
 /// timed winner at all, and a triple whose entry carries another fingerprint was timed on
 /// other listings, so both await a timing. An entry that carries the fingerprint of the
-/// listings of today already answers which listing wins, so its rows stay in the file.
+/// listings of today already answers which listing wins, so the rows of the entry stay in
+/// the file.
 pub(crate) fn needs_timing(
     timings: &TimedWinners,
     function: &str,
@@ -282,9 +286,9 @@ pub(crate) fn needs_timing(
 }
 
 /// `merge_timings` returns the text of the search file that times the triples of
-/// `timings` and keeps every other row of `text` as the file holds it. Only the rows
-/// of a re-timed triple move: the rows that the run left alone keep their bytes, the
-/// `min_ns` of a row included, so a run over three functions does not rewrite the
+/// `timings` and keeps every other row of `text` as the file holds the row. Only the
+/// rows of a re-timed triple move: the rows that the run left alone keep their bytes,
+/// the `min_ns` of a row included, so a run over three functions does not rewrite the
 /// rows of the other thousand. An empty `text` is the file that does not exist yet.
 ///
 /// The rows of one function at one feature set in one form stand together, and the
@@ -331,8 +335,8 @@ fn rows_of_file(text: &str) -> Result<impl Iterator<Item = &str>, String> {
 }
 
 /// `rows` returns the lines that one function at one feature set in one form occupies in
-/// a search file: one line per timed listing and ask, in the order the run timed them,
-/// with the kept listing marked.
+/// a search file: one line per timed listing and ask, in the order that the run timed the
+/// listings, with the kept listing marked.
 fn rows<'a>(key: &'a TimingKey, timed: &'a Timed) -> impl Iterator<Item = String> + 'a {
     timed.rows.iter().enumerate().map(move |(index, row)| {
         let mark = if index == timed.kept { "yes" } else { "" };
@@ -353,7 +357,7 @@ fn rows<'a>(key: &'a TimingKey, timed: &'a Timed) -> impl Iterator<Item = String
 
 /// `parse_timed` reads the text of one search file.
 fn parse_timed(text: &str) -> Result<TimedWinners, String> {
-    // The kept index of each triple, while its rows are read.
+    // The kept index of each triple, while the rows of the triple are read.
     let mut kept: BTreeMap<TimingKey, Option<usize>> = BTreeMap::new();
     let mut winners: TimedWinners = BTreeMap::new();
     for (index, line) in rows_of_file(text)?.enumerate() {
@@ -444,19 +448,20 @@ pub(crate) fn table(choices: &[Choice]) -> String {
          Each row is one candidate network of a function at one CPU feature set, for\n\
          every function and feature set with more than one candidate (design decision\n\
          D22). `cargo xtask gen` keeps the candidate that the one ranking of the\n\
-         generator puts first: the fewest memory trips, and among those the fewest\n\
+         generator puts first: the fewest memory trips, and at equal trips the fewest\n\
          cycles per call that `llvm-mca` models on the CPU of the feature set. A\n\
          feature set that holds no model chooses by the counts alone. A function that\n\
          `cargo xtask search` timed keeps the winner of the search file instead, as\n\
          long as the candidates are the same networks.\n\
          \n\
-         Each form of a function keeps a winner of its own, because the forms run\n\
+         Every form of a function can keep another winner, because the forms run\n\
          different code over one network. The row of a form names the listing of that\n\
          form, such as `sortnet_sort_u32_64_asc_multi_avx2`, and stands only where the\n\
-         form keeps another candidate than the aligned form of the function. The two\n\
-         forms of the drop-in sorters that the drop-in plan of design decision D21 ties\n\
-         to the aligned form never get such a row: the pointer form and the parts form\n\
-         of a plain or a key-value sort always sort the network of the aligned form.\n\
+         form keeps another candidate than the aligned form of the function. The\n\
+         pointer form and the parts form of a plain or a key-value sort follow the\n\
+         aligned form (design decision D21), with two exceptions: the pointer form of a\n\
+         plain sort takes a padded network where the padding pays, and a form that\n\
+         `cargo xtask search` timed keeps the winner of the timing.\n\
          \n\
          The rows of the feature set `NEON and SVE2` name the Arm listing that the\n\
          package ships for one form of a function. Both Arm feature sets lower the\n\
@@ -506,9 +511,9 @@ mod tests {
         }
     }
 
-    /// A timed listing takes the choice from the counts only when it is at least
-    /// 5% faster, so that noise does not flip a choice, and among the listings that
-    /// come out alike the one with the fewest memory trips wins.
+    /// A timed listing takes the choice from the counts only when the timed listing is
+    /// at least 5% faster, so that noise does not flip a choice, and among the listings
+    /// that come out alike the one with the fewest memory trips wins.
     #[test]
     fn timing_overrules_the_counts_only_by_five_percent() {
         let alike = || {
@@ -539,8 +544,9 @@ mod tests {
         );
     }
 
-    /// The fingerprint changes with any listing and with their order, and it
-    /// keeps its format, because the search files store it.
+    /// The fingerprint changes with any listing and with the order of the listings, and
+    /// the format of the fingerprint stays, because the search files store the
+    /// fingerprint.
     #[test]
     fn the_fingerprint_follows_every_listing() {
         assert_eq!(fingerprint([""]), "af63bd4c8601b7df");
@@ -583,9 +589,9 @@ mod tests {
         }
     }
 
-    /// A search file starts with its fixed header, holds one row per timed listing in
-    /// the order the generator gave them, and reads back as the timing it was written
-    /// from (`docs/design-rules.md` rule 9).
+    /// A search file starts with the fixed header of the file, holds one row per timed
+    /// listing in the order that the generator gave the listings, and reads back as the
+    /// timing that the file was written from (`docs/design-rules.md` rule 9).
     #[test]
     fn a_search_file_reads_back_its_timing() {
         let text = merge_timings("", &timings()).unwrap();
@@ -611,8 +617,8 @@ mod tests {
         assert_eq!(timed.rows[1].align, Align::WIDE);
     }
 
-    /// A file whose function keeps no listing, or two, or lists them out of order,
-    /// cannot say which listing to generate, so reading it fails.
+    /// A file whose function keeps no listing, or two kept listings, or holds the listings out of
+    /// order, cannot say which listing to generate, so reading the file fails.
     #[test]
     fn a_search_file_keeps_exactly_one_candidate_per_function() {
         let parse = |rows: [(usize, &str, &str); 2]| {
@@ -645,8 +651,8 @@ mod tests {
         assert_eq!(read.values().next().unwrap().rows[0].network, "a, b");
     }
 
-    /// The timed winner counts only for the listings it timed: the same fingerprint
-    /// and the same number of rows.
+    /// The timed winner counts only for the listings that the timing timed: the same
+    /// fingerprint and the same number of rows.
     #[test]
     fn a_timed_winner_counts_only_for_the_candidates_it_timed() {
         let timed = timings();
@@ -682,8 +688,8 @@ mod tests {
     }
 
     /// A search run times a row whose entry is missing and a row whose entry no
-    /// longer matches the candidate listings, and leaves a row whose entry matches
-    /// them (design decision D22).
+    /// longer matches the candidate listings, and leaves a row whose entry matches the
+    /// listings (design decision D22).
     #[test]
     fn a_missing_entry_and_a_stale_entry_are_timed_and_a_matching_entry_is_kept() {
         let held = fingerprint(["one", "two"]);
@@ -719,9 +725,9 @@ mod tests {
         }
     }
 
-    /// A search run that times one row again writes the rows of that row and keeps
-    /// the rows of every other row as the file holds them, byte for byte. A row with
-    /// no entry yet joins the file among the rows in the order of the three names.
+    /// A search run that times one row again writes the rows of that row and keeps the
+    /// rows of every other row as the file holds the rows, byte for byte. A row with no
+    /// entry yet joins the file among the rows in the order of the three names.
     #[test]
     fn a_search_run_rewrites_only_the_rows_of_the_pairs_it_timed() {
         let before = TimedWinners::from([
@@ -788,8 +794,8 @@ mod tests {
         );
     }
 
-    /// A search run that times nothing leaves the file as it stands, so the run can
-    /// hold its write when the machine times no candidate at all.
+    /// A search run that times nothing leaves the file as the file stands, so the run
+    /// can hold back the write of the file when the machine times no candidate at all.
     #[test]
     fn a_search_run_that_times_nothing_leaves_the_file_as_it_was() {
         let text = merge_timings("", &timings()).unwrap();
@@ -823,11 +829,11 @@ mod tests {
         }
     }
 
-    /// A timing whose listings changed keeps its network while the rows of today hold
-    /// the same networks: under other words, in another order, or with several rows of
-    /// one network, which is what the two routes of the lowering of design decision D5
-    /// and the four ordering methods give. The timing keeps nothing once the networks
-    /// differ, and the answer names no ordering method of its own.
+    /// A timing whose listings changed keeps the network of the timing while the rows
+    /// of today hold the same networks: under other words, in another order, or with
+    /// several rows of one network, which is what the two routes of the lowering of
+    /// design decision D5 and the four ordering methods give. The timing keeps nothing
+    /// once the networks differ, and the answer names no ordering method.
     #[test]
     fn a_stale_timing_keeps_its_network_while_the_networks_stay() {
         let timings = timings();
@@ -869,9 +875,9 @@ mod tests {
         );
     }
 
-    /// The table lists every candidate on a row of its own, prints the cycles
-    /// with two decimals so that two runs print the same text, and marks the
-    /// kept candidate. The separator line has as many cells as the header
+    /// The table lists every candidate on a row alone, prints the cycles with two
+    /// decimals so that two runs print the same text, and marks the kept candidate. The
+    /// separator line has as many cells as the header
     /// (`docs/design-rules.md` rule 9).
     #[test]
     fn the_table_marks_the_kept_candidate() {
@@ -899,8 +905,8 @@ mod tests {
         ));
     }
 
-    /// A timed choice shows the times and says that timing chose it; a feature set
-    /// without a model leaves the cycles empty.
+    /// A timed choice shows the times and says that a timing chose the candidate; a
+    /// feature set without a model leaves the cycles empty.
     #[test]
     fn the_table_shows_a_timed_choice() {
         let choice = Choice {

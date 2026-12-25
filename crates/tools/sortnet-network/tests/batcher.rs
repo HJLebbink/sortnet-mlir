@@ -1,8 +1,8 @@
 //! `MergeNetwork::batcher` builds Batcher's odd-even merge of two sorted
-//! parts of any two sizes. Every network it returns went through
-//! `MergeNetwork::prove`, which tests all `(left + 1) * (right + 1)` inputs of
-//! 0s and 1s whose two parts are sorted, so the promise of the type covers
-//! every input rather than a sample of them.
+//! parts of any two sizes. Every network returned by `MergeNetwork::batcher` went
+//! through `MergeNetwork::prove`, which tests all `(left + 1) * (right + 1)` inputs
+//! of 0s and 1s whose two parts are sorted, so the promise of the type covers every
+//! input rather than a sample of the inputs.
 
 use sortnet_network::data::{self, DataFile, DataNetwork};
 use sortnet_network::{CheckError, MergeNetwork, Network, NetworkError, Pair, Rng};
@@ -24,10 +24,10 @@ fn sorted_parts(rng: &mut Rng, left: u16, right: u16) -> Vec<u64> {
     values
 }
 
-/// Every pair of sizes up to 32 returns a network whose parts hold the sizes
-/// it was given, and the call proves it: `MergeNetwork::batcher` hands the
-/// compares to `MergeNetwork::prove`, which fails with the input a merge
-/// leaves unsorted.
+/// `every_pair_of_sizes_up_to_32_is_proved_to_merge` checks every pair of sizes up
+/// to 32. `MergeNetwork::batcher` gives the network the requested part sizes, and
+/// the call proves the merge: `MergeNetwork::batcher` hands the compares to
+/// `MergeNetwork::prove`, which fails with the input a merge leaves unsorted.
 #[test]
 fn every_pair_of_sizes_up_to_32_is_proved_to_merge() {
     for left in 1..=32u16 {
@@ -41,7 +41,7 @@ fn every_pair_of_sizes_up_to_32_is_proved_to_merge() {
 }
 
 /// A merge of two parts of 2^k runs in k + 1 layers: one for every time the
-/// construction halves both parts, and one for the clean-up pass after them.
+/// construction halves both parts, and one for the clean-up pass after the halving.
 #[test]
 fn two_parts_of_a_power_of_two_need_the_logarithm_plus_one_of_layers() {
     for k in 1..=6u32 {
@@ -55,8 +55,8 @@ fn two_parts_of_a_power_of_two_need_the_logarithm_plus_one_of_layers() {
     }
 }
 
-/// The construction treats the two parts the same way round, so exchanging
-/// them changes neither count.
+/// The construction treats the two parts the same way round, so exchanging the
+/// parts changes neither count.
 #[test]
 fn exchanging_the_parts_keeps_the_compare_and_layer_counts() {
     for (left, right) in [(1, 2), (3, 5), (6, 10), (7, 7), (13, 19), (31, 32)] {
@@ -72,7 +72,7 @@ fn exchanging_the_parts_keeps_the_compare_and_layer_counts() {
 }
 
 /// A network that merges every 0/1 input merges every input of integers, by
-/// the zero-one principle. This checks the same claim on values instead of on
+/// the zero-one principle. The test checks the same claim on values instead of on
 /// the proof, for shapes whose two parts differ in size.
 #[test]
 fn sorted_parts_of_random_values_come_out_sorted() {

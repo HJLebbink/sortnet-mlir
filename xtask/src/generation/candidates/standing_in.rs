@@ -49,8 +49,8 @@ pub(crate) fn neon_by_time(function: &catalog::Function) -> bool {
 /// (design decision D23).
 #[derive(Clone, Copy)]
 pub(super) struct ArmListings {
-    /// The substitution the Arm feature set made with the NEON listing, or `None`
-    /// when the run lowers no listing of it.
+    /// The substitution that the SVE2 feature set made with the NEON listing, or `None`
+    /// when the run lowers no listing of the SVE2 feature set.
     delegate: Option<Delegate>,
     /// The pair of the plain form, or `None` when a feature set holds no plain form.
     plain: Option<ArmPair>,
@@ -92,8 +92,8 @@ impl ArmListings {
         }
     }
 
-    /// `ships` tells whether the run writes the listing of `form` at `feature_set`.
-    /// A feature set that does not run another one's listing always writes its own.
+    /// `ships` tells whether the run writes the listing of `form` at `feature_set`. A feature set
+    /// that never runs the listing of another feature set writes every listing.
     pub(super) fn ships(&self, feature_set: &FeatureSet, form: Form) -> bool {
         let Some(delegate) = delegation(feature_set, StandsIn::Call) else {
             return true;
@@ -101,8 +101,8 @@ impl ArmListings {
         let pair = match form {
             // The parts form holds the code of the plain form beside two moves per array.
             Form::Aligned | Form::Parts => self.plain,
-            // The pointer form stands at the one feature set that has a masked
-            // move, which is never an Arm feature set, so nothing stands in for it.
+            // The pointer form stands at the one feature set that has a masked move, which is never
+            // an Arm feature set, so no listing stands in for the pointer form.
             Form::Pointer => return true,
             Form::Multi => self.multi,
         };
@@ -126,28 +126,27 @@ impl ArmListings {
     }
 }
 
-/// The plain listing of the AVX-512 feature set, which may be the AVX2 listing of
-/// the function (design decision D27). One 512-bit minimum or maximum reaches
-/// one port of the modelled CPU, while a 256-bit one reaches two of them, so
-/// for some shapes the narrower code is the cheaper one even though it does
-/// twice the compare instructions for a value. The AVX-512 machine runs the
-/// AVX2 listing as it runs any other: its capability token proves a superset
-/// of the instructions.
+/// The plain listing of the AVX-512 feature set, which may be the AVX2 listing of the function
+/// (design decision D27). One 512-bit minimum or maximum reaches one port of the modelled CPU,
+/// while a 256-bit one reaches two ports, so for some shapes the narrower code is the cheaper one
+/// even though the narrower code does twice the compare instructions for a value. An AVX-512
+/// machine can run the AVX2 listing: the capability token of the AVX-512 feature set proves a
+/// superset of the instructions.
 pub(super) struct BorrowedListing<'a> {
     /// The substitution the AVX-512 feature set made with the AVX2 listing: the
-    /// listing that stands in, the saving it must bring, and the words of the
+    /// listing that stands in, the saving the stand-in must bring, and the words of the
     /// pair's row of `generated/selection.md`.
     pub(super) delegate: Delegate,
     /// The kept listing of the plain form at the AVX-512 feature set, which `plain`
     /// may stand in for.
     pub(super) own: &'a Listing,
     /// The kept listing of the plain form at the AVX2 feature set, beside the candidate
-    /// network and the stage 1 it was lowered from.
+    /// network and the stage 1 that the listing came from.
     pub(super) plain: (&'a Built<'a>, &'a Listing),
     /// The kept listing of the multi form at the AVX2 feature set, or `None` for a
     /// function without that form. The multi form follows the plain form
-    /// unmeasured: its loop is the same code either way, so the plain form's
-    /// margin carries it.
+    /// unmeasured: the loop of the multi form is the same code either way, so the
+    /// margin of the plain form carries the multi form.
     pub(super) multi: Option<(&'a Built<'a>, &'a Listing)>,
     /// Whether the two plain listings are the same code, which leaves the pair with
     /// no borrow and no row of `generated/selection.md`.
@@ -158,10 +157,10 @@ pub(super) struct BorrowedListing<'a> {
 }
 
 impl<'a> BorrowedListing<'a> {
-    /// `of` compares the kept listings of the plain form at the two x86 feature sets
-    /// of one function. It returns `None` when either feature set holds no plain
-    /// form, or when `llvm-mca` left either cost unmeasured: a missing cost is no
-    /// comparison, and the pair then gets neither a borrow nor a row.
+    /// `of` compares the kept listings of the plain form at the two x86 feature sets of one
+    /// function. `of` returns `None` when either feature set holds no plain form, or when
+    /// `llvm-mca` left either cost unmeasured: a missing cost is no comparison, and the pair then
+    /// gets neither a borrow nor a row.
     pub(super) fn of(feature_sets: &'a [FeatureSetBuild<'a>], kept_of: &[Choices]) -> Option<Self> {
         let at = |name: &str| {
             feature_sets
@@ -197,7 +196,7 @@ impl<'a> BorrowedListing<'a> {
 /// and fewer modelled cycles where both listings make as many trips. The model of
 /// `llvm-mca` underrates the cost of a trip, so the model does not rank listings that
 /// differ in trips. Two listings of which the model measured neither, or only one,
-/// cost the same to this rule, because no model ranked them.
+/// cost the same to the rule, because no model ranked the two.
 pub(super) fn fewer_trips_then_cycles(a: &Listing, b: &Listing) -> bool {
     let cycles = match (a.cycles, b.cycles) {
         (Some(cost), Some(other_cost)) => cost.total_cmp(&other_cost),

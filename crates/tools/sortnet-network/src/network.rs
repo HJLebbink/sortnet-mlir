@@ -37,7 +37,7 @@ pub fn order_word(order: Order) -> &'static str {
     }
 }
 
-/// One compare-exchange of two positions. After it, for an ascending sort,
+/// One compare-exchange of two positions. After the compare-exchange, for an ascending sort,
 /// position `lo` holds the smaller value and position `hi` the larger one.
 /// `Pair::new` guarantees `lo < hi`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -47,7 +47,7 @@ pub struct Pair {
 }
 
 impl Pair {
-    /// `new` builds the pair `(lo, hi)`. It fails unless `lo < hi`.
+    /// `new` builds the pair `(lo, hi)`. `new` fails unless `lo < hi`.
     pub fn new(lo: u16, hi: u16) -> Result<Pair, NetworkError> {
         if lo < hi {
             Ok(Pair { lo, hi })
@@ -73,8 +73,9 @@ impl Pair {
     }
 }
 
-/// `pairs_of` builds the pairs of one layer from `(lo, hi)` position pairs, keeping their
-/// order. It fails when a pair does not hold its first position below its second.
+/// `pairs_of` builds the pairs of one layer from `(lo, hi)` position pairs,
+/// keeping the order of the pairs. The build fails when a pair does not hold
+/// the first position below the second.
 pub(crate) fn pairs_of(
     positions: impl IntoIterator<Item = (u16, u16)>,
 ) -> Result<Vec<Pair>, NetworkError> {
@@ -84,9 +85,9 @@ pub(crate) fn pairs_of(
         .collect()
 }
 
-/// One layer of a network: pairs that share no position, so their compares
+/// One layer of a network: pairs that share no position, so the compares
 /// can run in any order. A `Layer` holds at least one pair, and every position
-/// in it is below the input count of its network and appears once.
+/// in the layer is below the input count of the network and appears once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layer {
     pairs: Vec<Pair>,
@@ -112,15 +113,15 @@ impl Layer {
         Ok(Layer { pairs })
     }
 
-    /// `pairs` returns the pairs of the layer, in the order they were given.
+    /// `pairs` returns the pairs of the layer, in the order the pairs were given.
     pub fn pairs(&self) -> &[Pair] {
         &self.pairs
     }
 }
 
-/// A network: a number of inputs and the layers that run on them in order.
-/// A `Network` promises nothing about its result. `SortingNetwork` and
-/// `MergeNetwork` carry that promise.
+/// A network: a number of inputs and the layers that run on the inputs in order.
+/// A `Network` promises nothing about the result. `SortingNetwork` and
+/// `MergeNetwork` carry the promise.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Network {
     inputs: u16,
@@ -128,7 +129,7 @@ pub struct Network {
 }
 
 impl Network {
-    /// `new` builds a network from its layers. It fails when a layer is empty,
+    /// `new` builds a network from the layers. `new` fails when a layer is empty,
     /// names a position at or above `inputs`, or names a position twice.
     pub fn new(inputs: u16, layers: Vec<Vec<Pair>>) -> Result<Network, NetworkError> {
         let layers = layers
@@ -147,7 +148,7 @@ impl Network {
         self.inputs
     }
 
-    /// `layers` returns the layers, in the order they run.
+    /// `layers` returns the layers, in the order the layers run.
     pub fn layers(&self) -> &[Layer] {
         &self.layers
     }
@@ -158,7 +159,7 @@ impl Network {
     }
 
     /// `compares` returns every pair as one flat list: the pairs of the first
-    /// layer, then those of the second, and so on.
+    /// layer, then the pairs of the second, and so on.
     pub fn compares(&self) -> impl Iterator<Item = Pair> + '_ {
         self.layers
             .iter()
@@ -167,9 +168,9 @@ impl Network {
 
     /// `from_compares` groups a flat list of compares into as few layers as
     /// the list allows. Each compare goes into the first layer after the last
-    /// one that uses either of its positions, so every position still sees its
-    /// compares in list order and the network computes the same result. It
-    /// fails when a position is at or above `inputs`.
+    /// layer that uses either position of the compare. The network keeps the
+    /// compares of each position in list order and computes the same result.
+    /// `from_compares` fails when a position is at or above `inputs`.
     pub fn from_compares(
         inputs: u16,
         compares: impl IntoIterator<Item = Pair>,
@@ -197,10 +198,10 @@ impl Network {
     }
 
     /// `beside` joins two networks side by side. The result has the inputs of
-    /// `self` first and those of `other` after them, and its layer `k` holds
-    /// layer `k` of both networks. It shifts the positions of
-    /// the second network in the same way. It fails when the total input count
-    /// does not fit in 16 bits.
+    /// `self` first, then the inputs of `other`. Layer `k` of the result holds
+    /// layer `k` of both networks. `beside` shifts every position of `other` by
+    /// the input count of `self`. `beside` fails when the total input count does
+    /// not fit in 16 bits.
     pub fn beside(&self, other: &Network) -> Result<Network, NetworkError> {
         let inputs = self
             .inputs
@@ -222,10 +223,10 @@ impl Network {
 
     /// `parallel` returns `copies` copies of the network, side by side, as one
     /// network whose layer `k` holds layer `k` of every copy. `layout` says
-    /// which positions each copy takes. Each copy does to its positions what
-    /// the network does to its inputs, so copies of a sorter sort each group
-    /// of positions, not the whole. It fails when the total input count does
-    /// not fit in 16 bits.
+    /// which positions each copy takes. Each copy applies the network to the
+    /// positions of the copy, so copies of a sorter sort each group of positions,
+    /// not the whole set of positions. `parallel` fails when the total input count
+    /// does not fit in 16 bits.
     pub fn parallel(&self, copies: NonZeroU16, layout: Layout) -> Result<Network, NetworkError> {
         let copies = copies.get();
         let inputs = self
@@ -233,7 +234,7 @@ impl Network {
             .checked_mul(copies)
             .ok_or(NetworkError::TooWide)?;
         // Both maps keep the order of positions within a copy, so every pair
-        // keeps its first position below its second.
+        // keeps the first position below the second position of the pair.
         let place = |copy: u16, position: u16| match layout {
             Layout::Blocks => copy * self.inputs + position,
             Layout::Interleaved => position * copies + copy,
@@ -253,10 +254,9 @@ impl Network {
         Network::new(inputs, layers)
     }
 
-    /// `serial` returns the network followed by `next`, on the same inputs:
-    /// the layers of `self`, then those of `next`. The layer counts add up,
-    /// and no layer of `next` moves into a layer of `self`. It fails when the
-    /// two networks have different input counts.
+    /// `serial` returns the layers of `self`, then the layers of `next`. The
+    /// layer counts add up, and no layer of `next` moves into a layer of `self`.
+    /// `serial` fails when the two networks have different input counts.
     pub fn serial(&self, next: &Network) -> Result<Network, NetworkError> {
         if next.inputs != self.inputs {
             return Err(NetworkError::UnequalInputs {
@@ -274,12 +274,12 @@ impl Network {
     /// such a merge, block `i` holds the smaller half of the two blocks and
     /// block `j` the larger half, each sorted (Baudet and Stevenson, 1978).
     ///
-    /// When the network sorts its inputs, the result sorts every input whose
+    /// When the network sorts the inputs, the result sorts every input whose
     /// blocks are each sorted already. Layer `k` of the network becomes as
-    /// many layers as `merge` has, and they hold the merges of all compares
-    /// of layer `k`, which use disjoint blocks. It fails when the two parts of
-    /// `merge` differ in size, or when the total input count does not fit in
-    /// 16 bits.
+    /// many layers as `merge` has. Each new layer holds one layer of the merges of all
+    /// compares of layer `k`, which use disjoint blocks. `merge_split` fails when
+    /// the two parts of `merge` differ in size, or when the total input count does
+    /// not fit in 16 bits.
     pub fn merge_split(&self, merge: &MergeNetwork) -> Result<Network, NetworkError> {
         let block = merge.left();
         if merge.right() != block {
@@ -323,33 +323,36 @@ impl Network {
     }
 
     /// `apply` runs every compare of the network on `values`, for an
-    /// ascending order. It panics when `values` does not hold exactly
+    /// ascending order. `apply` panics when `values` does not hold exactly
     /// `inputs` values.
     pub fn apply<T: Ord + Copy>(&self, values: &mut [T]) {
         self.run(values, Order::Ascending, |_, _| {});
     }
 
     /// `apply_carried` runs every compare of the network on `keys` in `order`
-    /// and moves `carried` exactly as the keys move (design decision D18). The order is a
-    /// policy parameter of `apply_carried` (rule 4 of `docs/design-rules.md`).
+    /// and moves `carried` exactly as the keys move (design decision D18).
+    /// `order` is a policy parameter of `apply_carried` (rule 4 of
+    /// `docs/design-rules.md`).
     ///
-    /// The pairs of a network are written for the ascending order. A descending run
-    /// makes every compare of the ascending run with the two positions of a pair exchanged,
-    /// as a lowering does by flipping the select mask of the compare (design decision D5).
+    /// The pairs of a network are written for the ascending order. A descending
+    /// run exchanges the two positions of each pair in the ascending run. A
+    /// lowering flips the select mask of the compare to exchange the positions
+    /// (design decision D5).
     ///
-    /// A compare exchanges the two carried values exactly when it exchanges the
-    /// two keys, so a pair of equal keys moves nothing. One decision covers
-    /// both positions of a pair, because it comes from the two keys as they
-    /// stood before that compare: a decision made at each position separately
-    /// agrees with this one on every unequal pair, and on a pair of equal keys
-    /// it copies one carried value and loses the other.
+    /// A compare exchanges the two carried values exactly when the compare
+    /// exchanges the two keys, so a pair of equal keys moves nothing. One decision
+    /// covers both positions of a pair, because the decision uses the two keys
+    /// before the compare. A decision made at each position separately agrees with
+    /// the decision for the pair on every unequal pair. On a pair of equal keys,
+    /// the separate decision copies one carried value and loses the other.
     ///
     /// A carried value is only moved, never compared, so `V` needs no order.
     /// With the indices `0 .. inputs - 1` as the carried vector the result is
     /// the argsort: `carried[k]` names the input position of `keys[k]`. The
     /// sort is not stable, because the compares reach across the array.
     ///
-    /// It panics when either slice does not hold exactly `inputs` values.
+    /// `apply_carried` panics when either slice does not hold exactly `inputs`
+    /// values.
     pub fn apply_carried<K: Ord + Copy, V: Copy>(
         &self,
         keys: &mut [K],
@@ -367,7 +370,7 @@ impl Network {
     }
 
     /// `run` runs every compare on `keys` in `order` and calls `moved` for each
-    /// pair whose two keys it exchanges. Both keys are read before either
+    /// pair whose two keys the compare exchanges. Both keys are read before either
     /// moves, so one decision covers both positions of the pair.
     fn run<K: Ord + Copy>(
         &self,

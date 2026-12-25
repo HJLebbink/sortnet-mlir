@@ -76,9 +76,9 @@ pub(crate) fn sort<Cpu: Splits<T::Key>, T: Split<Key: PaddedSort<Cpu>>>(
 }
 
 /// `turned` sorts `values` in `order` with `sort`, which sorts the keys of the values in
-/// ascending order and moves the elements of `carried` with the keys. `sort` may answer that it
-/// left the keys in the requested order itself, in which case the two slices stand where they
-/// have to stand and a descending order needs no reversal.
+/// ascending order and moves the elements of `carried` with the keys. `sort` may answer that the
+/// keys already stand in the requested order, in which case the two slices stand where the
+/// slices have to stand and a descending order needs no reversal.
 pub(crate) fn turned<T: Split, V>(
     values: &mut [T],
     carried: &mut [V],

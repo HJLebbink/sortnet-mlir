@@ -1,10 +1,10 @@
 //! The `cargo xtask` command line, in `clap`. clap owns the parsing and the
-//! rendering of `--help` and of errors, and colors both when the terminal asks
-//! for it and the `NO_COLOR` convention allows.
+//! rendering of `--help` and of errors, and colors the output when the terminal
+//! asks for color and the `NO_COLOR` convention allows color.
 //!
 //! The command list lives in [`Command`] below. The arguments of each
-//! subcommand live in that subcommand's own module, beside the code that runs
-//! it, so a command and its flags change in one file.
+//! subcommand live in the module of the subcommand, beside the code that runs the
+//! subcommand, so a command and the flags of the command change in one file.
 
 use std::path::PathBuf;
 
@@ -14,7 +14,7 @@ use crate::{bench, generation, lower, network, package, search};
 
 /// `Cli` is the whole command line. `cargo xtask` is an alias for
 /// `cargo run --package xtask --` (`.cargo/config.toml`), so everything after
-/// the alias reaches this parser.
+/// the alias reaches the parser.
 #[derive(Parser)]
 #[command(
     name = "cargo-xtask",
@@ -29,8 +29,8 @@ pub(crate) struct Cli {
 }
 
 /// The subcommands. The line after each name is what `cargo xtask --help`
-/// prints for it, and its full text is what `cargo xtask <command> --help`
-/// prints.
+/// prints for the subcommand, and the full text of the subcommand is what
+/// `cargo xtask <command> --help` prints.
 #[derive(Subcommand)]
 pub(crate) enum Command {
     /// Generate the MLIR, LLVM IR and assembly files
@@ -61,27 +61,27 @@ pub(crate) enum Command {
     /// Time the candidate networks and write the search file of the processor
     ///
     /// Lowers every candidate network of every function through the same stages and
-    /// the same cache as `gen` and times them with the program
+    /// the same cache as `gen` and times the candidates with the program
     /// `crates/tools/sortnet-select`, which assembles the candidates of a function
-    /// under one name each and calls them in the throughput mode of the benchmark
-    /// (design decision D22). The winners go to `search/<processor>.csv`, which
-    /// `cargo xtask gen` reads. A pair of a function and a CPU feature set whose
-    /// timing still matches its candidate listings is not timed again; `--all` times
-    /// every pair, and `--filter` narrows the run to the functions whose symbol matches
-    /// a regular expression.
+    /// under one name each and calls the candidates in the throughput mode of the
+    /// benchmark (design decision D22). The winners go to `search/<processor>.csv`,
+    /// which `cargo xtask gen` reads. A pair of a function and a CPU feature set
+    /// whose timing still matches the candidate listings of the pair is not timed
+    /// again; `--all` times every pair, and `--filter` narrows the run to the
+    /// functions whose symbol matches a regular expression.
     Search(search::Args),
     /// Run the MLIR tests with FileCheck
     TestMlir(LlvmRoot),
     /// Print the folder of the LLVM and MLIR toolchain that a run uses
     ///
-    /// Prints the folder that `gen` takes its tools from: the one `--llvm-root`
-    /// names, else the newest accepted release in the home folder (see
+    /// Prints the folder that `gen` takes the tools from: the folder
+    /// `--llvm-root` names, else the newest accepted release in the home folder (see
     /// `docs/development.md`). A script that needs a tool asks here instead of
-    /// naming a release itself.
+    /// naming a release.
     Toolchain(LlvmRoot),
     /// Run the benchmarks and store their results
     Bench(bench::Args),
-    /// Lower any network file and write its listings
+    /// Lower any network file and write the listings of the file
     ///
     /// Lowers a network of any kind through the same stages as `gen`, for
     /// experiments such as comparing two layouts. The stages and the listings
@@ -91,10 +91,10 @@ pub(crate) enum Command {
     /// Build and transform network files
     ///
     /// Builds a composed or matrix network, a Batcher merge or a selection
-    /// network, and writes it as a file in the format of `data/`, ready for
-    /// `cargo xtask lower`. The constructions live in the network library, which
-    /// is also what `gen` builds its sort functions from. This command needs no
-    /// LLVM toolchain. Without `-o` a command prints its network, and the name
+    /// network, and writes the network as a file in the format of `data/`, ready for
+    /// `cargo xtask lower`. The constructions live in the network library, which is
+    /// also what `gen` builds the sort functions from. The command needs no LLVM
+    /// toolchain. Without `-o` a command prints the network, and the name
     /// `-` for a file argument reads standard input, so one command can pipe
     /// into the next.
     #[command(subcommand)]
@@ -104,28 +104,31 @@ pub(crate) enum Command {
 }
 
 /// `LlvmRoot` is the `--llvm-root` option, which every command that runs a tool of
-/// the LLVM and MLIR toolchain takes. One definition serves them all, so the flag,
-/// its value name and its help text cannot drift from one command to another.
+/// the LLVM and MLIR toolchain takes. One definition serves every command, so the
+/// flag, the value name of the flag and the help text of the flag cannot drift from
+/// one command to another.
 #[derive(clap::Args, Default)]
 pub(crate) struct LlvmRoot {
     /// The folder of the toolchain to run, such as the `LLVM-<release>` folder of the
-    /// home folder. Its `bin` folder needs every tool the command
-    /// runs. Without it the newest accepted release of
+    /// home folder. The `bin` folder of the toolchain needs every tool the command
+    /// runs. Without the option, the newest accepted release of
     /// `tools/mlir/llvm-releases.txt` is used, as `docs/development.md` says.
     #[arg(long, value_name = "FOLDER")]
     pub(crate) llvm_root: Option<PathBuf>,
 }
 
 /// `CudaHome` is the `--cuda-home` option, which every command that locates a CUDA
-/// toolkit takes. One definition serves them all, so the flag, its value name and
-/// its help text cannot drift from one command to another.
+/// toolkit takes. One definition serves every command, so the flag, the value name
+/// of the flag and the help text of the flag cannot drift from one command to
+/// another.
 #[derive(clap::Args, Default)]
 pub(crate) struct CudaHome {
     /// The folder of the CUDA toolkit whose two tools report what a kernel costs,
-    /// such as `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.4`. Its
-    /// `bin` folder needs `ptxas` and `cuobjdump`. Without it the newest toolkit
-    /// the machine holds is looked for, and a machine that holds none still gets
-    /// every PTX file, with a warning in place of the table of kernel counts.
+    /// such as `C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.4`. The
+    /// `bin` folder of the toolkit needs `ptxas` and `cuobjdump`. Without the
+    /// option, the newest toolkit the machine holds is looked for, and a machine
+    /// that holds none still gets every PTX file, with a warning in place of the
+    /// table of kernel counts.
     #[arg(long, value_name = "FOLDER")]
     pub(crate) cuda_home: Option<PathBuf>,
 }

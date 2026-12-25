@@ -120,7 +120,7 @@ pub(crate) fn file_size(path: &Path) -> Result<u64, String> {
 }
 
 /// `entries` returns the paths of the files and folders directly in `dir`, in the
-/// order the file system gives them.
+/// order the file system gives the paths.
 pub(crate) fn entries(dir: &Path) -> Result<Vec<PathBuf>, String> {
     std::fs::read_dir(dir)
         .map_err(|e| failure(dir, &e))?
@@ -188,7 +188,7 @@ mod tests {
         assert_eq!(read_file_if_there(Path::new(name)), Ok(None));
     }
 
-    /// Every operation of the module names the path it failed on, so a caller never
+    /// Every operation of the module names the path of the failure, so a caller never
     /// adds the path a second time.
     #[test]
     fn every_failed_operation_names_its_path() {

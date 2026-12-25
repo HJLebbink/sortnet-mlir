@@ -303,8 +303,8 @@ pub(crate) fn drop_in_functions_rs(functions: &[Function]) -> String {
         "drop_in_functions",
         "// Every function of the drop-in sort: one line per element type, length\n\
          // and order. The masked listing of the AVX-512 feature set reads and writes\n\
-         // exactly the values of the slice, and it exists for these functions\n\
-         // alone.\n",
+         // exactly the values of the slice. A run writes the masked listing of a\n\
+         // function of the list only at a size that a dispatcher calls.\n",
         lines,
     )
 }

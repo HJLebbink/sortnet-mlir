@@ -2,7 +2,7 @@
 //! text, of their errors and of their results, and the `--filter` option that picks
 //! the rows a run times.
 //!
-//! `clap` and `anstream` write these colors on a terminal only. A pipe, a file and
+//! `clap` and `anstream` write the colors on a terminal only. A pipe, a file and
 //! a run with `NO_COLOR` get plain text.
 
 use anstyle::{AnsiColor, Color, Style};
@@ -31,7 +31,7 @@ impl Filter {
         Ok(Filter(pattern))
     }
 
-    /// `selects` tells whether the row `name` is timed under this filter.
+    /// `selects` tells whether the row `name` is timed under the filter.
     pub fn selects(&self, name: &str) -> bool {
         self.0.is_match(name)
     }

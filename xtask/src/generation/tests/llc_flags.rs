@@ -1,10 +1,11 @@
 use super::*;
 
-/// Every feature the `llc` flags of an x86 feature set turn on reaches one of the
-/// two lists its capability token proves it with: a check `cargo xtask gen` writes
-/// from [`token_features`], or a read of `CPUID` that [`FeatureSet::token_reads`]
-/// names. A feature that reaches neither lets a listing hold an instruction no check
-/// of the token covers, and a CPU too old for the code would pass `detect` and fault.
+/// Every feature the `llc` flags of an x86 feature set turn on reaches one of the two
+/// lists that prove the feature through the capability token of the feature set: a
+/// check `cargo xtask gen` writes from [`token_features`], or a read of `CPUID` that
+/// [`FeatureSet::token_reads`] names. A feature that reaches neither lets a listing hold
+/// an instruction no check of the token covers, and a CPU too old for the code would
+/// pass `detect` and fault.
 /// The call of [`token_features`] also holds that the `-mcpu=` of every row names a
 /// level [`X86_64_LEVELS`] knows, since a baseline the table leaves out stands for
 /// features no check asks the processor about.
@@ -86,9 +87,9 @@ fn the_arm_llc_flags_enable_only_what_a_token_proves() {
     }
 }
 
-/// Every feature set names the target of its own instruction set, in the `llc` run
-/// that writes the listing and in the `llvm-mca` run that models it, so a
-/// listing is never written for one target and modelled as another.
+/// Every feature set names the target of the instruction set of the feature set, in the `llc` run
+/// that writes the listing and in the `llvm-mca` run that models the listing, so a listing is never
+/// written for one target and modelled as another.
 #[test]
 fn a_feature_set_names_one_target_for_its_listing_and_its_model() {
     for feature_set in &FEATURE_SETS {

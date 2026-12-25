@@ -91,7 +91,8 @@ enum class HalfMask {
 /// select mask. Only a 512-bit register keeps the mask of a select in an
 /// operation that holds nothing else, so the pass shares at that width alone.
 enum class SelectMaskSharing {
-  /// Every layer writes a select mask of its own.
+  /// Every layer writes the select mask of the pairs of the layer, so only
+  /// layers with equal masks share one mask register.
   OwnMask,
   /// A layer whose pairs leave a position alone takes the bit of that position
   /// from a mask the run already writes, so one mask register serves several
@@ -136,11 +137,11 @@ enum class CpuFeatureSet {
 /// `--sortnet-lower-cpu`, which says who puts the operations of the listing in
 /// their order (design decision D5).
 enum class OrderingChoice {
-  /// No pass of the dialect orders the operations: the machine scheduler of
-  /// `llc` puts them in an order of its own.
+  /// No pass of the dialect orders the operations. The machine scheduler of
+  /// `llc` chooses the order of the operations.
   Machine,
   /// `--sortnet-order-for-registers` orders the operations by the fewest memory
-  /// trips that its search finds.
+  /// trips that the search of the pass finds.
   Trips,
   /// `--sortnet-order-for-registers` orders the operations as `Trips` does and
   /// breaks a tie of the trips by the wait for a result, which is the `overlap`

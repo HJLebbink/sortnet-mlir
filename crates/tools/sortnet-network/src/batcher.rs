@@ -3,12 +3,11 @@
 //! rule 1).
 //!
 //! The recursion takes two parts of any two sizes, not two halves of a power
-//! of two. The 1st, 3rd, 5th and
-//! further items of one part, and those of the other part, are two smaller
-//! sorted parts, and the 2nd, 4th, 6th and further items of both are two more.
-//! Merging each of those two pairs leaves the whole input sorted except at
-//! alternate positions, and one pass of compares between the neighbours there
-//! finishes it.
+//! of two. The 1st, 3rd, 5th and further items of one part, and the corresponding
+//! items of the other part, are two smaller sorted parts, and the 2nd, 4th, 6th
+//! and further items of both parts are two more. Merging each of the two pairs
+//! leaves the whole input sorted except at alternate positions, and one pass of
+//! compares between the neighbours there finishes the merge.
 
 use std::num::NonZeroU16;
 
@@ -18,16 +17,16 @@ use crate::network::{Network, Pair};
 
 impl MergeNetwork {
     /// `batcher` returns the odd-even merge network of two sorted parts: the
-    /// first `left` inputs, and the `right` inputs after them. Every pair of
-    /// sizes works, because the recursion only halves the parts until one of
-    /// them is empty, which needs no compare, or both hold a single input.
+    /// first `left` inputs, and the `right` inputs after the `left` inputs. Every pair of
+    /// sizes works, because the recursion only halves the parts until one part is empty, which
+    /// needs no compare, or both parts hold a single input.
     ///
     /// The network goes to `MergeNetwork::prove`, which tests every input of
     /// 0s and 1s whose two parts are sorted: `(left + 1) * (right + 1)`
-    /// inputs, so a pair of any sizes is checked and not sampled. It fails
+    /// inputs, so a pair of any sizes is checked and not sampled. The call fails
     /// when the parts together would have more than 65535 inputs, or when the
     /// proof finds an input that the network leaves unsorted. The proof is the
-    /// slow part of the call, and its cost grows with both sizes.
+    /// slow part of the call, and the cost of the proof grows with both sizes.
     pub fn batcher(left: NonZeroU16, right: NonZeroU16) -> Result<MergeNetwork, NetworkError> {
         let (left, right) = (left.get(), right.get());
         let inputs = left.checked_add(right).ok_or(NetworkError::TooWide)?;
@@ -46,7 +45,7 @@ impl MergeNetwork {
 ///
 /// The two sub-merges come first and the clean-up pass last, so
 /// `Network::from_compares` groups the compares into as few layers as the
-/// merge has: the layers of the two halves, and the clean-up after them.
+/// merge has: the layers of the two halves, and the clean-up after the sub-merges.
 fn odd_even_merge(compares: &mut Vec<Pair>, slots: &[u16], left: usize) {
     let right = slots.len() - left;
     // A part that is empty needs nothing: what is left is already sorted.
@@ -57,8 +56,8 @@ fn odd_even_merge(compares: &mut Vec<Pair>, slots: &[u16], left: usize) {
         compares.push(pair(slots[0], slots[1]));
         return;
     }
-    // The odd items of both parts keep their order within each part, so they
-    // are two sorted parts again, and so are the even items.
+    // The odd items of both parts keep the order of each part, so the odd items are two
+    // sorted parts again, and so are the even items.
     let every_second = |from: usize| -> Vec<u16> {
         let parts = [&slots[..left], &slots[left..]].into_iter();
         let items = parts.flat_map(|part| part.iter().skip(from).step_by(2));

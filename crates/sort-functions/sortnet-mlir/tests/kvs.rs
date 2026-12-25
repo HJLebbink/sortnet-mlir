@@ -10,24 +10,25 @@
 //! values use every bit of the type, and the positions do not.
 //!
 //! The inputs are every input of 0s and 1s up to 16 keys, an input where one key fills
-//! the array, an input in order and its reverse, and random input, half of it drawn
-//! from a few values so that ties are common. Equal keys are where a stable move goes
-//! wrong: an unordered move loses a value there and turns a tie around there.
+//! the array, an input in order, the reverse order, and random input, with half of the
+//! random input drawn from a few values so that ties are common. Equal keys are where a
+//! stable move goes wrong: an unordered move loses a value there and turns a tie around
+//! there.
 //!
-//! The keys a listing compares are integers. A float key reaches them through the map
-//! of design decision D3, which the stage-1 text of the listing writes around
-//! `sortnet.apply`, and a value takes no part in that map. The reference sort of a
-//! float array is `sort_unstable_by` of `total_cmp`, and two values count as equal only
-//! when their bits are equal, which keeps `0.0` apart from `-0.0` and every NaN payload
-//! apart from the others.
+//! The keys a listing compares are integers. A float key reaches the integer keys through
+//! the map of design decision D3, which the stage-1 text of the listing writes around
+//! `sortnet.apply`, and a value takes no part in that map. The reference sort of a float
+//! array is `sort_unstable_by` of `total_cmp`, and two values count as equal only when
+//! their bits are equal, which keeps `0.0` apart from `-0.0` and every NaN payload apart
+//! from the others.
 //!
-//! A function of the family stands at every CPU feature set that builds its key, the
-//! wider type its pack needs, and its count: AVX-512 at each of the five counts, and
-//! AVX2, SSE4.2, NEON and SVE2 at the three that fit their registers. The line of the
-//! list names those feature sets, and the test of a function runs it at every one of
-//! them this processor has, each with the token that proves the processor runs it
-//! (`sortnet_testkit::offer_at`), which reports the feature sets that the processor lacks. The
-//! two Arm feature sets run on AArch64 Linux.
+//! A function of the family stands at every CPU feature set that builds the key, the wider
+//! type that the pack needs, and the count: AVX-512 at each of the five counts, and AVX2,
+//! SSE4.2, NEON and SVE2 at the three that fit their registers. The line of the list names
+//! the feature sets, and the test of a function runs the function at every feature set the
+//! processor has, each with the token that proves the processor runs the feature set
+//! (`sortnet_testkit::offer_at`), which reports the feature sets that the processor lacks.
+//! The two Arm feature sets run on AArch64 Linux.
 
 use std::cmp::Reverse;
 
@@ -37,9 +38,9 @@ use sortnet_testkit::key::KeyDomain;
 use sortnet_testkit::timing::SEED;
 use sortnet_testkit::{Element, Order, RANDOM_INPUTS, Rng, Shapes, agree, expected, inputs};
 
-/// The kinds of input the stability checks run. The exhaustive 0-and-1 sweep is where
-/// a tie is as common as it gets, which is where a stable move turns a value around or
-/// loses one.
+/// `SHAPES` holds the input kinds for the stability checks. The exhaustive 0-and-1 sweep is
+/// where a tie is as common as a tie can be, which is where a stable move turns a value
+/// around or loses one.
 const SHAPES: Shapes = Shapes {
     edges: false,
     kept_in_front: None,

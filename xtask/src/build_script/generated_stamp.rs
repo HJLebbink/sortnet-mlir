@@ -1,14 +1,15 @@
 // The shared check of the stamp that names the run which wrote the generated files, and the
-// shared copy of one of them into `OUT_DIR`.
+// shared copy of one generated file into `OUT_DIR`.
 
-/// The file beside the generated files that names the version of the run that wrote them.
+/// The file beside the generated files that names the version of the run that wrote the generated
+/// files.
 const VERSION_TXT: &str = "version.txt";
 
 /// `check_version` refuses a generated folder that a run of another crate version wrote. A
-/// generated file names the functions of the crate it was written for, and those names carry
-/// the part of the crate version that semver compares, so the files of another version would
+/// generated file names the functions of the crate for which the file was written, and the names
+/// carry the part of the crate version that semver compares, so the files of another version would
 /// call names that no listing defines and the link would fail with a less clear message. The
-/// generator owns the name: it stamps the version it ran at into `stamp`.
+/// generator owns the name and stamps the version of the run into `stamp`.
 fn check_version(stamp: &std::path::Path) {
     let version = std::env::var("CARGO_PKG_VERSION").expect("cargo sets it");
     let written = std::fs::read_to_string(stamp)
@@ -31,8 +32,8 @@ fn how_to_generate() -> String {
 }
 
 /// `copy_generated` copies one generated Rust file of `generated` into `OUT_DIR`, under the
-/// name it carries beside the listings. A crate includes that copy, so the files it compiles
-/// against and the listings it calls come from one run of `cargo xtask gen`.
+/// name of the file beside the listings. A crate includes that copy, so the bindings that the
+/// crate compiles and the listings that the crate calls come from one run of `cargo xtask gen`.
 fn copy_generated(generated: &std::path::Path, out: &std::path::Path, file: &str) {
     let from = generated.join("rust").join(file);
     let text = std::fs::read_to_string(&from)

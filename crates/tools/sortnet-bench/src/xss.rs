@@ -1,12 +1,12 @@
 //! Calls Intel's x86-simd-sort, which `build.rs` compiles from
-//! `cpp/xss.cpp`. This is the one module of the benchmark that may use unsafe
+//! `cpp/xss.cpp`. The module is one of the modules of the benchmark that may use unsafe
 //! code (`docs/design-rules.md` rule 10).
 
 use sortnet_mlir::Avx512;
 
-/// Proves that the processor runs the x86-simd-sort build: the AVX-512
-/// extensions of the [`Avx512`] token, which include those `/arch:AVX512`
-/// enables. `vbmi2` tells whether the 16-bit sorts run too.
+/// `Xss` proves that the processor runs the x86-simd-sort build: the AVX-512
+/// extensions of the [`Avx512`] token, which include the extensions that
+/// `/arch:AVX512` enables. `vbmi2` tells whether the 16-bit sorts run too.
 #[derive(Clone, Copy)]
 pub struct Xss {
     vbmi2: bool,
@@ -21,8 +21,8 @@ impl Xss {
     }
 }
 
-/// An element type, and whether x86-simd-sort sorts the type on this processor. The library has no
-/// sort for a type that leaves the two functions out.
+/// `XssElement` is an element type, and whether x86-simd-sort sorts the type on the processor. The
+/// library has no sort for a type that leaves the two functions out.
 pub trait XssElement: Sized {
     /// The greatest length that the AVX-512 build of the library sorts with sorting networks
     /// alone, which is `network_sort_threshold` in the sources of the library. The library
@@ -32,7 +32,7 @@ pub trait XssElement: Sized {
     fn supported(_: Xss) -> bool {
         false
     }
-    /// `sort` sorts `values` in place, in ascending order. It panics for a
+    /// `sort` sorts `values` in place, in ascending order. `sort` panics for a
     /// type that `supported` rejects.
     fn sort(_: Xss, _: &mut [Self]) {
         unreachable!("x86-simd-sort has no sort for the type");
@@ -40,7 +40,7 @@ pub trait XssElement: Sized {
 }
 
 /// `xss_element!` writes the declaration of one `xss_qsort_*` of the library and
-/// the [`XssElement`] impl that calls it, so that the element type and the link
+/// the [`XssElement`] impl that calls the function, so that the element type and the link
 /// name of a sort are written once, beside each other. The eight calls below are
 /// the whole list of what the library sorts.
 macro_rules! xss_element {
@@ -61,8 +61,8 @@ macro_rules! xss_element {
                 );
                 // SAFETY: the pointer and the length describe one live slice,
                 // and the token proves that the processor has the extensions
-                // the code was built for, VBMI2 included where the type needs
-                // it.
+                // the code was built for, including VBMI2 where the type needs
+                // the extension.
                 unsafe { $function(values.as_mut_ptr(), values.len()) }
             }
         }
@@ -84,25 +84,25 @@ impl XssElement for u8 {}
 impl XssElement for sortnet_mlir::BF16 {}
 impl XssElement for sortnet_mlir::F16 {}
 
-/// A key type that x86-simd-sort sorts with a value beside each of its keys, with the type of
-/// that value. The library takes the key type and the value type of a call on their own, and
+/// `XssKeyValue` is a key type that x86-simd-sort sorts with a value beside each key, with the
+/// type of the value. The library takes the key type and the value type of a call separately, and
 /// the pair list below is that of the key-value drop-in sort of design decision D21: every value
-/// is of its key's own width, so one mask of a pass moves a key and its value together.
-/// [`sortnet_mlir::KvElement`] names the same six pairs, and the long key-value rows time the
-/// three sorts of one of them beside each other (`crates/tools/sortnet-bench/src/bin/kvlongsort.rs`).
+/// has the width of the key beside the value, so one mask of a pass moves a key and the value
+/// together. [`sortnet_mlir::KvElement`] names the six pairs, and the long key-value rows time the
+/// three sorts of one pair beside each other (`crates/tools/sortnet-bench/src/bin/kvlongsort.rs`).
 pub trait XssKeyValue: Sized {
     /// `Value` is the type of the value that stands beside a key.
     type Value: Copy;
     /// `keyvalue` sorts `keys` in place in ascending order and moves the value of `values`
-    /// that entered beside each of them.
+    /// that entered beside each key.
     fn keyvalue(xss: Xss, keys: &mut [Self], values: &mut [Self::Value]);
 }
 
 /// `xss_keyvalue!` writes the declaration of one `xss_keyvalue_qsort_*` of the library and the
-/// [`XssKeyValue`] impl that calls it, so that the pair of element types and the link name of
-/// the sort are written once, beside each other. The family of key-value functions with a `u8`,
-/// a `u16` or a `u32` carried array beside a key of another width has no wrapper here, because
-/// the rows of that family were timed against the unsigned keys of the library
+/// [`XssKeyValue`] impl that calls the function, so that the pair of element types and the link
+/// name of the sort are written once, beside each other. The family of key-value functions with a
+/// `u8`, a `u16` or a `u32` carried array beside a key of another width has no wrapper here,
+/// because the rows of that family were timed against the unsigned keys of the library
 /// (`crates/tools/sortnet-bench/src/kv.rs`).
 macro_rules! xss_keyvalue {
     ($key:ty, $value:ty, $declare:ident) => {
@@ -138,9 +138,9 @@ pub trait XssArgsort: Sized {
 /// the [`XssArgsort`] impl that calls the function. Intel's argsort reads the keys and
 /// answers with the positions of the sorted keys: the argsort permutes the array of positions
 /// of the caller and leaves the keys in place. The row writes the positions
-/// `0 .. n - 1` into that array before it times the call, and the timed call
-/// permutes it, so the build of the array stays out of the time, as it does for
-/// the key-value functions, whose caller writes the indices too. The library has
+/// `0 .. n - 1` into the array before the row times the call, and the timed call
+/// permutes the array, so the build of the array stays out of the time, as in the rows of the
+/// key-value functions, whose caller writes the indices too. The library has
 /// the argsort for the two key widths below.
 macro_rules! xss_argsort {
     ($ty:ty, $declare:ident) => {

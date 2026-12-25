@@ -1,33 +1,32 @@
-//! Every generated function of the top-k family that carries values answers with
-//! the keys a plain sort keeps at one end of it, beside the values that entered at
-//! those positions (design decisions D24 and D18). A function takes an array of keys
-//! and the array beside it, reads both, and writes the `k` keys of its end into an
-//! array of their own and their values into a second one, in any order. The largest
-//! form of a shape answers with its `k` largest keys. The smallest form applies the
-//! same network with every compare taken the other way round and answers with its `k`
-//! smallest, the way the plain top-k family answers at both ends of the order. The
-//! checks hand the second array the positions `0 .. length - 1`, so an answer names
-//! the source of every key it holds, and they ask three things of it: the keys are
-//! what a plain sort of the same input keeps at that end, no position answers twice,
-//! and every value names the position whose key stands beside it. A value type of the
-//! family counts every position of its array, which is what lets an answer name one.
+//! Every generated function of the top-k family that carries values answers with the keys
+//! that a plain sort keeps at one end of the input, beside the values that entered at the
+//! positions (design decisions D24 and D18). A function takes an array of keys and the array
+//! beside the keys, reads both arrays, and writes the `k` keys of the end into an array of
+//! their own and the values into a second one, in any order. The largest form of a shape
+//! answers with the `k` largest keys. The smallest form applies the network with every
+//! compare taken the other way round and answers with the `k` smallest keys, the way the
+//! plain top-k family answers at both ends of the order. The checks hand the second array
+//! the positions `0 .. length - 1`, so an answer names the source of every key the answer
+//! holds. The checks ask three things of the answer: the keys are what a plain sort of the
+//! input keeps at that end, no position answers twice, and every value names the position
+//! whose key stands beside the value. A value type of the family counts every position of
+//! the array, which is what lets an answer name one position.
 //!
-//! The inputs are the edge values of the type, an input where one value fills the
-//! array, an input in order, its reverse, an input whose `k` answers all stand in
-//! the first register, a random input, a small random input, whose few values make
-//! equal keys common, and every input of 0s and 1s up to the length an exhaustive
-//! sweep covers, with random inputs of the same shape above it. Equal keys at the
-//! border of the `k` are where a carried value goes missing: either of the tied
-//! elements may answer there, and the check accepts any choice as long as every value
-//! came from beside its own key.
+//! The inputs are the edge values of the type, an input where one value fills the array, an
+//! input in order, the reverse order, an input whose `k` answers all stand in the first
+//! register, a random input, a small random input whose few values make equal keys common,
+//! and every input of 0s and 1s up to the length an exhaustive sweep covers, with random
+//! inputs of that shape above the exhaustive length. Equal keys at the border of the `k` are
+//! where a carried value goes missing: either of the tied elements may answer there, and the
+//! check accepts any choice as long as every value came from beside the key of the value.
 //!
-//! Two further checks hold the promise of the form beyond the answer: a function
-//! leaves both arrays it reads exactly as its caller left them, and it writes
-//! nothing outside the `k` keys and the `k` values it is given, which the guard
-//! values around them catch.
+//! Two further checks hold the promise of the form beyond the answer: a function leaves both
+//! arrays exactly as the caller left the arrays, and the function writes nothing outside the
+//! `k` keys and the `k` values given to the function, which the guard values around the
+//! arrays catch.
 //!
-//! The family stands at the AVX-512 feature set alone, so an AArch64 Linux build has
-//! no listing of it to run, and this file builds no test there.
+//! The family stands at the AVX-512 feature set alone, so an AArch64 Linux build has no
+//! listing of the family to run, and the file builds no test there.
 
 #![cfg(sortnet_asm_x86)]
 
@@ -49,8 +48,8 @@ type TopKKeyValue<K, V, const N: usize, const KEPT: usize> =
 /// `keeps_the_pair` tells whether one answer keeps the pair of design decisions D24
 /// and D18: the keys are what the reference sort of `keys_in` answers with at `end`, every
 /// value names a position of the array, no position answers twice, and the key a value
-/// names is the key it stands beside. Equal keys at the border of the answer leave
-/// open which of the tied elements answers, and this accepts either.
+/// names is the key beside the value. Equal keys at the border of the answer leave open
+/// which of the tied elements answers, and the check accepts either element.
 fn keeps_the_pair<K: Element, const KEPT: usize>(
     keys_in: &[K],
     keys: &[K; KEPT],
@@ -130,7 +129,7 @@ macro_rules! topk_kv_form {
 }
 
 /// `topk_kv_functions!` makes one test per generated function of the family that
-/// answers with its `k` largest keys. See [`topk_kv_form!`] for the fields of a line.
+/// answers with the `k` largest keys. See [`topk_kv_form!`] for the fields of a line.
 macro_rules! topk_kv_functions {
     ($($line:tt)*) => {
         topk_kv_form! { End::Largest, ""; $($line)* }
@@ -138,7 +137,7 @@ macro_rules! topk_kv_functions {
 }
 
 /// `topk_kv_smallest_functions!` makes one test per generated function of the family
-/// that answers with its `k` smallest keys, from the same line shape as
+/// that answers with the `k` smallest keys, from the line shape of
 /// [`topk_kv_functions!`].
 macro_rules! topk_kv_smallest_functions {
     ($($line:tt)*) => {
@@ -156,12 +155,11 @@ include!(concat!(
     "/../../../generated/rust/topk_kv_smallest_functions.rs"
 ));
 
-/// The rule of design decision D18, one decision per pair, keeps every value beside the
-/// key of the value at both ends of the order, and the answer of one end fails the check of the other end
-/// unless both ends hold equal keys. A move that decides each position of a pair alone
-/// answers with the right keys and loses a value where two keys are equal, so the check refuses
-/// the move on every input of 0s and 1s of the smallest shape, and on every input that one key
-/// fills.
+/// The rule of design decision D18, one decision per pair, keeps every value beside the key of the
+/// value at both ends of the order, and the answer of one end fails the check of the other end
+/// unless both ends hold equal keys. A move that decides each position of a pair alone answers with
+/// the right keys and loses a value where two keys are equal, so the check refuses the move on
+/// every input of 0s and 1s of the smallest shape, and on every input that one key fills.
 #[test]
 fn the_pair_check_rejects_the_other_end_and_a_move_that_decides_each_position() {
     fn rejects<K: KeyDomain, const N: usize, const KEPT: usize>(

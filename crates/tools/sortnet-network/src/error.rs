@@ -9,7 +9,7 @@ use crate::check::MAX_PROOF_INPUTS;
 /// A rule of the network shape that a pair, a layer or a network breaks.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NetworkError {
-    /// A pair needs its first position below its second.
+    /// `PairOrder` requires the first position of a pair below the second position.
     #[error("pair ({lo},{hi}) does not have its first position below its second")]
     PairOrder { lo: u16, hi: u16 },
     /// Every position must be below the number of inputs.
@@ -40,22 +40,19 @@ pub enum NetworkError {
     /// power of two.
     #[error("the construction needs a power of two lanes, not {lanes}")]
     LanesNotPowerOfTwo { lanes: u16 },
-    /// The selection construction joins candidates two at a time and sorts the
-    /// survivor with a bitonic merge, so the count it keeps must be a power of
-    /// two.
+    /// The selection construction joins candidates two at a time and sorts the survivor with a
+    /// bitonic merge, so the count of values to keep must be a power of two.
     #[error("the selection construction needs a power of two values to keep, not {top}")]
     TopNotPowerOfTwo { top: u16 },
-    /// The selection construction keeps its values in one register at a time, so
-    /// a register must hold at least that many lanes.
+    /// The selection construction keeps the values in one register at a time, so a register must
+    /// hold at least the count of values to keep.
     #[error("a register of {lanes} lanes cannot hold {top} values to keep")]
     TopAboveLanes { top: u16, lanes: u16 },
-    /// The copies of a sorter take one group of positions each, and together
-    /// those groups must hold every position of the network once, in ascending
-    /// order within each group.
+    /// Each copy of a sorter takes one group of positions, and together the groups must hold every
+    /// position of the network once, in ascending order within each group.
     #[error("the {groups} groups do not hold the {inputs} positions once each")]
     GroupsNotPartition { groups: usize, inputs: u16 },
-    /// A merge round joins two groups at a time, so it needs an even number
-    /// of them.
+    /// A merge round joins two groups at a time, so the round needs an even number of groups.
     #[error("merging groups needs an even number of groups, not {groups}")]
     OddGroups { groups: usize },
     /// A network over groups sorts the whole input only once one group is
@@ -68,8 +65,8 @@ pub enum NetworkError {
         "{groups} candidates are left, so the network of {inputs} positions does not select yet"
     )]
     CandidatesRemain { groups: usize, inputs: u16 },
-    /// A construction proved that one of its steps sorts, and it did not.
-    /// The check names the input that shows it.
+    /// One step of a construction failed the proof of the step. The check names the input or the
+    /// compare that shows the failure.
     #[error(transparent)]
     Unproved(#[from] CheckError),
 }
@@ -98,21 +95,23 @@ pub enum ParseProblem {
     /// The layer breaks a rule of the network shape.
     #[error(transparent)]
     Network(#[from] NetworkError),
-    /// A count in the header differs from the network below it.
+    /// `ParseProblem::Count` is a count in the header that differs from the network below the
+    /// header.
     #[error("the header states {header} {count}, but the network has {actual}")]
     Count {
         count: Count,
         header: usize,
         actual: usize,
     },
-    /// A merging network must state its two parts on the line after the header.
+    /// `ParseProblem::Split` requires a merging network to state the two parts on the line after
+    /// the header.
     #[error(
         "a merging network needs the line \"# Inputs 0 to A and inputs B to C must each be \
          sorted already.\" after its header, with B = A + 1 and C the last input"
     )]
     Split,
-    /// A selection network must state its output channels on the line after the
-    /// header, as distinct positions of the network in ascending order.
+    /// `ParseProblem::Outputs` requires a selection network to state the output channels on the
+    /// line after the header, as distinct positions of the network in ascending order.
     #[error(
         "a selection network needs the line \"# Outputs 2,3 hold the 2 largest values, in any \
          order.\" after its header, with the channels distinct and below the input count"
@@ -169,25 +168,24 @@ pub enum CheckError {
          inputs; this network has {inputs}"
     )]
     TooWideToProve { inputs: u16 },
-    /// The network turns this input of 0s and 1s into an output that is not sorted.
+    /// The network turns the input of 0s and 1s into an output that is not sorted.
     #[error(
         "the network turns the input {} into {}, which is not sorted",
         ZeroOne(input),
         ZeroOne(output)
     )]
     UnsortedZeroOne { input: Vec<bool>, output: Vec<bool> },
-    /// The network leaves this input of integers unsorted.
+    /// The network leaves the input of integers unsorted.
     #[error("the network leaves the input {input:?} unsorted")]
     UnsortedIntegers { input: Vec<i32> },
     /// A merging network needs two parts that are not empty.
     #[error("{inputs} inputs cannot split into two parts at {left}")]
     Split { left: u16, inputs: u16 },
-    /// A merge round is checked against one pair of groups at a time, and a
-    /// compare of it reaches a position outside that pair, so the round does
-    /// not merge the pair on its own.
+    /// The proof of a merge round checks one pair of groups at a time, and a compare of the round
+    /// reaches a position outside the pair, so the round does not merge the pair alone.
     #[error("compare ({lo},{hi}) reaches outside the pair of groups it should merge alone")]
     OutsideGroups { lo: u16, hi: u16 },
-    /// The network leaves this input of 0s and 1s with too few 1s on the
+    /// The network leaves the input of 0s and 1s with too few 1s on the
     /// channels of a selection. `wanted` is the smaller of the number of
     /// channels and the number of 1s in the input, which is as many as the
     /// channels can hold.

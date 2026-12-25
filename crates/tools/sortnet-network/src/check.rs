@@ -1,5 +1,5 @@
 //! Checks that a network sorts or merges, based on the zero-one principle: a
-//! network sorts every input if it sorts every input of 0s and 1s.
+//! network sorts every input if the network sorts every input of 0s and 1s.
 //!
 //! The 0/1 checks run 64 inputs at once. Each position holds one `u64` word,
 //! and bit `k` of every word belongs to input `k`. A compare-exchange of two
@@ -21,8 +21,8 @@ pub const MAX_PROOF_INPUTS: u16 = 32;
 /// How many words a thread checks between two looks at the stop flag.
 const STOP_CHECK_INTERVAL: u64 = 4096;
 
-/// How many inputs of 0s and 1s one word holds: bit `k` of every word belongs to
-/// input `k`, so one pass over the compares tests this many inputs.
+/// `INPUTS_PER_WORD` is how many inputs of 0s and 1s one word holds: bit `k` of every word
+/// belongs to input `k`, so one pass over the compares tests the inputs.
 const INPUTS_PER_WORD: usize = 64;
 
 /// `ones` returns which of the 64 inputs of word `word` hold a 1 at `position`, where input
@@ -45,7 +45,7 @@ pub fn ones(position: usize, word: u64) -> u64 {
 }
 
 /// `proof_width` rejects a network whose every input of 0s and 1s cannot be
-/// tested. Every proof of this module starts with it, so the limit is stated
+/// tested. Every proof of the module starts with the check, so the limit is stated
 /// once.
 pub(crate) fn proof_width(inputs: u16) -> Result<(), CheckError> {
     if inputs > MAX_PROOF_INPUTS {
@@ -86,7 +86,7 @@ pub(crate) fn every_zero_one(network: &Network) -> Result<(), CheckError> {
 }
 
 /// `search_words` checks the inputs of the words in `range` and returns the
-/// first unsorted input, or `None`. It returns early when another thread has
+/// first unsorted input, or `None`. The search returns early when another thread has
 /// found one.
 fn search_words(
     positions: usize,
@@ -188,10 +188,10 @@ pub(crate) fn sorts_two_runs(
 }
 
 /// `random_zero_one` tests `64 * words` random inputs of 0s and 1s. Unlike a
-/// proof, it works for any input count, but it cannot show that no unsorted
-/// input exists. It fails with the first unsorted input it finds.
+/// proof, the test works for any input count, but the test cannot show that no unsorted
+/// input exists. The test fails with the first unsorted input the test finds.
 ///
-/// Each word of 64 inputs draws its bits at one of 13 densities of 1s, from
+/// Each word of 64 inputs draws the bits at one of 13 densities of 1s, from
 /// 1/128 to 127/128. Bits drawn at density 1/2 alone would give almost every
 /// input about as many 1s as 0s, and a fault that shows only with few 1s, or
 /// with few 0s, would never be found.
@@ -226,7 +226,7 @@ pub fn random_zero_one(network: &Network, rng: &mut Rng, words: u64) -> Result<(
     Ok(())
 }
 
-/// `random_integers` tests `count` inputs of random `i32` values. It fails
+/// `random_integers` tests `count` inputs of random `i32` values. The test fails
 /// with the first input that the network leaves unsorted.
 pub fn random_integers(network: &Network, rng: &mut Rng, count: u64) -> Result<(), CheckError> {
     let positions = usize::from(network.inputs());

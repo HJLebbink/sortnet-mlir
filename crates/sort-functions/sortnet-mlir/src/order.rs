@@ -40,11 +40,11 @@ const UNCHECKED_BYTES: usize = 128;
 #[cfg(sortnet_asm_x86)]
 const CHECKED_BYTES: RangeInclusive<usize> = 65..=127;
 
-/// The bytes of values alone that get the check on Arm, besides more than [`UNCHECKED_BYTES`]:
-/// from one register of `u64` or two of `u32` up to [`UNCHECKED_BYTES`]. Rust's sort reads its
-/// input before it splits, so a slice of these lengths that already stands in order takes it
-/// 5 ns, where the listing takes 8 to 14 ns. A slice in random order pays up to 1.1 ns more for
-/// the failed check, on a Cortex-X925.
+/// The bytes of values alone that get the check on Arm, besides more than [`UNCHECKED_BYTES`]: from
+/// one register of `u64` or two of `u32` up to [`UNCHECKED_BYTES`]. Rust's sort reads the input
+/// before the sort splits the input, so a slice of the lengths that already stands in order takes
+/// Rust's sort 5 ns, where the listing takes 8 to 14 ns. A slice in random order pays up to 1.1 ns
+/// more for the failed check, on a Cortex-X925.
 #[cfg(not(sortnet_asm_x86))]
 const CHECKED_BYTES: RangeInclusive<usize> = 64..=128;
 
@@ -103,7 +103,7 @@ fn has_window() -> bool {
 }
 
 /// `checked` returns whether a slice of `length` values of `T`, each with a value of `V` beside
-/// it, gets the check.
+/// the element, gets the check.
 #[inline(always)]
 fn checked<T, V>(length: usize) -> bool {
     let bytes = length * size_of::<T>();
@@ -141,9 +141,9 @@ pub(crate) fn stands<K: Copy>(keys: &[K], right: impl Fn(K, K) -> bool + Copy) -
 }
 
 /// `stands_by` is [`stands`] for more than `N` keys, with one jump per `N` neighbors. The last
-/// step starts `N` neighbors before the end and reads some neighbors again. The loop calls no
-/// closure of its own: the compiler builds a closure that stands alone without the registers of
-/// the CPU feature set.
+/// step starts `N` neighbors before the end and reads some neighbors again. The compiler builds
+/// the closure that stands alone without the registers of the CPU feature set, so the loop calls
+/// no separate closure.
 #[inline(always)]
 fn stands_by<const N: usize, K: Copy>(keys: &[K], right: impl Fn(K, K) -> bool + Copy) -> bool {
     let last = keys.len() - 1 - N;

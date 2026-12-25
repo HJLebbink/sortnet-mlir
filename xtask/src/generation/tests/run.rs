@@ -96,9 +96,9 @@ fn the_progress_counts_one_unit_per_listing_of_a_function() {
     }
 }
 
-/// `--feature-set` takes the name of a row of `FEATURE_SETS` or its title, in any
-/// case and with or without the `-` of the title, and an unknown name is an error
-/// that lists the names there are.
+/// `--feature-set` takes the name of a row of `FEATURE_SETS` or the title of the row,
+/// in any case and with or without the `-` of the title, and an unknown name is an
+/// error that lists the names there are.
 #[test]
 fn the_feature_set_flag_takes_a_name_or_a_title() {
     for (asked, name) in [
@@ -135,8 +135,8 @@ fn the_link_name_holds_the_part_of_the_version_semver_compares() {
     assert_eq!(compatible_version("2.0.0+build"), "2");
 }
 
-/// `--filter` matches a symbol with a case-insensitive regular expression,
-/// matches anywhere in it, and rejects an invalid one before lowering. A
+/// `--filter` matches a symbol with a case-insensitive regular expression, matches
+/// anywhere in the symbol, and rejects an invalid expression before lowering. A
 /// symbol reads `sortnet_sort_u32_16_asc`, so an anchored pattern names that
 /// prefix.
 #[test]
@@ -153,9 +153,9 @@ fn the_filter_is_a_case_insensitive_regular_expression() {
     assert!(Filter::new("(u32").is_err());
 }
 
-/// The name of a listing names its CPU feature set once. A symbol that already
-/// ends with that name keeps it as it is: the symbol of the top-k family names
-/// the feature set it sits at, because the family exists at that one feature
+/// The name of a listing names the CPU feature set once. A symbol that already ends with
+/// the name of the feature set keeps the ending: the symbol of the top-k family names
+/// the feature set where the family sits, because the family exists at that one feature
 /// set (design decision D24).
 #[test]
 fn the_name_of_a_listing_names_its_feature_set_once() {

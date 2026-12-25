@@ -17,8 +17,8 @@ const SORT_4: &str = "\
 [(1,2)]
 ";
 
-/// `without_compare` returns `network` with the compare at `index` of its flat
-/// list removed.
+/// `without_compare` returns `network` with the compare at `index` of the flat
+/// list of `network` removed.
 fn without_compare(network: &Network, index: usize) -> Network {
     let compares = network
         .compares()

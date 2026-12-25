@@ -1,36 +1,37 @@
-//! Times the key-value sort of the drop-in above the largest size of the key-value family
-//! against the two sorts a caller of two slices would otherwise reach for: Rust's sort of the
-//! `(key, value)` pairs, and Intel's `keyvalue_qsort`. The key-value drop-in sort takes a pair
-//! from one value past that size (`crates/sort-functions/sortnet-mlir/src/kvdropin.rs`), so every row of this
-//! table is above 256 pairs, and the row of the drop-in sort is the library call a program
-//! makes, not a copy of its code.
+//! Times the key-value sort of the drop-in above the largest size of the key-value family against
+//! the two sorts a caller of two slices would otherwise reach for: Rust's sort of the `(key,
+//! value)` pairs, and Intel's `keyvalue_qsort`. The key-value drop-in sort takes a pair from one
+//! value past that size (`crates/sort-functions/sortnet-mlir/src/kvdropin.rs`), so every row of the
+//! table is above 256 pairs, and the row of the drop-in sort is the library call a program makes,
+//! not a copy of the code.
 //!
 //! One row is one implementation, one pair of types, one count of pairs, one shape of the keys
 //! and one order. A row prints the fastest and the middle of `--repetitions` timed blocks, the
-//! spread of those blocks, the nanoseconds one pair costs, and a note. A row whose blocks
+//! spread of the blocks, the nanoseconds one pair costs, and a note. A row whose blocks
 //! differ by a quarter or more carries the note `not measured`, because a machine that was busy
 //! throughout says nothing about the code. Intel's key-value sort answers the ascending order
-//! alone, as the rows of `longsort` time it, so it has no row of the descending order.
+//! alone, as the rows of `longsort` time the sort, so the sort has no row of the descending order.
 //!
-//! The value of each place holds the place its own key entered at, which is the argsort input
-//! of design decision D18. It lets every row be checked before it is timed: the keys come out as
-//! the reference sort leaves them, and the key that stands at a place is the key the value
-//! there names. The two arrays of a row are the whole call: neither is copied into an aligned
-//! array first, and neither starts at a 64-byte boundary, which is what a caller hands the
-//! drop-in sort.
+//! The value of each place holds the place that the key beside the value entered at, which is
+//! the argsort input of design decision D18. The value lets every row be checked before the row
+//! is timed: the keys come out as the reference sort leaves the keys, and the key that stands at
+//! a place is the key the value there names. The two arrays of a row are the whole call: neither
+//! is copied into an aligned array first, and neither starts at a 64-byte boundary, which is what
+//! a caller hands the drop-in sort.
 //!
 //! Three shapes of keys reach the table. `random` draws every key from the whole range of the
-//! type. `few` draws every key from a few of them, so that equal keys are common. `sorted`
-//! leaves the keys already in the order the row asks for, which is the best case of a split
-//! that takes the middle of the part as its pivot. Every row of one pair of types, one count
-//! and one shape sorts the same pairs, because the draw of each starts from the same seed.
+//! type. `few` draws every key from a few values of the type, so that equal keys are common.
+//! `sorted` leaves the keys already in the order the row asks for, which is the best case of a
+//! split that takes the middle of the part as the pivot. The rows of one pair of types, one
+//! count, one shape and one order sort equal arrays, because every draw starts from the seed of
+//! the run.
 //!
-//! The check of a row draws its keys as ordinary values rather than as every bit pattern, as
+//! The check of a row draws the keys as ordinary values rather than as every bit pattern, as
 //! `longsort` does: `random` hands a float key every pattern there is, and two sorts that
 //! disagree about where a not-a-number belongs are both sorted. The timed fill keeps `random`.
 //!
-//! Run it pinned, on the logical processor the timings of this repository always name, three
-//! times over, and keep the fastest block of each row:
+//! Run the program pinned, on the logical processor the timings of the repository always name,
+//! three times over, and keep the fastest block of each row:
 //!
 //! ```text
 //! powershell -NoProfile -Command \
@@ -58,8 +59,8 @@ enum Row {
     /// The key-value drop-in sort of the library, which is the split rounds above the largest
     /// size of the key-value family.
     KvDropin,
-    /// Rust's sort of the `(key, value)` pairs, which is what a caller holding two slices
-    /// builds when it sorts them with Rust.
+    /// `Row::Rust` is Rust's sort of the `(key, value)` pairs, which is what a caller holding two
+    /// slices builds when the caller sorts the pairs with Rust.
     Rust,
     /// Intel's `keyvalue_qsort`, which is timed in the ascending order alone.
     Xss,
@@ -76,7 +77,7 @@ impl Row {
     }
 }
 
-/// The rows of the table, in the order they print.
+/// `ROWS` holds the rows of the table, in the order the rows print.
 const ROWS: [Row; 3] = [Row::KvDropin, Row::Rust, Row::Xss];
 
 /// The shape of the keys of a run.
@@ -84,7 +85,7 @@ const ROWS: [Row; 3] = [Row::KvDropin, Row::Rust, Row::Xss];
 enum Shape {
     /// Every key drawn from the whole range of the type.
     Random,
-    /// Every key drawn from a few of them, so that equal keys are common.
+    /// `Shape::Few` draws every key from a few values of the type, so that equal keys are common.
     Few,
     /// The keys already in the order the row asks for.
     Sorted,
@@ -101,18 +102,18 @@ impl Shape {
     }
 }
 
-/// The shapes of the keys of the table, in the order they print.
+/// `SHAPES` holds the shapes of the keys of the table, in the order the shapes print.
 const SHAPES: [Shape; 3] = [Shape::Random, Shape::Few, Shape::Sorted];
 
 /// Times the key-value drop-in sort against Rust's sort of pairs and x86-simd-sort.
 #[derive(Parser)]
 struct Settings {
-    /// The counts of pairs, each a count this program holds an array for.
+    /// The counts of pairs, each a count the program holds an array for.
     #[arg(long, value_delimiter = ',', default_values_t = [
         257usize, 300, 384, 512, 513, 1_000, 4_096, 16_384, 65_536, 1_000_000,
     ])]
     sizes: Vec<usize>,
-    /// The key types, each beside a value of its own width.
+    /// The key types, each beside a value of the width of the key.
     #[arg(long, value_delimiter = ',', value_parser = TYPES, default_values = TYPES)]
     types: Vec<String>,
     /// The shapes of the keys.
@@ -159,10 +160,10 @@ impl Table {
     /// `input` returns the two arrays a row starts from, drawn from the seed every row of one
     /// pair of types, one count of pairs and one shape draws from. `checked` says whether the
     /// draw is the draw of a check, which takes the ordinary values of a type: the edge list of
-    /// a float holds two not-a-numbers, which one sort puts beside the infinities and another
-    /// behind them, so no row can be held to a compare the three rows do not share. The few
-    /// keys of a check are eight such values, so that a check still runs the case of many equal
-    /// keys.
+    /// a float holds two not-a-numbers, which one sort puts beside the infinities and another sort
+    /// puts behind the infinities, so no row can be held to a compare the three rows do not share.
+    /// The few keys of a check are eight such values, so that a check still runs the case of many
+    /// equal keys.
     fn input<K: PairKey, const N: usize>(
         &self,
         shape: Shape,
@@ -266,8 +267,8 @@ pub(super) fn start() {
 mod tests {
     use super::HEADER;
 
-    /// The header line names the twelve columns a row prints, in the order the row prints
-    /// them, because a spreadsheet and the reader of a stored table read the line
+    /// The header line names the twelve columns a row prints, in the order the row prints the
+    /// columns, because a spreadsheet and the reader of a stored table read the line
     /// (rule 9 of `docs/design-rules.md`).
     #[test]
     fn the_header_line_names_the_columns_a_row_prints() {

@@ -68,10 +68,10 @@ impl Row {
     }
 }
 
-/// The rows of the table, in the order they print.
+/// `ROWS` holds the rows of the table, in the order the rows print.
 const ROWS: [Row; 3] = [Row::Dropin, Row::Rust, Row::Library];
 
-/// The shapes of the table, in the order they print.
+/// `SHAPES` holds the shapes of the table, in the order the shapes print.
 const SHAPES: [Shape; 5] = [
     Shape::Random,
     Shape::FewDifferent,
@@ -90,7 +90,7 @@ const DROP_IN_TYPES: [&str; 10] = [
 /// architecture.
 #[derive(Parser)]
 struct Settings {
-    /// The sizes of the arrays, each a size this program holds an array for.
+    /// The sizes of the arrays, each a size the program holds an array for.
     #[arg(long, value_delimiter = ',', default_values_t = [
         513usize, 640, 1_000, 2_000, 2_500, 3_000, 3_500, 4_000, 5_000, 10_000, 100_000,
         1_000_000,
@@ -321,8 +321,8 @@ mod tests {
         assert!(types(&["--types", "f16"]).is_err());
     }
 
-    /// The header line names the twelve columns a row prints, in the order the row prints
-    /// them, because a spreadsheet and the reader of a stored table read the line
+    /// The header line names the twelve columns a row prints, in the order the row prints the
+    /// columns, because a spreadsheet and the reader of a stored table read the line
     /// (rule 9 of `docs/design-rules.md`).
     #[test]
     fn the_header_line_names_the_columns_a_row_prints() {

@@ -16,7 +16,7 @@ const PACKAGED_SETS: [(&str, Asm, &str); 5] = [
 
 /// The start of the line that opens one function in a section named after the function, as the
 /// COFF assembler spells the line. `llc` lowers the x86 listings for Windows, so an x86 listing
-/// carries this spelling.
+/// carries the COFF spelling.
 pub(crate) const COFF_SECTION: &str = ".section .text$";
 
 /// The start of a section line in the spelling that an ELF assembler reads. The name of the
@@ -42,9 +42,9 @@ pub(crate) fn elf_section(line: &str) -> Option<String> {
 // The rule that says whose listings the build target assembles, for every build script that
 // gates such a call.
 
-/// `Asm` is one instruction set whose listings `cargo xtask gen` writes. `llc` lowers them
-/// for one target, and a listing assembles nowhere else: its names and its unwind
-/// lines follow the object file of that target (design decision D6, and design
+/// `Asm` is one instruction set whose listings `cargo xtask gen` writes. `llc` lowers the listings
+/// for one target, and a listing assembles nowhere else: the names and the unwind
+/// lines of the listing follow the object file of that target (design decision D6, and design
 /// decision D23 for the Arm feature sets).
 #[derive(Clone, Copy)]
 enum Asm {
@@ -55,18 +55,18 @@ enum Asm {
     Arm,
 }
 
-/// `Wanted` is one target field a rule reads: the value it has to hold, or `None` where every
-/// value of it runs the listings.
+/// `Wanted` is one target field a rule reads: the value the rule requires, or `None` where every
+/// value of the field runs the listings.
 type Wanted = Option<&'static str>;
 
-/// `Rule` is one instruction set as its `cfg` word, the processor that runs its listings, the
+/// `Rule` is one instruction set with a `cfg` word, the processor that runs the listings, the
 /// feature that turns on the vector registers of the target, the system that has to run the
 /// listings, and the vendor that must not.
 type Rule = (&'static str, &'static str, &'static str, Wanted, Wanted);
 
 impl Asm {
     /// `rule` returns the `cfg` word, the processor, the vector feature, the system and the
-    /// vendor of this set.
+    /// vendor of the instruction set.
     fn rule(self) -> Rule {
         match self {
             Self::X86 => ("sortnet_asm_x86", "x86_64", "sse2", None, Some("apple")),
@@ -74,9 +74,9 @@ impl Asm {
         }
     }
 
-    /// `runs_here` tells whether the target of the build assembles the listings of this
-    /// set. A build script runs on the host, so the target comes from the environment cargo
-    /// fills for the target the crate is built for, never from a `cfg` of the host.
+    /// `runs_here` tells whether the target of the build assembles the listings of the
+    /// instruction set. A build script runs on the host, so the target comes from the environment
+    /// cargo fills for the target the crate is built for, never from a `cfg` of the host.
     ///
     /// `llc` lowers every listing for a little-endian processor. A big-endian processor loads
     /// the lanes of a register in the opposite order, so a listing would sort wrongly there. A
@@ -99,9 +99,9 @@ impl Asm {
 }
 
 /// `declare_asm_cfgs` hands the compiler the word of each instruction set and sets the word
-/// of the set the target runs. A build script sets a `cfg` for its own crate alone, so every
-/// crate that gates such a call calls this from its `main`. The `check-cfg` lines make a
-/// word that answers to no instruction set a compile error rather than a silent no.
+/// of the set the target runs. A build script sets a `cfg` for the crate alone, so every crate that
+/// gates such a call calls `declare_asm_cfgs` from the `main` of the crate. The `check-cfg` lines
+/// make a word that answers to no instruction set a compile error rather than a silent no.
 fn declare_asm_cfgs() {
     for set in [Asm::X86, Asm::Arm] {
         let (word, ..) = set.rule();
@@ -113,7 +113,7 @@ fn declare_asm_cfgs() {
 }
 
 // The shared answer to "where do the generated files lie", for every build script that reads
-// them.
+// the generated files.
 
 /// `generated_dir` returns the folder that holds the generated files: the copy inside the
 /// crate where that crate carries `probe`, and else the one at the root of the repository. A
@@ -132,16 +132,17 @@ fn generated_dir(manifest: &std::path::Path, probe: Option<&str>) -> std::path::
 }
 
 // The shared check of the stamp that names the run which wrote the generated files, and the
-// shared copy of one of them into `OUT_DIR`.
+// shared copy of one generated file into `OUT_DIR`.
 
-/// The file beside the generated files that names the version of the run that wrote them.
+/// The file beside the generated files that names the version of the run that wrote the generated
+/// files.
 const VERSION_TXT: &str = "version.txt";
 
 /// `check_version` refuses a generated folder that a run of another crate version wrote. A
-/// generated file names the functions of the crate it was written for, and those names carry
-/// the part of the crate version that semver compares, so the files of another version would
+/// generated file names the functions of the crate for which the file was written, and the names
+/// carry the part of the crate version that semver compares, so the files of another version would
 /// call names that no listing defines and the link would fail with a less clear message. The
-/// generator owns the name: it stamps the version it ran at into `stamp`.
+/// generator owns the name and stamps the version of the run into `stamp`.
 fn check_version(stamp: &std::path::Path) {
     let version = std::env::var("CARGO_PKG_VERSION").expect("cargo sets it");
     let written = std::fs::read_to_string(stamp)
@@ -164,8 +165,8 @@ fn how_to_generate() -> String {
 }
 
 /// `copy_generated` copies one generated Rust file of `generated` into `OUT_DIR`, under the
-/// name it carries beside the listings. A crate includes that copy, so the files it compiles
-/// against and the listings it calls come from one run of `cargo xtask gen`.
+/// name of the file beside the listings. A crate includes that copy, so the bindings that the
+/// crate compiles and the listings that the crate calls come from one run of `cargo xtask gen`.
 fn copy_generated(generated: &std::path::Path, out: &std::path::Path, file: &str) {
     let from = generated.join("rust").join(file);
     let text = std::fs::read_to_string(&from)
@@ -180,16 +181,16 @@ fn copy_generated(generated: &std::path::Path, out: &std::path::Path, file: &str
 use std::io::Write;
 
 /// `StandIn` is the folder of a second feature set whose listings a unit holds in place of the
-/// forms its own folder holds none of, beside the name that ends the file of a listing of that
-/// feature set. A unit of a repository build marks those listings weakly, where the crate of the
+/// forms that the folder of the unit lacks, beside the name that ends the file of a listing of that
+/// feature set. A unit of a repository build marks the listings weakly, where the crate of the
 /// second feature set holds the strong copies (design decision D23). A package passes `None`.
 type StandIn<'a> = (&'a str, &'a std::path::Path);
 
 /// `write_unit` writes `<name>.s` into `out`: every listing of `own` in file name order, each
 /// with the lines that the assembler of the target takes, behind `extension`, the directive that
 /// turns the feature of the unit on. A unit that stands in for a second feature set marks the
-/// borrowed listings weakly. The listings of a feature set hold up to 200 MB, so each listing
-/// goes to the file on its own.
+/// borrowed listings weakly. The listings of a feature set hold up to 200 MB, so the function
+/// writes one listing at a time and never holds the whole unit in memory.
 fn write_unit(
     extension: &str,
     out: &std::path::Path,
@@ -219,8 +220,9 @@ fn write_unit(
 /// reads the line that opens a function in the ELF spelling, and rejects the Windows unwind
 /// lines.
 ///
-/// With `weak` set, the listing is the copy of another folder's listing, so its symbol is
-/// marked weak where that folder marks it global and the linker keeps one of the two.
+/// With `weak` set, the listing is the copy of another folder's listing, so the symbol of the
+/// listing is marked weak where that folder marks the symbol global and the linker keeps one of the
+/// two.
 fn assembled(listing: &std::path::Path, weak: bool) -> String {
     let system = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let coff = matches!(system.as_str(), "windows" | "cygwin" | "uefi");
@@ -257,8 +259,8 @@ fn assembled(listing: &std::path::Path, weak: bool) -> String {
     unit
 }
 
-/// `standing_symbol` returns the symbol a listing makes visible with its own global line,
-/// which is the line that starts with `.globl` and names a symbol beginning with the
+/// `standing_symbol` returns the symbol a listing makes visible with the global line of the
+/// listing, which is the line that starts with `.globl` and names a symbol beginning with the
 /// file's stem.
 fn standing_symbol(text: &str, stem: &str, listing: &std::path::Path) -> String {
     text.lines()
@@ -294,7 +296,7 @@ fn has_own_listing(
     own.join(format!("{stem}_{feature_set}.s")).is_file()
 }
 
-/// `form_stem` returns the name a listing has without the feature set that ends it.
+/// `form_stem` returns the name a listing has without the feature set that ends the name.
 fn form_stem<'a>(listing: &'a std::path::Path, delegate: &str) -> Option<&'a str> {
     listing
         .file_stem()?
@@ -302,8 +304,8 @@ fn form_stem<'a>(listing: &'a std::path::Path, delegate: &str) -> Option<&'a str
         .strip_suffix(&format!("_{delegate}"))
 }
 
-/// `is_global_of` tells whether `line` is the line that makes `symbol` visible outside its
-/// object file. `llc` sometimes writes a comment about the symbol on the same line.
+/// `is_global_of` tells whether `line` is the line that makes `symbol` visible outside the object
+/// file. `llc` sometimes writes a comment about the symbol on the same line.
 fn is_global_of(line: &str, symbol: &str) -> bool {
     let mut words = line.split_whitespace();
     matches!(words.next(), Some(".globl")) && words.next() == Some(symbol)
@@ -325,28 +327,28 @@ fn listings(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 // The program of `crates/sort-functions/sortnet-mlir/build.rs`. `cargo xtask gen` writes the shared
 // sources of `xtask/src/build_script/` and the program into that script, because the published
-// crate reads no file outside its folder (design decision D20).
+// crate reads no file outside the folder of the crate (design decision D20).
 
 use std::path::PathBuf;
 
 /// The dispatchers of the drop-in sort, which hold the generated sizes (design decision D21).
 const DISPATCH_RS: &str = "dispatch.rs";
 
-/// The element list of the drop-in sort: one line per element type, each beside its
-/// dispatcher and its reference sort, and the largest length a listing holds (design
-/// decision D21).
+/// The element list of the drop-in sort: one line per element type, each beside the dispatcher and
+/// the reference sort of the element type, and the largest length a listing holds (design decision
+/// D21).
 const DISPATCH_STUB_RS: &str = "dispatch_stub.rs";
 
 /// The dispatchers of the key-value drop-in sort, which hold the generated sizes of that
 /// family (design decision D21).
 const KV_DISPATCH_RS: &str = "kv_dispatch.rs";
 
-/// The pair list of the key-value drop-in sort: one line per pair of a key type and a value
-/// type, each beside its dispatcher, the compare that orders its keys and the two keys that
-/// sort last (design decision D21).
+/// The pair list of the key-value drop-in sort: one line per pair of a key type and a value type,
+/// each beside the dispatcher of the pair, the compare that orders the keys of the pair and the two
+/// keys that sort last (design decision D21).
 const KV_DISPATCH_STUB_RS: &str = "kv_dispatch_stub.rs";
 
-/// The generated files this script copies into `OUT_DIR`, which the two modules of the
+/// The generated files the script copies into `OUT_DIR`, which the two modules of the
 /// drop-in sort include.
 const DISPATCH_FILES: [&str; 4] = [
     DISPATCH_RS,
@@ -360,15 +362,15 @@ const DISPATCH_FILES: [&str; 4] = [
 const PADDED_SORTS_RS: &str = "padded_sorts.rs";
 
 /// The folder inside the crate that holds the copies `cargo xtask package` writes, which
-/// [`generated_dir`] takes when it holds `DISPATCH_RS`: the repository keeps no copy here,
+/// [`generated_dir`] takes when the folder holds `DISPATCH_RS`: the repository keeps no copy here,
 /// because the command removes the copies again once cargo has written the package.
 const PACKAGED_COPIES: &str = "generated";
 
-/// The word a `#[cfg]` of this crate reads to ask whether this build holds the package of the
+/// The word a `#[cfg]` of the crate reads to ask whether the build holds the package of the
 /// release alone.
 const PACKAGED_CFG: &str = "sortnet_packaged";
 
-/// The word a `#[cfg]` of this crate reads to ask whether this build holds the drop-in sort of
+/// The word a `#[cfg]` of the crate reads to ask whether the build holds the drop-in sort of
 /// the CPU feature sets without a masked move.
 const PADDED_CFG: &str = "sortnet_padded";
 
@@ -376,15 +378,15 @@ fn main() {
     declare_asm_cfgs();
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let generated = generated_dir(&manifest, Some(DISPATCH_RS));
-    // Cargo reruns a script, and rebuilds its crate, on every build while a path it watches
-    // is missing, so the script watches the one folder it reads.
+    // Cargo reruns a script, and rebuilds the crate of the script, on every build while a path
+    // the script watches is missing, so the script watches the one folder the script reads.
     println!(
         "cargo:rerun-if-changed={}",
         generated.join("rust").display()
     );
     // The manifest of a package names no crate of the repository, so the capability tokens of
     // the CPU feature sets come from the copies the package carries, and the crate root alone
-    // names the crates the copies stand for. The word below says whether this build reads those
+    // names the crates the copies stand for. The word below says whether the build reads the
     // copies, which is what decides where the tokens come from (design decision D25).
     println!("cargo::rustc-check-cfg=cfg({PACKAGED_CFG})");
     let packaged = generated == manifest.join(PACKAGED_COPIES);
@@ -408,9 +410,9 @@ fn main() {
 }
 
 /// `build_packaged_units` writes one unit and copies one bindings file per CPU feature set of
-/// the package whose target runs here, which is what a package needs to link the listings its
-/// methods call: the crate of a feature set carries no build script of its own, because the
-/// package compiles the sources of the crate as modules of the package (design decision D25).
+/// the package whose target runs here, which is what a package needs to link the listings that the
+/// methods of the package call: a package holds no build script of a feature set crate, because the
+/// package compiles the sources of that crate as modules of the package (design decision D25).
 fn build_packaged_units(generated: &std::path::Path, out: &std::path::Path) {
     for (name, asm, extension) in PACKAGED_SETS {
         if !asm.runs_here() {

@@ -209,8 +209,8 @@ pub trait KvElement: Copy + private::Sealed {
 
     /// `stands_before` returns whether the pair whose key is `a` stands before the pair
     /// whose key is `b` in `order`. The answer joins the compare of the two keys and the
-    /// requested order into one bool, so a compare-exchange selects with it without
-    /// materializing an `Ordering` of its own. Every impl answers from the typed compare
+    /// requested order into one bool, so a compare-exchange selects with the bool without
+    /// materializing a separate `Ordering`. Every impl answers from the typed compare
     /// of the pair, inline.
     #[doc(hidden)]
     fn stands_before(a: &Self, b: &Self, order: Order) -> bool;

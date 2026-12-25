@@ -1,18 +1,19 @@
 //===- RegisterOrder.h - The order of steps with the fewest memory trips -*- C++
 //-*-===//
 //
-// `registerorder` answers one question about a block of straight-line code:
-// in which order do the steps run so that the fewest values leave the
-// registers? A value leaves the registers when more values are alive than the
-// registers hold. The code then stores the value to memory and loads the value
-// again before the next step that reads it: two memory trips that compute
-// nothing. LLVM decides the order and the registers of a listing by rules of
-// its own, which leave values on the stack that a better order keeps in
-// registers, so the project decides the order itself.
+// `registerorder` answers one question about a block of straight-line code: in
+// which order do the steps run so that the fewest values leave the registers? A
+// value leaves the registers when more values are alive than the registers
+// hold. The code then stores the value to memory and loads the value again
+// before the next step that reads the value: two memory trips that compute
+// nothing. LLVM decides the order and the registers of a listing by rules that
+// leave values on the stack, although a better order keeps the values in
+// registers, so the project decides the order of the block.
 //
-// The module is data and nothing else: it holds no builder, names no op and
-// reads no pass option. The pass of SortnetOrderForRegistersPass.cpp turns a
-// block into a `Program`, asks `GreedySearch` for an order, and moves the ops.
+// The module is data and nothing else: the module holds no builder, names no
+// op and reads no pass option. The pass of SortnetOrderForRegistersPass.cpp
+// turns a block into a `Program`, asks `GreedySearch` for an order, and moves
+// the ops.
 //
 //===----------------------------------------------------------------------===//
 
@@ -32,8 +33,8 @@
 namespace mlir::sortnet::registerorder {
 
 /// `RegisterClass` names the file of registers that a value occupies. AVX-512
-/// keeps a mask in one of its own mask registers, and every other feature set
-/// keeps a mask in a vector register.
+/// keeps a mask in a mask register, and every other feature set keeps a mask in
+/// a vector register.
 enum class RegisterClass {
   /// A vector register of the feature set.
   Vector,
@@ -51,17 +52,16 @@ struct ValueInfo {
   unsigned weight = 0;
 };
 
-/// `Placement` says where the search puts a step that holds no choice of its
-/// own.
+/// `Placement` says where the search puts a step that holds no choice of place.
 enum class Placement {
   /// The search chooses the place of the step.
   Chosen,
-  /// The step runs right before the first step that reads one of its values:
-  /// a load, or a value the code computes from values of weight 0. The value
-  /// then occupies a register for the shortest time.
+  /// The step runs right before the first step that reads one of the values of
+  /// the step: a load, or a value the code computes from values of weight 0.
+  /// The value then occupies a register for the shortest time.
   Late,
-  /// The step runs as soon as every step it waits for has run: a store, which
-  /// frees the register of the value it writes.
+  /// The step runs as soon as every earlier step that the step waits for has
+  /// run: a store, which frees the register of the value the store writes.
   Early,
 };
 
@@ -71,7 +71,7 @@ struct Step {
   llvm::SmallVector<unsigned, 4> reads;
   /// The values that the step writes.
   llvm::SmallVector<unsigned, 2> writes;
-  /// The earlier steps that must run before this step besides the steps that
+  /// The earlier steps that must run before the step besides the steps that
   /// write the values the step reads: the order of the loads and stores of one
   /// array, and of the steps whose effects the pass cannot see.
   llvm::SmallVector<unsigned, 2> after;
@@ -431,14 +431,15 @@ private:
 
   /// `rankOf` ranks a step that may run: lower runs first. The two fields of
   /// the trips come first: the registers that the step would have to load, and
-  /// the registers that the step takes beyond the ones it frees. Nothing
-  /// outranks those, because a memory trip computes nothing. Below them, and
-  /// only for a walk that reads the latencies, the rank prefers the step that
-  /// issues without waiting for the result of a step that has run, and then
-  /// the step with the longest path left to the end of the block, which is the
-  /// ranking of list scheduling: independent work fills the wait of a dependent
-  /// step. Below those, the rank counts how long ago the values of the step
-  /// were read, then the place of the step in the program.
+  /// the registers that the step takes beyond the registers the step frees.
+  /// Nothing outranks the two trip fields, because a memory trip computes
+  /// nothing. Below the two trip fields, and only for a walk that reads the
+  /// latencies, the rank prefers the step that issues without waiting for the
+  /// result of a step that has run, and then the step with the longest path
+  /// left to the end of the block, which is the ranking of list scheduling:
+  /// independent work fills the wait of a dependent step. Below the trip
+  /// fields and the latency fields, the rank counts how long ago the values of
+  /// the step were read, then the place of the step in the program.
   std::uint64_t rankOf(unsigned step) {
     const Step &current = program.steps[step];
     unsigned missing = 0;

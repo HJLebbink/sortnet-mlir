@@ -5,43 +5,43 @@
 //! and one select. The select takes a mask in a mask register, and writing that
 //! mask is one operation on the port that also runs the shuffles and the 64-bit
 //! compares. The lowering writes the mask of a layer as the set of lower ends of
-//! its pairs and shares a mask register only between layers whose sets are equal,
-//! so the network whose layers share the fewest different masks writes the fewest
-//! masks. A compare added inside a layer costs nothing beyond the shuffle that
-//! layer already does.
+//! the pairs of the layer and shares a mask register only between layers whose sets
+//! are equal, so the network whose layers share the fewest different masks writes
+//! the fewest masks. A compare added inside a layer costs nothing beyond the
+//! shuffle that layer already does.
 //!
-//! A compare of two positions a layer leaves alone is free when it never swaps,
-//! and a free compare may join that layer because it changes no result. The
-//! zero-one principle decides whether a compare ever swaps: follow the inputs of
-//! 0s and 1s that reach the layer, and the compare never swaps exactly when none
-//! of them holds a 1 at the lower position and a 0 at the higher one. A free
-//! compare changes no result, so the later layers still reach the inputs the
-//! unmodified network leaves them.
+//! A compare of two positions a layer leaves alone is free when the compare never
+//! swaps, and a free compare may join the layer because the compare changes no
+//! result. The zero-one principle decides whether a compare ever swaps: follow the
+//! inputs of 0s and 1s that reach the layer, and the compare never swaps exactly
+//! when no input holds a 1 at the lower position and a 0 at the higher one. A free
+//! compare changes no result, so the later layers still reach the same inputs as in
+//! the unmodified network.
 //!
-//! Two layers can share one mask, which is the union of their lower ends, when
-//! each of them still reaches that mask: every lower end the union adds has to
-//! pair with a position that layer leaves alone, and both of those pairs have to
-//! be free in that layer. A matching says whether such pairs exist. The search
-//! then splits the layers into the fewest groups whose union each group reaches,
-//! and adds the compares that the matching asks for.
+//! Two layers can share one mask, which is the union of the lower ends of the two
+//! layers, when each layer still reaches the shared mask: every lower end the union
+//! adds has to pair with a position that the layer leaves alone, and the pair of the
+//! two positions has to be free in the layer. A matching says whether such pairs
+//! exist. The search then splits the layers into the fewest groups whose union each
+//! group reaches, and adds the compares that the matching asks for.
 
 use std::collections::BTreeSet;
 
 use sortnet_network::check::{MAX_PROOF_INPUTS, ones};
 use sortnet_network::{Network, Pair, SortingNetwork};
 
-/// The largest input count the search takes. It follows the inputs of 0s and 1s
-/// that reach each layer, which are `2` to the power of the input count, and it
-/// proves the network it writes with every one of them.
+/// The largest input count the search takes. The search follows the inputs of 0s
+/// and 1s that reach each layer, which are `2` to the power of the input count,
+/// and proves the network that the search writes with every one of the inputs.
 const MAX_INPUTS: u16 = 26;
 
-// The search proves the network it writes with every input of 0s and 1s, which the
-// network library does up to [`MAX_PROOF_INPUTS`] alone. The check of the width below
-// relies on that bound, so the compiler holds it.
+// The search proves the network that the search writes with every input of 0s and
+// 1s, which the network library does up to [`MAX_PROOF_INPUTS`] alone. The check of
+// the width below relies on the bound, so a constant check holds the bound.
 const _: () = assert!(MAX_INPUTS <= MAX_PROOF_INPUTS);
 
 /// The largest layer count the search takes. The split of the layers into groups
-/// walks the parts of a set of layers, which costs `3` to the power of this
+/// walks the parts of a set of layers, which costs `3` to the power of the layer
 /// count.
 const MAX_LAYERS: usize = 16;
 
@@ -59,7 +59,8 @@ pub(crate) struct Shared {
 }
 
 /// `mask_count` returns how many different select masks the lowering writes for
-/// `network`, which is how many different sets of lower ends its layers have.
+/// `network`, which is how many different sets of lower ends the layers of `network`
+/// have.
 pub(crate) fn mask_count(network: &Network) -> usize {
     network
         .layers()
@@ -69,9 +70,9 @@ pub(crate) fn mask_count(network: &Network) -> usize {
         .len()
 }
 
-/// `share_masks` returns `network` with as few different select masks as its free
-/// compares allow, in the same number of layers. It fails when the network is too
-/// wide or too deep for the search, or does not sort.
+/// `share_masks` returns `source` with as few different select masks as the free
+/// compares of `source` allow, in the same number of layers. `share_masks` fails
+/// when the network is too wide or too deep for the search, or does not sort.
 pub(crate) fn share_masks(source: &Network) -> Result<Shared, String> {
     let inputs = source.inputs();
     if inputs > MAX_INPUTS {
@@ -125,7 +126,7 @@ pub(crate) fn share_masks(source: &Network) -> Result<Shared, String> {
 }
 
 /// `lower_ends` returns the set of lower ends of a layer's pairs, one bit per
-/// position. The lowering writes exactly this set as the select mask of the layer.
+/// position. The lowering writes the set itself as the select mask of the layer.
 fn lower_ends(pairs: &[Pair]) -> u64 {
     pairs
         .iter()
@@ -139,15 +140,16 @@ fn taken_ends(pairs: &[Pair]) -> u64 {
     })
 }
 
-/// `shared_mask` returns the mask the layers of `group` share: the union of their
-/// own lower ends, which is the only mask they can share by adding compares.
+/// `shared_mask` returns the mask the layers of `group` share: the union of the
+/// lower ends of the layers of the group, which is the only mask that the layers can
+/// share by adding compares.
 fn shared_mask(group: &[usize], own: &[u64]) -> u64 {
     group.iter().fold(0, |union, &layer| union | own[layer])
 }
 
 /// `free_partners` returns, for every layer and every position the layer leaves
-/// alone, the higher positions it may pair with in that layer without ever
-/// swapping.
+/// alone, the higher positions that the position may pair with in the layer without
+/// ever swapping.
 fn free_partners(inputs: u16, layers: &[Vec<Pair>]) -> Vec<Vec<u64>> {
     let mut reaching = ZeroOne::every(inputs);
     let mut free = Vec::with_capacity(layers.len());
@@ -162,7 +164,7 @@ fn free_partners(inputs: u16, layers: &[Vec<Pair>]) -> Vec<Vec<u64>> {
 
 /// The inputs of 0s and 1s that reach one point of a network, one bit per input:
 /// bit `input` is set when the input whose bit `position` is the value at that
-/// position reaches this point of the network.
+/// position reaches the point of the network.
 struct ZeroOne {
     inputs: u16,
     bits: Vec<u64>,
@@ -179,8 +181,8 @@ impl ZeroOne {
     }
 
     /// `apply` runs one compare-exchange on every input of the set. Only an input
-    /// holding a 1 at the lower position and a 0 at the higher one changes, and it
-    /// becomes the input with those two bits exchanged.
+    /// holding a 1 at the lower position and a 0 at the higher one changes, and the
+    /// input becomes the input with the two bits exchanged.
     fn apply(&mut self, pair: Pair) {
         let (lo, hi) = (usize::from(pair.lo()), usize::from(pair.hi()));
         let (low, high) = (1_usize << lo, 1_usize << hi);
@@ -191,8 +193,8 @@ impl ZeroOne {
                 while input < block + high {
                     if self.bits[input / 64] >> (input % 64) & 1 == 1 {
                         // The exchanged input holds a 0 at the lower position and a
-                        // 1 at the higher one, so it is never itself a state this
-                        // loop visits, and the two writes cannot meet.
+                        // 1 at the higher one, so the loop never visits the exchanged
+                        // input, and the two writes cannot meet.
                         self.bits[(input - low + high) / 64] |=
                             1_u64 << ((input - low + high) % 64);
                         self.bits[input / 64] &= !(1_u64 << (input % 64));
@@ -234,9 +236,9 @@ impl ZeroOne {
 }
 
 /// `shared_pairs` returns the compares that give a layer every lower end of
-/// `shared` besides the `own` ones it already has, or `None` when no such compares
-/// exist. `free` are the partners that never swap in this layer, and `taken` the
-/// positions it already pairs.
+/// `shared` besides the `own` ones of the layer, or `None` when no such compares
+/// exist. `free` are the partners that never swap in the layer, and `taken` the
+/// positions that the layer already pairs.
 fn shared_pairs(free: &[u64], taken: u64, own: u64, shared: u64) -> Option<Vec<Pair>> {
     // A position the layer already pairs cannot take a second pair, either as a
     // lower end or as the partner of one.
@@ -244,8 +246,8 @@ fn shared_pairs(free: &[u64], taken: u64, own: u64, shared: u64) -> Option<Vec<P
         return None;
     }
     let missing: Vec<usize> = bits_of(shared & !own).collect();
-    // The partner of a new lower end is a position the layer leaves alone, and it
-    // is not a lower end of the shared mask itself.
+    // The partner of a new lower end is a position the layer leaves alone, and the
+    // partner is not a lower end of the shared mask.
     let available = !(taken | shared);
     let mut matching = Matching::new(free, available);
     for &lower in &missing {
@@ -255,7 +257,7 @@ fn shared_pairs(free: &[u64], taken: u64, own: u64, shared: u64) -> Option<Vec<P
 }
 
 /// The matching of the lower ends a layer still has to take onto the higher
-/// positions it leaves alone.
+/// positions that the layer leaves alone.
 struct Matching {
     /// The higher positions each lower end may take, as bits, among the free ones.
     allowed: Vec<u64>,
@@ -275,16 +277,16 @@ impl Matching {
         }
     }
 
-    /// `take` matches `lower` with a free higher position, moving an already
-    /// matched lower end out of the way where it has to. It is `None` when no
-    /// matching of every lower end it holds exists.
+    /// `take` matches `lower` with a free higher position, moving an already matched lower end out
+    /// of the way where needed. `take` returns `None` when no matching covers every lower end.
     fn take(&mut self, lower: usize) -> Option<()> {
         self.seen.fill(false);
         self.matches(lower).then_some(())
     }
 
-    /// `matches` gives `lower` one of its positions, taking it from whoever holds
-    /// it, and reports whether it found one.
+    /// `matches` gives `lower` one of the higher positions that `lower` may take,
+    /// taking the position from the holder of the position, and reports whether
+    /// `matches` found a position.
     fn matches(&mut self, lower: usize) -> bool {
         for higher in bits_of(self.allowed[lower]) {
             if self.seen[higher] {
@@ -299,8 +301,9 @@ impl Matching {
         false
     }
 
-    /// `pairs` returns the compare of each of `missing` with its partner, or `None`
-    /// when the matching left one of them without a partner.
+    /// `pairs` returns the compare of each position of `missing` with the partner of
+    /// the position, or `None` when the matching left one position of `missing`
+    /// without a partner.
     fn pairs(&self, missing: &[usize]) -> Option<Vec<Pair>> {
         missing
             .iter()
@@ -326,12 +329,12 @@ fn fewest_groups(own: &[u64], taken: &[u64], free: &[Vec<u64>]) -> Vec<Vec<usize
     let mut shared = vec![None; sets];
     // The fewest groups a set of layers splits into, and the group the search took
     // first. Taking bits away lowers the number, so every part of a set is known
-    // before the set that holds it.
+    // before the set that holds the part.
     let mut groups = vec![usize::MAX; sets];
     let mut first = vec![0_usize; sets];
     groups[0] = 0;
     for set in 1..sets {
-        let lowest = set.isolate_lowest_one();
+        let lowest = set & set.wrapping_neg();
         let rest = set ^ lowest;
         let mut sub = rest;
         loop {
@@ -359,10 +362,11 @@ fn fewest_groups(own: &[u64], taken: &[u64], free: &[Vec<u64>]) -> Vec<Vec<usize
 }
 
 /// `reaches` reports whether the layers of `set` can share one mask, and records
-/// the answer in `shared`. A set shares the union of its own lower ends exactly
-/// when each of its layers reaches that union, because a layer that reaches a
-/// wider mask reaches the narrower one too: the compares for the extra lower ends
-/// of the wider mask are a superset of those the narrower mask asks for.
+/// the answer in `shared`. A set shares the union of the lower ends of the set
+/// exactly when each layer of the set reaches the union, because a layer that
+/// reaches a wider mask reaches the narrower one too: the compares for the extra
+/// lower ends of the wider mask are a superset of the compares that the narrower
+/// mask asks for.
 fn reaches(
     set: usize,
     own: &[u64],
@@ -409,7 +413,7 @@ mod tests {
     }
 
     /// The network of six values that the project found shares two masks, and no
-    /// layer of it is left out of one of them.
+    /// layer of the network is left out of one of the two masks.
     #[test]
     fn the_masks_network_of_six_inputs_has_two_different_masks() {
         assert_eq!(mask_count(&network("sort-006-masks.txt")), 2);
@@ -508,9 +512,9 @@ mod tests {
         }
     }
 
-    /// Every layer of the network the search writes holds the same pairs it had,
-    /// and the compares the search added are compares of two positions the layer
-    /// left alone.
+    /// Every layer of the network that the search writes holds the same pairs as the
+    /// matching layer of the network that was read, and the compares that the search
+    /// added are compares of two positions the layer left alone.
     #[test]
     fn the_search_adds_no_pair_that_the_layer_already_pairs() {
         let plain = network("sort-008.txt");
@@ -546,9 +550,10 @@ mod tests {
         assert_eq!(bits_of(0).count(), 0);
     }
 
-    /// The search proves the network it writes with every input of 0s and 1s, so it
-    /// takes no width it cannot prove: the widest network it follows is inside what
-    /// the network library proves, and a wider network is an error, not an answer.
+    /// The search proves the network that the search writes with every input of 0s
+    /// and 1s, so the search takes no width that the search cannot prove: the widest
+    /// network that the search follows is inside what the network library proves, and
+    /// a wider network is an error, not an answer.
     #[test]
     fn the_search_takes_no_width_it_cannot_prove() {
         let widest = network("sort-026.txt");

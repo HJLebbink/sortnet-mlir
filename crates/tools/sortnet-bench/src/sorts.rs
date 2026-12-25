@@ -4,9 +4,9 @@
 //! The program times every generated sort function at every CPU feature set the processor
 //! has, Rust's own sort as the baseline, and Intel's x86-simd-sort
 //! (`third_party/x86-simd-sort`) as the fastest known AVX-512 code. One CSV row names one
-//! function, one implementation and one mode, with the columns of [`columns::MEASURED`], and the
-//! progress of the run goes to stderr. xtask adds the columns that describe the run, such
-//! as the commit.
+//! function, one implementation and one mode, with the columns of
+//! [`sortnet_testkit::columns::MEASURED`], and the progress of the run goes to stderr. xtask adds
+//! the columns that describe the run, such as the commit.
 //!
 //! On x86-64 the feature sets are AVX-512, AVX2 and SSE4.2. On AArch64 Linux the feature
 //! sets are the two Arm feature sets of design decision D23, NEON and SVE2. The tokens name

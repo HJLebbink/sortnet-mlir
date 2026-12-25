@@ -1,6 +1,6 @@
-//! Checks every network file in `data/`. These tests are what the reader's
-//! trust in `data/` rests on: a sorting network sorts every input, and each
-//! file reads back to its exact text.
+//! Checks every network file in `data/`. The tests support the trust of the reader
+//! in `data/`: a sorting network sorts every input, and each file reads back to the
+//! exact text of the file.
 
 use std::path::PathBuf;
 
@@ -47,7 +47,7 @@ fn every_file_writes_back_to_its_exact_text() {
 /// Every network of `data/` with at most [`MAX_PROOF_INPUTS`] inputs is proven
 /// with the zero-one principle, which tests every input of 0s and 1s. That
 /// covers `sort-002` to `sort-028` and `sort-032`, and the two networks of six
-/// inputs. The proof of `sort-028` runs over all 2^28 of those inputs.
+/// inputs. The proof of `sort-028` runs over all 2^28 inputs of `sort-028`.
 #[test]
 fn every_sorting_network_up_to_32_inputs_is_proven() {
     for (path, file) in data_files() {
@@ -64,8 +64,8 @@ fn every_sorting_network_up_to_32_inputs_is_proven() {
 /// The networks wider than [`MAX_PROOF_INPUTS`] take random inputs instead of a
 /// proof: `sort-034`, `sort-040`, `sort-044`, `sort-048`, `sort-052`,
 /// `sort-056`, `sort-056-layers`, `sort-064` and `sort-128`. A random check finds
-/// a wrong network; it does not prove a right one, so these files rest on their
-/// source, which `data/README.md` names.
+/// a wrong network, but a random check does not prove a right network. The files
+/// rest on the source named in `data/README.md`.
 #[test]
 fn every_wider_sorting_network_passes_the_random_checks() {
     std::thread::scope(|scope| {

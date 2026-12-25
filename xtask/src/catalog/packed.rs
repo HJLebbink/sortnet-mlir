@@ -6,7 +6,7 @@
 use super::*;
 
 /// `Permute` names the registers one level of the tree of [`Move::Tree`] reads a
-/// permute of: the register alone, or that register and its neighbour.
+/// permute of: the register alone, or that register and the neighbour of the register.
 #[derive(Clone, Copy)]
 enum Permute {
     /// The permute reads one register.

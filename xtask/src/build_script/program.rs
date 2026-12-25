@@ -6,8 +6,9 @@
 // The script itself holds the constants of one row of `xtask/src/generation/feature_sets.rs`:
 //
 // - `FEATURE_SET`: the folder of listings, the bindings file and the name of the unit.
-// - `DELEGATE_SET`: the feature set whose listing a method calls when the form has no listing of
-//   its own (design decision D23), or `None` when the folder holds every form.
+// - `DELEGATE_SET`: the second feature set whose listing a method calls when `FEATURE_SET`
+//   has no listing of the form (design decision D23), or `None` when the folder holds
+//   every form.
 // - `ARCH_EXTENSION`: the directive that turns the feature on for the assembler, because the
 //   crate builds for the baseline CPU of the target.
 // - `ASM_TARGET`: the instruction set, which names the targets that assemble the unit.
@@ -18,9 +19,9 @@ fn main() {
     declare_asm_cfgs();
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let bindings = format!("{FEATURE_SET}.rs");
-    // The generated files of a feature set are no part of a package: the one package of the
-    // release carries the listings of every feature set it assembles itself, in its own folder
-    // (design decision D25).
+    // The generated files of a feature set are no part of a package of the crate: the one
+    // package of the release carries the listings of every feature set that the package
+    // assembles, in the folder of the package (design decision D25).
     let generated = generated_dir(&manifest, None);
     let stamp = generated.join("rust").join(VERSION_TXT);
     let own = generated.join("asm").join(FEATURE_SET);

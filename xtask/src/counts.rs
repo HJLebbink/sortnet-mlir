@@ -31,8 +31,8 @@ pub(crate) struct Counts {
 }
 
 impl Counts {
-    /// `of` counts the instructions of `listing`, without the final `ret`, as
-    /// the instructions of `arch` name them.
+    /// `of` counts the instructions of `listing`, without the final `ret`, into the columns that
+    /// the instruction names of `arch` decide.
     pub(crate) fn of(
         function: &str,
         feature_set: &'static str,
@@ -63,8 +63,8 @@ impl Counts {
         counts
     }
 
-    /// `with_mca_cycles` returns these counts and the cycles one call costs in
-    /// the `llvm-mca` model of the listing they came from.
+    /// `with_mca_cycles` returns the counts and the cycles one call costs in the
+    /// `llvm-mca` model of the listing the counts came from.
     pub(crate) fn with_mca_cycles(mut self, cycles: f64) -> Counts {
         self.mca_cycles = Some(cycles);
         self
@@ -90,7 +90,7 @@ impl Counts {
         ]
     }
 
-    /// `standing_in` returns these counts with the row marked as one whose listing
+    /// `standing_in` returns the counts with the row marked as one whose listing
     /// another feature set lowered. Under [`StandsIn::Call`] the bindings call the NEON
     /// listing of the function (design decision D23), and under [`StandsIn::Rename`] the
     /// AVX-512 feature set runs the 256-bit code of the AVX2 listing (design decision D27).
@@ -101,16 +101,17 @@ impl Counts {
 }
 
 /// The cycles one call of each listing costs in the `llvm-mca` model, by listing
-/// name. The picker of the drop-in sort reads these numbers to choose the size a
+/// name. The picker of the drop-in sort reads the numbers to choose the size a
 /// slice goes to (design decision D21).
 pub(crate) struct ModelledCycles {
     cycles: BTreeMap<String, f64>,
 }
 
-/// The cells a row of [`rows_table`] holds, and the number of the cell that names the
-/// listing, of the one that names its CPU feature set, and of the one that holds the
-/// cycles of one call. A row line splits on `|` into these cells with an empty piece
-/// in front of the first and behind the last (`docs/design-rules.md` rule 9).
+/// The cells a row of [`rows_table`] holds, and the number of the cell that names
+/// the listing, of the cell that names the CPU feature set of the listing, and of
+/// the cell that holds the cycles of one call. A row line splits on `|` into the
+/// cells with an empty piece in front of the first and behind the last
+/// (`docs/design-rules.md` rule 9).
 const LISTING_COLUMN: usize = 1;
 const FEATURE_SET_COLUMN: usize = 2;
 const CYCLES_COLUMN: usize = 9;
@@ -120,7 +121,7 @@ impl ModelledCycles {
     /// `of_table` returns the cycles of every row of `table` whose feature set cell
     /// names `feature_set`. A row whose cycles cell is empty, which an unmodelled
     /// feature set writes, joins no entry, so a caller that needs the cost of such a
-    /// listing is left to say which listing it misses.
+    /// listing is left to say which listing the caller misses.
     pub(crate) fn of_table(table: &str, feature_set: &str) -> ModelledCycles {
         let mut cycles = BTreeMap::new();
         for line in table.lines().filter(|line| line.starts_with("| `")) {
@@ -136,19 +137,20 @@ impl ModelledCycles {
         ModelledCycles { cycles }
     }
 
-    /// `of_listing` returns the cycles one call of `listing` costs, or `None` where no
-    /// model measured it.
+    /// `of_listing` returns the cycles one call of `listing` costs, or `None` where
+    /// no model measured the listing.
     pub(crate) fn of_listing(&self, listing: &str) -> Option<f64> {
         self.cycles.get(listing).copied()
     }
 }
 
 /// `mark` returns the cell of the "Listing" column for the row of the feature
-/// set that runs another feature set's listing under the policy `policy`. The row of
-/// such a feature set names the listing that stands in for it (design decisions D23
-/// and D27), and `docs/design-rules.md` rule 9 pins the cell. Every feature set that
-/// runs one names its own cell, so a row without a mark is a mistake in
-/// [`FEATURE_SETS`] and not a case a caller handles.
+/// set that runs another feature set's listing under the policy `policy`. The row
+/// of such a feature set names the listing that stands in for the feature set
+/// (design decisions D23 and D27), and `docs/design-rules.md` rule 9 pins the
+/// cell. Every feature set that runs one names the cell of the feature set, so a
+/// row without a mark is a mistake in [`FEATURE_SETS`] and not a case a caller
+/// handles.
 fn mark(policy: StandsIn) -> &'static str {
     FEATURE_SETS
         .iter()
@@ -178,17 +180,17 @@ const ARM_SHUFFLES: [&str; 9] = [
 ];
 
 /// The start of an AArch64 mnemonic that says the instruction picks between two
-/// vectors, or builds what picks between them: the bit select and its two
-/// operand orders, the predicate select, the compare that writes a predicate or a
-/// mask, and the predicate moves.
+/// vectors, or builds what picks between the two vectors: the bit select and the
+/// two operand orders of the bit select, the predicate select, the compare that
+/// writes a predicate or a mask, and the predicate moves.
 const ARM_MASKS: [&str; 15] = [
     "bsl", "bit", "bif", "sel", "cmh", "cmg", "cml", "cme", "cmn", "cmp", "ptrue", "pntrue",
     "pfalse", "pmove", "ptest",
 ];
 
-/// `column` returns the counted column of one instruction. `mnemonic` is its
-/// first word and `line` the whole line, whose operands tell the move of a
-/// single lane from the move of a whole register.
+/// `column` returns the counted column of one instruction. `mnemonic` is the first
+/// word of the instruction and `line` the whole line, whose operands tell the move
+/// of a single lane from the move of a whole register.
 fn column(mnemonic: &str, line: &str, arch: Arch) -> Column {
     if mnemonic.contains("min") || mnemonic.contains("max") {
         return Column::MinMax;
@@ -217,8 +219,8 @@ fn column(mnemonic: &str, line: &str, arch: Arch) -> Column {
 }
 
 /// `lane_move` is true for the `mov` that names a lane, which moves one value
-/// between two positions. The `mov` of a whole register only copies it, like the
-/// x86 move of a vector, which the table counts as other.
+/// between two positions. The `mov` of a whole register only copies the whole
+/// register, like the x86 move of a vector, which the table counts as other.
 fn lane_move(mnemonic: &str, line: &str) -> bool {
     mnemonic == "mov" && line.contains('[')
 }
@@ -255,8 +257,9 @@ pub(crate) fn trips(listing: &str) -> usize {
 
 /// `instructions` returns how many instructions `listing` holds, without the final
 /// `ret`, which is the number the "Instructions" column of the table shows. The
-/// choice among the candidates of a function reads this number of the listing
-/// `llc` wrote, before `listing::clean_for` renames it and zeroes a padding register.
+/// choice among the candidates of a function reads the number of the listing that
+/// `llc` wrote, before `listing::clean_for` renames the listing and zeroes a
+/// padding register.
 pub(crate) fn instructions(listing: &str) -> usize {
     instruction_lines(listing)
         .filter(|line| line.split_whitespace().next() != Some("ret"))
@@ -270,24 +273,25 @@ pub(crate) fn table(rows: &[Counts]) -> String {
         "\n\
          # Instruction counts\n\
          \n\
-         The instructions of each checked-in listing, without the final `ret`.\n\
+         The instructions of each lowered listing, without the final `ret`.\n\
          \"Min or max\" does the compares. \"Shuffles\" moves values between\n\
          positions. \"Blends and masks\" picks between the minimum and the maximum.\n\
          \"Other\" holds the loads, the stores, the constant loads and the register\n\
          saves.\n\
          The \"Stack\" column counts the memory trips of design decision D5: a store of\n\
          a value that finds no register, or a load that brings the value back. The key-value\n\
-         family of design decision D18 is watched there: a key and the value carried\n\
-         beside it take two registers of a layer, and a function that spilled costs\n\
-         more per call than its instruction count says.\n\
+         family of design decision D18 is watched there: a key and the carried value\n\
+         take two registers of a layer, and a function that spilled costs more per call\n\
+         than the instruction count of the function says.\n\
          The \"llvm-mca cycles per call\" column holds the cycles that `llvm-mca`\n\
-         models for repeated calls on the CPU the feature set is modelled with, not a\n\
-         measured time: a Sapphire Rapids at the x86 feature sets and a Cortex-X925 at\n\
-         the Arm feature sets.\n\
+         models for repeated calls, not a measured time. The table of\n\
+         `xtask/src/generation/feature_sets.rs` names the CPU model of each feature set,\n\
+         and a feature set without a model has an empty cell.\n\
          The \"Listing\" column names the listing that stands in for the row. An\n\
          empty cell means the feature set's own listing. `NEON used` marks a row of the\n\
          SVE2 feature set whose listing the generator does not write, because the model\n\
-         does not make it faster than the NEON listing of the same form. The\n\
+         gives that listing no fewer cycles than the NEON listing of the form, or\n\
+         because the NEON listing takes less time on a Cortex-X925. The\n\
          `Sve2` token calls the NEON listing of that function, which is enough:\n\
          every CPU with SVE2 has NEON (design decision D23). The row keeps the\n\
          counts of the listing that would stand in that feature set.\n\
@@ -297,9 +301,9 @@ pub(crate) fn table(rows: &[Counts]) -> String {
     text
 }
 
-/// `rows_table` returns the markdown table of `rows`: its header line, its
-/// separator line and one line per listing. Only a modelled feature set has a cell
-/// of cycles; the others leave that cell empty.
+/// `rows_table` returns the markdown table of `rows`: the header line of the table,
+/// the separator line and one line per listing. Only a modelled feature set has a
+/// cell of cycles; the others leave that cell empty.
 pub(crate) fn rows_table(rows: &[Counts]) -> String {
     let mut text = String::from(
         "| Function | FeatureSet | Instructions | Min or max | Shuffles | Blends and masks | Other | \
@@ -315,14 +319,15 @@ pub(crate) fn rows_table(rows: &[Counts]) -> String {
     text
 }
 
-/// `plain_table` returns an aligned text table of `rows` for a terminal.
-/// Unlike [`rows_table`], which writes the checked-in markdown file, it pads
-/// every column to its widest cell, right-aligns the numbers, prints a
-/// function's name once at the head of its rows, and shows a dash where a feature set
-/// is not modelled. Its columns are those of [`rows_table`], under short headers
-/// sized for a narrow screen: `Instr` instructions, `Min/Max` compares, `Shuf`
-/// shuffles, `Blend` blends and masks, `Stack` the memory trips, `cyc/call`
-/// the modelled cycles, and `Listing` the listing that stands in for the row.
+/// `plain_table` returns an aligned text table of `rows` for a terminal. Unlike
+/// [`rows_table`], which writes the checked-in markdown file, `plain_table` pads
+/// every column to the widest cell of the column, right-aligns the numbers, prints
+/// the name of a function once at the head of the rows of the function, and shows a
+/// dash where a feature set is not modelled. The columns of the table are the
+/// columns of [`rows_table`], under short headers sized for a narrow screen:
+/// `Instr` instructions, `Min/Max` compares, `Shuf` shuffles, `Blend` blends and
+/// masks, `Stack` the memory trips, `cyc/call` the modelled cycles, and `Listing`
+/// the listing that stands in for the row.
 pub(crate) fn plain_table(rows: &[Counts]) -> String {
     let headers = [
         "Function",
@@ -371,7 +376,7 @@ pub(crate) fn plain_table(rows: &[Counts]) -> String {
 mod tests {
     use super::*;
 
-    /// One layer of a network and the load that feeds it: a shuffle, two
+    /// One layer of a network and the load that feeds the layer: a shuffle, two
     /// compares and a move, which is enough to fill every counted column.
     const LAYER: &str = "\tvpermd\tzmm0, zmm1, zmm2\n\
                          \tvpminsd\tzmm3, zmm0, zmm1\n\
@@ -446,9 +451,10 @@ mod tests {
         assert_eq!(read, [Some(1387.45), None, None, None]);
     }
 
-    /// The terminal table pads every column to its width, so every line is the
-    /// same length; it prints the function name once over the feature sets of one
-    /// network, and a dash where `llvm-mca` did not model a feature set.
+    /// The terminal table pads every column to the width of the column, so every
+    /// line is the same length; the table prints the function name once over the
+    /// feature sets of one network, and a dash where `llvm-mca` did not model a
+    /// feature set.
     #[test]
     fn the_plain_table_aligns_its_columns_and_names_a_function_once() {
         let name = "sortnet_sort_u32_16_asc";

@@ -5,10 +5,10 @@
 //! benchmarks, and the module [`data`] reads the network files of `data/` and
 //! the one-line form a generated list carries. The module [`guard`] lays the
 //! page guard that the memory checks of a listing stand on and the buffer that
-//! holds an answer between its guards, and [`offer`] holds
-//! the code that asks a CPU feature set whether this processor runs it. The
-//! module [`key`] states the key a listing compares, [`carried`] the positions
-//! a carried array holds beside its keys, and [`end`] the end of the order a
+//! holds an answer between the guards of the buffer, and [`offer`] holds
+//! the code that asks a CPU feature set whether the processor runs the feature set. The
+//! module [`key`] states the key that a listing compares, [`carried`] the positions
+//! that a carried array holds beside the keys of the array, and [`end`] the end of the order a
 //! top-k function answers at. The [`draws`] builder returns the kinds of input a
 //! check runs, [`kept`] the values a top-k function owes at one end of a sort,
 //! and [`keeps`] the compare that reads an answer back. The module [`columns`]
@@ -16,6 +16,7 @@
 //! the runner that stores one share.
 
 use std::fmt::Debug;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::LazyLock;
 
 pub mod carried;
@@ -35,7 +36,7 @@ use crate::key::PaddingKey;
 /// Random inputs per check and kind of draw.
 pub const RANDOM_INPUTS: usize = 3_000;
 
-/// Up to this length, a check sees every input of 0s and 1s.
+/// `MAX_EXHAUSTIVE` is the greatest length for which a check sees every input of 0s and 1s.
 pub const MAX_EXHAUSTIVE: usize = 16;
 
 /// What a check or a benchmark needs to know about an element type.
@@ -59,10 +60,18 @@ pub trait Element: Copy + Debug {
     fn same(a: Self, b: Self) -> bool;
 }
 
-/// `expected` returns `input` as the reference sort leaves it in `order`:
-/// ascending, or descending as its reverse. Every check of a sort compares its
-/// result with what this returns, so the descending contract has one definition
-/// for every caller (design decision D3 maps the floats to a descending key).
+/// `assert_refuses` asserts that `call` panics with a message that holds `words`.
+#[track_caller]
+pub fn assert_refuses(call: impl FnOnce(), words: &str) {
+    let refusal = catch_unwind(AssertUnwindSafe(call)).expect_err("the function takes the call");
+    let message = refusal.downcast::<String>().expect("a panic with a text");
+    assert!(message.contains(words), "{message:?} without {words:?}");
+}
+
+/// `expected` returns `input` as the reference sort leaves the input in `order`:
+/// ascending, or descending as the reverse of the ascending order. Every check of a sort compares
+/// the result of the sort with the result of `expected`, so the descending contract has one
+/// definition for every caller (design decision D3 maps the floats to a descending key).
 pub fn expected<T: Element>(input: &[T], order: Order) -> Vec<T> {
     let mut sorted = input.to_vec();
     T::reference(&mut sorted);
@@ -72,19 +81,18 @@ pub fn expected<T: Element>(input: &[T], order: Order) -> Vec<T> {
     sorted
 }
 
-/// `kept` returns the `K` values the reference sort of `values` keeps at `end`, in
-/// the order of that sort: the last `K` of it for [`End::Largest`] and its first `K`
-/// for [`End::Smallest`]. Every check of a top-k function compares its answer with
-/// what this returns, so the two ends have one definition of what they answer.
+/// `kept` returns the `K` values that the reference sort of `values` puts at `end`, in ascending
+/// order: the last `K` values for [`End::Largest`], and the first `K` values for
+/// [`End::Smallest`]. Every check of a top-k function compares the answer with the result of
+/// `kept`, so one definition holds for both ends.
 pub fn kept<T: Element, const K: usize>(values: &[T], end: End) -> Vec<T> {
     let sorted = expected(values, Order::Ascending);
     let front = end.front(sorted.len(), K);
     sorted[front..front + K].to_vec()
 }
 
-/// `keeps` tells whether `answer` holds the values of `wanted`, the list [`kept`]
-/// returned, whatever order the listing handed them back in. The answer is sorted
-/// first, because a top-k function writes its values in any order.
+/// `keeps` tells whether `answer` holds the values of `wanted`, the result of [`kept`]. `keeps`
+/// sorts the answer first, because a top-k function writes the values in any order.
 pub fn keeps<T: Element>(answer: &[T], wanted: &[T]) -> bool {
     agree(&expected(answer, Order::Ascending), wanted)
 }
@@ -131,8 +139,8 @@ pub fn fnv1a(hash: u64, bytes: &[u8]) -> u64 {
 }
 
 /// `sorted` returns `COUNT` values drawn by `draw` from `rng` and put in the order
-/// `order`, which is the shape a sorted input of the merge family has. The reference sort
-/// of this kit orders them, so no check asks the code under test to prepare its own input.
+/// `order`, the shape of an input of the merge family. The reference sort orders the values, so
+/// the code under test prepares no input of a check.
 pub fn sorted<T: Element, const COUNT: usize>(
     rng: &mut Rng,
     order: Order,
@@ -212,18 +220,18 @@ pub fn misleading_shapes<T: PaddingKey>(
     shapes
 }
 
-/// The kinds of input a check runs, beside the ones every check runs: an input
-/// where one value fills the array, an input in order, its reverse, and random
-/// input, half of it drawn from a few values, so that equal values are common.
+/// `Shapes` names the kinds of input that a check adds to the kinds of every check. Every check
+/// runs one value that fills the array, an input in order, the reverse order, and random input.
+/// Half of the random input is drawn from a few values, so equal values are common.
 pub struct Shapes {
-    /// The edge values of the type rotated through the array and spread over it.
+    /// The edge values of the type, rotated through the array and spread over the array.
     pub edges: bool,
     /// The end of the order and the count of answers whose values the sorted input
-    /// carries at its front, with the rest of the sorted array behind them. `None`
+    /// carries at the front, with the rest of the sorted array behind the answers. `None`
     /// runs no such input.
     pub kept_in_front: Option<(End, usize)>,
-    /// Every input of 0s and 1s up to [`MAX_EXHAUSTIVE`], and random ones of the
-    /// same shape above it, the way the checks of a plain sort stand in
+    /// Every input of 0s and 1s up to the length [`MAX_EXHAUSTIVE`], and random inputs of 0s
+    /// and 1s above that length, as in the checks of a plain sort
     /// (`crates/sort-functions/sortnet-mlir/tests/execution.rs`).
     pub zero_one: bool,
 }
@@ -256,12 +264,11 @@ pub fn draws<T: Element>(
     draws
 }
 
-/// `each_draw` hands `each` every input a check runs on `count` values, drawn by `rng`, in
-/// the order the checks run them. `random` is how many inputs of each random kind the
-/// check draws: the array form of a family names [`RANDOM_INPUTS`], and a form whose
-/// one input already holds a whole multi names a smaller budget, as the pointer and
-/// multi forms of the top-k family do. [`inputs`] is this builder for a caller whose
-/// function takes one array.
+/// `each_draw` hands `each` every input that a check runs on `count` values, drawn by `rng`, in
+/// the order of the check. `random` is the count of inputs of each random kind: the array form of
+/// a family names [`RANDOM_INPUTS`], and a form whose one input already holds a whole multi names
+/// a smaller count, as the pointer form and the multi form of the top-k family do. [`inputs`]
+/// builds the same inputs for a caller whose function takes one array.
 pub fn each_draw<T: Element>(
     rng: &mut Rng,
     count: usize,
@@ -283,17 +290,17 @@ pub fn each_draw<T: Element>(
             add("spread edge", edge_input(count, start, 7));
         }
     }
-    // One value of the type filling the array: a value that repeats has to reach the
-    // answer as often as the reference sort keeps it, and no compare of two of them
-    // may move a carried value away from the key it entered beside.
+    // One value of the type fills the array. A repeated value has to reach the answer as often as
+    // the reference sort keeps the value, and no compare of two equal keys may move a carried
+    // value away from the key that entered beside the value.
     for value in T::edges() {
         add("all equal", vec![value; count]);
     }
     let sorted = expected(&drawn(rng, count, T::ordinary), Order::Ascending);
     add("sorted", sorted.clone());
     add("reversed", sorted.iter().rev().copied().collect());
-    // The kept answers at the front of the array and the other values behind them: a
-    // network that read only the registers it kept would answer wrong.
+    // The kept answers stand at the front of the array, and the other values behind the answers.
+    // A network that reads only the kept registers gives a wrong answer.
     if let Some((end, kept)) = shapes.kept_in_front {
         let (front, behind) = end.split(&sorted, kept);
         add(
@@ -427,10 +434,9 @@ float_element!(f64, u64, 0x7FF8_0000_0000_0000);
 ///
 /// The two draws keep NaN and negative zero out of the input. `vminph`, `vmaxph`
 /// and the two `bf16` instructions of the same family answer a compare of a NaN
-/// with the *other* operand, and a compare of the two zeros with either of them,
-/// so a listing has no promise to keep for those patterns. A key-domain listing,
-/// which is what the other floats sort with, does order them, and it needs a
-/// listing of its own (no `bf16` listing has run on hardware yet).
+/// with the *other* operand, and a compare of the two zeros with either zero, so a
+/// listing promises nothing for a NaN and for a negative zero. A listing over integer
+/// keys, as the other floats have, orders both. No `bf16` listing has run on hardware.
 macro_rules! half_float_element {
     ($ty:ty) => {
         impl Element for $ty {
@@ -452,14 +458,14 @@ macro_rules! half_float_element {
                 EDGES[(rng.next_u64() % EDGES.len() as u64) as usize]
             }
             fn ordinary(rng: &mut Rng) -> Self {
-                // A whole number between -128 and 128. Both formats write every
-                // one of those exactly, so the draw never turns into a NaN and 0
-                // stays positive zero.
+                // A whole number between -128 and 128. Both formats write every such
+                // number exactly, so the draw never turns into a NaN, and 0 stays
+                // positive zero.
                 let whole = (rng.next_u64() % 257) as i32 - 128;
                 <$ty>::from_f32(whole as f32)
             }
             fn edges() -> Vec<Self> {
-                // The same value with its sign bit set, of whatever kind it was.
+                // `value` with the sign bit set, for a value of every kind.
                 let negative = |value: $ty| <$ty>::from_bits(value.to_bits() | 0x8000);
                 vec![
                     <$ty>::INFINITY,

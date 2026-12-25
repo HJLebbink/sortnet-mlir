@@ -40,7 +40,7 @@ use sortnet_testkit::carried::{holds_the_pairs, indices, places, position};
 use sortnet_testkit::guard::{Edge, Pages, first_moved};
 use sortnet_testkit::key::PaddingKey;
 use sortnet_testkit::timing::SEED;
-use sortnet_testkit::{Element, Order, Rng, Shapes, agree, drawn, draws, expected};
+use sortnet_testkit::{Element, Order, Rng, Shapes, agree, assert_refuses, drawn, draws, expected};
 
 /// The counts of arrays of the multi form. Three keeps the case where the masked
 /// listing sorts the arrays before the last array, which the method hands to the
@@ -413,4 +413,21 @@ fn a_pointer_sort_reads_no_byte_past_the_last_pair_of_its_caller() {
     check::<f64, u64>(Order::Descending, |keys, carried| {
         cpu.sort_kv_f64_u64_256_desc_ptr(keys, carried)
     });
+}
+
+/// The strided method refuses a carried slice with room for one array of three, also where the
+/// room for three arrays is past the range of `usize`.
+#[test]
+fn a_carried_slice_without_room_for_every_array_is_refused() {
+    let Some(cpu) = token("the room of the carried slice") else {
+        return;
+    };
+    let wide = usize::MAX / 2;
+    for stride in [32, wide, wide + 1, wide + 2] {
+        let (mut keys, mut carried) = ([0_u32; 3 * 16], [0_u32; 16]);
+        assert_refuses(
+            || cpu.sort_kv_u32_u32_16_multi_strided(&mut keys, &mut carried, 16, stride),
+            &format!("holds no room for 3 arrays at a stride of {stride} values"),
+        );
+    }
 }

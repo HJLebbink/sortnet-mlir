@@ -447,7 +447,7 @@ impl Form {
     }
 
     /// `name` is the word that names the form in the `form` column of a search file,
-    /// where the aligned form needs a word of its own because the column names every
+    /// where the aligned form needs a separate word because the column names every
     /// form of a function, one winner each.
     pub(crate) fn name(self) -> &'static str {
         self.word().unwrap_or("aligned")
@@ -692,8 +692,8 @@ impl ListingKind {
     }
 
     /// `k` returns the count of values a selection hands back through an array of the
-    /// caller's own, and `None` for every other family. The table [`TOPK_ROWS`] holds
-    /// one row per `k` of the two families (design decision D24).
+    /// caller's own, and `None` for every other family. The table `TOPK_ROWS` of
+    /// `catalog::families` holds one row per `k` of the two families (design decision D24).
     pub(crate) fn k(&self) -> Option<u16> {
         match *self {
             ListingKind::TopK { k, .. } | ListingKind::TopKKeyValue { k, .. } => Some(k),
@@ -946,7 +946,7 @@ pub(crate) struct Function {
     /// no extra instruction (see [`FeatureSet::builds`]).
     feature_sets: Vec<&'static FeatureSet>,
     /// The count of the values that the parts form reads from the slice of a caller, and
-    /// `None` for a function without that form ([`front_of`]).
+    /// `None` for a function without that form (`front_of` of `catalog::families`).
     front: Option<u16>,
     /// The candidate networks of each of [`Function::feature_sets`], in that order.
     /// The first candidate of a feature set is the network of the rule of design

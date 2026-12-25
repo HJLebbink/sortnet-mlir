@@ -1,24 +1,25 @@
-// The `ordering` answer of `--sortnet-lower-cpu` says who puts the operations of the
-// listing in their order. `machine` runs no order pass of the dialect, leaving the
-// operations where the lowering wrote them for the machine scheduler of `llc`; `trips`
-// and `overlap` both run it, and the pass then rewrites the wide load and the wide store
-// of the array into one access per register of the feature set (design decision D5). The
-// tie break that `overlap` adds to the order pass is the answer `schedule` of its own
-// `overlap` option, pinned by `order-for-registers.mlir` at the register counts, where
-// the count is a run argument and a tie of the trips exists to break.
+// The `ordering` answer of `--sortnet-lower-cpu` says who puts the operations of a
+// listing in order. `machine` runs no order pass of the dialect, leaving the order the
+// lowering wrote to the machine scheduler of `llc`. `trips` and `overlap` both run two
+// passes (design decision D5): `--sortnet-split-register-moves` rewrites the wide load and
+// the wide store of the array into one access per register of the feature set, and the
+// order pass then orders the operations. The tie break that `overlap` adds is the answer
+// `schedule` of the `overlap` option of the order pass, pinned by
+// `order-for-registers.mlir` at the register counts, where the count is a run argument and
+// a tie of the trips exists to break.
 
 // RUN: sortnet-opt %s "--sortnet-lower-cpu=feature-set=sse42 ordering=machine" | FileCheck %s --check-prefix=NOPASS
 // RUN: sortnet-opt %s "--sortnet-lower-cpu=feature-set=sse42 ordering=trips" | FileCheck %s --check-prefix=PASS
 // RUN: sortnet-opt %s "--sortnet-lower-cpu=feature-set=sse42 ordering=overlap" | FileCheck %s --check-prefix=PASS
 
 // The machine answer holds no order pass: the array reaches `llc` as the one load and
-// the one store that the lowering wrote, and the scheduler is left to split them.
+// the one store that the lowering wrote, and the scheduler is left to split the accesses.
 // NOPASS:       llvm.load %{{.*}} {alignment = 4 : i64} : !llvm.ptr -> vector<16xi32>
 // NOPASS:       llvm.store %{{.*}}, %{{.*}} {alignment = 4 : i64} : vector<16xi32>, !llvm.ptr
 // NOPASS-NOT:   vector<4xi32>, !llvm.ptr
 
-// Both answers of the order pass split the store one register at a time, which is the
-// rewrite only that pass performs.
+// Both answers split the store one register at a time, which only the pass
+// `--sortnet-split-register-moves` does.
 // PASS:         llvm.store %{{.*}}, %{{.*}} {alignment = 4 : i64} : vector<4xi32>, !llvm.ptr
 // PASS:         llvm.store %{{.*}}, %{{.*}} {alignment = 4 : i64} : vector<4xi32>, !llvm.ptr
 // PASS:         llvm.store %{{.*}}, %{{.*}} {alignment = 4 : i64} : vector<4xi32>, !llvm.ptr

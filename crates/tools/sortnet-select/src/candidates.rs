@@ -1,11 +1,11 @@
-//! The candidate listings and the list of them, which `cargo xtask search`
+//! The candidate listings and the list of the listings, which `cargo xtask search`
 //! writes into `generated/select/` (design decision D22). `cargo xtask gen`
 //! writes both files empty, because a run of `gen` times nothing, so the two
 //! hold candidates only while a search times. Each candidate is an external
-//! function of its listing, so this module holds the crate's only unsafe code
+//! function of the listing, so the module holds the crate's only unsafe code
 //! (`docs/design-rules.md` rule 10).
 //!
-//! The listings are those that `llc` of the machine that ran the generator wrote, for
+//! The listings are the listings that `llc` of the machine that ran the generator wrote, for
 //! the object format of that machine. [`listings!`] declares the listings in the
 //! calling convention of the processor family: the System V convention on x86-64 on
 //! every operating system (design decision D6), and the C convention of the processor
@@ -22,8 +22,8 @@ std::arch::global_asm!(
 /// the capability token of the feature set, the element type, the type of a carried value
 /// or `none`, the length, the order, the two parts of the form that splits an array, and the
 /// link name of each timed listing of the function at each of the three asks of the
-/// generator, in the order it gave them. The three names of one listing are the same code
-/// asked to stand at three addresses, which is what the timing of design decision D22
+/// generator, in the order the generator gave the names. The three names of one listing are
+/// the same code asked to stand at three addresses, which is what the timing of design decision D22
 /// compares.
 macro_rules! candidates {
     (

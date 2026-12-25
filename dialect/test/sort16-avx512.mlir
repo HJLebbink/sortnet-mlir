@@ -3,7 +3,7 @@
 // layer one permute, one minimum, one mask move and
 // one masked maximum, plus an aligned load and an aligned store. The array arrives
 // in `rdi`, which is where the System V convention that the pipeline names on the
-// function passes it (design decision D6).
+// function passes the array (design decision D6).
 
 // RUN: sortnet-opt %s "%lower-cpu-avx512" | mlir-translate --mlir-to-llvmir | %llc-avx512 | FileCheck %s
 // RUN: sortnet-opt %s "%lower-cpu-avx512" | mlir-translate --mlir-to-llvmir | %llc-avx512 | FileCheck %s --check-prefix=MIN

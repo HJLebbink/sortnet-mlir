@@ -1,31 +1,31 @@
 //! Which of the two routes of the key-value drop-in sort sorts a count of pairs faster, and
-//! what each of them costs beside the two sorts a caller of two slices would otherwise reach
+//! what each route costs beside the two sorts a caller of two slices would otherwise reach
 //! for: Rust's sort of the `(key, value)` pairs, and Intel's `keyvalue_qsort`.
 //!
 //! The masked listing of the largest size of the key-value family does the same work at 129
-//! pairs as at 256, while the split rounds of the long-list sort cost more the more pairs they
-//! split, so the two times cross once inside the counts that one listing covers. Which side of
-//! the cross a count belongs on is a measured answer, and this program times both routes of one
-//! count on one machine to give it. The rows named `listing` and `split` are the two candidate
-//! routes; the row named `kvdropin` is the library call a program makes.
+//! pairs as at 256, while the split rounds of the long-list sort cost more the more pairs the
+//! split rounds split, so the two times cross once inside the counts that one listing covers.
+//! Which side of the cross a count belongs on is a measured answer, and the program times both
+//! routes of one count on one machine to give the answer. The rows named `listing` and `split`
+//! are the two candidate routes; the row named `kvdropin` is the library call a program makes.
 //!
 //! One row is one implementation, one pair of types, one count of pairs, one order and one mode.
-//! A row prints the fastest and the middle of `--repetitions` timed blocks, the spread of those
+//! A row prints the fastest and the middle of `--repetitions` timed blocks, the spread of the
 //! blocks, the nanoseconds one pair costs, and a note. A row whose blocks differ by a quarter or
 //! more carries the note `not measured`, because a machine that was busy throughout says nothing
 //! about the code. Intel's key-value sort answers the ascending order alone, as the rows of
-//! `kvlongsort` time it, so it has no row of the descending order.
+//! `kvlongsort` time the sort, so the sort has no row of the descending order.
 //!
-//! The two arrays of a row are built as `crates/tools/sortnet-bench/src/kv.rs` builds the arrays of its rows:
-//! each of them an aligned array, the keys drawn from the whole range of the type and the value
-//! of each place holding the place that key entered at, which is the argsort input of design
-//! decision D18. It lets every row be checked before it is timed: the keys come out as the
-//! reference sort leaves them, and the key that stands at a place is the key the value there
-//! names. Every row of one pair of types, one count, one order and one mode sorts the same pairs,
-//! because each draw starts from the same seed.
+//! The two arrays of a row are built as `crates/tools/sortnet-bench/src/kv.rs` builds the arrays
+//! of the rows: each array is an aligned array, the keys drawn from the whole range of the type
+//! and the value of each place holding the place that key entered at, which is the argsort input
+//! of design decision D18. The value lets every row be checked before the row is timed: the keys
+//! come out as the reference sort leaves the keys, and the key that stands at a place is the key
+//! the value there names. The rows of one pair of types, one count, one order and one mode time
+//! equal arrays, because the timed draws of every row start from one seed.
 //!
-//! Run it pinned, on the logical processor the timings of this repository always name, three
-//! times over, and keep the fastest block of each row:
+//! Run the program pinned, on the logical processor the timings of the repository always name,
+//! three times over, and keep the fastest block of each row:
 //!
 //! ```text
 //! powershell -NoProfile -Command \
@@ -54,7 +54,8 @@ use sortnet_testkit::{Rng, expected, order_word};
 /// What one row calls.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Row {
-    /// The key-value drop-in sort of the library, which is the route its own counts choose.
+    /// `Row::KvDropin` is the key-value drop-in sort of the library, which takes the route that
+    /// the limits of the library choose for the count.
     KvDropin,
     /// Rust's sort of the `(key, value)` pairs.
     Rust,
@@ -62,12 +63,13 @@ enum Row {
     Xss,
     /// The masked listing of the largest size of the key-value family.
     Listing,
-    /// The split rounds of the long-list sort, which answer for a pair of a window by splitting
-    /// it and handing each part to the listing of the size that holds it.
+    /// `Row::Split` is the split rounds of the long-list sort, which answer for a pair of a window
+    /// by splitting the pair and handing each part to the listing of the size that holds the part.
     Split,
-    /// The pair sorted by the largest size of the family alone: the masked listing of that
-    /// size where it holds the pair, and the split rounds above it. [`Row::KvDropin`] may take
-    /// a pair of a window instead, and this row says what that choice costs.
+    /// `Row::Before` is the pair sorted by the largest size of the family alone: the masked listing
+    /// of that size where the size holds the pair, and the split rounds above the size.
+    /// [`Row::KvDropin`] may take a pair of a window instead, and the row says what that choice
+    /// costs.
     Before,
 }
 
@@ -95,25 +97,25 @@ const ROWS: [Row; 6] = [
     Row::Split,
 ];
 
-/// The rows a run times when `--rows` names none, in the order they print: the library call
-/// and the two sorts a caller would otherwise reach for.
+/// `DEFAULT_ROWS` holds the rows a run times when `--rows` names none, in the order the rows
+/// print: the library call and the two sorts a caller would otherwise reach for.
 const DEFAULT_ROWS: [Row; 3] = [Row::KvDropin, Row::Rust, Row::Xss];
 
-/// The modes of the table, in the order they print.
+/// `MODES` holds the modes of the table, in the order the modes print.
 const MODES: [Mode; 2] = [Mode::Throughput, Mode::Latency];
 
-/// The largest count of pairs this program holds an array for, the last count of the list of
-/// [`walk`].
+/// `LARGEST_COUNT` is the largest count of pairs the program holds an array for, the last count
+/// of the list of [`walk`].
 const LARGEST_COUNT: usize = 1_000;
 
 /// Times the routes of the key-value drop-in sort for the counts of pairs of a window.
 #[derive(Parser)]
 struct Settings {
-    /// The counts of pairs, as counts and ranges `A-B`, each a count this program holds an
-    /// array for.
+    /// The counts of pairs, as counts and ranges `A-B`, each a count the program holds an array
+    /// for.
     #[arg(long, value_delimiter = ',', value_parser = counts_of, default_value = "129-256")]
     counts: Vec<(usize, usize)>,
-    /// The key types, each beside a value of its own width.
+    /// The key types, each beside a value of the width of the key.
     #[arg(long, value_delimiter = ',', value_parser = TYPES, default_values = TYPES)]
     types: Vec<String>,
     /// How the rows call their sort (design decision D9).
@@ -196,9 +198,9 @@ impl Table {
         assert!(sorted, "{} declined {N} pairs", row.word());
     }
 
-    /// `timed` times one row and prints it. Every row of one pair of types, count, order and
-    /// mode sorts the same pairs, because each draw starts from the same seed. The check draws
-    /// every key of the type. The check of Intel's key-value sort draws ordinary keys alone,
+    /// `timed` times one row and prints the row. The rows of one pair of types, count, order and
+    /// mode time equal arrays, because the timed draws of every row start from one seed. The check
+    /// draws every key of the type. The check of Intel's key-value sort draws ordinary keys alone,
     /// because that sort takes a NaN for the greatest value of the type where design decision D3
     /// takes a negative NaN for the least.
     fn timed<K: PairKey, const N: usize>(&self, element: &str, row: Row, order: Order, mode: Mode) {
@@ -302,7 +304,7 @@ pub(super) fn start() -> ExitCode {
     };
     println!("{HEADER}");
     // The rows of the largest count hold two arrays of 1,000 values of eight bytes each, and the
-    // check of a row builds a vector of their pairs beside them.
+    // check of a row builds a vector of the pairs beside the arrays.
     run_with_stack(64 << 20, move || {
         for name in &table.settings.types {
             by_type!(name, K => table.walk::<K>(name); u32, i32, f32, u64, i64, f64);
@@ -315,8 +317,8 @@ pub(super) fn start() -> ExitCode {
 mod tests {
     use super::HEADER;
 
-    /// The header line names the ten columns a row prints, in the order the row prints
-    /// them, because a spreadsheet and the reader of a stored table read the line
+    /// The header line names the ten columns a row prints, in the order the row prints the
+    /// columns, because a spreadsheet and the reader of a stored table read the line
     /// (rule 9 of `docs/design-rules.md`).
     #[test]
     fn the_header_line_names_the_columns_a_row_prints() {

@@ -2,7 +2,7 @@
 //! Arm. Every row of that table is an Arm listing and a build of the library of the
 //! baseline, so the run sits in `../armvqsort.rs`, behind the one gate that names the target
 //! assembling the listings and the checkout that the build script compiled. The gate is all
-//! that this file holds.
+//! that the file holds.
 
 #[cfg(all(sortnet_asm_arm, highway_vqsort))]
 #[path = "../armvqsort.rs"]

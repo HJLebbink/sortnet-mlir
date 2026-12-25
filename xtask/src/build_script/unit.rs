@@ -4,16 +4,16 @@
 use std::io::Write;
 
 /// `StandIn` is the folder of a second feature set whose listings a unit holds in place of the
-/// forms its own folder holds none of, beside the name that ends the file of a listing of that
-/// feature set. A unit of a repository build marks those listings weakly, where the crate of the
+/// forms that the folder of the unit lacks, beside the name that ends the file of a listing of that
+/// feature set. A unit of a repository build marks the listings weakly, where the crate of the
 /// second feature set holds the strong copies (design decision D23). A package passes `None`.
 type StandIn<'a> = (&'a str, &'a std::path::Path);
 
 /// `write_unit` writes `<name>.s` into `out`: every listing of `own` in file name order, each
 /// with the lines that the assembler of the target takes, behind `extension`, the directive that
 /// turns the feature of the unit on. A unit that stands in for a second feature set marks the
-/// borrowed listings weakly. The listings of a feature set hold up to 200 MB, so each listing
-/// goes to the file on its own.
+/// borrowed listings weakly. The listings of a feature set hold up to 200 MB, so the function
+/// writes one listing at a time and never holds the whole unit in memory.
 fn write_unit(
     extension: &str,
     out: &std::path::Path,
@@ -43,8 +43,9 @@ fn write_unit(
 /// reads the line that opens a function in the ELF spelling, and rejects the Windows unwind
 /// lines.
 ///
-/// With `weak` set, the listing is the copy of another folder's listing, so its symbol is
-/// marked weak where that folder marks it global and the linker keeps one of the two.
+/// With `weak` set, the listing is the copy of another folder's listing, so the symbol of the
+/// listing is marked weak where that folder marks the symbol global and the linker keeps one of the
+/// two.
 fn assembled(listing: &std::path::Path, weak: bool) -> String {
     let system = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let coff = matches!(system.as_str(), "windows" | "cygwin" | "uefi");
@@ -81,8 +82,8 @@ fn assembled(listing: &std::path::Path, weak: bool) -> String {
     unit
 }
 
-/// `standing_symbol` returns the symbol a listing makes visible with its own global line,
-/// which is the line that starts with `.globl` and names a symbol beginning with the
+/// `standing_symbol` returns the symbol a listing makes visible with the global line of the
+/// listing, which is the line that starts with `.globl` and names a symbol beginning with the
 /// file's stem.
 fn standing_symbol(text: &str, stem: &str, listing: &std::path::Path) -> String {
     text.lines()
@@ -118,7 +119,7 @@ fn has_own_listing(
     own.join(format!("{stem}_{feature_set}.s")).is_file()
 }
 
-/// `form_stem` returns the name a listing has without the feature set that ends it.
+/// `form_stem` returns the name a listing has without the feature set that ends the name.
 fn form_stem<'a>(listing: &'a std::path::Path, delegate: &str) -> Option<&'a str> {
     listing
         .file_stem()?
@@ -126,8 +127,8 @@ fn form_stem<'a>(listing: &'a std::path::Path, delegate: &str) -> Option<&'a str
         .strip_suffix(&format!("_{delegate}"))
 }
 
-/// `is_global_of` tells whether `line` is the line that makes `symbol` visible outside its
-/// object file. `llc` sometimes writes a comment about the symbol on the same line.
+/// `is_global_of` tells whether `line` is the line that makes `symbol` visible outside the object
+/// file. `llc` sometimes writes a comment about the symbol on the same line.
 fn is_global_of(line: &str, symbol: &str) -> bool {
     let mut words = line.split_whitespace();
     matches!(words.next(), Some(".globl")) && words.next() == Some(symbol)

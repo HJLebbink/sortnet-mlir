@@ -1,16 +1,15 @@
-// `--sortnet-order-for-registers` puts the ops of a block in the order with the
-// fewest memory trips that its search finds: the stores of a value that leaves the
-// registers and the loads that bring the value back. The tests guard the
-// following invariants. With three registers, two pairs of loaded values take
-// turns, and a store runs as soon as its value is ready, so no value leaves the
-// registers. With six registers the block makes no trip, and the pass keeps the
-// order of the block. A load of a place stays after the store to that place that
-// comes before the load. An op that frees a memref value stays after every load
-// and every store through the memref value. With the option `overlap`, two
-// independent chains of compares take turns while the registers hold the values
-// of both chains, and one chain after the other where taking turns would add a
-// trip. Every block of the tests reads and writes one register per move, which
-// is what `--sortnet-split-register-moves` makes of a wide move
+// `--sortnet-order-for-registers` puts the ops of a block in the order with the fewest
+// memory trips that the search of the pass finds: the stores of a value that leaves the
+// registers and the loads that bring the value back. The tests guard the following
+// invariants. With three registers, two pairs of loaded values take turns, and a store
+// runs as soon as the stored value is ready, so no value leaves the registers. With six
+// registers the block makes no trip, and the pass keeps the order of the block. A load of
+// a place stays after the store to that place that comes before the load. An op that
+// frees a memref value stays after every load and every store through the memref value.
+// With the option `overlap`, two independent chains of compares take turns while the
+// registers hold the values of both chains, and one chain after the other where taking
+// turns would add a trip. Every block of the tests reads and writes one register per
+// move, which is what `--sortnet-split-register-moves` makes of a wide move
 // (`split-register-moves.mlir`).
 
 // RUN: sortnet-opt %s "--sortnet-order-for-registers=registers=3 register-bits=128" | FileCheck %s
@@ -76,10 +75,10 @@ func.func @a_load_stays_after_the_store_to_its_place(%values: memref<12xi32>) {
   return
 }
 
-// Each of the two chains reads the value of the step before it, so the chains wait
-// on nothing but themselves. Eight registers hold neither the ten loaded values nor
-// the two values on the chains at once, so taking turns costs a trip there; twelve
-// registers hold both, so taking turns costs nothing and fills the wait of each
+// Each of the two chains reads the value written by the previous step of the chain, so
+// the chains wait on nothing but themselves. Eight registers hold neither the ten loaded
+// values nor the two values on the chains at once, so taking turns costs a trip there;
+// twelve registers hold both, so taking turns costs nothing and fills the wait of each
 // chain with a step of the other.
 //
 // TIGHT-LABEL: func.func @two_chains_take_turns_when_the_registers_hold_both

@@ -1,5 +1,5 @@
 // The shared answer to "where do the generated files lie", for every build script that reads
-// them.
+// the generated files.
 
 /// `generated_dir` returns the folder that holds the generated files: the copy inside the
 /// crate where that crate carries `probe`, and else the one at the root of the repository. A

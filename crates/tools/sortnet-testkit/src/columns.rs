@@ -1,15 +1,15 @@
 //! The columns of the CSV that the benchmark program prints and `cargo xtask bench`
-//! stores. The two programs share the list through this crate because neither can depend
+//! stores. The two programs share the list through the crate because neither can depend
 //! on the other: `cargo xtask bench` builds the benchmark program, and that build needs
 //! the lists `cargo xtask gen` has written.
 //!
-//! A column has one name, [`Column::name`], and two lists say who writes which of them.
-//! [`MEASURED`] is what a run times and the line it prints, and [`STORED`] is the file of
-//! rows, which adds the columns of [`RUN_FACTS`] that describe the run itself. A
-//! reader asks for the field of a row by its column and never by its place, so
-//! a column that joins the lists moves the header and the reader together, and the printed
-//! table cannot keep its headings over the times of another column (rule 9 of
-//! `docs/design-rules.md`).
+//! A column has one name, [`Column::name`], and two lists say who writes which of the columns.
+//! [`MEASURED`] is what a run times and the line that the run prints, and [`STORED`] is the
+//! file of rows, which adds the columns of [`RUN_FACTS`] that describe the run itself. A
+//! reader asks for the field of a row by the column of the field and never by the place of the
+//! field, so a column that joins the lists moves the header and the reader together, and the
+//! printed table cannot keep the heading of one column over the times of another column
+//! (rule 9 of `docs/design-rules.md`).
 
 use crate::timing::Report;
 
@@ -22,7 +22,7 @@ pub enum Column {
     Size,
     /// The order the row sorts in.
     Order,
-    /// The code the row timed, named by the CPU feature set whose listing it calls.
+    /// The code the row timed, named by the CPU feature set of the listing that the row calls.
     Implementation,
     /// The mode the row was timed in.
     Mode,
@@ -195,9 +195,9 @@ pub fn position(order: &[Column], column: Column) -> Option<usize> {
 }
 
 /// `field` returns the field of `row` that holds `column`, where `row` holds the columns
-/// of `order` in that order. It answers `None` for a list that names no such column and
-/// for a row too short to hold it, which is how a reader reports a file whose columns
-/// moved rather than reading the time of another column.
+/// of `order` in that order. `field` answers `None` for a list that names no such column
+/// and for a row too short to hold the column, which is how a reader reports a file whose
+/// columns moved rather than reading the time of another column.
 pub fn field<'a>(row: &'a [String], order: &[Column], column: Column) -> Option<&'a str> {
     position(order, column).and_then(|at| row.get(at).map(String::as_str))
 }
@@ -234,10 +234,10 @@ pub fn long_times(report: &Report, count: u32, note: &str) -> String {
 mod tests {
     use super::*;
 
-    /// The line of a results file holds the nine columns of a measured row, in the order that
-    /// `bench/README.md` explains and a spreadsheet reads, and the columns that describe the
-    /// run. A file that starts with another line is of another set of columns, and
-    /// `cargo xtask bench` says so rather than read it.
+    /// `the_columns_stand_in_the_order_of_a_results_file` checks the nine columns of a measured
+    /// row in the order that `bench/README.md` explains and a spreadsheet reads, and the columns
+    /// that describe the run. A file that starts with another line is of another set of columns,
+    /// and `cargo xtask bench` says so rather than read the file.
     #[test]
     fn the_columns_stand_in_the_order_of_a_results_file() {
         let key = "element,size,order,implementation,mode";
@@ -249,9 +249,9 @@ mod tests {
         assert_eq!(header(&STORED), format!("{measured},{facts}"));
     }
 
-    /// A field is found by its column: a row read against the list it was written for
-    /// gives its own time, and the same row read against a list that names no such column
-    /// gives nothing.
+    /// `a_field_is_found_by_its_column` checks that a field is found by the column of the field.
+    /// A row read against the list used to write the row gives the time of the row, and the same
+    /// row read against a list that names no such column gives nothing.
     #[test]
     fn a_field_is_found_by_its_column() {
         let row: Vec<String> = (0..STORED.len()).map(|at| at.to_string()).collect();
@@ -261,9 +261,9 @@ mod tests {
         assert_eq!(field(&row[..3], &STORED, Column::MinNs), None);
     }
 
-    /// The name of a listing row is the word of its CPU feature set after the name of the
-    /// program, which is how the printed table matches a column with the rows of that
-    /// feature set.
+    /// `a_listing_row_names_its_feature_set_after_the_program` checks that the name of a listing
+    /// row is the word of the CPU feature set of the row after the name of the program, which is
+    /// how the printed table matches a column with the rows of the feature set.
     #[test]
     fn a_listing_row_names_its_feature_set_after_the_program() {
         assert_eq!(listing_implementation("avx512"), "sortnet-avx512");

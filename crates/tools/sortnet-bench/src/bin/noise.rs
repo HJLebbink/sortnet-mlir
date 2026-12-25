@@ -13,7 +13,7 @@
 //! One round starts one process for each [`Circumstance`], in an order drawn for the round.
 //! A slow phase of the machine then slows every circumstance alike. Two processes of a round
 //! form a pair: both take a seed and a place of the stack drawn for the round, and each takes
-//! a link order of its own, as two versions of the code would. The middle of the paired
+//! a separate link order, as two versions of the code would. The middle of the paired
 //! differences has to stay close to zero, because the pair times one code. With `--second`
 //! the second process runs another version of the code, and the middle of the paired
 //! differences says how much more time the other version takes.

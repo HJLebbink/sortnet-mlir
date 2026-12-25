@@ -1,7 +1,7 @@
 // The `lowering` option of `--sortnet-to-vector` names the route of design
 // decision D5 for an array of a run of a register width. `auto`, which every
 // generated listing uses, leaves the choice to the measured limits of the pass.
-// `tracked` takes the tracked rules whatever those limits say, and `whole` hands
+// `tracked` takes the tracked rules whatever the limits say, and `whole` hands
 // the array to the whole-vector lowering. The generator lowers both forced
 // answers beside the automatic one where a limit is the only thing that keeps an
 // array out of the tracked lowering, so the model of the feature set prices the
@@ -11,7 +11,7 @@
 // which the 8-bit limit lowers whole. The second holds an array of 64-bit values
 // in four registers, which the limits lower with the tracked rules. The checks
 // cover both answers of each option value. A run of no register width has no
-// lane table to keep, so it lowers whole whatever `lowering` says.
+// lane table to keep, so the run lowers whole whatever `lowering` says.
 
 // RUN: sortnet-opt %s "--sortnet-to-vector=register-bits=512" --mlir-use-nameloc-as-prefix | FileCheck %s --check-prefix=AUTO
 // RUN: sortnet-opt %s "--sortnet-to-vector=register-bits=512 lowering=tracked" --mlir-use-nameloc-as-prefix | FileCheck %s --check-prefix=TRACKED
@@ -40,9 +40,9 @@ func.func @array_of_eight_bit_values_in_four_registers(%values: vector<256xi8>) 
   return %sorted : vector<256xi8>
 }
 
-// The limits give this array to the tracked lowering, and `lowering=whole` takes
-// it away from them: the shuffle then reads the whole vector of 32 values, which
-// is the split LLVM chooses.
+// The limits hand the array of 64-bit values to the tracked lowering, and
+// `lowering=whole` takes the array back: the shuffle then reads the whole vector
+// of 32 values, which is the split LLVM chooses.
 
 // AUTO-LABEL: func.func @array_of_sixty_four_bit_values_in_four_registers
 // AUTO: %load_r0 = vector.extract_strided_slice %arg0 {offsets = [0], sizes = [8], strides = [1]} : vector<32xi64> to vector<8xi64>

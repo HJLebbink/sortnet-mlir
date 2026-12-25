@@ -2,15 +2,16 @@
 //!
 //! One listing of one function at one CPU feature set is four files: the stage-1 MLIR,
 //! the LLVM dialect, the LLVM IR and the assembly, each opening with the banner that
-//! tells a reader that `cargo xtask gen` owns the text. Beside them a run writes the
-//! files that name the whole catalog: the Rust bindings of the listings, the
+//! tells a reader that `cargo xtask gen` owns the text. Beside the four files, a run
+//! writes the files that name the whole catalog: the Rust bindings of the listings, the
 //! instruction counts, the table of the choices among candidates, the candidate
 //! listings that `cargo xtask search` fills, and the tables that `README.md` shows.
 //!
 //! Every path under `generated/` that a run did not write is stale, and only a run that
 //! covers every function of the catalog may remove one (design decisions D7 and D16).
-//! A file whose bytes already stand where they belong keeps its time stamp, so the
-//! crate that reads it is built again only when its text really changed.
+//! A file whose bytes already stand where the bytes belong keeps the time stamp, so
+//! the crate that reads the file is built again only when the text of the file really
+//! changed.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -38,8 +39,9 @@ pub(crate) const ASM_DIR: &str = "generated/asm";
 /// The folder of the generated Rust files.
 pub(crate) const RUST_DIR: &str = "generated/rust";
 
-/// The version that wrote the files beside it, on one line. Every build script
-/// that copies a generated file compares that line with its own crate version.
+/// The version that wrote the generated files, on one line. Every build script
+/// that copies a generated file compares that line with the crate version of the
+/// build script.
 pub(crate) const VERSION_TXT: &str = "generated/rust/version.txt";
 
 const COUNTS_MD: &str = "generated/instruction-counts.md";
@@ -49,9 +51,9 @@ const COUNTS_MD: &str = "generated/instruction-counts.md";
 const SELECTION_MD: &str = "generated/selection.md";
 
 /// The candidate listings that the timing program of `crates/tools/sortnet-select`
-/// assembles, and the list of them. `cargo xtask gen` writes the two empty; a run of
-/// `cargo xtask search` fills them with the candidates it times (design decision
-/// D22).
+/// assembles, and the list of the listings. `cargo xtask gen` writes the two files
+/// empty; a run of `cargo xtask search` fills the two files with the candidates the
+/// run times (design decision D22).
 pub(crate) const CANDIDATES_S: &str = "generated/select/candidates.s";
 
 /// The Rust list of the candidates whose listings [`CANDIDATES_S`] holds, which
@@ -61,9 +63,9 @@ pub(crate) const CANDIDATES_RS: &str = "generated/select/candidates.rs";
 
 /// `version_file` returns the text of [`VERSION_TXT`]: the version of the run on
 /// one line and nothing else. A build script that copies a generated file reads
-/// that line and compares it with its own crate version, so the rule that turns a
-/// version into the tag of a symbol name stays here alone, and the build script
-/// compares a string instead of working that tag out again
+/// that line and compares the line with the crate version of the build script, so
+/// the rule that turns a version into the tag of a symbol name stays here alone,
+/// and the build script compares a string instead of working the tag out again
 /// (`docs/code-style.md` section 3).
 pub(crate) fn version_file() -> String {
     format!("{VERSION}\n")
@@ -85,12 +87,12 @@ pub(crate) fn link_name(symbol: &str, feature_set: &FeatureSet) -> String {
 }
 
 /// `listing_name` returns the name of the generated files of `symbol` at
-/// `feature_set`: the symbol with the feature set after it, such as
-/// `sortnet_sort_u32_16_asc_avx512`. A symbol that ends with the name of the
-/// feature set keeps it once. The symbol of a top-k function names the feature
-/// set it sits at, because the family exists at the one feature set whose
-/// instructions compare its values (design decision D24), and a name has no reason
-/// to say that twice.
+/// `feature_set`: the symbol with the name of the feature set after the symbol, such
+/// as `sortnet_sort_u32_16_asc_avx512`. A symbol that already ends with the name of
+/// the feature set keeps the name once. The symbol of a top-k function names the
+/// feature set where the function sits, because the family exists at the one feature
+/// set whose instructions compare the values (design decision D24), and a name has no
+/// reason to say the feature set twice.
 pub(crate) fn listing_name(symbol: &str, feature_set: &FeatureSet) -> String {
     let suffix = format!("_{}", feature_set.name);
     if symbol.ends_with(&suffix) {
@@ -115,7 +117,7 @@ fn asm_stem(path: &Path) -> Option<&str> {
 
 /// `compatible_version` returns the part of a semver version that decides
 /// compatibility, joined by `_`: the major number from 1.0.0 on, the major
-/// and minor numbers below it, and all three below 0.1.0.
+/// and minor numbers below 1.0.0, and all three below 0.1.0.
 pub(crate) fn compatible_version(version: &str) -> String {
     let parts: Vec<&str> = version.split(['.', '-', '+']).take(3).collect();
     let kept = match parts.as_slice() {
@@ -126,7 +128,8 @@ pub(crate) fn compatible_version(version: &str) -> String {
     parts[..kept.min(parts.len())].join("_")
 }
 
-/// One generated file: its path relative to the repository root, and its text.
+/// One generated file: the path of the file relative to the repository root, and the
+/// text of the file.
 #[derive(Clone)]
 pub(crate) struct Output {
     pub(crate) path: PathBuf,
@@ -149,10 +152,10 @@ impl Output {
     }
 }
 
-/// `write_outputs` writes the files of `made` that the lowering did not write, and names
-/// every file of `made` when `verbose`. With
-/// `full` it also deletes the generated files that are not among them. A quiet
-/// run names nothing: it writes the files and says no word about them.
+/// `write_outputs` writes the files of `made` that the lowering did not write, and
+/// names every file of `made` when `verbose`. With `full`, `write_outputs` also
+/// deletes the generated files that are not among the files of `made`. A quiet run
+/// names nothing: the run writes the files and says no word about the files.
 pub(crate) fn write_outputs(
     root: &Path,
     made: &Made,
@@ -162,7 +165,7 @@ pub(crate) fn write_outputs(
 ) -> Result<(), String> {
     let outputs = made.outputs.as_slice();
     // The folders are made here, one time each, before the threads start: two
-    // threads that ask for the same folder at once race its creation.
+    // threads that ask for the same folder at once race the creation of the folder.
     for dir in folders_of(outputs) {
         let path = root.join(dir);
         crate::files::make_dir(&path)?;
@@ -185,7 +188,7 @@ pub(crate) fn write_outputs(
             println!("{}", crate::shown(path));
         }
     }
-    // A filtered run writes only part of the catalog, so a file it left out is
+    // A filtered run writes only part of the catalog, so a file the run left out is
     // not stale. Only a run that covers every function may prune.
     if full {
         for stale in stale_files(root, made)? {
@@ -210,9 +213,9 @@ pub(crate) fn write_outputs(
     Ok(())
 }
 
-/// The threads the run compares and writes its files on. The step waits for the
-/// file system, so it runs on as many threads as the machine has cores, up to this
-/// count.
+/// The threads the run compares and writes the files on. The step waits for the
+/// file system, so the step runs on as many threads as the machine has cores, up to
+/// the count of [`WRITERS`].
 const WRITERS: usize = 16;
 
 /// `folders_of` returns the folders that hold `outputs`, each once, in the order
@@ -227,11 +230,11 @@ fn folders_of(outputs: &[Output]) -> Vec<&Path> {
     dirs
 }
 
-/// `write_one` writes the text of `output` to its place under `root`. A file that
-/// already holds those bytes is left alone, so it keeps the time stamp that tells
-/// cargo whether the crate that reads it has to be built again. The length decides
-/// before the bytes are read, and the bytes are read as they are, because a text
-/// that differs in length cannot be the text the run holds.
+/// `write_one` writes the text of `output` to the place of the file under `root`. A
+/// file that already holds the bytes of the file is left alone, so the file keeps the
+/// time stamp that tells cargo whether the crate that reads the file has to be built
+/// again. The length decides before the bytes are read, and the bytes are read as the
+/// bytes stand, because a text that differs in length cannot be the text the run holds.
 fn write_one(root: &Path, output: &Output) -> Result<(), String> {
     let path = root.join(&output.path);
     let text = output.text.as_bytes();
@@ -319,12 +322,12 @@ pub(crate) fn crate_files(
         .collect()
 }
 
-/// `aggregate` makes the generated files that describe every function: the Rust
-/// bindings, the instruction counts, the table of the choices among candidates, and
-/// the empty candidate listings that the timing program of `cargo xtask search` fills
-/// when it times. `lowered` holds what [`emit`] made of every function, in the order
-/// of `functions`. These files name the whole catalog, so `aggregate` makes them only
-/// when `full` and returns the files of the functions alone otherwise.
+/// `aggregate` makes the generated files that describe every function: the Rust bindings, the
+/// instruction counts, the table of the choices among candidates, and the empty candidate
+/// listings, which a run of `cargo xtask search` fills. `lowered` holds what
+/// [`crate::generation::emit`] made of every function, in the order of `functions`. The files
+/// name the whole catalog, so `aggregate` makes the files only when `full` and returns the
+/// files of the functions alone otherwise.
 pub(crate) fn aggregate(
     root: &Path,
     tools: &Tools<'_>,
@@ -338,12 +341,11 @@ pub(crate) fn aggregate(
         if function.family() == catalog::Kind::KeyValue
             || function.family() == catalog::Kind::TopKKeyValue
         {
-            // The execution checks of both families rebuild this network to carry a
-            // value beside every key, so the list names the network each kept
-            // listing applies. A function of the key-value family stands at several
-            // feature sets, and the model of each of them picks its own candidate,
-            // so the network travels with the feature set that kept it (design
-            // decisions D18 and D22).
+            // The execution checks of both families rebuild the network to carry a value beside
+            // every key, so the list names the network each kept listing applies. A function of the
+            // key-value family stands at several feature sets, and the model of each feature set
+            // picks a candidate of the feature set, so the network travels with the feature set
+            // that kept the network (design decisions D18 and D22).
             for (feature_set, network) in function.feature_sets().iter().zip(&lowered.networks) {
                 kv_networks.insert((function.symbol.clone(), feature_set.name), network.clone());
             }
@@ -358,7 +360,8 @@ pub(crate) fn aggregate(
     let (mut outputs, written, stale) = (all.outputs, all.written, all.stale);
     // The name of every listing file is the name of one listing of the catalog, which
     // [`catalog::listing_map`] holds by that name. A file that no listing answers to
-    // means that a second route worded its name, and the run says so with the file.
+    // means that a second route worded the name of the file, and the run says so with
+    // the file.
     let listings = catalog::listing_map(functions);
     for output in &outputs {
         let Some(stem) = asm_stem(&output.path) else {
@@ -378,26 +381,27 @@ pub(crate) fn aggregate(
             stale,
         });
     }
-    // The table of this run, whose cycles column is what the picker of the drop-in
-    // sort compares when it chooses the size a slice goes to (design decision D21).
+    // The table of the run, whose cycles column is what the picker of the drop-in
+    // sort compares when the picker chooses the size a slice goes to (design decision
+    // D21).
     let counts_table = counts::table(&all.counts);
     let modelled =
         counts::ModelledCycles::of_table(&counts_table, bindings::drop_in_feature_set().title);
-    // The answer of that picker, read once from the costs of this run and passed to the
-    // dispatcher that calls a size and to the release rule that keeps it, so the two
+    // The answer of the picker, read once from the costs of the run and passed to the dispatcher
+    // that calls a size and to the release rule that keeps the listing of the size, so the two
     // cannot drift apart (design decisions D21 and D25).
     let plan = bindings::DropInPlan::of(functions, &modelled)?;
-    // The masked listing of a plain sort of a size that answer leaves out stands behind no
-    // length of no caller, so the run writes none of its files and [`stale_files`] removes
-    // what an earlier run left behind. Every one of them was still lowered and priced
-    // above: those modelled cycles are what the picker compared, and the row of the table
-    // keeps them (design decision D25).
+    // The masked listing of a plain sort of a size the plan leaves out stands behind no length of
+    // no caller, so the run writes none of the files of the listing and [`stale_files`] removes
+    // what an earlier run left behind. The run lowered and priced every listing above: the modelled
+    // cycles of the listings are what the picker compared, and the row of the table keeps the
+    // cycles (design decision D25).
     outputs.retain(|output| !uncalled_masked_sort(&output.path, &listings, &plan));
-    // The bindings name the listing each call runs, which is the answer of this run
-    // about the files it wrote, and a function carries that answer (design decision D23).
-    // The catalog itself stays borrowed by the timing rows that `cargo xtask search`
-    // hands the timing program, so the answer goes on a copy of it that the bindings
-    // of the listings walk.
+    // The bindings name the listing each call runs, which is the answer of the run
+    // about the files the run wrote, and a function carries the answer (design
+    // decision D23). The catalog stays borrowed by the timing rows that
+    // `cargo xtask search` hands the timing program, so the answer goes on a copy of
+    // the catalog that the bindings of the listings walk.
     let dir = Path::new(ASM_DIR).join(calling_row().name);
     let of_caller: Vec<PathBuf> = outputs
         .iter()
@@ -442,18 +446,19 @@ pub(crate) fn aggregate(
     ];
     let mut rust_files = crate_files(&listed, FEATURE_SETS.iter(), Scope::All(&plan));
     rust_files.extend(lists.map(rust_file));
-    // The build script of each feature set crate, which is one program written from
-    // the row of that crate, and which a package carries beside its sources.
+    // The build script of each feature set crate is one program written from the row
+    // of the crate. The package carries the build script of `sortnet-mlir` beside the
+    // sources of the package.
     rust_files.extend(build_script::scripts());
     outputs.extend(formatted_files(root, tools.cache, &rust_files)?);
-    // A run of `gen` times nothing, so it hands the timing program the empty list of
-    // candidates. `cargo xtask search` writes the list of the candidates it times
-    // beside these two paths, and the next run of `gen` empties them again.
+    // A run of `gen` times nothing, so the run hands the timing program the empty list
+    // of candidates. `cargo xtask search` writes the candidates that the search times to
+    // the two paths, and the next run of `gen` empties the two files again.
     let (candidate_listings, candidate_list) = dynamic::files(&[]);
     let texts = [
-        // The stamp of this run, which every build script that copies a generated file
-        // compares with its own crate version. It holds no Rust, so it joins the files
-        // after the pass that formats them.
+        // The stamp of the run, which every build script that copies a generated file
+        // compares with the crate version of the build script. The stamp holds no
+        // Rust, so the stamp joins the files after the pass that formats the files.
         (VERSION_TXT, version_file()),
         (COUNTS_MD, counts_table),
         (SELECTION_MD, select::table(&all.choices)),
@@ -475,8 +480,8 @@ pub(crate) fn aggregate(
 }
 
 /// `modelled_cycles_of_last_run` returns the cycles of the run that wrote the
-/// listings in `generated/`, which the package of those listings reads so that its
-/// dispatchers choose the same sizes as the dispatchers of that run
+/// listings in `generated/`, which the package of the listings reads so that the
+/// dispatchers of the package choose the same sizes as the dispatchers of the run
 /// (design decision D21).
 pub(crate) fn modelled_cycles_of_last_run() -> Result<counts::ModelledCycles, String> {
     let path = crate::repository_root().join(COUNTS_MD);
@@ -487,20 +492,20 @@ pub(crate) fn modelled_cycles_of_last_run() -> Result<counts::ModelledCycles, St
     ))
 }
 
-/// The generated files, the instruction counts and the choices among
-/// candidate networks of one function, and how many of its timed winners no
-/// longer match their candidates. A run that times the candidates of every function
-/// keeps none of these files and holds the default of them.
+/// The generated files, the instruction counts and the choices among candidate networks of one
+/// function, and how many of the timed winners of the function no longer match a candidate. A run
+/// that times the candidates of every function keeps none of the files and holds the default of
+/// every field.
 #[derive(Default)]
 pub(crate) struct Lowered {
     pub(crate) outputs: Vec<Output>,
     /// The files of the function that [`write_stages`] wrote already.
     pub(crate) written: Vec<PathBuf>,
     pub(crate) counts: Vec<counts::Counts>,
-    /// The kept network of each [`FeatureSetBuild`] of the function, in the order
-    /// of those, in the one-line form [`catalog::Variant::spec`] writes. Only the
-    /// list of the key-value family reads them, to carry a value beside every key
-    /// of the same network (design decision D18).
+    /// The kept network of each [`crate::generation::FeatureSetBuild`] of the function,
+    /// in the order of the builds, in the one-line form [`catalog::Variant::spec`] writes.
+    /// Only the list of the key-value family reads the networks, to carry a value beside
+    /// every key of the same network (design decision D18).
     pub(crate) networks: Vec<String>,
     /// The memory trips of the plain ascending aligned sorts of the run, which
     /// [`crate::trips`] writes to a table (design decision D5).
@@ -513,8 +518,9 @@ pub(crate) struct Lowered {
 /// how [`banner`] frames the line that opens the file.
 #[derive(Clone, Copy)]
 pub(crate) enum Comment {
-    /// A comment that runs to the end of its line and opens with `marker`, as the
-    /// assembly of each family, MLIR, LLVM IR and Rust write it.
+    /// A comment that runs to the end of the line of the comment and opens with
+    /// `marker`, as the assembly of each family, MLIR, LLVM IR and Rust write the
+    /// comment.
     Line(&'static str),
     /// The comment of HTML, which the markdown tables of the run carry.
     Html,
@@ -522,7 +528,7 @@ pub(crate) enum Comment {
 
 impl Comment {
     /// `marker` is the text that opens the comment, which the reader of a listing
-    /// needs too: it is what tells a comment from an instruction.
+    /// needs too: the marker is what tells a comment from an instruction.
     pub(crate) fn marker(self) -> &'static str {
         match self {
             Comment::Line(marker) => marker,
@@ -530,8 +536,8 @@ impl Comment {
         }
     }
 
-    /// `closing` is the text that closes the comment on the line it opened on, and
-    /// nothing for a comment that ends with its own line.
+    /// `closing` is the text that closes the comment on the line that opened the
+    /// comment, and nothing for a comment that ends with the line of the comment.
     fn closing(self) -> &'static str {
         match self {
             Comment::Line(_) => "",
@@ -540,24 +546,26 @@ impl Comment {
     }
 }
 
-/// What the banner line of a generated file names about the text it opens.
+/// What the banner line of a generated file names about the text of the file.
 pub(crate) enum Origin<'a> {
     /// The file or folder the text was made from.
     MadeFrom(&'a str),
-    /// The package the file is written for, which its build script reads.
+    /// The package the file is written for, which the build script of the package
+    /// reads.
     WrittenFor(&'a str),
 }
 
-/// The comment style of the banner of a listing. Every listing of the run opens its
-/// file with this marker, whatever family its CPU is of, while `llc` writes the
-/// comments of its own body with the marker of the family ([`Arch::comment`]).
+/// The comment style of the banner of a listing. The banner takes the marker `#` at every CPU
+/// family, while `llc` writes the comments of the code with the marker of the family
+/// ([`crate::generation::Arch::comment`]).
 const ASM_BANNER: Comment = Comment::Line("#");
 
-/// `banner` returns the line that opens a generated file and says where it
+/// `banner` returns the line that opens a generated file and says where the file
 /// comes from, so that nobody edits by hand a file that `cargo xtask gen` owns
 /// (`docs/code-style.md` section 3). `comment` is the comment style of the file's
 /// language, and `origin` names what the file was generated from, or `None`
-/// where the file has no single source that its own name does not already tell.
+/// where the file has no single source that the name of the file does not already
+/// tell.
 pub(crate) fn banner(comment: Comment, origin: Option<Origin<'_>>) -> String {
     let named = origin.map_or(String::new(), |origin| match origin {
         Origin::MadeFrom(source) => format!(" from {source}"),
@@ -571,12 +579,12 @@ pub(crate) fn banner(comment: Comment, origin: Option<Origin<'_>>) -> String {
 }
 
 /// `made_from` returns the words the banner that opens a stage-1 file carries about
-/// the network its listing was built from. A family names the file behind its
-/// network, or the construction that built it where no file of `data/` stands behind
-/// the network. The top-k family of design decision D24 that answers with the kept
-/// values alone names the construction instead, because the comment of its own
-/// listing names the network that way, and its caller reads nothing of the network
-/// but the choice that construction makes.
+/// the network the listing was built from. A family names the file behind the
+/// network, or the construction that built the network where no file of `data/`
+/// stands behind the network. The top-k family of design decision D24 that answers
+/// with the kept values alone names the construction instead, because the comment of
+/// the listing names the network that way, and the caller of a top-k listing reads
+/// nothing of the network but the values that the construction keeps.
 fn made_from(listing: &catalog::ListingId, variant: &catalog::Variant) -> String {
     match listing.kind {
         catalog::ListingKind::TopK { .. } => variant.phrase(),
@@ -592,12 +600,12 @@ fn made_from(listing: &catalog::ListingId, variant: &catalog::Variant) -> String
 
 /// `form_files` returns the generated files of the listing `kept` of the lowered form
 /// `built` of `listing`, every stage of design decision D7, and the instruction counts
-/// of that listing. The name of every file and the symbol the listing defines come from
-/// the listing itself (design decision D25). The listing opens at the start that `align`
+/// of the listing. The name of every file and the symbol the listing defines come from
+/// the listing (design decision D25). The listing opens at the start that `align`
 /// asks for, which is the start that the winner of design decision D22 was fastest at.
-/// With `ship` false the run writes no file of the listing: its counts keep their row,
-/// marked with the listing that stands in for it, because the bindings of that feature
-/// set call the NEON listing (design decision D23).
+/// With `ship` false the run writes no file of the listing: the counts of the listing
+/// keep the row of the listing, marked with the listing that stands in, because the
+/// bindings of the feature set call the NEON listing (design decision D23).
 pub(crate) fn form_files(
     listing: &catalog::ListingId,
     name: &str,
@@ -610,9 +618,9 @@ pub(crate) fn form_files(
     let file = listing.stem();
     let stage1_path = format!("{MLIR_DIR}/{file}.sortnet.mlir");
     // The name the listing carries is the one that renames: a listing borrowed from
-    // another feature set (design decision D27) carries that one's name. A candidate
-    // the tests hand over names no function, and then the symbol is the name its
-    // `llc` output would have carried.
+    // another feature set (design decision D27) carries the name of the other feature
+    // set. A candidate the tests hand over names no function, and then the symbol is
+    // the name the `llc` output of the candidate would have carried.
     let own = listing.symbol();
     let from = if built.name.is_empty() {
         own.as_str()
@@ -675,8 +683,9 @@ fn stale_files(root: &Path, made: &Made) -> Result<Vec<PathBuf>, String> {
 }
 
 /// `uncalled_masked_sort` tells whether `path` is one of the files of the masked listing of
-/// a plain sort of a size no arm of a drop-in dispatcher calls. Those are the only files
-/// that [`bindings::DropInPlan::writes`] leaves out of a run (design decisions D21 and D25).
+/// a plain sort of a size no arm of a drop-in dispatcher calls. The listings of an
+/// uncalled size are the only files that [`bindings::DropInPlan::writes`] leaves out
+/// of a run (design decisions D21 and D25).
 fn uncalled_masked_sort(
     path: &Path,
     listings: &std::collections::BTreeMap<String, catalog::ListingId>,
@@ -688,8 +697,9 @@ fn uncalled_masked_sort(
 }
 
 /// `listing_stem` returns the name [`catalog::listing_map`] holds a listing under, when
-/// `path` is one of the four files of that listing, and `None` when it names no listing (design
-/// decision D7). The files of a listing share its name and differ in their suffix.
+/// `path` is one of the four files of the listing, and `None` when `path` names no
+/// listing (design decision D7). The files of a listing share the name of the listing
+/// and differ in the suffix of the file.
 fn listing_stem(path: &Path) -> Option<&str> {
     let name = path.file_name()?.to_str()?;
     [".s", ".sortnet.mlir", ".llvm.mlir", ".ll"]

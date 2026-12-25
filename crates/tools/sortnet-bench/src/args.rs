@@ -1,9 +1,9 @@
 //! The command line the benchmark programs share: the `--filter` pattern that picks
 //! the rows a run times, the `--repetitions` count, and the `--seed` value of the random
-//! input. A program with options beside the shared options flattens [`Args`] into the `clap`
-//! parser of the program.
+//! input. A program with options beside the shared options flattens
+//! [`crate::args::Args`] into the `clap` parser of the program.
 //!
-//! `--filter` takes the value that [`Filter`] of `sortnet_cli` reads, so every
+//! `--filter` takes the value that [`sortnet_cli::Filter`] of `sortnet_cli` reads, so every
 //! program of the project reads a pattern alike.
 //!
 //! `--seed` takes the seed of the random input, as a decimal number or a hexadecimal
@@ -21,8 +21,8 @@ pub struct Args {
     /// Time only the rows whose name the regular expression matches.
     #[arg(long, value_parser = Filter::new)]
     pub filter: Option<Filter>,
-    /// The independent repetitions of a row, a positive number. Without the option a
-    /// program takes a count of its own.
+    /// The independent repetitions of a row, a positive number. Without the option, a program
+    /// takes the default count of the program.
     // [`Args::repeat`] turns the count of the line into `repetitions`.
     #[arg(long = "repetitions", value_name = "N", value_parser = positive())]
     pub asked: Option<usize>,

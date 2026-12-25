@@ -28,7 +28,7 @@ use crate::generation::Arch;
 /// ranking of design decision D22, made by timing before the counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Align {
-    /// One instruction cache line of the cores this family is tuned for: a program that
+    /// One instruction cache line of the cores the family is tuned for: a program that
     /// links a listing then gets the same address modulo 64 of that listing in every
     /// build, and code that grows elsewhere in the program cannot move the sort across a
     /// cache line.
@@ -41,14 +41,14 @@ pub(crate) enum Align {
 
 impl Align {
     /// Every ask a listing takes, the widest first. The order is the order of the rows a
-    /// search file gives one listing of one candidate, and it is the tie-break of the
-    /// ranking of [`crate::cost::pick`]: a narrower start has to hold the margin of
+    /// search file gives one listing of one candidate, and the order is the tie-break of
+    /// the ranking of [`crate::cost::pick`]: a narrower start has to hold the margin of
     /// [`crate::cost::MARGIN`] over the widest one to take the function, because the
     /// widest start is the only one a build of the program cannot move.
     pub(crate) const ALL: [Align; 3] = [Align::Bytes64, Align::Bytes32, Align::Bytes16];
 
     /// `wide` is the ask of a listing that no timing placed at a narrower start, which
-    /// is what a search file without an `align` column says of every one of its rows.
+    /// is what a search file without an `align` column says of every row of the file.
     pub(crate) const WIDE: Align = Align::Bytes64;
 
     /// `word` is the `align` column of a search file, the ask in bytes.
@@ -60,8 +60,8 @@ impl Align {
         }
     }
 
-    /// `directive` is the line that aligns the bytes below it, the assembler ask of the
-    /// alignment as a power of two.
+    /// `directive` is the line that aligns the bytes below the line, the assembler ask
+    /// of the alignment as a power of two.
     pub(crate) const fn directive(self) -> &'static str {
         match self {
             Align::Bytes64 => "\t.p2align\t6",
@@ -125,9 +125,9 @@ pub(crate) fn clean_for(
             continue;
         }
         // The alignment that `llc` asked for in front of a function label is the ask
-        // of that one function, so the ask of `align` replaces it. An alignment
-        // directive of a constant or of a loop body stays, and stays a line of the
-        // listing that the steps below read like any other line.
+        // of that one function, so the ask of `align` replaces the ask of `llc`. An
+        // alignment directive of a constant or of a loop body stays, and stays a line
+        // of the listing that the steps below read like any other line.
         if is_align(directive) && aligns_function(&lines[at + 1..]) {
             continue;
         }
@@ -215,9 +215,9 @@ fn aligns_function(below: &[&str]) -> bool {
         .is_some_and(|line| is_function_label(line))
 }
 
-/// `is_align` is true for the directive that aligns the bytes below it. `llc` writes
-/// the `.p2align` form, and the assembler of an ELF target knows the two other
-/// spellings of the same ask.
+/// `is_align` is true for the directive that aligns the bytes below the directive.
+/// `llc` writes the `.p2align` form, and the assembler of an ELF target knows the two
+/// other spellings of the same ask.
 fn is_align(directive: &str) -> bool {
     [".p2align", ".align", ".balign"]
         .iter()
@@ -586,11 +586,10 @@ mod tests {
         );
     }
 
-    /// Every listing function starts at the alignment the run asks for, whichever
-    /// target the listing runs on. A listing opens a section of its own, so the
-    /// linker places that section at the first address its alignment allows: with
-    /// the ask below, the address modulo 64 of a function is the same in every
-    /// program that links the listing.
+    /// Every listing function starts at the alignment the run asks for, whichever target the
+    /// listing runs on. Every listing opens a separate section, so the linker places that section
+    /// at the first address the alignment of the section allows: with the ask below, the address
+    /// modulo 64 of a function is the same in every program that links the listing.
     #[test]
     fn every_listing_function_starts_at_the_alignment_of_the_run() {
         let arm = arm();
@@ -646,8 +645,9 @@ mod tests {
     }
 
     /// The alignment that `llc` wrote for a constant of a listing, and the alignment
-    /// it wrote for a loop body inside a function, are the ask of those bytes and not
-    /// of the function, so both stay in the listing as `llc` wrote them.
+    /// `llc` wrote for a loop body inside a function, are the ask of the bytes of the
+    /// constant or the loop and not of the function, so both stay in the listing as
+    /// `llc` wrote the directives.
     #[test]
     fn the_alignment_of_a_constant_or_a_loop_body_stays_as_llc_wrote_it() {
         let arm = arm();
@@ -700,8 +700,8 @@ mod tests {
         lines.get(at.checked_sub(1)?).copied()
     }
 
-    /// An AArch64 listing that aligns a loop body inside its one function, beside
-    /// the function itself.
+    /// An AArch64 listing that aligns a loop body inside the one function of the
+    /// listing, beside the function itself.
     const ALIGNED_LOOP: &str = "\t.text\n\
                                 \t.globl\tsortnet_sort_u16_8_asc\n\
                                 \t.p2align\t2\n\

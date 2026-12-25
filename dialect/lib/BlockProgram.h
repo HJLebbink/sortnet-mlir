@@ -47,13 +47,13 @@ namespace {
 
 /// The bits of the register that holds a mask lane where the masks share the
 /// vector registers: the narrowest key that a lowering compares with a mask of
-/// its own.
+/// the key.
 constexpr unsigned maskLaneBits = 32;
 
 /// The lanes of one mask register of AVX-512.
 constexpr unsigned maskRegisterLanes = 64;
 
-/// The bits of an `index` on the targets of the project, all of them 64-bit.
+/// The bits of an `index`: every target of the project is a 64-bit target.
 constexpr unsigned indexBits = 64;
 
 /// `latencyOf` returns the cycles from the issue of `op` to the earliest cycle
@@ -137,8 +137,9 @@ private:
 
   /// `elementBits` returns the bits that one lane of `element` occupies in a
   /// register: 64 for an `index`, which the 64-bit targets lower to a 64-bit
-  /// integer, and a whole register for an element of another kind, which
-  /// overstates the registers of such a vector and never understates them.
+  /// integer, and a whole register for an element of another kind, which can
+  /// overstate the count of registers of such a vector and never understates
+  /// the count.
   [[nodiscard]] unsigned elementBits(Type element) const {
     if (element.isIndex()) {
       return indexBits;
@@ -199,9 +200,10 @@ private:
     const bool freeInputs = llvm::all_of(
         reads, [&](Value value) { return infoOf(value).weight == 0; });
     if (pure && freeInputs) {
-      // A value computed from free values alone costs no register in the
-      // model, because the code computes the value where it is read: a
-      // constant, a broadcast of a scalar, or a mask from those two.
+      // A value computed from free values alone costs no register in the model,
+      // because the code computes the value where the value is read: a
+      // constant, a broadcast of a scalar, or a mask from a constant and a
+      // broadcast.
       for (Value value : op->getResults()) {
         rebuilt.insert(value);
       }
@@ -234,7 +236,7 @@ private:
     }
   };
 
-  /// `spanOf` returns the places of its array that `op` moves: a move of one
+  /// `spanOf` returns the places of the array that `op` moves: a move of one
   /// vector of a fixed width at an index the code fixes. Every other move
   /// covers the whole array.
   [[nodiscard]] static Span spanOf(Operation *op) {
@@ -276,12 +278,12 @@ private:
   }
 
   /// `orderMemory` adds the waits that keep the meaning of the loads and
-  /// stores: a store waits for every earlier load and store of its array whose
-  /// places overlap its own, a load waits for every earlier store of its array
-  /// whose places overlap its own, and an op whose effects the pass cannot read
-  /// keeps the place of the op among every load and store. An op that frees a
-  /// memref value waits as a store of the whole array through the memref value
-  /// does.
+  /// stores: a store waits for every earlier load and store of the same array
+  /// that cover a place of the store, a load waits for every earlier store of
+  /// the same array that covers a place of the load, and an op whose effects
+  /// the pass cannot read keeps the place of the op among every load and
+  /// store. An op that frees a memref value waits as a store of the whole
+  /// array through the memref value does.
   void orderMemory(BlockProgram &result) {
     // The moves so far that read or write each array, the steps of effects the
     // pass cannot read, and every step that touches memory.

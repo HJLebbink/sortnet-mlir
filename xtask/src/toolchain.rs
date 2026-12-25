@@ -1,19 +1,19 @@
-//! Finds the LLVM tools and runs them.
+//! Finds the LLVM tools and runs the tools.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The file that holds the LLVM releases this project has run on, newest first, one
-/// release on a line of its own. A release joins the list only after the project has
-/// built the dialect and run the tests of the dialect on the release, so a new release is
-/// one new line of the file. A folder of a release the list does not name is never taken.
-/// `docs/development.md` explains the move to a new release.
+/// The file that holds the LLVM releases that the project has run on, newest first,
+/// one release per line. A release joins the list only after the project has built
+/// the dialect and run the tests of the dialect on the release, so a new release is
+/// one new line of the file. A folder of a release the list does not name is never
+/// taken. `docs/development.md` explains the move to a new release.
 const RELEASE_LIST: &str = "tools/mlir/llvm-releases.txt";
 
-/// `releases_of` returns the releases of the release-list `text`, in the order of its
-/// lines, which is newest first. One release stands on one line; a blank line and a
-/// line whose first non-blank character is `#` hold no release.
+/// `releases_of` returns the releases of the release-list `text`, in the order of the
+/// lines of `text`, which is newest first. One release stands on one line; a blank
+/// line and a line whose first non-blank character is `#` hold no release.
 fn releases_of(text: &str) -> Vec<String> {
     text.lines()
         .map(str::trim)
@@ -23,8 +23,9 @@ fn releases_of(text: &str) -> Vec<String> {
 }
 
 /// `accepted_releases` returns the releases of [`RELEASE_LIST`], newest first. The
-/// message of a run that cannot read them says which file it tried, and a file that
-/// names no release is an error rather than a toolchain that is never found.
+/// message of a run that cannot read the file says which file the run tried, and a
+/// file that names no release is an error rather than a toolchain that is never
+/// found.
 fn accepted_releases() -> Result<Vec<String>, String> {
     let path = crate::repository_root().join(RELEASE_LIST);
     let text = crate::files::read_file(&path)?;
@@ -38,8 +39,8 @@ fn accepted_releases() -> Result<Vec<String>, String> {
     Ok(releases)
 }
 
-/// The tools xtask runs out of the `bin` folder of the toolchain. A release
-/// counts as installed only when its folder holds every one of them, so a
+/// The tools xtask runs out of the `bin` folder of the toolchain. A release counts
+/// as installed only when the `bin` folder of the release holds every tool, so a
 /// half-installed build never becomes the toolchain of a run.
 const TOOLS: [&str; 6] = [
     "mlir-opt",
@@ -51,26 +52,26 @@ const TOOLS: [&str; 6] = [
 ];
 
 /// The tools the GPU route runs out of the `bin` folder of a CUDA toolkit. A toolkit
-/// counts as installed only when its folder holds every one of them, the way
-/// [`TOOLS`] decides it for an LLVM release.
+/// counts as installed only when the `bin` folder of the toolkit holds every tool,
+/// the way [`TOOLS`] decides the question for an LLVM release.
 const CUDA_TOOLS: [&str; 2] = ["ptxas", "cuobjdump"];
 
 /// The front of the name of every toolchain folder of the list: the folder of a
 /// release is `LLVM-<release>` in the home folder.
 const FOLDER_PREFIX: &str = "LLVM-";
 
-/// The name the run calls the formatter of its generated Rust under, the program
-/// every system holds once `rustup` has installed it.
+/// The name the run calls the formatter of the generated Rust under, the program
+/// every system holds once `rustup` has installed the formatter.
 pub(crate) const RUSTFMT: &str = "rustfmt";
 
 /// The flags every run of the formatter takes. A cache of what the formatter
-/// wrote holds them as part of the key of an entry, so that a run never reads
+/// wrote holds the flags as part of the key of an entry, so that a run never reads
 /// back the answer of a formatter called with other flags.
 pub(crate) const RUSTFMT_FLAGS: [&str; 2] = ["--edition", "2024"];
 
-/// `rustfmt` returns `text` as the formatter writes it. The program runs in
-/// `root`, the repository folder, because that is the folder it reads
-/// `.rustfmt.toml` from.
+/// `rustfmt` returns `text` as the formatter writes the text. The program runs in
+/// `root`, the repository folder, because the formatter reads `.rustfmt.toml` from
+/// the repository folder.
 pub(crate) fn rustfmt(root: &Path, text: &str) -> Result<String, String> {
     run_command(
         Path::new(RUSTFMT),
@@ -82,11 +83,11 @@ pub(crate) fn rustfmt(root: &Path, text: &str) -> Result<String, String> {
 
 /// `exe_path` returns the path of the tool `name` inside the `bin` folder `bin`.
 /// The suffix comes from the target the run builds for: `.exe` on Windows and
-/// nothing elsewhere, so this one rule finds a tool on every system. What needs
+/// nothing elsewhere, so one rule finds a tool on every system. What needs
 /// Windows is the search for the folder a tool stands in, which reads the home
 /// folder of the system and looks under `C:` for the CUDA toolkit; naming a tool
 /// inside a folder the caller already holds needs no system at all. The test that
-/// lays out a fake toolchain spells the suffix again on its own, so that this
+/// lays out a fake toolchain spells the suffix again by hand, so that the
 /// rule is checked and not only used.
 pub(crate) fn exe_path(bin: &Path, name: &str) -> PathBuf {
     bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
@@ -97,14 +98,14 @@ pub(crate) fn exe_path(bin: &Path, name: &str) -> PathBuf {
 const DOC: &str = "docs/development.md";
 
 /// `llvm_root` returns the toolchain folder of a run. `named`, the folder of the
-/// `--llvm-root` option, wins over every folder when it names one. Else the
+/// `--llvm-root` option, wins over every folder when the option names one. Else the
 /// answer is the newest release of `accepted` that `home`, the home folder of the
 /// system, holds a toolchain in: the folder `LLVM-<release>` there whose
 /// `bin` folder holds every tool of [`TOOLS`].
 ///
 /// An empty value names no folder. The function fails when the named folder holds no
 /// tool, and when no release of the list is installed; either message names the
-/// folders it looked for and the option that names one.
+/// folders the finder looked for and the option that names one.
 fn llvm_root(
     home: Option<&Path>,
     accepted: &[&str],
@@ -164,9 +165,9 @@ fn missing_tool(root: &Path) -> Option<PathBuf> {
         .find(|path| !path.is_file())
 }
 
-/// `print_root` prints the folder of the toolchain that a run uses, the one
-/// [`Toolchain::find`] returns, on a line of its own. A script that needs a tool
-/// asks here and joins the tool name to the answer, so that it names no release
+/// `print_root` prints the folder of the toolchain that a run uses, the folder
+/// [`Toolchain::find`] returns, on a line alone. A script that needs a tool asks
+/// here and joins the tool name to the answer, so that the script names no release
 /// itself.
 pub(crate) fn print_root(llvm_root: Option<&Path>) -> Result<(), String> {
     println!("{}", Toolchain::find(llvm_root)?.root().display());
@@ -193,7 +194,7 @@ impl Toolchain {
     }
 
     /// `root` returns the folder of the toolchain, which is the folder that holds
-    /// its `bin` folder.
+    /// the `bin` folder.
     pub(crate) fn root(&self) -> &Path {
         self.bin
             .parent()
@@ -205,19 +206,20 @@ impl Toolchain {
         exe_path(&self.bin, name)
     }
 
-    /// `run` runs the tool `name` with `args`, writes `stdin` to its input, and
-    /// returns its output with LF line endings. It fails when the tool exits
-    /// with an error, and the error holds what the tool wrote to stderr.
+    /// `run` runs the tool `name` with `args`, writes `stdin` to the input of the
+    /// tool, and returns the output of the tool with LF line endings. `run` fails
+    /// when the tool exits with an error, and the error holds what the tool wrote
+    /// to stderr.
     pub(crate) fn run(&self, name: &str, args: &[&str], stdin: &[u8]) -> Result<String, String> {
         run_command(&self.path(name), args, stdin, None)
     }
 }
 
-/// The folder that holds the versioned CUDA toolkit folders on this machine.
+/// The folder that holds the versioned CUDA toolkit folders on the machine.
 const CUDA_ROOT: &str = "C:/Program Files/NVIDIA GPU Computing Toolkit/CUDA";
 
 /// The `bin` folder of a CUDA toolkit that holds the two tools of the GPU route.
-/// It is the GPU counterpart of [`Toolchain`]: the LLVM tools come from one
+/// [`Cuda`] is the GPU counterpart of [`Toolchain`]: the LLVM tools come from one
 /// folder and the CUDA tools from another, and a machine may hold neither.
 pub(crate) struct Cuda {
     bin: PathBuf,
@@ -225,15 +227,15 @@ pub(crate) struct Cuda {
 
 impl Cuda {
     /// `find` returns the CUDA toolkit of a run: the folder that the `--cuda-home`
-    /// option names when it names one, else the newest toolkit that the machine
-    /// holds, or `None` for a machine that holds none. The GPU route needs
+    /// option names when the option names one, else the newest toolkit that the
+    /// machine holds, or `None` for a machine that holds none. The GPU route needs
     /// `ptxas` and `cuobjdump` alone: no nvcc and no CUDA runtime take part in a
-    /// kernel this project builds (see `docs/research-cuda-route.md`).
+    /// kernel that the project builds (see `docs/research-cuda-route.md`).
     ///
     /// An empty value names no folder. A named folder wins over the search and
-    /// is trusted no further than its tools: a folder that holds neither of them,
-    /// or only one, leaves the run with no toolkit, which is a warning and never
-    /// an error (`crate::gpu`).
+    /// is trusted no further than the tools of the folder: a folder that holds
+    /// neither tool, or only one, leaves the run with no toolkit, which is a
+    /// warning and never an error (`crate::gpu`).
     pub(crate) fn find(named: Option<&Path>) -> Option<Cuda> {
         match named.filter(|root| !root.as_os_str().is_empty()) {
             Some(root) => {
@@ -272,8 +274,8 @@ impl Cuda {
 /// `candidates` returns the toolkit folders the search tries: `CUDA_PATH`, which
 /// NVIDIA's installer sets, and every folder of [`CUDA_ROOT`], newest version first.
 /// The toolkit `CUDA_PATH` names is the one Visual Studio builds against, which can
-/// hold no `ptxas`, so no candidate is trusted until [`newest_of`] has read its
-/// tools.
+/// hold no `ptxas`, so no candidate is trusted until [`newest_of`] has read the
+/// tools of the candidate.
 fn candidates() -> Vec<PathBuf> {
     let mut candidates: Vec<PathBuf> = std::env::var_os("CUDA_PATH")
         .map(|root| vec![PathBuf::from(root)])
@@ -298,7 +300,7 @@ fn numbers_of(name: &str) -> Vec<u32> {
 }
 
 /// `newest_of` returns the first folder of `candidates` whose `bin` folder holds
-/// every tool of [`CUDA_TOOLS`], and `None` when none of them does.
+/// every tool of [`CUDA_TOOLS`], and `None` when no candidate does.
 fn newest_of(candidates: &[PathBuf]) -> Option<Cuda> {
     candidates
         .iter()
@@ -354,7 +356,7 @@ pub(crate) fn run_command(
         .map_err(|e| format!("{name} does not start: {e}"))?;
     let mut input = child.stdin.take().expect("stdin is piped");
     // A separate thread writes the input, so a tool that writes a large output
-    // before it reads all its input cannot block on a full pipe.
+    // before reading the whole input cannot block on a full pipe.
     let output = std::thread::scope(|scope| {
         scope.spawn(move || input.write_all(stdin));
         child.wait_with_output()
@@ -392,16 +394,16 @@ const FAILING_DIR: &str = "failing";
 
 /// `save_input` writes the input of a failed tool into [`FAILING_DIR`], under
 /// the name of the tool and of the function that input holds, and returns the
-/// sentence that says where it is. A crash of `llc`, and a verifier error too,
-/// can then be reproduced by hand instead of by a run of `cargo xtask gen` that
-/// takes half an hour to reach it again. When the write fails the sentence says
-/// that, because the error of the tool is the one that matters.
+/// sentence that says where the file lies. A crash of `llc`, and a verifier error
+/// too, can then be reproduced by hand instead of by a run of `cargo xtask gen`
+/// that takes half an hour to reach the crash again. When the write fails the
+/// sentence says that, because the error of the tool is the one that matters.
 fn save_input(program: &Path, stdin: &[u8]) -> String {
     let Some(tool) = program.file_stem().and_then(|stem| stem.to_str()) else {
         return String::new();
     };
     let name = named_function(stdin).unwrap_or_else(|| "input".to_string());
-    // The extension of the tool's own language, so an editor highlights it.
+    // The extension of the language of the tool, so an editor highlights the file.
     let extension = if tool == "llc" { "ll" } else { "mlir" };
     let path = crate::target_dir(&crate::repository_root())
         .join(FAILING_DIR)
@@ -445,7 +447,7 @@ mod tests {
 
     /// `install` puts the toolchain of `release` into `home`, as an executable
     /// file for every name of `tools`. An empty `tools` leaves the folder of the
-    /// release standing with no tool in it.
+    /// release standing with no tool inside.
     fn install(home: &Path, release: &str, tools: &[&str]) {
         toolkit(&release_folder(home, release), tools);
     }
@@ -464,7 +466,7 @@ mod tests {
     }
 
     /// The two installed releases of the list are one run's candidates, and the
-    /// list, not the disk, decides which of them the run gets.
+    /// list, not the disk, decides which release the run gets.
     #[test]
     fn the_newest_release_of_the_list_wins_when_two_are_installed() {
         let home = temp_folder(HOME_FOLDER, "newest-wins");
@@ -475,7 +477,7 @@ mod tests {
     }
 
     /// A folder of a release the project never ran on stays out of the run,
-    /// however new it is and however complete it is.
+    /// however new the release is and however complete the folder is.
     #[test]
     fn a_folder_of_a_release_that_is_not_on_the_list_is_never_taken() {
         let home = temp_folder(HOME_FOLDER, "unlisted");
@@ -489,8 +491,8 @@ mod tests {
         );
     }
 
-    /// The finder walks the list in its own order, so a missing newest release
-    /// reaches the next one instead of failing the run.
+    /// The finder walks the list in the order of the list, so a missing newest
+    /// release reaches the next one instead of failing the run.
     #[test]
     fn a_listed_release_that_is_not_installed_falls_to_the_next_one() {
         let home = temp_folder(HOME_FOLDER, "next-of-list");
@@ -499,7 +501,7 @@ mod tests {
         assert_eq!(root, release_folder(&home, OLDER));
     }
 
-    /// The folder of the `--llvm-root` option decides on its own, whatever the list
+    /// The folder of the `--llvm-root` option decides alone, whatever the list
     /// and whatever else the home folder holds.
     #[test]
     fn the_folder_the_llvm_root_option_names_wins_over_every_folder() {
@@ -544,9 +546,9 @@ mod tests {
         );
     }
 
-    /// The message of a run that finds nothing says which folders it looked in,
-    /// which option can name another one, and which document explains the rest. It
-    /// offers no folder that the list holds no place for.
+    /// The message of a run that finds nothing says which folders the finder
+    /// looked in, which option can name another one, and which document explains
+    /// the rest. The message offers no folder that the list holds no place for.
     #[test]
     fn no_installed_release_reports_the_folders_the_finder_looked_for() {
         let home = temp_folder(HOME_FOLDER, "nothing");
@@ -588,9 +590,9 @@ mod tests {
         );
     }
 
-    /// The finder searches the home folder of the system, which is an absolute folder
-    /// of its own, so the release folders it joins to it are folders a run looks in
-    /// rather than names it makes up.
+    /// The finder searches the home folder of the system, an absolute folder, so
+    /// the release folders joined to the home folder are folders a run looks in
+    /// rather than names that the run makes up.
     #[test]
     fn the_home_folder_a_run_searches_is_an_absolute_folder() {
         let home = std::env::home_dir().expect("the system names a home folder");
@@ -617,8 +619,9 @@ mod tests {
         folder.to_path_buf()
     }
 
-    /// The folder of the `--cuda-home` option is the toolkit of the run once its
-    /// `bin` folder holds both tools, whatever else the machine holds.
+    /// The folder of the `--cuda-home` option is the toolkit of the run once the
+    /// `bin` folder of the named folder holds both tools, whatever else the machine
+    /// holds.
     #[test]
     fn the_folder_the_cuda_home_option_names_is_the_toolkit_of_the_run() {
         let named = toolkit(&temp_folder(CUDA_FOLDER, "named"), &CUDA_TOOLS);
@@ -628,8 +631,8 @@ mod tests {
     }
 
     /// The folder the `--cuda-home` option names wins over the search and is trusted
-    /// no further than its own tools, so a folder of one tool or of none leaves the
-    /// run with no toolkit even on a machine that holds one.
+    /// no further than the tools of the folder, so a folder of one tool or of none
+    /// leaves the run with no toolkit even on a machine that holds one.
     #[test]
     fn a_named_folder_without_both_tools_leaves_the_run_with_no_toolkit() {
         let empty = toolkit(&temp_folder(CUDA_FOLDER, "named-none"), &[]);
@@ -655,9 +658,9 @@ mod tests {
         );
     }
 
-    /// The search trusts a candidate folder only once its `bin` folder holds both
-    /// tools, so a folder of one tool, such as the one `CUDA_PATH` names, falls to
-    /// the next candidate.
+    /// The search trusts a candidate folder only once the `bin` folder of the
+    /// candidate holds both tools, so a folder of one tool, such as the one
+    /// `CUDA_PATH` names, falls to the next candidate.
     #[test]
     fn a_candidate_folder_that_holds_one_tool_falls_to_the_next_folder() {
         let partial = toolkit(&temp_folder(CUDA_FOLDER, "candidate-partial"), &["ptxas"]);
@@ -677,8 +680,8 @@ mod tests {
         assert!(numbers_of("v9.2") > numbers_of("cuda"));
     }
 
-    /// The root of a toolchain is the folder above its `bin` folder, which is the
-    /// folder a script joins its tool names to.
+    /// The root of a toolchain is the folder above the `bin` folder of the
+    /// toolchain, which is the folder that a script joins the tool names to.
     #[test]
     fn the_root_of_a_toolchain_is_the_folder_above_its_bin_folder() {
         let root = Path::new("home").join("LLVM-1.2.3");

@@ -308,8 +308,8 @@ fn route_differs(
 
 /// `substitutions` returns the text that stands for each `%` name of a RUN line, apart from
 /// `%s` and `%S`. The aligned form and the machine ordering stand for the listing that
-/// `cargo xtask gen` writes first for a function, which a RUN line compares its `llc` output
-/// against.
+/// `cargo xtask gen` writes first for a function, which a RUN line compares the `llc`
+/// output of the function against.
 fn substitutions() -> BTreeMap<String, String> {
     let of_row = |row: &FeatureSet| {
         let llc = format!("llc {}", llc_flags(row).join(" "));

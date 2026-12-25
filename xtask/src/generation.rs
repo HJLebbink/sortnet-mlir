@@ -1,23 +1,23 @@
 //! `cargo xtask gen` (design decision D7) builds every generated file in memory,
-//! writes them, and deletes the files it no longer makes.
+//! writes the files, and deletes the files the run no longer makes.
 //!
 //! Every generated file lies in the folder `generated/`, and nothing else
 //! does (design decision D16). Any file there that `gen` does not make is stale.
 //!
 //! A run lowers one candidate of each function at every feature set where nothing
 //! compares the candidates, and every candidate where the model of the feature set or
-//! a timing of `cargo xtask search` compares them, and then keeps one candidate of
-//! each and makes the files (design decision D22). The run times nothing itself: the
-//! timings it reads stand in the search files of [`crate::select`].
+//! a timing of `cargo xtask search` compares the candidates, and then keeps one
+//! candidate of each and makes the files (design decision D22). The run takes no
+//! timing of the built code: the timings stand in the search files of
+//! [`crate::select`].
 //!
-//! With `--filter REGEX`, a run lowers and writes only the functions whose
-//! symbol matches that case-insensitive regular expression. It then writes no
-//! aggregate file and deletes no file: both need the whole catalog, so only a
-//! run without a filter refreshes them.
+//! With `--filter REGEX`, a run lowers and writes only the functions whose symbol matches that
+//! case-insensitive regular expression. The run then writes no aggregate file and deletes no file:
+//! both need the whole catalog, so only a run without a filter does either.
 //!
 //! What each tool of the lowering writes is kept for the next run in a folder
 //! outside the repository (see [`crate::cache`]), which a run of `--no-cache`
-//! ignores. Neither the folder nor an entry of it takes part in what the run
+//! ignores. Neither the folder nor an entry of the folder takes part in what the run
 //! writes; a run reads back only the text that the same tool wrote for the same
 //! input under the same flags.
 
@@ -37,7 +37,7 @@ use crate::{catalog, gpu, ktop, select};
 mod feature_sets;
 
 /// The tools of the lowering: `sortnet-opt`, `mlir-translate`, `llc` and
-/// `llvm-mca`, each of them run through the cache of [`crate::cache`].
+/// `llvm-mca`, each run through the cache of [`crate::cache`].
 mod tools;
 
 /// Many inputs in one run of `sortnet-opt` or of `mlir-translate`, and the checks
@@ -45,9 +45,9 @@ mod tools;
 /// runs a batch through the module too, so the module is open to the crate.
 pub(crate) mod batch;
 
-/// The candidates of a function and the choice among them: the candidate list of a
-/// feature set, the one ranking of [`crate::cost`], the kept listing of every form,
-/// and the timed winners of `cargo xtask search`.
+/// The candidates of a function and the choice among the candidates: the candidate list
+/// of one feature set, the one ranking of [`crate::cost`], the kept listing of every
+/// form, and the timed winners of `cargo xtask search`.
 mod candidates;
 
 /// The generated files: the files of one listing, the files that name the whole
@@ -56,7 +56,7 @@ mod files;
 
 // Every item of the four modules stays reachable as `crate::generation::item`, so
 // a command that reads the generator names the generator and not the module that
-// holds one item of it.
+// holds the item.
 pub(crate) use crate::generation::candidates::*;
 pub(crate) use crate::generation::feature_sets::*;
 pub(crate) use crate::generation::files::*;
@@ -64,39 +64,37 @@ pub(crate) use crate::generation::tools::*;
 
 /// The options of `cargo xtask gen`. `--filter` limits the run to a subset of the
 /// functions. The two of `--verbose` and `--quiet` set how much the run tells:
-/// `--verbose` names each function as the lowering of it starts and each file as it
-/// writes it, and `--quiet` prints nothing of the work itself.
+/// `--verbose` names each function as the lowering of the function starts and each
+/// file as the run writes the file, and `--quiet` prints nothing of the work.
 #[derive(clap::Args, Default)]
 pub(crate) struct Args {
-    /// Name each function as its lowering starts, and every generated file as it
-    /// is written, one path per line.
+    /// Name each function as the lowering of the function starts, and every generated
+    /// file as the run writes the file, one path per line.
     #[arg(long, short)]
     verbose: bool,
     /// Print nothing of the work itself: no progress line, no file paths, and no
-    /// summary of what was written. Warnings and errors still print, because they
+    /// summary of what was written. Warnings and errors still print, because the two
     /// ask something of the reader.
     #[arg(long, short, conflicts_with = "verbose")]
     quiet: bool,
-    /// Generate only the functions whose symbol matches the case-insensitive
-    /// regular expression REGEX, such as `u32_16` or `^sortnet_sort_u.*_asc$`.
-    /// The aggregate files (the Rust bindings, the instruction counts, the
-    /// selection table and the candidate listings) and the removal of stale
-    /// files need every function, so a filtered run writes none of them. Run
-    /// `cargo xtask gen` without `--filter` to refresh those and to drop files
-    /// of functions the catalog no longer holds.
+    /// Generate only the functions whose symbol matches the case-insensitive regular expression
+    /// REGEX, such as `u32_16` or `^sortnet_sort_u.*_asc$`. The aggregate files (the Rust bindings,
+    /// the instruction counts, the selection table and the candidate listings) and the removal of
+    /// stale files need every function, so a filtered run does neither. Run `cargo xtask gen`
+    /// without `--filter` to write the aggregate files and to drop files of functions the catalog
+    /// no longer holds.
     #[arg(short = 'f', long, value_name = "REGEX")]
     filter: Option<String>,
-    /// Generate only the listings of the named CPU feature set. Repeat the flag to
-    /// name more than one. The name is the one the folder of the feature set carries
-    /// under `generated/asm/`, such as `avx512` or `sve2`; the title of a feature set
-    /// works too, so `--feature-set AVX-512` names the same one as `--feature-set
-    /// avx512`. An unknown name is an error that lists the ones there are. The
-    /// aggregate files (the Rust bindings, the instruction counts, the selection
-    /// table and the candidate listings) and the removal of stale files need every
-    /// feature set, so a run that names one writes none of them. A run that names one
-    /// feature set cannot decide the two choices that compare the listings of two
-    /// feature sets: the AVX2 listing at the AVX-512 feature set (design decision D27)
-    /// and the shared Arm listings (design decision D23).
+    /// Generate only the listings of the named CPU feature set. Repeat the flag to name more than
+    /// one. The name is the one the folder of the feature set carries under `generated/asm/`, such
+    /// as `avx512` or `sve2`; the title of a feature set works too, so `--feature-set AVX-512`
+    /// names the same one as `--feature-set avx512`. An unknown name is an error that lists the
+    /// ones there are. The aggregate files (the Rust bindings, the instruction counts, the
+    /// selection table and the candidate listings) and the removal of stale files need every
+    /// feature set, so a run that names one does neither. A run that names one feature set cannot
+    /// decide the two choices that compare the listings of two feature sets: the AVX2 listing at
+    /// the AVX-512 feature set (design decision D27) and the shared Arm listings (design decision
+    /// D23).
     #[arg(
         long = "feature-set",
         value_name = "FEATURE_SET",
@@ -106,14 +104,14 @@ pub(crate) struct Args {
     /// The cache of the toolchain results.
     #[command(flatten)]
     cache: CacheOptions,
-    /// Print what the run spent its time on: the wall time of the lowering, the
-    /// ten functions that took the longest of it, and how long one function was
+    /// Print where the run spent the time of the run: the wall time of the lowering, the
+    /// ten functions that took the longest, and how long one function was
     /// still lowering while no other thread had work left. The seconds each tool
     /// ran stand in the cache lines that the run prints either way.
     #[arg(long)]
     timings: bool,
     /// The folder of the LLVM and MLIR toolchain, shared with every command that
-    /// runs a tool of it.
+    /// runs a tool of the toolchain.
     #[command(flatten)]
     llvm: crate::cli::LlvmRoot,
     /// The folder of the CUDA toolkit, shared with every command that locates one.
@@ -123,9 +121,9 @@ pub(crate) struct Args {
 
 impl Args {
     /// The full run that `cargo xtask package` needs: every function at every feature
-    /// set, the static choice, and no filter. Every other flag stands at its default,
+    /// set, the static choice, and no filter. Every other flag stands at the default,
     /// which keeps the progress line: the run takes minutes, and the person packaging
-    /// the crate is watching it. The toolchain is the one `llvm_root` names, and the
+    /// the crate is watching the run. The toolchain is the one `llvm_root` names, and the
     /// CUDA toolkit the one `cuda_home` names.
     pub(crate) fn full(llvm_root: Option<PathBuf>, cuda_home: Option<PathBuf>) -> Self {
         Self {
@@ -142,7 +140,7 @@ impl Args {
     }
 }
 
-/// `feature_set_of` resolves a `--feature-set` argument to its row of
+/// `feature_set_of` resolves a `--feature-set` argument to the row of
 /// [`FEATURE_SETS`]. The comparison ignores the case and the `-` and space that a
 /// title has, so `avx512`, `AVX512` and `AVX-512` name the same feature set. An
 /// argument that names no feature set is an error that lists the names there are.
@@ -171,27 +169,25 @@ fn normalize_feature_set_name(text: &str) -> String {
         .collect()
 }
 
-/// The version the run stamps its files with, and the version every build script
-/// of the family compares its own against: xtask and the crates of the sort
-/// family share one workspace version.
+/// The version the run stamps the generated files with. Every build script of the family compares
+/// that stamp with the version of the crate: xtask and the crates of the sort family share one
+/// workspace version.
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// `catalog_functions` returns every function whose listing a full run writes below
-/// `generated/`, in the order of the builders: the value sorts, the top-k family of
-/// design decision D24 with the two shapes of its parameter check, the three key-value
-/// families of design decision D18, and the merge family. One set of inputs serves every
-/// builder, so a run reads `data/` once and proves each network once across the
-/// families. The GPU kernels stand in no family here: such a function answers through
-/// one PTX file, and no crate assembles a listing of it.
+/// `catalog_functions` returns every function whose listing a full run writes below `generated/`,
+/// in the order of the builders: the value sorts, the top-k family of design decision D24 with the
+/// two shapes of the parameter check of the family, the three key-value families of design decision
+/// D18, and the merge family. One set of inputs serves every builder, so a run reads `data/` once
+/// and proves each network once across the families. The GPU kernels stand in no family here: such
+/// a function answers through one PTX file, and no crate assembles a listing of the function.
 ///
-/// The top-k family is a catalog family like the value sorts, so one run lowers, counts
-/// and binds both, and the two shapes of the parameter check ride along and stand in no
-/// row of the family table. In the stable form of the key-value family, the keys and
-/// the positions of their pairs share one wider word, so the network of that word is
-/// the plain network of the size and one gather moves the carried values to the
-/// positions the sorted words carry. The merge family takes two sorted arrays read-only
-/// and answers through an array of the caller's own; its network is built and proved in
-/// code rather than read from `data/`.
+/// The top-k family is a catalog family like the value sorts, so one run lowers, counts and binds
+/// both, and the two shapes of the parameter check ride along and stand in no row of the family
+/// table. In the stable form of the key-value family, the keys and the positions of their pairs
+/// share one wider word, so the network of that word is the plain network of the size and one
+/// gather moves the carried values to the positions the sorted words carry. The merge family takes
+/// two sorted arrays read-only and answers through an array the caller owns; the network of the
+/// family is built and proved in code rather than read from `data/`.
 pub(crate) fn catalog_functions(root: &Path) -> Result<Vec<catalog::Function>, String> {
     let mut inputs = catalog::Inputs::new(root)?;
     let mut functions = catalog::functions(&mut inputs)?;
@@ -205,14 +201,14 @@ pub(crate) fn catalog_functions(root: &Path) -> Result<Vec<catalog::Function>, S
 }
 
 /// `write` writes every generated file and deletes the files in the generated
-/// folders that it no longer makes (design decision D22). A run whose [`Args`]
-/// hold a `--filter` covers only the matching functions, so it writes no
+/// folders that the run no longer makes (design decision D22). A run whose [`Args`]
+/// hold a `--filter` covers only the matching functions, so the run writes no
 /// aggregate file and deletes no file; see the module documentation.
 ///
-/// The run times nothing: it reads the timings that `cargo xtask search` wrote into
-/// the search files of this machine and the other machines, and lowers every
-/// candidate of a function only where a model or such a timing compares them
-/// ([`Coverage`]).
+/// The run takes no timing of the built code. The timings come from `cargo xtask
+/// search`, which wrote the timings into the search files of the running machine and
+/// the other machines, and the run lowers every candidate of a function only where a
+/// model or such a timing compares the candidates ([`Coverage`]).
 ///
 /// A run without a filter and without `--feature-set` also writes the listings of
 /// the selection networks that the benchmark program `ktop` assembles (see
@@ -232,8 +228,9 @@ pub(crate) fn write(root: &Path, args: &Args) -> Result<(), String> {
     let only = args.feature_sets.as_slice();
     if !only.is_empty() {
         // A function the named feature sets do not build, such as a `u32` function
-        // at the AVX-512 FP16 feature set, has nothing to lower. Leaving it in would
-        // make the run report a total of zero listings rather than no work at all.
+        // at the AVX-512 FP16 feature set, has nothing to lower. Leaving the function
+        // in would make the run report a total of zero listings rather than no work at
+        // all.
         functions.retain(|function| {
             function
                 .feature_sets()
@@ -269,8 +266,8 @@ pub(crate) fn write(root: &Path, args: &Args) -> Result<(), String> {
         cache: &cache,
     };
     let timed = select::read_timed(root)?;
-    // The lowering of the listings is the work that takes the minutes of a run, so
-    // it is what the progress line counts. [`listing_units`] and the lowering read
+    // The lowering of the listings is the work that takes the minutes of a run, so the
+    // lowering is what the progress line counts. [`listing_units`] and the lowering read
     // one list of the listings of a function, so the line cannot count something
     // other than the work.
     let units = functions
@@ -326,14 +323,14 @@ pub(crate) fn write(root: &Path, args: &Args) -> Result<(), String> {
         }
         (lowering, joined(research), joined(gpu))
     });
-    // The line the counter left open must close before the next message, and also
-    // when the lowering failed halfway through it.
+    // The line the counter left open must close before the next message, and also when the lowering
+    // failed halfway.
     progress.finish();
     let lowered = lowering?;
     let research = research?;
     let gpu = gpu?;
     if let Some(warning) = &gpu.warning {
-        // A warning about what the machine lacks, so it survives --quiet.
+        // A warning about what the machine lacks, so the line survives --quiet.
         anstream::eprintln!("warning: {warning}");
     }
     let mut made = aggregate(root, &tools, &functions, lowered.into_iter(), full)?;
@@ -343,7 +340,7 @@ pub(crate) fn write(root: &Path, args: &Args) -> Result<(), String> {
         write_outputs(root, &made, full, verbose, quiet)
     })?;
     if made.stale > 0 {
-        // A warning, so it goes to standard error and survives --quiet: the
+        // A warning, so the line goes to standard error and survives --quiet: the
         // reader has a run of `cargo xtask search` to decide on.
         anstream::eprintln!(
             "warning: {} timed winners no longer match their listings. The run kept the timed \
@@ -365,8 +362,8 @@ pub(crate) fn write(root: &Path, args: &Args) -> Result<(), String> {
 }
 
 /// The wall time of a run, for `--timings`: the steps of the run and the lowering
-/// of every function in it. The seconds each tool ran stand in the cache lines of
-/// [`Cache::summary`], which the run prints either way.
+/// of every function of the run. The seconds each tool ran stand in the cache lines of
+/// [`crate::cache::Cache::summary`], which the run prints either way.
 pub(crate) struct Timings {
     /// Whether the run measures at all, which `cargo xtask gen --timings` sets.
     on: bool,
@@ -411,10 +408,10 @@ impl Timings {
         }
     }
 
-    /// `step` returns what `work` returns, having measured how long it took. The
-    /// steps of a run follow one another, so the table says where in the run the
-    /// seconds went, and a step that runs on threads says how long the run waited
-    /// for it rather than how long its threads worked.
+    /// `step` returns what `work` returns, and notes how long `work` took. The steps of a run
+    /// follow one another, so the table says where in the run the seconds went, and a step that
+    /// runs on threads says how long the run waited for the step rather than how long the threads
+    /// of the step worked.
     fn step<T>(&self, name: &'static str, work: impl FnOnce() -> T) -> T {
         let began = Instant::now();
         let made = work();
@@ -441,7 +438,7 @@ impl Timings {
         }
     }
 
-    /// `table` returns the lines that tell where the run spent its time: the steps
+    /// `table` returns the lines that tell where the run spent the time: the steps
     /// of the run, the wall time of the whole lowering, the ten blocks of functions
     /// that took the most of the lowering, and the seconds at the end during which
     /// the threads had nothing left to pull off the queue.
