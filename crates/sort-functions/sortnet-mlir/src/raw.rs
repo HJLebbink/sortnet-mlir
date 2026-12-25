@@ -1,7 +1,7 @@
 //! `raw` holds every unsafe line of the crate, beside the declarations that `cargo xtask gen`
-//! writes (`docs/design-rules.md` rule 10). Every function of the module that another module
-//! calls is safe to call. Such a function takes a capability token, a slice, or an array of a
-//! known length, so its precondition stands in its arguments, or the function checks the
+//! writes (`docs/design-rules.md` rule 10). Every function of the module that another module calls
+//! is safe to call. Such a function takes a capability token, a slice, or an array of a known
+//! length, so the precondition stands in the arguments of the function, or the function checks the
 //! precondition itself.
 //!
 //! The module holds the four kinds of step that no safe Rust expresses: a call of a function
@@ -34,7 +34,7 @@ use x86::{Slice, first, of_bits, window};
 
 /// `either` returns `one | other`. The compiler may not turn the two answers, or the compares
 /// behind the answers, into jumps of their own. Inline, because the two answers stand in the
-/// check of the order, where a jump of its own would read a wrong guess of the processor.
+/// check of the order, where a separate jump would read a wrong guess of the processor.
 #[inline(always)]
 pub(crate) fn either(one: bool, other: bool) -> bool {
     let mut any = usize::from(one | other);
@@ -46,14 +46,15 @@ pub(crate) fn either(one: bool, other: bool) -> bool {
 }
 
 /// `on_feature` calls `step`, the function that the build compiled for the instructions of one
-/// CPU feature set, with `cpu` and `fields`. The first argument is the token that proves the
-/// processor has those instructions, which is the precondition of the call: a caller reaches a
+/// CPU feature set, with `front` and `back`. The first argument is the token that proves the
+/// processor has the instructions, which is the precondition of the call: a caller reaches a
 /// function of a feature set only from a branch that holds the token of that feature set.
 ///
 /// `step` is a pointer, not a closure, because a function that names the instructions of a CPU
-/// feature set in its attribute implements none of the closure traits. The caller names the step
-/// beside the pointer, so the call is a call of a known function and the compiler builds the copy
-/// of the step into the caller, as it does where the caller names the step alone.
+/// feature set in the attribute of the function implements none of the closure traits. The caller
+/// names the step where the caller makes the pointer, so the call is a call of a known function and
+/// the compiler builds the copy of the step into the caller, as the compiler does for a direct call
+/// of the step.
 #[inline(always)]
 pub(crate) fn on_feature<Result, Front, Back>(
     _token: impl Copy,
@@ -67,10 +68,10 @@ pub(crate) fn on_feature<Result, Front, Back>(
 }
 
 /// `on_slices` is [`on_feature`] for a step that takes the keys of a sort and the values of that
-/// sort. The two slices are two arguments rather than one pair of them, because a pair of two fat
-/// pointers needs more than the two registers of one argument: the caller would then write the
-/// pair to the stack of the caller and hand over a pointer into that stack, and the step would
-/// read the two slices back.
+/// sort. The two slices are two arguments rather than one pair of the slices, because a pair of two
+/// fat pointers needs more than the two registers of one argument: the caller would then write the
+/// pair to the stack of the caller and hand over a pointer into that stack, and the step would read
+/// the two slices back.
 #[inline(always)]
 pub(crate) fn on_slices<Result, Cpu: Copy, Keys, Values>(
     token: Cpu,
@@ -88,7 +89,7 @@ pub(crate) fn on_slices<Result, Cpu: Copy, Keys, Values>(
 /// before.
 #[inline(always)]
 pub(crate) fn no_select() {
-    // SAFETY: the assembly holds no instruction, and it reads and writes nothing.
+    // SAFETY: the assembly holds no instruction and reads and writes nothing.
     unsafe {
         asm!("", options(nomem, nostack, preserves_flags));
     }
@@ -353,7 +354,7 @@ unsafe fn copy_back(to: *mut u8, from: *const u8, bytes: usize, before: usize) {
 }
 
 /// `read_short` returns the `bytes` bytes of `from` in the low bytes of the result, and zero
-/// above them.
+/// in the high bytes.
 ///
 /// # Safety
 ///
@@ -671,11 +672,11 @@ unsafe fn split_blocks<R: Lanes<K>, K: Ord + Copy, V: Copy, const EQUAL: bool>(
         };
         let (first_key, first_value) = (room.keys, room.values);
         // SAFETY: the places from `front` to `back` are the unread ones, so every load stands
-        // inside the two slices, which have one length. The room around the unread places holds
-        // 16 registers before each step. A register that a step reads from the front adds its
-        // places to the front, so the fewer than 8 registers of the first loop leave a free
-        // register at both ends. A block comes from the side with less room, so both sides then
-        // have at least 8 free registers for the 8 stores. The last loop writes 16 registers
+        // inside the two slices, which have one length. The room around the unread places holds 16
+        // registers before each step. A register that a step reads from the front adds the places
+        // of the register to the front, so the fewer than 8 registers of the first loop leave a
+        // free register at both ends. A block comes from the side with less room, so both sides
+        // then have at least 8 free registers for the 8 stores. The last loop writes 16 registers
         // into 16 free ones.
         unsafe {
             let load = |place: usize| -> Held<R> {
@@ -762,7 +763,8 @@ macro_rules! splits {
                     unsafe { split_blocks::<$register, _, _, EQUAL>(keys, values, pivot) }
                 }
                 // SAFETY: the attribute of the function names the feature set whose token selects
-                // this implementation of `Splits`, so the token of the caller proves it too.
+                // the implementation of `Splits`, so the token of the caller proves that the
+                // processor has the feature set.
                 unsafe { split::<EQUAL, V>(keys, values, pivot) }
             }
         })*)*
@@ -948,8 +950,8 @@ mod x86 {
         unsafe { _mm_set_epi64x((bits >> 64) as i64, bits as i64) }
     }
 
-    /// `undivided_register` is [`Register::undivided`] of an AVX2 register. The assembly takes such a
-    /// register in a function with the feature set alone.
+    /// `undivided_register` is [`Register::undivided`] of an AVX2 register. The assembly takes such
+    /// a register in a function with the feature set alone.
     #[inline]
     #[target_feature(enable = "avx2")]
     fn undivided_register(mut register: __m256i) -> __m256i {
@@ -1235,8 +1237,8 @@ pub(crate) mod avx512 {
 
 /// The split steps and the element table of the quicksort rounds. A
 /// step moves whole registers through pointers and reads the mask registers of AVX-512, so
-/// the steps and the table that names them stand here; the rounds in `qsort` that call them
-/// are safe code, because a step is reached only through a method whose token proves the
+/// the steps and the table that names the steps stand here; the rounds in `qsort` that call the
+/// steps are safe code, because a step is reached only through a method whose token proves the
 /// instructions.
 #[cfg(sortnet_asm_x86)]
 mod rounds {

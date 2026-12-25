@@ -31,7 +31,8 @@ namespace mlir::sortnet {
 
 namespace {
 
-/// The count of walks of the greedy search beside its first walk.
+/// The count of walks with a changed ranking that the pass asks for, beside
+/// the first walk of the search.
 constexpr unsigned greedyWalks = 16;
 
 /// `orderBlock` moves the ops of `block` into the order with the fewest trips

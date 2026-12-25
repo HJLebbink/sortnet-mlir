@@ -6,16 +6,16 @@ use std::path::PathBuf;
 
 include!("../../../xtask/src/build_script/asm_cfg.rs");
 
-/// The folder that holds the Google Highway checkout the vqsort rows are built against:
-/// `third_party/highway`, the fixed place of an optional checkout of another project (rule 13
-/// of `docs/design-rules.md`), read from this crate's folder. Git does not track it, and
-/// without that checkout `cpp/vqsort.cpp` is not compiled and the build succeeds without
-/// those rows (`bench/README.md`).
+/// `HIGHWAY_CHECKOUT` is the folder that holds the Google Highway checkout the vqsort rows are
+/// built against: `third_party/highway`, the fixed place of an optional checkout of another
+/// project (rule 13 of `docs/design-rules.md`), read from the folder of the crate. Git does not
+/// track the checkout, and without the checkout `cpp/vqsort.cpp` is not compiled and the build
+/// succeeds without the vqsort rows (`bench/README.md`).
 const HIGHWAY_CHECKOUT: &str = "../../../third_party/highway";
 
-/// The sources of Google Highway that a call of `VQSort` needs beside the wrapper: the
-/// run-time dispatch and its report, and the sort of one element type in one order per file.
-/// The library has no sort of an 8-bit key.
+/// `HIGHWAY_SOURCES` holds the sources of Google Highway that a call of `VQSort` needs beside
+/// the wrapper: the run-time dispatch, the report of the dispatch, and the sort of one element
+/// type in one order per file. The library has no sort of an 8-bit key.
 const HIGHWAY_SOURCES: [&str; 15] = [
     "hwy/abort.cc",
     "hwy/aligned_allocator.cc",
@@ -39,9 +39,9 @@ fn main() {
     println!("cargo:rerun-if-changed=cpp/xss.cpp");
     println!("cargo:rerun-if-changed=../../../third_party/x86-simd-sort/src");
     println!("cargo:rerun-if-changed=cpp/vqsort.cpp");
-    // Cargo reruns a script, and rebuilds its crate, on every build while a path it
-    // watches is missing, and a tree without the Highway checkout lacks that folder. The
-    // folder that holds the checkout always exists, and it changes when a checkout appears.
+    // Cargo reruns a script, and rebuilds the crate of the script, on every build while a path
+    // the script watches is missing, and a tree without the Highway checkout lacks that folder. The
+    // folder that holds the checkout always exists, and the folder changes when a checkout appears.
     println!("cargo:rerun-if-changed=../../../third_party");
     println!("cargo::rustc-check-cfg=cfg(highway_vqsort)");
     xss();
@@ -80,9 +80,9 @@ fn xss() {
     build.compile("xss");
 }
 
-/// `vqsort` compiles `cpp/vqsort.cpp` and the sources of Google Highway behind it, and tells
-/// the crate that the `vqsort` rows exist. The library keeps its own copy of every sort for
-/// each instruction set and chooses one at run time, so the build names no instruction set.
+/// `vqsort` compiles `cpp/vqsort.cpp` and the sources of Google Highway behind the wrapper, and
+/// tells the crate that the `vqsort` rows exist. The library keeps a copy of every sort for each
+/// instruction set and chooses one at run time, so the build names no instruction set.
 fn vqsort() {
     if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("aarch64")
         || std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux")
@@ -102,7 +102,7 @@ fn vqsort() {
         build.file(checkout.join(source));
     }
     build.compile("vqsort");
-    // The library is C++, and the program that calls it is Rust.
+    // The library is C++, and the program that calls the library is Rust.
     println!("cargo:rustc-link-lib=stdc++");
     println!("cargo:rustc-cfg=highway_vqsort");
 }

@@ -182,12 +182,12 @@ fn the_check_refuses_a_wrong_answer() {
 mod masked {
     use sortnet_mlir::Avx512;
     use sortnet_testkit::guard::{Edge, Pages, first_moved};
-    use sortnet_testkit::{Order, drawn, draws, expected};
+    use sortnet_testkit::{Order, assert_refuses, drawn, draws, expected};
 
     use super::*;
 
-    /// Random inputs per function and per length of the pointer form. The form runs at
-    /// five lengths of a shape, so the draws of one shape are the multiple of that.
+    /// Random inputs per function and per length of the pointer form. The form runs at up to
+    /// seven lengths of a shape, so the draws of one shape are the multiple of that.
     const POINTER_RANDOM_INPUTS: usize = 30;
     /// The counts of arrays the multi form runs at, zero included: a multi of none has
     /// no answer to write and no byte to read (design decision D17).
@@ -215,10 +215,11 @@ mod masked {
     }
 
     /// `run_pointer` checks the pointer form of a shape of `n` values, which answers for a slice
-    /// of the caller's own length (design decisions D21 and D4). Twice the count of answers is
-    /// the smallest length the family promises an answer for, and the length beside the largest
-    /// is where a mask one lane too wide shows up. The slice ends at the last committed byte of
-    /// a room of pages, so a read past the last value stops the run.
+    /// of the caller's own length (design decisions D21 and D4). The count of answers is the
+    /// smallest length the method takes. One value more than twice the count of answers puts a
+    /// single value in the register behind a full register at some shapes, and the length beside
+    /// the largest is where a mask one lane too wide shows up. The slice ends at the last committed
+    /// byte of a room of pages, so a read past the last value stops the run.
     fn run_pointer<T: Element, const K: usize>(
         name: &str,
         n: usize,
@@ -227,9 +228,8 @@ mod masked {
     ) {
         let mut rng = Rng::new(SEED);
         let mut pages = Pages::reserve_beside::<T>(n, Edge::End);
-        let floor = 2 * K;
-        for length in [floor, floor + 1, n / 2, n - 1, n] {
-            if (floor..=n).contains(&length) {
+        for length in [K, K + 1, 2 * K, 2 * K + 1, n / 2, n - 1, n] {
+            if (K..=n).contains(&length) {
                 for input in draws(&mut rng, length, POINTER_RANDOM_INPUTS, &shapes(end, K)) {
                     let wanted = kept::<T, K>(&input.values, end);
                     let values = pages.slice_at::<T>(length, Edge::End);
@@ -381,18 +381,14 @@ mod masked {
     /// The strided method refuses a stride with no room for an array, because two arrays
     /// would then share one run of values, and a stride with no room for an answer, because
     /// two answers would then be written over one another. The pointer form refuses more
-    /// values than the listing was built for, which no read of the listing reaches.
+    /// values than the listing was built for, which no read of the listing reaches, and fewer
+    /// values than the answer holds. A multi method refuses a count of answers that differs from
+    /// the count of arrays, and the message names the called method. The strided method refuses
+    /// answers without room for every array.
     #[test]
-    fn a_method_refuses_a_stride_without_room_and_too_many_values() {
+    fn a_method_refuses_a_stride_without_room_and_a_wrong_count() {
         let Some(token) = token("a refusal") else {
             return;
-        };
-        let refusal = |call: &dyn Fn(&[u32], &mut [u32])| {
-            let call = std::panic::AssertUnwindSafe(|| call(&[0; 200], &mut [0; 200]));
-            let refusal = std::panic::catch_unwind(call).expect_err("the method takes the call");
-            *refusal
-                .downcast::<String>()
-                .expect("a method panics with a text")
         };
         for (call, words) in [
             (
@@ -407,14 +403,28 @@ mod masked {
             ),
             (
                 &|values, out| {
-                    let out = out.first_chunk_mut().expect("room for 4 values");
-                    token.topk_u32_128_k4_ptr(values, out);
+                    token.topk_u32_128_k4_multi_strided(values, 128, &mut out[..3], 4);
                 },
-                "takes at most 128 values",
+                "holds no room for 1 answers",
+            ),
+            (
+                &|values, _| token.topk_u32_128_k4_ptr(values, &mut [0; 4]),
+                "takes 4 to 128 values, and the caller gave 200",
+            ),
+            (
+                &|values, _| token.topk_u32_128_k4_ptr(&values[..3], &mut [0; 4]),
+                "takes 4 to 128 values, and the caller gave 3",
+            ),
+            (
+                &|values, _| token.topk_u32_128_k4_multi(values.as_chunks().0, &mut []),
+                "`topk_u32_128_k4_multi` writes one answer per array",
+            ),
+            (
+                &|_, _| token.topk_u32_128_k4_multi_aligned(&[Aligned([0; 128])], &mut []),
+                "`topk_u32_128_k4_multi_aligned` writes one answer per array",
             ),
         ] {
-            let message = refusal(call);
-            assert!(message.contains(words), "{message:?} without {words:?}");
+            assert_refuses(|| call(&[0; 200], &mut [0; 200]), words);
         }
     }
 }

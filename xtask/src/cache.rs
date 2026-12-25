@@ -7,10 +7,11 @@
 //! therefore kept under a folder outside the repository, and read back when
 //! nothing that decides that result has changed.
 //!
-//! The folder is a shortcut and never a source. It holds nothing the repository
-//! needs, and no entry of it can make a run fail or change what a run writes:
-//! an entry that is missing, unreadable, not text, or not the text its own hash
-//! promises, reads as no entry at all, and costs one tool call.
+//! The folder is a shortcut and never a source. The folder holds nothing the
+//! repository needs, and no entry of the folder can make a run fail or change
+//! what a run writes: an entry that is missing, unreadable, not text, or not the
+//! text that the hash of the entry promises, reads as no entry at all, and costs
+//! one tool call.
 //!
 //! The entries of a tool lie in a folder named by the stamp of the tool, the
 //! hash of the bytes of the tool. A rebuilt tool therefore writes into a new folder, and the
@@ -91,9 +92,9 @@ const STAGES: [Stage; 9] = [
     Stage::Format,
 ];
 
-/// The stages whose tools every lowering must be able to see, because every run
-/// lowers the CPU listings with them. The cache stays open without the CUDA
-/// toolkit: only the stages of the GPU route read as no entry then.
+/// The stages whose tools every lowering must be able to see, because the CPU
+/// listings of every run need the four stages. The cache stays open without the
+/// CUDA toolkit, where only the stages of the GPU route read as no entry.
 const CORE_STAGES: [Stage; 4] = [Stage::Opt, Stage::Translate, Stage::Llc, Stage::Mca];
 
 impl Stage {
@@ -143,12 +144,12 @@ struct Tally {
 }
 
 /// What a run of `cargo xtask gen` knows about the tool of one stage: the program
-/// it runs, and the hash of its bytes, which is the part of every key of that stage
-/// that says what the tool looked like on this machine.
+/// the stage runs, and the hash of the bytes of the program, which is the part of
+/// every key of the stage that says what the tool looked like on the machine.
 ///
 /// The hash is read the first time a lowering asks about the stage, by the thread
 /// that asks first. Two stages of one program share one hash, and the threads of a
-/// run therefore read the bytes of the tools they need in parallel, and never the
+/// run therefore read the bytes of the needed tools in parallel, and never the
 /// bytes of a tool that no lowering of the run asks for.
 struct Tool {
     /// The program of the stage, or `None` for a tool of a machine that holds none.
@@ -196,10 +197,9 @@ pub(crate) struct CacheOptions {
     /// input text.
     #[arg(long)]
     no_cache: bool,
-    /// Keep the toolchain results of the run in FOLDER instead of in the
-    /// `gen-cache` folder beside the dialect build folder. The folder is taken as
-    /// it stands, and it holds nothing the repository needs: deleting it costs a
-    /// run its speed and nothing else.
+    /// Keep the toolchain results of the run in FOLDER instead of in the `gen-cache` folder beside
+    /// the dialect build folder. The folder is used as given and holds nothing the repository
+    /// needs: deleting the folder costs a run the speed of the entries and nothing else.
     #[arg(long, value_name = "FOLDER")]
     gen_cache: Option<PathBuf>,
 }
@@ -241,9 +241,9 @@ pub(crate) struct Cache {
     root: PathBuf,
     /// Whether the run reads and writes entries, which a run of `--no-cache` does not.
     on: bool,
-    /// What each stage's tool looks like on this machine, which is part of every
-    /// key of that stage. Two stages of one program share one [`Tool`], so the run
-    /// reads the bytes of that program once.
+    /// What the tool of each stage looks like on the machine, which is part of
+    /// every key of the stage. Two stages of one program share one [`Tool`], so
+    /// the run reads the bytes of the program once.
     tools: BTreeMap<Stage, Arc<Tool>>,
     tallies: [Tally; STAGES.len()],
     /// Counts the temporary entry files of the run, so that two threads writing
@@ -285,7 +285,7 @@ impl Cache {
     }
 
     /// `name_of` returns the name of the entry of `stage` for `inputs`, which are
-    /// the flags of the stage and the text the tool reads. `None` is a stage this
+    /// the flags of the stage and the text the tool reads. `None` is a stage the
     /// run holds no entry for, or a run that caches nothing.
     fn name_of(&self, stage: Stage, inputs: &[&str]) -> Option<String> {
         if stage == Stage::Format {
@@ -363,9 +363,9 @@ impl Cache {
         Some(tool_dir.join(stamp))
     }
 
-    /// `ran` adds the seconds that one call of the tool of `stage` took. Call it
-    /// after the tool ran, so the total says what the run spent on the work the
-    /// cache did not save it.
+    /// `ran` adds the seconds that one call of the tool of `stage` took. Call
+    /// `ran` after the tool ran, so the total says what the run spent on the work
+    /// that the cache did not save.
     pub(crate) fn ran(&self, stage: Stage, secs: f64) {
         let micros = (secs * 1_000_000.0).round().max(0.0) as u64;
         self.tally(stage)
@@ -373,9 +373,9 @@ impl Cache {
             .fetch_add(micros, Ordering::Relaxed);
     }
 
-    /// `summary` returns the lines that tell what the cache did in the run: the
-    /// entries it read back, the entries it missed, and the seconds its tools
-    /// ran. A run of `--no-cache` prints that it cached nothing.
+    /// `summary` returns the lines that tell what the cache did in the run: the entries the run
+    /// read back, the entries the run missed, and the seconds the tools ran. A run of `--no-cache`
+    /// prints that the run cached nothing.
     pub(crate) fn summary(&self) -> String {
         let mut lines = vec![match self.stage_folder() {
             Some(folder) => format!("cache {}", crate::shown(folder)),
@@ -418,13 +418,13 @@ impl Cache {
 }
 
 /// `cached` returns the text that the tool of `stage` writes for `inputs`: the text
-/// an earlier run kept for those very inputs, and the answer of `tool` when the run
-/// has no cache or holds no entry to trust. What `tool` spends is counted as the time
-/// the cache did not save, and what it answers is kept for the next run. Every route
-/// of a run lowers a text with a tool of the toolchain, so these three steps of an
-/// entry, read, run and record, live here alone. The name of the entry is hashed from
-/// the inputs once: a run that misses writes, under the name it just looked for, the
-/// answer it had to make.
+/// an earlier run kept for the very same inputs, and the answer of `tool` when the
+/// run has no cache or holds no entry to trust. What `tool` spends is counted as the
+/// time the cache did not save, and the answer of `tool` is kept for the next run.
+/// Every route of a run lowers a text with a tool of the toolchain, so the three
+/// steps of an entry, read, run and record, live here alone. The name of the entry
+/// is hashed from the inputs once: a run that misses writes, under the name the run
+/// just looked for, the answer the tool had to make.
 pub(crate) fn cached(
     cache: &Cache,
     stage: Stage,
@@ -514,13 +514,12 @@ pub(crate) fn cached_many(
     made
 }
 
-/// `key` returns the name of the entry of `label` for `inputs`, where `tool` is
-/// what the tool that wrote the entry looks like on this machine: a hash of the
-/// label, of the tool, of the flags, and of the text the tool reads. Each of those
-/// is a part of its own, and every part names its own length before its bytes, so
-/// no two of them can paste into one another, not even one that holds a NUL
-/// character. A change to any of them names another entry, which is what makes a
-/// stale entry impossible to read back. The bytes are hashed where they stand.
+/// `key` returns the name of the entry of `label` for `inputs`, where `tool` is what the tool that
+/// wrote the entry looks like on the machine: a hash of the label, of the tool, of the flags, and
+/// of the text the tool reads. Each input is one part, and the length of a part goes into the hash
+/// before the bytes of the part, so no two parts can paste into one another, not even a part that
+/// holds a NUL character. A change to any part names another entry, which is what makes a stale
+/// entry impossible to read back. The hash reads the bytes in place, without a copy.
 fn key(label: &str, tool: &str, inputs: &[&str]) -> String {
     let mut hash = Hash::new();
     hash.part(label);
@@ -531,8 +530,8 @@ fn key(label: &str, tool: &str, inputs: &[&str]) -> String {
     hash.finish()
 }
 
-/// `digest` returns the hash of `text` alone. The header of an entry holds it, so
-/// that a run can tell a damaged entry from the answer that entry names.
+/// `digest` returns the hash of `text` alone. The header of an entry holds the
+/// hash, so that a run can tell a damaged entry from the answer the entry names.
 fn digest(text: &str) -> String {
     let mut hash = Hash::new();
     hash.bytes(text.as_bytes());
@@ -569,13 +568,13 @@ fn prune(tool_dir: &Path, keep: &str, older_than: Duration) {
 }
 
 /// `staged_file` returns the name of the file that holds the entry `name` while a
-/// run writes it: file number `n` of the process `pid`.
+/// run writes the entry: file number `n` of the process `pid`.
 fn staged_file(name: &str, pid: u32, n: usize) -> String {
     format!("{name}.{pid}.{n}.part")
 }
 
 /// The seeds of the hash of the cache. The words of one text are folded in with
-/// these in turn, so the same word at two positions of a text is two answers.
+/// each seed in turn, so the same word at two positions of a text is two answers.
 const SECRETS: [u64; 4] = [
     0xa076_1d64_78bd_642f,
     0xe703_7ed1_a0b4_28db,
@@ -585,9 +584,9 @@ const SECRETS: [u64; 4] = [
 
 /// The hash the cache is keyed by: 64 bits built eight bytes at a time, which is
 /// what the tools of a run are known by and what the entries of a run are named by.
-/// A run hashes the whole text a tool reads for every entry it looks for, so the
-/// hash reads a word of the text per round and takes the bytes where they stand:
-/// hashing an input never copies it.
+/// A run hashes the whole text a tool reads for every entry the run looks for, so
+/// the hash reads a word of the text per round and takes the bytes where the bytes
+/// stand: hashing an input never copies the input.
 struct Hash {
     /// The value built from the bytes read so far.
     acc: u64,
@@ -605,10 +604,10 @@ impl Hash {
     }
 
     /// `bytes` folds `bytes` into the hash, eight bytes at a time. The last word,
-    /// of one to seven bytes, is padded and names its own length, so bytes beside
-    /// the end of a text cannot pass for bytes within it. Bytes that have already
-    /// been folded in are never read again, and a text of eight bytes costs one
-    /// round.
+    /// of one to seven bytes, is padded and names the length of the last word, so
+    /// bytes beside the end of a text cannot pass for bytes inside the text.
+    /// Bytes that have already been folded in are never read again, and a text of
+    /// eight bytes costs one round.
     fn bytes(&mut self, bytes: &[u8]) {
         let (words, last) = bytes.as_chunks::<8>();
         for word in words {
@@ -623,15 +622,15 @@ impl Hash {
     }
 
     /// `part` folds one part of a key into the hash: the length of `part` first, so
-    /// that no two parts can paste into one another, then its bytes where they
-    /// stand.
+    /// that no two parts can paste into one another, then the bytes of the part
+    /// where the bytes stand.
     fn part(&mut self, part: &str) {
         self.fold(u64::try_from(part.len()).unwrap_or(u64::MAX));
         self.bytes(part.as_bytes());
     }
 
     /// `finish` returns the hash as 16 hexadecimal digits, after an avalanche that
-    /// spreads the last word over all of them.
+    /// spreads the last word over all 16 digits.
     fn finish(self) -> String {
         let mut acc = self.acc ^ u64::try_from(self.words).unwrap_or(u64::MAX);
         acc ^= acc >> 33;
@@ -652,9 +651,9 @@ impl Hash {
     }
 }
 
-/// `folder` returns the folder the entries live in: the one that the `--gen-cache`
-/// option names, else the [`FOLDER`] folder beside the dialect build folder of this
-/// worktree.
+/// `folder` returns the folder the entries live in: the folder that the
+/// `--gen-cache` option names, else the [`FOLDER`] folder beside the dialect build
+/// folder of the worktree.
 fn folder(gen_cache: Option<&Path>) -> PathBuf {
     folder_in(
         gen_cache,
@@ -662,10 +661,9 @@ fn folder(gen_cache: Option<&Path>) -> PathBuf {
     )
 }
 
-/// `folder_in` returns the folder the entries live in, given the folder that the
-/// `--gen-cache` option names and the dialect build folder `build_dir`. It is the
-/// one that `--gen-cache` names, taken as it stands, else the [`FOLDER`] folder
-/// beside `build_dir`.
+/// `folder_in` returns the folder the entries live in, given the folder that the `--gen-cache`
+/// option names and the dialect build folder `build_dir`. The result is the folder that
+/// `--gen-cache` names, used as given, else the [`FOLDER`] folder beside `build_dir`.
 fn folder_in(cache: Option<&Path>, build_dir: &Path) -> PathBuf {
     if let Some(folder) = cache {
         return folder.to_path_buf();
@@ -675,13 +673,13 @@ fn folder_in(cache: Option<&Path>, build_dir: &Path) -> PathBuf {
     build_dir.parent().unwrap_or(build_dir).join(FOLDER)
 }
 
-/// `stamps` returns what each stage's tool is on this machine, which is part of
-/// every key of that stage. Every [`Holder`] answers for a set of stages. No bytes are read
-/// here: a stage is answered with the program of the stage, and the hash of the program is taken
-/// when a lowering first asks about the stage. Two stages of one program are answered with
-/// one [`Tool`], so the bytes of `sortnet-opt`, which the two stages of the dialect share, are
-/// read once. The stages of a tool the machine does not hold are answered with a tool that
-/// keys no entry.
+/// `stamps` returns what the tool of each stage is on the machine, which is part of
+/// every key of the stage. Every [`Holder`] answers for a set of stages. No bytes are
+/// read here: a stage is answered with the program of the stage, and the hash of the
+/// program is taken when a lowering first asks about the stage. Two stages of one
+/// program are answered with one [`Tool`], so the bytes of `sortnet-opt`, which the
+/// two stages of the dialect share, are read once. The stages of a tool the machine
+/// does not hold are answered with a tool that keys no entry.
 fn stamps(
     toolchain: &Toolchain,
     sortnet_opt: &Path,
@@ -708,13 +706,13 @@ fn stamps(
         .collect()
 }
 
-/// `stamp` returns what decides the result of a stage about its tool: a hash of
-/// the bytes of its file and its length. The bytes decide, not the metadata of
-/// the file, because a restore or a copy that keeps the last-write time can put
-/// another program of the same length in the place of the tool. A rebuilt tool
-/// has other bytes, so a change to a dialect or to the toolchain rebuilds the
-/// entries of the stages that use it. A tool that cannot be read has no stamp,
-/// which turns the cache off for the run.
+/// `stamp` returns what decides the result of a stage about the tool of the stage:
+/// a hash of the bytes of the program and the length of the program. The bytes
+/// decide, not the metadata of the file, because a restore or a copy that keeps the
+/// last-write time can put another program of the same length in the place of the
+/// tool. A rebuilt tool has other bytes, so a change to a dialect or to the
+/// toolchain rebuilds the entries of the stages that use the tool. A tool that
+/// cannot be read has no stamp, which turns the cache off for the run.
 fn stamp(program: &Path) -> Option<String> {
     let mut file = std::fs::File::open(program).ok()?;
     // The bytes are hashed a block at a time: the tools of a run together are hundreds of
@@ -748,9 +746,9 @@ fn entry_head(name: &str, text: &str) -> String {
 }
 
 /// `entry_text` returns the tool output an entry holds, or `None` when the entry
-/// does not name `key`, or when its bytes are not the text that the hash in the
-/// entry promises. A run reads that as no entry, so a damaged entry costs one
-/// more run of the tool.
+/// does not name `key`, or when the bytes of the entry are not the text that the
+/// hash in the entry promises. A run reads such an entry as no entry, so a
+/// damaged entry costs one more run of the tool.
 fn entry_text(bytes: &[u8], key: &str) -> Option<String> {
     let (head, body) = std::str::from_utf8(bytes).ok()?.split_once('\n')?;
     (head == entry_head(key, body)).then(|| body.to_string())
@@ -789,7 +787,7 @@ mod tests {
         Cache::armed(folder.to_path_buf(), tools_of(|_| Some(tool)), false)
     }
 
-    /// The entry file of `inputs` at `stage`, where [`Cache::put`] wrote it.
+    /// The entry file of `inputs` at `stage`, where [`Cache::put`] wrote the file.
     fn entry_of(cache: &Cache, stage: Stage, inputs: &[&str]) -> PathBuf {
         let tool = cache
             .stamp_of(stage)
@@ -835,8 +833,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
-    /// `leftovers_of` returns the names that `dir` holds besides its entry files,
-    /// which is what a write or a move that failed leaves standing.
+    /// `leftovers_of` returns the names that `dir` holds besides the entry files
+    /// of `dir`, which is what a write or a move that failed leaves standing.
     fn leftovers_of(dir: &Path) -> Vec<String> {
         std::fs::read_dir(dir)
             .unwrap()
@@ -846,8 +844,8 @@ mod tests {
             .collect()
     }
 
-    /// Every fact that decides what a tool writes is part of the name of its
-    /// entry, so changing one of them reads as no entry rather than as the old
+    /// Every fact that decides what a tool writes is part of the name of the
+    /// entry, so changing one fact reads as no entry rather than as the old
     /// answer.
     #[test]
     fn an_entry_is_read_back_only_by_the_inputs_that_decided_it() {
@@ -878,9 +876,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
-    /// The bytes of a tool are read when a lowering first asks about its stage, so
-    /// the run that lowers the CPU listings never reads the bytes of a tool of the
-    /// GPU route, and the run that lowers those kernels does.
+    /// The bytes of a tool are read when a lowering first asks about the stage of
+    /// the tool, so the run that lowers the CPU listings never reads the bytes of
+    /// a tool of the GPU route, and the run that lowers kernels does.
     #[test]
     fn a_tool_is_read_only_when_a_lowering_asks_for_its_stage() {
         let folder = temp_folder(TEST_FOLDER, "lazy");
@@ -1005,7 +1003,7 @@ mod tests {
     /// A machine that holds no CUDA toolkit still caches every stage of the CPU
     /// lowering, and holds no entry for the two stages of the CUDA tools: a stage
     /// with no tool reads as no entry and writes none, so the run that generates
-    /// the CPU listings on such a machine keeps its speed.
+    /// the CPU listings on such a machine keeps the speed of the cache.
     #[test]
     fn the_gpu_stages_hold_no_entry_where_the_machine_holds_no_cuda() {
         let folder = temp_folder(TEST_FOLDER, "cuda-less");
@@ -1033,8 +1031,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
-    /// An entry that is not the text its own hash promises is a miss and not an
-    /// error, because the cache is a shortcut and never a source.
+    /// An entry that is not the text that the hash of the entry promises is a miss
+    /// and not an error, because the cache is a shortcut and never a source.
     #[test]
     fn a_damaged_entry_is_a_miss_and_never_an_error() {
         let folder = temp_folder(TEST_FOLDER, "damaged");
@@ -1060,8 +1058,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
-    /// A run of `--no-cache` neither reads an entry nor leaves one behind, so it
-    /// lowers everything through the tools and disturbs nobody's cache.
+    /// A run of `--no-cache` neither reads an entry nor leaves one behind, so the
+    /// run lowers everything through the tools and disturbs nobody's cache.
     #[test]
     fn a_run_that_caches_neither_reads_nor_writes_an_entry() {
         let folder = temp_folder(TEST_FOLDER, "off");
@@ -1102,7 +1100,7 @@ mod tests {
 
     /// Only a run that caches owns a folder of entries, so a run that caches
     /// nothing leaves no folder behind where a later run would look for entries,
-    /// and neither does a run whose tool it could not read.
+    /// and neither does a run that could not read the bytes of a tool.
     #[test]
     fn a_run_that_caches_nothing_leaves_no_cache_folder_behind() {
         let off_folder = temp_folder(TEST_FOLDER, "no-create");
@@ -1133,8 +1131,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
-    /// An entry whose move into place fails leaves no part file in the entry folder,
-    /// where nothing would read it again.
+    /// An entry whose move into place fails leaves no part file in the entry
+    /// folder, where nothing would read the part file again.
     #[test]
     fn an_entry_that_cannot_be_moved_into_place_leaves_no_part_file() {
         let folder = temp_folder(TEST_FOLDER, "moved");
@@ -1142,7 +1140,7 @@ mod tests {
         let dir = folder.join(Stage::Llc.name()).join("1-100");
         std::fs::create_dir_all(&dir).unwrap();
         // A folder standing where the entry file belongs takes the move, so the
-        // write of the entry succeeds and its move does not.
+        // write of the entry succeeds and the move of the entry does not.
         std::fs::create_dir(entry_of(&cache, Stage::Llc, &INPUTS)).unwrap();
         cache.put(Stage::Llc, &INPUTS, OUTPUT);
         let left = leftovers_of(&dir);
@@ -1155,8 +1153,8 @@ mod tests {
     }
 
     /// An entry whose write fails leaves no part file behind either. A link to a
-    /// folder is a file that no write can open, so the failed write leaves its own
-    /// file in the entry folder unless the run removes it.
+    /// folder is a file that no write can open, so the failed write leaves the
+    /// part file in the entry folder unless the run removes the part file.
     #[cfg(unix)]
     #[test]
     fn an_entry_whose_write_fails_leaves_no_part_file() {
@@ -1185,9 +1183,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
-    /// A part of a key that holds a NUL character cannot move its border into the
-    /// next part, because every part carries its own length: two such lists of
-    /// inputs name two entries.
+    /// A part of a key that holds a NUL character cannot move the border of the
+    /// part into the next part, because every part carries the length of the part:
+    /// two lists of inputs that differ in where the NUL stands name two entries.
     #[test]
     fn a_key_part_that_holds_a_nul_cannot_paste_into_its_neighbour() {
         let folder = temp_folder(TEST_FOLDER, "framed");

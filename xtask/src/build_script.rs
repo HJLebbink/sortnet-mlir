@@ -8,7 +8,7 @@
 //! other crates include the same sources.
 //!
 //! The scripts stay checked in, because a clone builds the crates before anyone runs
-//! `cargo xtask gen`. A test below fails while a checked-in script is not the text that this
+//! `cargo xtask gen`. A test below fails while a checked-in script is not the text that the
 //! module writes.
 
 use std::path::PathBuf;
@@ -65,8 +65,8 @@ mod unit;
 
 /// The shared answer to where the generated files lie, compiled for the tests, which run the
 /// rule on a crate folder of their own. The script of a crate calls the rule as a sibling of
-/// its `main`, so the item stays private there, and `folder` hands it to the test of the rule,
-/// which sits outside this module.
+/// the `main` of the script, so the item stays private there, and `folder` hands the rule to
+/// the test of the rule, which sits outside the module.
 #[cfg(test)]
 mod generated_dir_rule {
     include!("build_script/generated_dir.rs");
@@ -194,8 +194,8 @@ mod tests {
 
     /// A build script takes the `generated/` copy that stands inside the crate before the
     /// folder at the root of the repository, which is what lets a package build without
-    /// reading a file outside its own folder. The probe file is the copy itself, so a crate
-    /// that carries none reads the root folder, where every listing of the last
+    /// reading a file outside the folder of the crate. The probe file is the copy itself, so
+    /// a crate that carries none reads the root folder, where every listing of the last
     /// `cargo xtask gen` run lies.
     #[test]
     fn a_script_reads_the_packaged_copy_before_the_root_folder() {
@@ -215,8 +215,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&crate_folder);
     }
 
-    /// A checked-in script is the text that this module writes, so a clone and a package build a
-    /// crate before anyone runs `cargo xtask gen`.
+    /// A checked-in script is the text that the module writes, so a clone and a package
+    /// build a crate before anyone runs `cargo xtask gen`.
     #[test]
     fn a_checked_in_script_is_the_one_gen_writes() {
         let root = crate::repository_root();
@@ -261,12 +261,13 @@ mod tests {
         assert_eq!(readers, owners);
     }
 
-    /// `ASM_WORDS` holds the two words of the rule that a crate reads to ask whose listings its
-    /// build target assembles.
+    /// `ASM_WORDS` holds the two words of the rule that a crate reads to ask whose listings
+    /// the build target of the crate assembles.
     const ASM_WORDS: [&str; 2] = ["sortnet_asm_x86", "sortnet_asm_arm"];
 
-    /// `crate_code` returns the text of every Rust file of the crate folder, its build script
-    /// aside: the script hands the words to the code and is not the code that reads them.
+    /// `crate_code` returns the text of every Rust file of the crate folder, the build
+    /// script of the crate aside: the script hands the words to the code and is not the
+    /// code that reads the words.
     fn crate_code(crate_dir: &Path) -> String {
         crate::files::files_below(crate_dir, &["rs"])
             .unwrap_or_else(|e| panic!("{e}"))
@@ -276,10 +277,10 @@ mod tests {
             .collect()
     }
 
-    /// The target an instruction set names in [`ASM_CFG`] is the one `llc` lowers its listings
-    /// for, which the `-mtriple=` flag of [`Arch`] spells. A rule that drifted from that flag
-    /// would assemble a listing where the object file of the target refuses it, and would
-    /// refuse one where the listing fits.
+    /// The target an instruction set names in [`ASM_CFG`] is the target `llc` lowers the
+    /// listings of the instruction set for, which the `-mtriple=` flag of [`Arch`] spells. A
+    /// rule that drifted from that flag would assemble a listing where the object file of the
+    /// target refuses the listing, and would refuse one where the listing fits.
     #[test]
     fn the_rule_of_an_instruction_set_names_the_target_its_listings_are_lowered_for() {
         for arch in [Arch::X86, Arch::Arm] {

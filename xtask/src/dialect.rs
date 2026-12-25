@@ -7,24 +7,25 @@ use std::path::{Path, PathBuf};
 
 use crate::toolchain::run_command;
 
-/// `build_dir` returns the folder the dialect's CMake project builds in: the cargo
-/// target folder of the workspace `root` with `dialect-<name>` below it, where
-/// `<name>` is the name of `root`. The target folder is the place cargo already
-/// keeps rebuildable output, `cargo clean` empties it, and git ignores it. The name
-/// of the workspace keeps two worktrees apart when both share one target folder.
+/// `build_dir` returns the folder the CMake project of the dialect builds in: the
+/// cargo target folder of the workspace `root`, with `dialect-<name>` below the
+/// target folder, where `<name>` is the name of `root`. The target folder is the
+/// place cargo already keeps rebuildable output, `cargo clean` empties the folder,
+/// and git ignores the folder. The name of the workspace keeps two worktrees apart
+/// when both share one target folder.
 pub(crate) fn build_dir(root: &Path) -> PathBuf {
     let workspace = root.file_name().unwrap_or_default();
     crate::target_dir(root).join(format!("dialect-{}", workspace.display()))
 }
 
-/// `build` configures the dialect when its build folder has no build files yet,
-/// builds it, and returns the folder that holds `sortnet-opt`. The build folder is
-/// [`build_dir`], and `llvm_root` is the folder of the toolchain that the build
-/// runs against, which the run hands to the compiler of its own system.
+/// `build` configures the dialect when the build folder of the dialect has no build files yet,
+/// builds the dialect, and returns the folder that holds `sortnet-opt`. The build folder is
+/// [`build_dir`], and `llvm_root` is the folder of the toolchain that the build runs against, which
+/// the run hands to the compiler of the system of the run.
 pub(crate) fn build(root: &Path, llvm_root: &Path) -> Result<PathBuf, String> {
     let build_dir = build_dir(root);
-    // Asking Ninja what it would rebuild costs less than starting the build, so the
-    // run asks Ninja first and reaches the compiler only when Ninja has work.
+    // Asking Ninja what Ninja would rebuild costs less than starting the build, so
+    // the run asks Ninja first and reaches the compiler only when Ninja has work.
     if !ninja_has_work(&build_dir) {
         return Ok(build_dir.join("bin"));
     }
@@ -72,8 +73,8 @@ fn build_with_powershell(root: &Path, llvm_root: &Path, build_dir: &Path) -> Res
 /// the run and the compiler. The C++ compiler is the `clang` of the toolchain
 /// `llvm_root`, and CMake finds MLIR and LLVM in the `lib/cmake` folders of the same
 /// toolchain, which is what `tools/mlir/env.ps1` hands over as `CMAKE_PREFIX_PATH`
-/// on Windows. Ninja does the build, and `ninja_has_work` has already said it has
-/// work to do.
+/// on Windows. Ninja does the build, and `ninja_has_work` has already said that Ninja
+/// has work to do.
 fn build_with_cmake(root: &Path, llvm_root: &Path, build_dir: &Path) -> Result<(), String> {
     let cmake = |options: &[&str]| run_command(Path::new("cmake"), options, &[], None);
     let build = build_dir.display().to_string();
@@ -97,15 +98,15 @@ fn build_with_cmake(root: &Path, llvm_root: &Path, build_dir: &Path) -> Result<(
     cmake(&["--build", &build]).map(|_| ())
 }
 
-/// The line Ninja prints when every output of the build folder is newer than
-/// everything it was made from.
+/// The line Ninja prints when every output of the build folder is newer than the
+/// inputs the output was made from.
 const NO_WORK: &str = "ninja: no work to do.";
 
 /// `ninja_has_work` tells whether the build folder of `build_dir` holds work.
-/// `ninja -n` names the commands it would run, and says [`NO_WORK`] when it would
-/// run none, so the answer needs no compiler and no environment. A folder without
-/// build files, a machine without Ninja, and any failure to ask are answered as
-/// work, which leaves the decision to CMake and Ninja themselves.
+/// `ninja -n` names the commands Ninja would run, and says [`NO_WORK`] when Ninja
+/// would run none, so the answer needs no compiler and no environment. A folder
+/// without build files, a machine without Ninja, and any failure to ask are
+/// answered as work, which leaves the decision to CMake and Ninja themselves.
 fn ninja_has_work(build_dir: &Path) -> bool {
     if !build_dir.join("build.ninja").is_file() {
         return true;

@@ -2,7 +2,7 @@
 //! decision D19).
 //!
 //! Every MLIR block of the manual copies lines from a file of `dialect/test/`,
-//! and the block announces that file in an HTML comment above it:
+//! and the block announces that file in an HTML comment above the block:
 //!
 //! ```text
 //! <!-- test: dialect/test/network.mlir -->
@@ -11,17 +11,17 @@
 //! The comment marks the block, and the block must hold the same lines, in the
 //! same order, as the file does. A move to a new toolchain then finds a stale
 //! entry: the new `mlir-opt` prints an op differently, the block stops matching
-//! the test that proves it, and a test of this module fails.
+//! the lines of the test file the block copies, and a test of the module fails.
 //!
-//! A C++ or TableGen block is an excerpt rather than a quote, so its comment
-//! names the file and one function of it instead:
+//! A C++ or TableGen block is an excerpt rather than a quote, so the comment of
+//! the block names the file and one function of the file instead:
 //!
 //! ```text
 //! <!-- code: dialect/lib/Sortnet.cpp NetworkAttr::verify -->
 //! ```
 //!
 //! The manual may also name a file in prose, in backticks. Every such name is a
-//! path below the repository root, and a test of this module walks them all.
+//! path below the repository root, and a test of the module walks every name.
 //! A name of a folder a command writes is the one exception: `cargo xtask
 //! lower` fills `target/` and `cargo xtask gen` fills `generated/`, so a file
 //! of either folder is absent until that command has run, and the check of the
@@ -93,14 +93,14 @@ fn check(text: &str) -> Vec<String> {
     problems
 }
 
-/// `marked` returns what a comment holds between `mark` and its end, or nothing
-/// when the line is not such a comment.
+/// `marked` returns what a comment holds between `mark` and the end of the comment,
+/// or nothing when the line is not such a comment.
 fn marked<'a>(line: &'a str, mark: &str) -> Option<&'a str> {
     line.strip_prefix(mark)?.strip_suffix(" -->")
 }
 
-/// `is_path` tells whether a name is a file or a folder of this repository:
-/// something with a folder in it, or a document at the root. A name below a
+/// `is_path` tells whether a name is a file or a folder of the repository: a name
+/// with a folder in the name, or a document at the root. A name below a
 /// folder a command writes is not the manual's to keep true: `cargo xtask
 /// lower` fills `target/`, and `cargo xtask gen` fills `generated/`.
 fn is_path(name: &str) -> bool {

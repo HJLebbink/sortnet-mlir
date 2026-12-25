@@ -8,16 +8,18 @@
 //!
 //! The output of an input in a batch equals the output of a run of that input alone,
 //! which `cargo xtask test-mlir` checks. A caller may therefore keep an output of a
-//! batch under the cache entry of the single run. [`run`] hands out an output of a
-//! batch only after three checks, and runs every input of the batch alone when a check
-//! fails, so a batch that went wrong costs time and never gives a wrong output:
+//! batch under the cache entry of the single run.
+//! [`crate::generation::batch::run`] hands out an output of a batch only after three
+//! checks, and runs every input of the batch alone when a check fails, so a batch that
+//! went wrong costs time and never gives a wrong output:
 //!
 //! 1. The tool ended without a failure.
 //! 2. The run wrote as many outputs as the batch holds inputs.
 //! 3. Every output names the function of the input at the place of the output.
 //!
-//! The module starts no process and reads no cache. A caller hands [`run`] the two ways
-//! to run the tool, and [`crate::cache::cached_many`] keeps the outputs.
+//! The module starts no process and reads no cache. A caller hands
+//! [`crate::generation::batch::run`] the two ways to run the tool, and
+//! [`crate::cache::cached_many`] keeps the outputs.
 
 use std::ops::Range;
 

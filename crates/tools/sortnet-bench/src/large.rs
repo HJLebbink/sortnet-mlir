@@ -12,11 +12,11 @@
 //!   compare, so the loop holds no data-dependent branch.
 //! - `network-merge`: `window` values at a time, taken as the smallest
 //!   `window` of the `2 * window` values that the two runs hold ahead of their
-//!   cursors. The generated sort of `2 * window` values finds them, and it is a
-//!   merge network over two sorted parts.
+//!   cursors. The generated sort of `2 * window` values finds the values: a full
+//!   sort takes the place of a merge network over the two sorted parts.
 //!
-//! A third row, `blocks-only`, times the block sort on its own. It is not a
-//! sort: it says what the blocks cost before any merge.
+//! A third row, `blocks-only`, times the block sort alone. The row is not a sort: the row
+//! says what the blocks cost before any merge.
 //!
 //! The method is that of the benchmark program (design decision D9, see
 //! `bench/README.md`), and the program checks every row against the reference sort before
@@ -25,7 +25,7 @@
 //! Every row here is code for x86-64 with AVX-512: the generated sorts of the
 //! blocks and the candidates, and the AVX-512 build of x86-simd-sort. Another
 //! architecture compiles none of that code, so `bin/large.rs` holds the one gate
-//! naming this module, beside the fallback `main` for such an architecture.
+//! naming the module, beside the fallback `main` for such an architecture.
 
 use std::any::type_name;
 use std::process::ExitCode;
@@ -41,7 +41,7 @@ use sortnet_testkit::{Element, Order, Rng, agree, timing};
 /// The default number of timed blocks of a row.
 const REPETITIONS: usize = 31;
 
-/// The element types of the experiment, with the generated sorts they need.
+/// `Large` is the element type of the experiment, with the generated sorts the type needs.
 trait Large:
     Element
     + Ord
@@ -205,7 +205,7 @@ impl Table {
 
 /// `sort_blocks` sorts every block of `B` values within the first `size` values
 /// with the generated sort. The places behind `size` take the value that sorts
-/// last, so a partial block brings its own values to the front.
+/// last, so a partial block brings the values of the block to the front.
 fn sort_blocks<T: Large + BlockSort<B>, const B: usize>(
     values: &mut [T],
     size: usize,
@@ -267,19 +267,20 @@ fn merge_branchless<T: Copy + Ord>(left: &[T], right: &[T], out: &mut [T]) {
 /// `merge_network` returns the merge of two sorted runs into `out`, which holds their
 /// total. The merge produces `W` values at a time from the `C` values that the two
 /// runs hold ahead of their cursors, which are the next `W` of the merge: the
-/// two windows go into `out` as they are read, the generated sort of `C` values
-/// sorts them where they lie, and their front becomes the output. Behind the
+/// two windows go into `out` as the windows are read, the generated sort of `C` values
+/// sorts the values in place, and the front becomes the output. Behind the
 /// cursors the branchless merge takes over, because the step needs two whole
 /// windows.
 ///
 /// The step may take all `W` values from one run, and each cursor moves by how
-/// many the step took from its run. No value behind a window can be among the
+/// many the step took from the run. No value behind a window can be among the
 /// `W` smallest: the `W` smallest of the candidates are at or below the last
-/// value of each window, and the values behind a window rise from it.
+/// value of each window, and the values behind a window rise from the last value of the
+/// window.
 ///
 /// The two windows and the `W` places the step fills make `out[k..k + C]`, so
 /// `C` values of the element type must fill a whole number of 64-byte lines and
-/// `out` must start at one: the generated sort sorts them in place.
+/// `out` must start at one: the generated sort sorts the values in place.
 fn merge_network<T: Large + BlockSort<C>, const W: usize, const C: usize>(
     cpu: Avx512,
 ) -> impl Fn(&[T], &[T], &mut [T]) {

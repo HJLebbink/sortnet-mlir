@@ -2,8 +2,9 @@ use super::*;
 use crate::fixtures::{self, at_feature_set, find};
 
 /// Every sort uses the matrix construction over the fewest registers that hold the values
-/// and that a network of `data/` sorts. Above those networks, and for the two 16-bit
-/// floats, the count is a power of two. A sort of one register is the bitonic sorter.
+/// and that a network of `data/` sorts. Above the networks of `data/`, and for the two
+/// 16-bit floats, the count is a power of two. A sort of one register is the bitonic
+/// sorter.
 #[test]
 fn registers_round_up_to_a_network_of_the_data_folder() {
     let sorters = sorters(fixtures::root()).expect("data/ holds the networks");

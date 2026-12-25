@@ -1,21 +1,18 @@
 //! The programs the lowering runs, and the cache that keeps a run from asking one
 //! program twice.
 //!
-//! A CPU listing is made by four programs (design decision D7). `sortnet-opt` lowers
-//! the stage-1 MLIR of a candidate through the pass pipeline of the dialect,
-//! `mlir-translate` writes the LLVM IR of that dialect, `llc` writes the listing, and
-//! `llvm-mca` models the cycles one call of the listing costs. What a program wrote
-//! for one input under one set of flags, an earlier run left in the folder of
-//! [`crate::cache`], and a warm run reads that text instead of starting the program
-//! again. The formatter of the generated Rust is a fifth program of the route, and a
-//! cache entry of it holds the release of the formatter and the configuration file the
-//! formatter reads.
+//! A CPU listing is made by four programs (design decision D7). `sortnet-opt` lowers the stage-1
+//! MLIR of a candidate through the pass pipeline of the dialect, `mlir-translate` writes the LLVM
+//! IR of that dialect, `llc` writes the listing, and `llvm-mca` models the cycles one call of the
+//! listing costs. What a program wrote for one input under one set of flags, an earlier run left in
+//! the folder of [`crate::cache`], and a warm run reads that text instead of starting the program
+//! again. The formatter of the generated Rust is a fifth program of the route, and a cache entry of
+//! the formatter holds the release of the formatter and the configuration file the formatter reads.
 //!
-//! The flags of a program live here alone (design decision D8, `docs/design-rules.md`
-//! rule 8). The run of the pipeline names no pass: the dialect owns the order of the
-//! passes and the options they carry (design decision D14), and [`pipeline_run`] hands
-//! `sortnet-opt` the feature set, the form, the ordering answer and the two answers of
-//! the candidate.
+//! The flags of a program live here alone (design decision D8, `docs/design-rules.md` rule 8). The
+//! run of the pipeline names no pass: the dialect owns the order of the passes and the options the
+//! passes carry (design decision D14), and [`pipeline_run`] hands `sortnet-opt` the feature set,
+//! the ordering answer and the two answers of the candidate.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -45,13 +42,12 @@ pub(crate) fn keeps(feature_set: &FeatureSet, only: &[&'static FeatureSet]) -> b
     only.is_empty() || only.iter().any(|kept| kept.name == feature_set.name)
 }
 
-/// The pass pipeline of design decision D14, which the dialect registers under this
-/// argument of `sortnet-opt`. A run names the CPU feature set, the form of the
-/// listing and who orders the operations, beside the two answers a candidate gives,
-/// so the order of the passes and the options they carry live in the dialect, and
-/// `sortnet-opt` lowers a function without the generator. The `llc` flags stay in
-/// this file ([`llc_flags`], [`llc_flags_for`]): they belong to the run of `llc` and
-/// not to the lowering of a network (design decision D8).
+/// `PIPELINE` is the argument of `sortnet-opt` under which the dialect registers the pass pipeline
+/// of design decision D14. A run names the CPU feature set and who orders the operations, beside
+/// the two answers a candidate gives, so the order of the passes and the options the passes carry
+/// live in the dialect, and `sortnet-opt` lowers a function without the generator. The `llc` flags
+/// stay in the module `tools` ([`llc_flags`], [`llc_flags_for`]): the flags belong to the run of
+/// `llc` and not to the lowering of a network (design decision D8).
 pub(crate) const PIPELINE: &str = "--sortnet-lower-cpu";
 
 /// The `llc` flags of every feature set, of every instruction set. The target flags
@@ -59,7 +55,8 @@ pub(crate) const PIPELINE: &str = "--sortnet-lower-cpu";
 pub(crate) const LLC_COMMON: [&str; 1] = ["-O3"];
 
 /// `llc_flags` returns the flags of the `llc` run that lowers `feature_set`: the
-/// common flags, the target flags of its family, and the feature set's own.
+/// common flags, the target flags of the family of the feature set, and the flags of
+/// the feature set.
 pub(crate) fn llc_flags(feature_set: &FeatureSet) -> Vec<&'static str> {
     let mut flags = LLC_COMMON.to_vec();
     flags.push(feature_set.arch.triple());
@@ -68,16 +65,15 @@ pub(crate) fn llc_flags(feature_set: &FeatureSet) -> Vec<&'static str> {
     flags
 }
 
-/// `pipeline_run` returns the run of [`PIPELINE`] that lowers one listing of
-/// `feature_set` to the LLVM dialect. The run names the feature set, whose row in the
-/// table of the dialect holds the register width, the register counts and the LLVM
-/// workarounds of the lowering; the ordering that `method` asks for; and the two answers that
-/// the candidate of the listing gives. The pass reads the loop of the multi form off the
-/// module, so the run names no form.
-/// The run holds no pass name and no register count of its own, so the order of the
-/// passes and their options live in the dialect (design decision D14), and the
-/// `sortnet-opt` run that writes a listing and the `llvm-mca` run that models it
-/// (design decision D22) cannot name two different widths for one listing.
+/// `pipeline_run` returns the run of [`PIPELINE`] that lowers one listing of `feature_set` to the
+/// LLVM dialect. The run names the feature set, whose row in the table of the dialect holds the
+/// register width, the register counts and the LLVM workarounds of the lowering; the ordering that
+/// `method` asks for; and the two answers that the candidate of the listing gives. The pass reads
+/// the loop of the multi form off the module, so the run names no form. The run holds no pass name
+/// and no register count, so the order of the passes and the options of the passes live in the
+/// dialect (design decision D14), and the `sortnet-opt` run that writes a listing and the
+/// `llvm-mca` run that models the listing (design decision D22) cannot name two different widths
+/// for one listing.
 pub(crate) fn pipeline_run(
     feature_set: &FeatureSet,
     method: Method,
@@ -119,17 +115,17 @@ pub(crate) fn pipeline_flags(
 }
 
 /// The `llc` flag that keeps the order of the operations that the order pass chose:
-/// without the flag, the machine scheduler of `llc` puts the operations in an order of
-/// its own, which takes no account of the memory trips.
+/// without the flag, the machine scheduler of `llc` orders the operations again, with
+/// no account of the memory trips.
 pub(crate) const KEEP_ORDER: &str = "-enable-misched=false";
 
 /// The features that the `-mcpu=` baseline of an x86 feature set stands for, in the names
-/// `std::arch::is_x86_feature_detected!` takes. LLVM defines these levels, and this is the
-/// project's one copy of the instruction-set names behind them. A level adds its own
-/// features to the level below it, because a CPU of one level runs the levels below it as
-/// well, so a row of [`FEATURE_SETS`] names its own level alone. The names of a level are
-/// the features a listing of that level may hold an instruction of, so each of them has to
-/// reach one check that [`token_features`] writes.
+/// `std::arch::is_x86_feature_detected!` takes. LLVM defines the levels, and the table is the one
+/// copy of the instruction-set names behind the levels in the project. A level adds the features of
+/// the level to the level below, because a CPU of one level runs the levels below as well, so a
+/// row of [`crate::generation::FEATURE_SETS`] names the level of the row alone. The names of a
+/// level are the features a listing of that level may hold an instruction of, so every name has
+/// to reach one check that [`token_features`] writes.
 const X86_64_LEVELS: [(&str, &[&str]); 3] = [
     (
         "x86-64-v2",
@@ -147,18 +143,17 @@ const X86_64_LEVELS: [(&str, &[&str]); 3] = [
     ),
 ];
 
-/// `token_features` returns every feature the capability token of the x86 feature set
-/// `feature_set` has to prove: the features that its `-mcpu=` baseline stands for and the
-/// ones its `-mattr=` flags turn on, less the ones `-mattr=` turns off and the ones the
-/// token reads from `CPUID` itself ([`FeatureSet::token_reads`]). `cargo xtask gen` writes
-/// one check of every name into the bindings of the feature set, which its `detect` runs,
-/// so a listing holds no instruction of a feature the token leaves unproven (design decision
-/// D6, `docs/design-rules.md` rule 8). The order is that of the levels and then of the
-/// flags, so the checks read from the oldest feature to the newest.
+/// `token_features` returns every feature the capability token of the x86 feature set `feature_set`
+/// has to prove: the features that the `-mcpu=` baseline of the feature set stands for and the
+/// features that the `-mattr=` flags of the feature set turn on, less the features `-mattr=` turns
+/// off and the features the token reads from `CPUID` itself ([`FeatureSet::token_reads`]). `cargo
+/// xtask gen` writes one check of every name into the bindings of the feature set, where the
+/// `detect` method of the token runs the checks, so a listing holds no instruction of a feature the
+/// token leaves unproven (design decision D6, `docs/design-rules.md` rule 8). The order is that of
+/// the levels and then of the flags, so the checks read from the oldest feature to the newest.
 ///
-/// An entry of a `-mattr=` list that begins with `-` names a feature to turn off.
-/// `-prefer-256-bit` is such an entry, and it names no instruction set, so it removes no
-/// name here.
+/// An entry of a `-mattr=` list that begins with `-` names a feature to turn off. `-prefer-256-bit`
+/// is such an entry, and the entry names no instruction set, so the entry removes no name here.
 pub(crate) fn token_features(feature_set: &FeatureSet) -> Vec<&'static str> {
     assert_eq!(
         feature_set.arch,
@@ -204,15 +199,15 @@ pub(crate) fn token_features(feature_set: &FeatureSet) -> Vec<&'static str> {
 /// The `-iterations=` flag of `llvm-mca`: the calls one run models.
 const MCA_ITERATIONS: &str = "-iterations=100";
 
-/// The pipeline option that lets a layer take the bits no pair of its layer decides
+/// The pipeline option that lets a layer take the bits no pair of the layer decides
 /// from a select mask the run already writes, with the value a run that tries the
-/// sharing gives it. [`pipeline_flags`] joins it to the run of a feature set that has
-/// mask registers, where a written mask costs an operation of its own. The pipeline
-/// hands the option to the lowering pass, which is off without it.
+/// sharing gives. [`pipeline_flags`] joins the option to the run of a feature set
+/// that has mask registers, where a written mask costs an extra operation. The
+/// pipeline hands the option to the lowering pass, which is off without the option.
 pub(crate) const SHARE_SELECT_MASKS: &str = "share-select-masks=shared";
 
 /// `mca_flags` returns the flags of the `llvm-mca` run that models a feature set: the
-/// `-mtriple=` of its instruction set, the `-iterations=` of one call batch, and
+/// `-mtriple=` of the instruction set, the `-iterations=` of one call batch, and
 /// the model flags [`FeatureSet::mca`], so that the model is of the CPU whose
 /// scheduling model the cycles column promises.
 pub(crate) fn mca_flags(feature_set: &FeatureSet, model: &[&'static str]) -> Vec<&'static str> {
@@ -221,14 +216,14 @@ pub(crate) fn mca_flags(feature_set: &FeatureSet, model: &[&'static str]) -> Vec
     flags
 }
 
-/// The threads the run formats its Rust files on. Each of them holds a file of two
-/// to five megabytes in the memory of the formatter, so the step stays well under
+/// The threads the run formats Rust files on. Each thread holds a file of two
+/// to five megabytes in the memory of the formatter, so the count stays well under
 /// the count of the cores.
 const FORMATTERS: usize = 8;
 
 /// `tools` finds the LLVM toolchain that the `--llvm-root` option of the run names,
-/// and builds the dialect against it. It returns the toolchain and the path of the
-/// dialect's `sortnet-opt`.
+/// and builds the dialect against the root of the toolchain. The return value is the
+/// toolchain and the path of the dialect's `sortnet-opt`.
 pub(crate) fn tools(root: &Path, llvm_root: Option<&Path>) -> Result<(Toolchain, PathBuf), String> {
     let toolchain = Toolchain::find(llvm_root)?;
     let dialect = crate::dialect::build(root, toolchain.root())?;
@@ -236,10 +231,10 @@ pub(crate) fn tools(root: &Path, llvm_root: Option<&Path>) -> Result<(Toolchain,
     Ok((toolchain, sortnet_opt))
 }
 
-/// What a running lowering tells the reader: the counter of the listings it
-/// finished, the name of every function as its lowering starts, and the table of
-/// `--timings`. The three are read only by [`lower_all`], which is where the
-/// threads reach them.
+/// What a running lowering tells the reader: the counter of the listings the run
+/// finished, the name of every function as the lowering of the function starts, and
+/// the table of `--timings`. The three are read only by [`lower_all`], which is
+/// where the threads reach the three.
 pub(crate) struct Report<'a> {
     pub(crate) progress: &'a Progress,
     pub(crate) verbose: bool,
@@ -314,11 +309,12 @@ pub(crate) fn lower_all<'a, T: Send>(
     // The blocks are independent, so the blocks lower in parallel. The threads pull
     // the next block from one shared counter, the most expensive functions first, so
     // no thread is left alone with the big functions at the end. Each result keeps
-    // the index of its function, so the outputs do not depend on the order in
+    // the index of the function, so the outputs do not depend on the order in
     // which the threads finish (docs/design-rules.md rule 8).
     let mut order: Vec<usize> = (0..functions.len()).collect();
-    // The cost of a function grows with its length and with the number of
-    // networks it lowers. The sort is stable, so equal costs keep catalog order.
+    // The cost of a function grows with the length of the function and with the
+    // number of networks the function lowers. The sort is stable, so equal costs
+    // keep catalog order.
     let cost = |function: &catalog::Function| {
         let networks: usize = function
             .candidates()
@@ -335,7 +331,7 @@ pub(crate) fn lower_all<'a, T: Send>(
         let members: Vec<&'a catalog::Function> = places.iter().map(|&i| &functions[i]).collect();
         // The toolchain runs on every candidate at every feature set, so a block is the work
         // that takes seconds: the lines go out before the block, which is what tells a waiting
-        // reader how far the run has come and what it is busy with.
+        // reader how far the run has come and what the run is busy with.
         if report.verbose {
             for function in &members {
                 println!("lowering {}", function.symbol)
@@ -361,10 +357,11 @@ pub(crate) fn lower_all<'a, T: Send>(
 
 /// `lower_candidates` lowers every candidate of every function of `functions` at the
 /// feature sets of `only` and returns the candidates of each function in the order of
-/// `functions`. `cargo xtask search` calls this to get the listings whose fingerprint its
-/// search file must carry, and the listings that the timing program assembles. No search
-/// reads the texts of the stages before `llc`, so the candidates come back without those
-/// texts. `timed` is the timings the search files hold, and `quiet` holds the progress line.
+/// `functions`. `cargo xtask search` calls the function to get the listings whose
+/// fingerprint the search file must carry, and the listings that the timing program
+/// assembles. No search reads the texts of the stages before `llc`, so the candidates
+/// come back without the texts. `timed` is the timings the search files hold, and
+/// `quiet` holds the progress line.
 pub(crate) fn lower_candidates<'a>(
     tools: &Tools<'_>,
     functions: &'a [catalog::Function],
@@ -400,12 +397,12 @@ pub(crate) fn lower_candidates<'a>(
     builds
 }
 
-/// `lower` lowers `function` and makes its generated files, for the one function
-/// a caller names, which reads no search file. `only` is the feature sets whose
-/// listings the caller reads, filtered with [`keeps`]; empty lowers every feature
-/// set of the function. `cache` is the cache of the run, so a stage a later run
-/// repeats costs a read instead of a tool call; `None` stands for a lowering whose
-/// text no later run would look for.
+/// `lower` lowers `function` and makes the generated files of the function, for the
+/// one function a caller names, which reads no search file. `only` is the feature
+/// sets the caller reads, filtered with [`keeps`]; empty lowers every feature set of
+/// the function. `cache` is the cache of the run, so a stage a later run repeats
+/// costs a read instead of a tool call; `None` stands for a lowering whose text no
+/// later run would look for.
 pub(crate) fn lower(
     toolchain: &Toolchain,
     sortnet_opt: &Path,
@@ -419,7 +416,7 @@ pub(crate) fn lower(
         sortnet_opt,
         cache,
     };
-    // One experiment function is one screen of work, so it has no progress line.
+    // One experiment function is one screen of work, so the run has no progress line.
     let mut made = None;
     lower_block(
         &tools,
@@ -434,11 +431,10 @@ pub(crate) fn lower(
     Ok(emit(function, &feature_sets, &timed))
 }
 
-/// The programs one route runs. They come from one place, [`tools`], and travel
-/// together through every stage of a run, so [`build`] and the GPU route take them as
-/// one. The lowering of a CPU listing asks for [`Stage::Opt`] to [`Stage::Mca`], and the
-/// GPU route for [`Stage::Gpu`], [`Stage::Nvvm`], [`Stage::Translate`] and
-/// [`Stage::Llc`].
+/// The programs one route runs. The programs come from one place, [`tools`], and travel together
+/// through every stage of a run, so [`lower_all`] and the GPU route take the programs as one. The
+/// lowering of a CPU listing asks for [`Stage::Opt`] to [`Stage::Mca`], and the GPU route for
+/// [`Stage::Gpu`], [`Stage::Nvvm`], [`Stage::Translate`] and [`Stage::Llc`].
 pub(crate) struct Tools<'a> {
     /// The installed LLVM tools.
     pub(crate) toolchain: &'a Toolchain,
@@ -504,15 +500,16 @@ impl Tools<'_> {
 }
 
 /// The configuration file that steers the formatter, which the program reads from
-/// the folder it runs in.
+/// the folder the formatter runs in.
 const RUSTFMT_CONFIG: &str = ".rustfmt.toml";
 
 /// `rustfmt_stamp` returns what decides what the formatter writes: the version line
-/// it prints for itself, which names the release and the commit it was built from,
-/// and the configuration file it reads. Both are asked for under `root`, the folder
-/// the run also formats in, so the answer comes from the program that will write the
-/// entries. A machine whose search path holds no `rustfmt` answers nothing, and its
-/// run then writes no entry of the formatter and formats every file again.
+/// the formatter prints for itself, naming the release and the commit of the build of
+/// the formatter, and the configuration file the formatter reads. Both are asked for
+/// under `root`, the folder the run also formats in, so the answer comes from the
+/// program that will write the entries. A machine whose search path holds no
+/// `rustfmt` answers nothing, and the run of such a machine writes no entry of the
+/// formatter and formats every file again.
 pub(crate) fn rustfmt_stamp(root: &Path) -> Option<String> {
     let version = run_command(Path::new(RUSTFMT), &["--version"], b"", Some(root))
         .ok()
@@ -781,12 +778,12 @@ fn listed<'a>(
 }
 
 /// `model_arm_multi` models the multi listing of the two Arm feature sets of one
-/// function, which is the number the choice between those two listings reads
+/// function, which is the number the choice between the two listings reads
 /// (design decision D23). No other feature set models a multi listing: the instruction
-/// counts of one call say nothing about a form that sorts its arrays in a loop
+/// counts of one call say nothing about a form that sorts arrays in a loop
 /// (design decision D17). A candidate whose two listings are the same code stays
-/// unmeasured, because one listing has one cost, and the SVE2 copy of it goes
-/// unwritten either way.
+/// unmeasured, because one listing has one cost, and the SVE2 copy of the candidate
+/// goes unwritten either way.
 fn model_arm_multi(tools: &Tools, feature_sets: &mut [FeatureSetBuild]) -> Result<(), String> {
     // The table of the feature sets holds the NEON row in front of the SVE2 row.
     let mut arm = feature_sets
@@ -823,10 +820,10 @@ fn model_arm_multi(tools: &Tools, feature_sets: &mut [FeatureSetBuild]) -> Resul
     Ok(())
 }
 
-/// The stage 1 of one form of one candidate of a function, with the name its
-/// function carries: the input of the lowering. The key-value family names the
+/// The stage 1 of one form of one candidate of a function, with the name the function
+/// carries: the input of the lowering. The key-value family names the
 /// function differently at every feature set (design decision D18), so the name
-/// travels with the text rather than being read back out of it.
+/// travels with the text and is never read back out of the text.
 pub(crate) struct Source<'a> {
     candidate: Candidate<'a>,
     name: String,
@@ -908,7 +905,7 @@ fn codes(tools: &Tools<'_>, units: &[Unit<'_>]) -> Vec<Result<Code, String>> {
                         .next()
                         .expect("every fresh unit has an overlapped code");
                     // Where the order pass has nothing to move, the three codes are equal
-                    // text, and one copy serves the listings of all of them.
+                    // text, and one copy serves the listings of every method of [`Method::ALL`].
                     let ordered = shared(ordered?, &[&unordered]);
                     let overlapped = shared(overlapped?, &[&unordered, &ordered]);
                     Orders::Own {
@@ -1045,9 +1042,9 @@ fn built<'a>(
 
 /// `listings_of` lowers the code of one candidate network of one form with `llc`, once
 /// per ordering method of [`Method::ALL`] (design decision D5), and returns one entry
-/// per code that a method gave of its own, in the order of that list. Two methods that
+/// per code that a method wrote, in the order of that list. Two methods that
 /// write the same text share the entry of the earlier one, because the tools after
-/// `llc` have nothing left to tell them apart: the same text through the same flags
+/// `llc` have nothing left to separate the two: the same text through the same flags
 /// gives the same listing, the same modelled cycles and the same timed nanoseconds.
 ///
 /// No method wins every listing. The machine scheduler ignores the memory trips, LLVM's
@@ -1121,9 +1118,9 @@ fn llc_flags_for(feature_set: &FeatureSet, method: Method) -> Vec<&'static str> 
 /// `model_cycles` returns the cycles that one call of `listing` costs in the
 /// `llvm-mca` model that `args` names, which is the number the choice among the
 /// candidates of a function reads (design decision D22). The flags hold the CPU
-/// and the model, and the listing is the raw `llc` output, so the two of them
+/// and the model, and the listing is the raw `llc` output, so the two together
 /// decide the number, and an earlier run that modelled the same listing under
-/// the same flags left the number where this run can read it back.
+/// the same flags left the number where the run can read the number back.
 fn model_cycles(tools: &Tools, args: &[&str], listing: &str) -> Result<f64, String> {
     let inputs: Vec<&str> = args.iter().copied().chain([listing]).collect();
     let text = cached(tools.cache, Stage::Mca, &inputs, || {

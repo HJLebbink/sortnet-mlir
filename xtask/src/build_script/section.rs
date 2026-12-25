@@ -3,7 +3,7 @@
 
 /// The start of the line that opens one function in a section named after the function, as the
 /// COFF assembler spells the line. `llc` lowers the x86 listings for Windows, so an x86 listing
-/// carries this spelling.
+/// carries the COFF spelling.
 pub(crate) const COFF_SECTION: &str = ".section .text$";
 
 /// The start of a section line in the spelling that an ELF assembler reads. The name of the

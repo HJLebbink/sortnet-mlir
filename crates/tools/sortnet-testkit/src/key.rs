@@ -4,21 +4,23 @@
 //! integers whatever the type of the caller's array: an integer key is already one, and
 //! a float key becomes one through the map of design decision D3 that the stage-1 text of
 //! a listing writes around `sortnet.apply`. A check that runs a listing's own network
-//! over a carried vector therefore needs the keys as that listing sees them, and
-//! [`KeyDomain`] is what hands them over. The two macros below write the answer for the
-//! key types of the two families, which are the types their generated lists name.
+//! over a carried vector therefore needs the keys in the form that the listing sees.
+//! [`KeyDomain`] is what hands the keys over. The two macros below write the answer for the
+//! key types of the two families, which are the types named by the generated lists of the
+//! families.
 //! [`PaddingKey`] names the key a masked read puts into every lane behind the count.
 
 use crate::{Element, Order};
 
-/// `KeyDomain` is a key type of a family, and the integer type its listing compares it
-/// in. The checks run a listing's own network on the keys as that listing sees them.
+/// `KeyDomain` is a key type of a family, and the integer type in which the listing of the family
+/// compares the key. The checks run the network of the listing on the keys in the form of the
+/// listing.
 pub trait KeyDomain: Element {
     /// The type of one value of the vector the network sorts.
     type Key: Ord + Copy;
-    /// `key` returns the key `self` is compared by: itself for an integer, and for a
-    /// float the bits with those below the sign flipped when the sign is set, which is
-    /// the map of design decision D3 that the stage-1 text writes.
+    /// `key` returns the key `self` is compared by. An integer key is the integer value. For a
+    /// float, `key` uses the bits of the float. The bits below the sign are flipped when the
+    /// sign is set, which is the map of design decision D3 that the stage-1 text writes.
     fn key(self) -> Self::Key;
 }
 
@@ -35,7 +37,7 @@ pub trait PaddingKey: Element {
     fn behind(order: Order) -> Self;
 }
 
-/// `integer_key!` gives each type listed the key of its own values, which a listing
+/// `integer_key!` gives each type listed the key of the values of the type, which a listing
 /// compares with an integer compare of that width.
 macro_rules! integer_key {
     ($($ty:ty),* $(,)?) => {$(
@@ -56,12 +58,11 @@ macro_rules! integer_key {
     )*};
 }
 
-/// `float_key!` gives each float the key of design decision D3 applied to its bits: the
-/// sign of the bits, the bits below the sign to flip when the sign is set, and the
-/// result read as a signed integer. `xtask/src/catalog/stage1.rs` writes the three
-/// operations into the stage-1 text, and the order of the result is the order of
-/// `total_cmp`. Each line names the float, the unsigned type of its bits, and the signed
-/// type the key has.
+/// `float_key!` gives each float the key of design decision D3 applied to the bits of the
+/// float: the sign of the bits, the bits below the sign to flip when the sign is set, and the
+/// result read as a signed integer. `xtask/src/catalog/stage1.rs` writes the three operations
+/// into the stage-1 text, and the order of the result is the order of `total_cmp`. Each line
+/// names the float, the unsigned type of the bits, and the signed type of the key.
 macro_rules! float_key {
     ($($ty:ty => $bits:ty => $key:ty),* $(,)?) => {$(
         impl KeyDomain for $ty {

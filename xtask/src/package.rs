@@ -20,9 +20,9 @@
 //! Cargo puts a file of a crate folder into the `.crate` file only when the `include` list of
 //! that crate reaches the file. The list therefore has to name every file [`stage`] writes:
 //! the copied sources, the listings, the generated Rust files, the stamp of the run that wrote
-//! them, and the license file, beside the build script that reads the copies. A file the list
-//! leaves out stays in the repository, and the build of a program that depends on the released
-//! crate stops on the missing file.
+//! the files, and the license file, beside the build script that reads the copies. A file the
+//! list leaves out stays in the repository, and the build of a program that depends on the
+//! released crate stops on the missing file.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -37,7 +37,7 @@ use crate::release::{self, Listings, Scope};
 use crate::toolchain::{run_cargo, run_command};
 
 /// The folder of the copied crate sources, relative to `generated/`. The crate root names one
-/// module of it per crate of the family.
+/// module of the folder per crate of the family.
 const CRATES: &str = "crates";
 /// The manifest of the package.
 const MANIFEST: &str = "Cargo.toml";
@@ -53,7 +53,8 @@ const SORT_CRATES: &str = "crates/sort-functions";
 /// so the command stops below the limit of crates.io.
 const MAX_PACKAGE_BYTES: u64 = 9 * 1024 * 1024;
 /// The start of the name of every crate of the repository. A packaged manifest may name no
-/// crate that crates.io does not hold, and every crate of the repository carries this start.
+/// crate that crates.io does not hold, and every crate of the repository carries the
+/// start.
 const REPOSITORY_CRATE: &str = "sortnet-";
 
 /// `carried_crates` returns the crates whose sources the package carries, each as the part of
@@ -112,7 +113,7 @@ pub(crate) struct Args {
 ///
 /// Cargo also always gets `--no-verify`, which skips the build of the staged copy that cargo
 /// would otherwise check: the command reports the size of a file, and the ignored test of the
-/// module builds the staged copies beside the file list cargo would write for them.
+/// module builds the staged copies beside the file list cargo would write for the copies.
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let (package, publish) = cargo_commands(args.publish, &args.cargo);
     generation::write(
@@ -269,9 +270,9 @@ fn cargo_commands(publish: bool, extra: &[String]) -> (Vec<String>, Option<Vec<S
 ///
 /// The kept functions carry the forms whose listing the calling CPU feature set wrote for itself,
 /// which is what decides the name a binding gives a listing that stands in for another (design
-/// decision D23). `cargo xtask gen` records the files of that folder as it writes them, and the
-/// package reads the folder the run left behind, because the package copies its listings from
-/// the same folder.
+/// decision D23). `cargo xtask gen` records the files of that folder as the run writes the
+/// files, and the package reads the folder the run left behind, because the package copies
+/// the listings of the package from the same folder.
 fn package_catalog(
     root: &Path,
     catalog: Vec<Function>,
@@ -614,8 +615,8 @@ serde = { version = \"1\", features = [\"std\"] }
         assert_eq!(packaged_manifest(manifest), published);
     }
 
-    /// The command refuses a package above the size limit and accepts a package of the limit, because
-    /// crates.io refuses a package above 10 MiB.
+    /// The command refuses a package above the size limit and accepts a package of the
+    /// limit, because crates.io refuses a package above 10 MiB.
     #[test]
     fn a_package_above_the_size_limit_stops_the_command() {
         within_limit(MAX_PACKAGE_BYTES).expect("a package of the limit is a package of the size");
@@ -706,8 +707,8 @@ serde = { version = \"1\", features = [\"std\"] }
     }
 
     /// `held_files` returns the stem of every listing file that a run of `cargo xtask gen` writes
-    /// into the folder of `feature_set`: one file per kept listing whose form the feature set runs
-    /// with a listing of its own.
+    /// into the folder of `feature_set`: one file per kept listing whose form the feature set
+    /// runs with a listing built at the feature set.
     fn held_files(functions: &[Function], feature_set: &'static FeatureSet) -> Vec<String> {
         let mut stems = Vec::new();
         for function in functions {
@@ -930,12 +931,12 @@ serde = { version = \"1\", features = [\"std\"] }
     /// reports, rather than a build that never saw the file.
     ///
     /// Both targets only build. The packaged manifest names no crate of the repository, so the
-    /// package holds no dev-dependency and no test target of its own; the tests of the repository
-    /// cover the whole catalogue, which holds the top-k, merge and multi sorts and the listings of
-    /// the two feature sets of the 16-bit float compare, none of which a package carries (design
-    /// decision D25). What the test checks is what a package really carries: the listings of the
-    /// package assemble, the bindings of the package compile, and the library of the package links
-    /// against the assembled code of both instruction sets.
+    /// package holds no dev-dependency and no test target; the tests of the repository cover the
+    /// whole catalogue, which holds the top-k, merge and multi sorts and the listings of the two
+    /// feature sets of the 16-bit float compare, none of which a package carries (design decision
+    /// D25). What the test checks is what a package really carries: the listings of the package
+    /// assemble, the bindings of the package compile, and the library of the package links against
+    /// the assembled code of both instruction sets.
     #[test]
     #[ignore = "builds the package once per target, so cargo test leaves it out"]
     fn the_packaged_copies_of_the_listings_assemble_and_run() {
@@ -968,8 +969,8 @@ serde = { version = \"1\", features = [\"std\"] }
         .expect("the packaged listings assemble and run");
     }
 
-    /// `build` cleans the package and builds its library for `target`, which is what makes the
-    /// build read the copies that `stage` wrote again.
+    /// `build` cleans the package and builds the library of the package for `target`, which
+    /// is what makes the build read the copies that `stage` wrote again.
     fn build(root: &Path, target_dir: &str, target: &str) -> Result<(), String> {
         let target = format!("--target={target}");
         cargo(root, "clean", &[target_dir.to_string(), target.clone()])?;

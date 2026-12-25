@@ -1,11 +1,10 @@
-//! The carried apply of design decision D18: a network run on keys and on a
-//! second vector that moves exactly as the keys move. The checks are the ones
-//! D18 names. The keys are what the plain apply leaves them. Each carried value
-//! travels with its own key, which the indices show. The inputs are the ones
-//! that show equal keys most often: every input of 0s and 1s up to 16 keys,
-//! random input with many equal keys, random input without equal keys, and the
-//! edge values of `f32` mapped as D3 does. A decision made at each position of
-//! a pair separately must fail what the rule of D18 keeps.
+//! The carried apply of design decision D18: a network run on keys and on a second vector that
+//! moves exactly as the keys move. The checks are the ones D18 names. The keys come out as the
+//! plain apply leaves the keys. Each carried value travels with the key beside the value, which the
+//! indices show. The inputs are the cases that show equal keys most often: every input of 0s and 1s
+//! up to 16 keys, random input with many equal keys, random input without equal keys, and the edge
+//! values of `f32` mapped as D3 does. A decision made at each position of a pair separately must
+//! fail what the rule of D18 keeps.
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
@@ -53,7 +52,7 @@ fn networks() -> Vec<(String, Network)> {
 }
 
 /// `crafted` returns the inputs of `length` keys that put equal keys where a
-/// compare can least afford to move one of them wrongly.
+/// compare can least afford to move one of the keys wrongly.
 fn crafted(length: usize) -> [(&'static str, Vec<u32>); 6] {
     let keys = |key: fn(usize, usize) -> usize| -> Vec<u32> {
         (0..length).map(|at| key(at, length) as u32).collect()
@@ -74,9 +73,9 @@ fn crafted(length: usize) -> [(&'static str, Vec<u32>); 6] {
     ]
 }
 
-/// `random_cases` returns two random inputs of `length` keys: keys drawn from the few values
-/// of `Element::small`, where equal keys are the rule, and keys of the whole range, no two of
-/// them equal.
+/// `random_cases` returns two random inputs of `length` keys: keys drawn from the
+/// few values of `Element::small`, where equal keys are the rule, and keys of the
+/// whole range, with no two keys equal.
 fn random_cases(rng: &mut Rng, length: usize) -> [(&'static str, Vec<u32>); 2] {
     let equal = (0..length).map(|_| u32::small(rng)).collect();
     let mut drawn = BTreeSet::new();
@@ -94,10 +93,10 @@ fn zero_one(number: u64, length: usize) -> Vec<u32> {
     (0..length).map(|at| ((number >> at) & 1) as u32).collect()
 }
 
-/// `plain_apply` returns `input` as the plain `Network::apply` leaves it in
-/// `order`. The plain apply runs the ascending order, so a descending run is
-/// the same compares over keys read the other way round, which is what
-/// `Reverse` makes of them.
+/// `plain_apply` returns `input` as the plain `Network::apply` leaves the input in
+/// `order`. The plain apply runs the ascending order, so a descending run uses the
+/// compares over keys read the other way round, which is what `Reverse` makes of
+/// the keys.
 fn plain_apply<K: Ord + Copy>(network: &Network, input: &[K], order: Order) -> Vec<K> {
     match order {
         Order::Ascending => {
@@ -166,9 +165,8 @@ fn every_network_carries_each_index_with_its_own_key() {
 }
 
 /// An input of 0s and 1s shows equal keys more than any other shape: 16
-/// positions hold two values between them, so most compares of a layer hold two
-/// equal keys, which is where the rule of design decision D18 and a decision made
-/// per position come apart.
+/// positions hold two values, so most compares of a layer hold two equal keys, which
+/// is where the rule of design decision D18 and a decision made per position come apart.
 #[test]
 fn every_zero_one_input_up_to_sixteen_keys_carries_each_index_with_its_own_key() {
     for (name, network) in networks() {
@@ -207,8 +205,8 @@ fn the_edge_values_of_f32_mapped_to_their_sorting_keys_carry_their_own_bits() {
 }
 
 /// The rule of design decision D18 moves nothing when the two keys are equal. The wrong rule of
-/// [`per_position`] copies the lower carried value over the upper one, and so loses a carried value on
-/// every input of 0s and 1s of a network of 16 keys.
+/// [`per_position`] copies the lower carried value over the upper one, and so loses a carried value
+/// on every input of 0s and 1s of a network of 16 keys.
 #[test]
 fn a_decision_made_at_each_position_of_a_pair_separately_loses_a_carried_value() {
     let one = Network::new(2, vec![vec![pair(0, 1)]]).expect("one compare");

@@ -1,37 +1,37 @@
 //! `cargo xtask search` times the candidate listings of every form that the library
 //! calls, and writes the winners into the search file of the processor,
-//! `search/<processor>.csv` (design decision D22). `cargo xtask gen` reads those
-//! files and times nothing itself, so the two commands split the work between the
-//! machine that models the candidates and the machine that times them.
+//! `search/<processor>.csv` (design decision D22). `cargo xtask gen` reads the search
+//! files and times nothing, so the two commands split the work between the machine
+//! that models the candidates and the machine that times the candidates.
 //!
 //! A candidate of the search is a candidate network times an ordering method
 //! ([`crate::generation::Method`]), and the run times one row per function, per CPU
-//! feature set and per form, because each form — aligned, pointer, multi and parts —
-//! keeps a winner of its own.
+//! feature set and per form, because every form (aligned, pointer, multi and parts)
+//! keeps a separate winner.
 //!
-//! The run is incremental. A row is timed when the file holds no timing of it or a
-//! timing of other listings, and is left alone otherwise, so a run after a change to
-//! one function times that function again and keeps the rows of every other.
+//! The run is incremental. A row is timed when the file holds no timing of the row or
+//! a timing of other listings, and is left alone otherwise, so a run after a change to
+//! one function times that function again and keeps the rows of every other function.
 //! [`--all`](Args::all) times every row again, and [`--filter`](Args::filter) narrows
 //! the run to the functions whose symbol matches a regular expression.
 //!
 //! The run times in batches. One run of the timing program times the rows of one
 //! [`Batch`], and the search file is written when a batch ends, so a run of the whole
 //! catalog holds many programs of a few hundred rows each instead of one program that
-//! outlives the time a program may take, and a stopped run keeps the rows it timed.
-//! [`--dry-run`](Args::dry_run) builds the timing program around the candidates of a
-//! batch and prints the rows the batch would time without timing them.
+//! outlives the time a program may take, and a stopped run keeps the rows that the run
+//! timed. [`--dry-run`](Args::dry_run) builds the timing program around the candidates
+//! of a batch and prints the rows the batch would time without timing the rows.
 //!
-//! The lowering of the candidates is the one that `cargo xtask gen` runs, with its
-//! tools, its flags and its cache: the fingerprint in the file has to be the
+//! The lowering of the candidates is the lowering that `cargo xtask gen` runs, with the
+//! tools, the flags and the cache of `gen`: the fingerprint in the file has to be the
 //! fingerprint of the listings that `gen` writes, or the file would promise a timing
 //! of listings that no run ever made.
 //!
 //! The run times the families that the drop-in sorters of design decision D21 call:
-//! the value sorts of design decision D6 and the key-value sorts of design decision D18.
-//! A listing of another family takes arrays of a caller besides the values it sorts, such
-//! as the answer array of a top-k sort, and no harness of the timing program calls such
-//! a listing.
+//! the value sorts of design decision D6 and the key-value sorts of design decision
+//! D18. A listing of another family takes arrays of a caller besides the values that
+//! the listing sorts, such as the answer array of a top-k sort, and no harness of the
+//! timing program calls such a listing.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -53,8 +53,8 @@ pub(crate) struct Args {
     #[arg(long, value_name = "REGEX")]
     filter: Option<String>,
     /// Print nothing of the work itself: no progress line and no summary of the
-    /// timing. Warnings and errors still print, because they ask something of the
-    /// reader.
+    /// timing. Warnings and errors still print, because a warning or an error asks
+    /// something of the reader.
     #[arg(long, short)]
     quiet: bool,
     /// The cache of the toolchain results.
@@ -62,30 +62,31 @@ pub(crate) struct Args {
     cache: CacheOptions,
     /// Run the timing program on the logical processor CORE, instead of on the core
     /// that the benchmark pins to. A machine that runs several benchmarks at once
-    /// keeps two of them off one processor that way.
+    /// keeps two benchmarks off one processor that way.
     #[arg(long, value_name = "CORE")]
     core: Option<u32>,
-    /// Print the rows every batch would time and time none of them. The run lowers the
+    /// Print the rows that every batch would time and time no row. The run lowers the
     /// candidates, writes the candidate listings beside the pair that `cargo xtask gen`
-    /// keeps empty, and builds the timing program around them, so the answer says whether
-    /// the candidates of the run assemble. The search file keeps its bytes.
+    /// keeps empty, and builds the timing program around the listings, so the answer
+    /// says whether the candidates of the run assemble. The bytes of the search file
+    /// stay unchanged.
     #[arg(long)]
     dry_run: bool,
     /// The folder of the LLVM and MLIR toolchain, shared with every command that
-    /// runs a tool of it.
+    /// runs a tool of the toolchain.
     #[command(flatten)]
     llvm: crate::cli::LlvmRoot,
 }
 
 /// The listings that one run of the timing program times. A timed listing costs about
-/// 1.4 s on the processor of `search/xeon-w5-2455x.csv`, so 400 of them fill about
+/// 1.4 s on the processor of `search/xeon-w5-2455x.csv`, so 400 listings fill about
 /// 9 min: a quarter of the 30 min after which [`crate::bench::run_pinned`] stops a
 /// program that has not finished. The count is of listings rather than of rows of
 /// candidates, because a listing of an ordering method at one start is one function of
-/// the assembly, and the three starts of one listing are three of them
-/// ([`crate::listing::Align`]). A run of the whole catalog ends its timing program
-/// many times over instead of once, and the rows timed so far stand in the search file
-/// when a later batch runs too long.
+/// the assembly, and the three starts of one listing are three functions
+/// ([`crate::listing::Align`]). A run of the whole catalog ends the timing program of
+/// the run many times over instead of once, and the rows timed so far stand in the
+/// search file when a later batch runs too long.
 const ROWS_PER_BATCH: usize = 400;
 
 /// The rows of candidates that one run of the timing program times: the rows of whole
@@ -95,22 +96,22 @@ struct Batch<'a> {
     symbols: Vec<&'a str>,
     /// The rows the run hands the timing program, in the order of the catalog.
     rows: Vec<TimingRow<'a>>,
-    /// The listings the timing program assembles for those rows: the three asks of every
-    /// listing of every candidate of every form of the batch, which is what the limit of
-    /// [`ROWS_PER_BATCH`] counts, because a listing of an ask is one function of the
-    /// assembly the program builds.
+    /// The listings the timing program assembles for the rows of the batch: the three
+    /// asks of every listing of every candidate of every form of the batch, which is
+    /// what the limit of [`ROWS_PER_BATCH`] counts, because a listing of an ask is one
+    /// function of the assembly the program builds.
     asked: usize,
 }
 
-/// `batches` groups `to_time` into the batches the run times. The rows of one function stand
-/// together in the list, because [`crate::generation::lower_candidates`] answers in the
-/// order of the functions, and a batch takes a whole function while it has room: the timing
-/// program reads every listing of one function, feature set and form in one answer
-/// ([`crate::dynamic::parse`]), and the progress line of the run names the functions a batch
-/// holds. A function wider than `limit` has a batch of its own. The room of a batch counts
-/// the listings the timing program assembles, which are the three asks of every listing of
-/// every candidate of every form of a row ([`FeatureSetBuild::timed_rows`]), not the rows
-/// themselves.
+/// `batches` groups `to_time` into the batches the run times. The rows of one function
+/// stand together in the list, because [`crate::generation::lower_candidates`] answers
+/// in the order of the functions, and a batch takes a whole function while the batch has
+/// room: the timing program reads every listing of one function, feature set and form in
+/// one answer (`crate::dynamic::parse`), and the progress line of the run names the
+/// functions a batch holds. A function wider than `limit` stands in a batch alone. The
+/// room of a batch counts the listings the timing program assembles, which are the three
+/// asks of every listing of every candidate of every form of a row
+/// ([`crate::generation::FeatureSetBuild::timed_rows`]), not the rows themselves.
 fn batches<'a>(to_time: &[TimingRow<'a>], limit: usize) -> Vec<Batch<'a>> {
     let mut plan: Vec<Batch<'a>> = Vec::new();
     for run in to_time.chunk_by(|(a, ..), (b, ..)| a.symbol == b.symbol) {
@@ -137,8 +138,8 @@ fn batches<'a>(to_time: &[TimingRow<'a>], limit: usize) -> Vec<Batch<'a>> {
 
 /// `candidate_rows` returns one row per function, feature set and form of `builds`, without
 /// the forms that hold a single candidate: such a form has no winner to choose, so the run
-/// that times it would decide nothing, and `cargo xtask gen` keeps the choice of the model
-/// for it (design decision D22).
+/// that times the form would decide nothing, and `cargo xtask gen` keeps the choice of
+/// the model for the form (design decision D22).
 fn candidate_rows<'a>(
     functions: &'a [catalog::Function],
     builds: &'a [Vec<generation::FeatureSetBuild<'a>>],
@@ -157,12 +158,13 @@ fn candidate_rows<'a>(
         .collect()
 }
 
-/// `timed_family` tells whether the search times the candidates of `family`, which is the
-/// question whether a drop-in sorter of design decision D21 calls a listing of it. The
-/// value sorts reach `sort` and `sort_unstable`, and the key-value sorts reach `sort_kv`
-/// and `sort_kv_unstable` (`crates/sort-functions/sortnet-mlir/src`). No library code calls
-/// a listing of the stable key-value family, the top-k families or the merge family: only
-/// a test calls those, so a timing of them would decide nothing that the library ships.
+/// `timed_family` tells whether the search times the candidates of `family`, which is
+/// the question whether a drop-in sorter of design decision D21 calls a listing of the
+/// family. The value sorts reach `sort` and `sort_unstable`, and the key-value sorts
+/// reach `sort_kv` and `sort_kv_unstable` (`crates/sort-functions/sortnet-mlir/src`). No
+/// library code calls a listing of the stable key-value family, the top-k families or the
+/// merge family: only a test calls the listings of such a family, so a timing of the
+/// listings would decide nothing that the library ships.
 fn timed_family(family: catalog::Kind) -> bool {
     match family {
         catalog::Kind::Sort | catalog::Kind::KeyValue => true,
@@ -175,12 +177,12 @@ fn timed_family(family: catalog::Kind) -> bool {
 }
 
 /// `run` lowers the candidates of every value sort and every key-value sort of the
-/// catalog, or of the functions that `--filter` names, and times those of them that the
-/// search file of this processor does not already hold for the listings of today. The
-/// rows that the run does not time keep their bytes, and the rows it times take the
-/// winner of the timing, which [`select::timed_choice`] picks against the choice of the
-/// model. The run times one [`Batch`] of functions per run of the timing program and
-/// writes the search file when a batch ends.
+/// catalog, or of the functions that `--filter` names, and times the candidates that the
+/// search file of the processor does not already hold for the listings of today. The rows
+/// that the run does not time keep the bytes of the rows, and the rows that the run times
+/// take the winner of the timing, which [`select::timed_choice`] picks against the choice
+/// of the model. The run times one [`Batch`] of functions per run of the timing program
+/// and writes the search file when a batch ends.
 pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     let say = |text: String| {
         if !args.quiet {
@@ -195,18 +197,18 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
             return Err(format!("the symbol of no function matches {text}"));
         }
     }
-    // The listings of a family whose code this processor cannot run stay out of the
-    // lowering, and so does every family whose listing no harness of the timing program
-    // calls.
+    // The listings of a family whose code the processor of the machine cannot run stay
+    // out of the lowering, and so does every family whose listing no harness of the
+    // timing program calls.
     let only: Vec<&'static FeatureSet> = FEATURE_SETS
         .iter()
         .filter(|feature_set| feature_set.arch.timed_here())
         .collect();
     if only.is_empty() {
         // The timing program assembles the candidates with `global_asm!`, so a machine of
-        // another processor builds the program with no candidate in it. A warning goes to
-        // standard error and survives --quiet: a reader who asked for a timing has to
-        // learn that this machine cannot make one.
+        // another processor builds the program with no candidate inside. A warning goes
+        // to standard error and survives --quiet: a reader who asked for a timing has to
+        // learn that the machine of the run cannot make a timing.
         anstream::eprintln!(
             "warning: the timing program of crates/tools/sortnet-select runs the listings of \
              this processor alone, and none of the candidate listings of the run is code of \
@@ -228,8 +230,8 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     }
     let relative = select::search_file(&bench::cpu_name()?);
     let (toolchain, sortnet_opt) = generation::tools(root, args.llvm.llvm_root.as_deref())?;
-    // The GPU stages run nowhere here, so the CUDA toolkit is no part of the keys of
-    // this run's cache, as the run that writes them leaves them to `cargo xtask gen`.
+    // The GPU stages run nowhere here, so the CUDA toolkit is no part of the keys of the cache:
+    // `cargo xtask gen` alone runs the GPU stages.
     let cache = args.cache.open(&toolchain, &sortnet_opt, None, None);
     let tools = Tools {
         toolchain: &toolchain,
@@ -294,7 +296,7 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
         let times = with_candidates(root, &batch.rows, timing)?;
         changed += keep_rows(batch, times, &mut fresh);
         // The file is written when a batch ends, so a run that a reader stops or that
-        // the limit of a run stops keeps every row it timed.
+        // the limit of a run stops keeps every row that the run timed.
         let merged = select::merge_timings(&text, &fresh)?;
         crate::files::write_file(&merged, &root.join(&relative))?;
     }
@@ -320,10 +322,10 @@ pub(crate) fn run(root: &Path, args: &Args) -> Result<(), String> {
     Ok(())
 }
 
-/// `batch_line` returns the sentence a run prints before it times a batch: which batch of
-/// how many the run times, the functions of the batch, the rows of candidates the batch
-/// hands the timing program, and the listings of those rows that the program assembles and
-/// times.
+/// `batch_line` returns the sentence a run prints before the run times a batch: which
+/// batch of how many the run times, the functions of the batch, the rows of candidates
+/// the batch hands the timing program, and the listings of the rows that the program
+/// assembles and times.
 fn batch_line(number: usize, of: usize, batch: &Batch<'_>) -> String {
     let first = batch.symbols.first().copied().unwrap_or_default();
     let functions = match batch.symbols.len() {
@@ -339,7 +341,7 @@ fn batch_line(number: usize, of: usize, batch: &Batch<'_>) -> String {
     )
 }
 
-/// `keep_rows` adds the timed rows of `batch` to `fresh` and returns how many of them keep
+/// `keep_rows` adds the timed rows of `batch` to `fresh` and returns how many rows keep
 /// another listing than the one the counts of [`crate::cost`] pick for the row.
 fn keep_rows(
     batch: &Batch<'_>,
@@ -439,8 +441,8 @@ mod tests {
     }
 
     /// A batch is timed by one run of the timing program, so every function of a batch
-    /// stands in that batch alone: none of its rows moves to another program, no row is
-    /// lost or repeated, and the rows keep the order of the catalog.
+    /// stands in that batch alone: none of the rows of the function moves to another
+    /// program, no row is lost or repeated, and the rows keep the order of the catalog.
     #[test]
     fn every_function_of_a_batch_is_timed_by_one_program() {
         let family = crate::fixtures::sorts();
@@ -514,9 +516,9 @@ mod tests {
         }
     }
 
-    /// The timing program reads every listing of one function, feature set and form in one
-    /// answer, so a function with more listings than a batch may hold has a batch of its own
-    /// rather than listings spread over two programs.
+    /// The timing program reads every listing of one function, feature set and form in
+    /// one answer, so a function with more listings than a batch may hold stands in a
+    /// batch alone rather than spread over two programs.
     #[test]
     fn a_function_wider_than_a_batch_has_a_batch_of_its_own() {
         let wide = crate::fixtures::sorts()
@@ -548,10 +550,10 @@ mod tests {
         );
     }
 
-    /// A drop-in sorter of design decision D21 calls the listings of the key-value family of
-    /// design decision D18, so the search times that family: a key-value function of the
-    /// catalog answers a row of candidates at every feature set it stands at, which is what
-    /// the timing program assembles and times.
+    /// A drop-in sorter of design decision D21 calls the listings of the key-value family
+    /// of design decision D18, so the search times that family: a key-value function of
+    /// the catalog answers a row of candidates at every feature set where the function
+    /// stands, which is what the timing program assembles and times.
     #[test]
     fn a_key_value_function_yields_candidates() {
         let function = crate::fixtures::key_values()

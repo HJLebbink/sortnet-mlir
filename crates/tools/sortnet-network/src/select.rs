@@ -1,23 +1,22 @@
-//! Selecting the largest values of a matrix of registers, without ordering
-//! them.
+//! The selector chooses the largest values of a matrix of registers, in any order.
 //!
 //! The construction states what the rounds prove through [`Selector`], the way
 //! `SortingNetwork::matrix` does through `GroupSorter`: every merge round is
-//! proved on the two candidates it joins before the network takes it, so the
-//! result carries the promise of a `SelectionNetwork` at any size, with no
-//! check of all the 0/1 inputs, which is out of reach above 32 positions.
+//! proved on the two candidates of the round before the network takes the round,
+//! so the result carries the promise of a `SelectionNetwork` at any size, with no
+//! check of all the 0/1 inputs. The check is out of reach above 32 positions.
 //!
 //! A candidate is a set of channels that holds the largest values of the
-//! positions it draws from. The construction starts with one candidate per
+//! positions that the candidate draws from. The construction starts with one candidate per
 //! block of lanes of a register and joins candidates two at a time until one
-//! is left, and that one is the network's output.
+//! candidate is left, and the candidate is the network's output.
 //!
-//! A compare-exchange sends the smaller value to the lower of its two
+//! A compare-exchange sends the smaller value to the lower of the two
 //! positions, so a merge can only keep the larger half of two candidates when
-//! the whole lower candidate sits below the whole higher one. That is why the
-//! candidates of one merge are always two blocks of neighbouring lanes of the
-//! same register, or two registers: a register's positions follow each other,
-//! and one register's positions all lie below those of the next one.
+//! the whole lower candidate sits below the whole higher candidate. That is why
+//! the candidates of one merge are always two blocks of neighbouring lanes of
+//! one register, or two registers: a register's positions follow each other,
+//! and one register's positions all lie below the positions of the next register.
 
 use std::num::NonZeroU16;
 
@@ -29,10 +28,10 @@ use crate::network::{Network, Pair, pairs_of};
 
 impl SortingNetwork {
     /// `selection` returns a network that moves the `top` largest values of
-    /// `registers × lanes` positions onto its output channels, in any order,
-    /// and leaves the other values wherever the compares put them. `top` is
-    /// the input count of `self`, which must sort each group of `top`
-    /// positions it is given, the way `data/sort-008.txt` sorts eight.
+    /// `registers × lanes` positions onto the output channels of the network,
+    /// in any order, and leaves the other values wherever the compares put the values.
+    /// `top` is the input count of `self`, and `self` must sort each group of `top`
+    /// positions, the way `data/sort-008.txt` sorts eight.
     ///
     /// Position `r * lanes + l` is lane `l` of register `r`, the convention of
     /// [`SortingNetwork::matrix`]. The output channels are the `top` highest
@@ -41,24 +40,24 @@ impl SortingNetwork {
     ///
     /// The construction is:
     ///
-    /// 1. `self` sorts each block of `top` lanes of each register. Its compares
-    ///    are between the lanes of one register, and every register holds the
+    /// 1. `self` sorts each block of `top` lanes of each register. The compares of
+    ///    `self` are between the lanes of one register, and every register holds the
     ///    same block pattern.
     /// 2. Two sorted candidates of the same register are joined by comparing
     ///    channel `i` of the lower one with channel `top - 1 - i` of the
     ///    higher one. The maxima are the larger half, a bitonic sequence, which
     ///    `log2(top)` layers of `top / 2` compares each sort again.
-    /// 3. The candidates of two registers are joined the same way, half of them
-    ///    at a time, until one register holds the `top` largest values of them
-    ///    all.
-    /// 4. The last join needs no sort after it, because the values may come out
+    /// 3. The candidates of two registers are joined by the comparison of step 2,
+    ///    half of the candidates at a time, until one register holds the `top`
+    ///    largest values of the candidates.
+    /// 4. The last join needs no following sort, because the values may come out
     ///    in any order.
     ///
-    /// It fails when `top`, the number of registers or of lanes is not a power
-    /// of two, when one register holds fewer lanes than `top`, or when the
-    /// total input count does not fit in 16 bits. A round that does not keep
-    /// the larger half of its two candidates fails with the input that shows
-    /// it, and never becomes part of the result.
+    /// `selection` fails when `top`, the number of registers or of lanes is not a
+    /// power of two, when one register holds fewer lanes than `top`, or when the
+    /// total input count does not fit in 16 bits. A round that does not keep the
+    /// larger half of the two candidates fails with the input that shows the loss,
+    /// and never becomes part of the result.
     pub fn selection(
         &self,
         registers: NonZeroU16,
@@ -115,10 +114,10 @@ struct Selector {
 }
 
 impl Selector {
-    /// `columns` returns the selector whose network places one copy of `sorter` on each
-    /// block, as [`GroupSorter::columns`] places the copies: each block comes out sorted,
-    /// and every position of a block may hold one of its largest values. `columns` fails
-    /// where [`GroupSorter::columns`] fails.
+    /// `columns` returns the selector whose network places one copy of `sorter` on
+    /// each block, as [`GroupSorter::columns`] places the copies: each block comes
+    /// out sorted, and every position of a block may hold one of the largest values
+    /// of the block. `columns` fails where [`GroupSorter::columns`] fails.
     fn columns(sorter: &SortingNetwork, blocks: Vec<Vec<u16>>) -> Result<Selector, NetworkError> {
         let (network, candidates) = GroupSorter::columns(sorter, blocks)?.into_parts();
         Ok(Selector {
@@ -154,17 +153,18 @@ impl Selector {
 
     /// `merge_round` proves `layers` on every two neighbouring candidates and appends `layers`.
     /// The construction calls `merge_round` through `merge`, which builds the layers. A test hands
-    /// over other layers, to check that the proof rejects such layers. The surviving candidate takes
-    /// the channels of the higher one, whose positions all lie above the lower one's, so every
-    /// maximum lands in the channels.
+    /// over other layers, to check that the proof rejects such layers. The surviving candidate
+    /// takes the channels of the higher one, whose positions all lie above the lower one's, so
+    /// every maximum lands in the channels.
     ///
     /// Every compare of the round that touches a pair of candidates must keep both
     /// positions inside the pair, which is what makes the pairs independent of each other.
     /// Then the higher candidate must hold as many 1s as the two sorted runs allow, for every
     /// input of 0s and 1s whose two runs are ascending.
     ///
-    /// `merge_round` fails when the count of candidates is odd, when a pair does not keep the larger
-    /// half, with the input that shows the loss, or when a layer breaks a rule of the network shape.
+    /// `merge_round` fails when the count of candidates is odd, when a pair does not keep the
+    /// larger half, with the input that shows the loss, or when a layer breaks a rule of the
+    /// network shape.
     fn merge_round(
         &mut self,
         layers: Vec<Vec<Pair>>,
@@ -187,9 +187,9 @@ impl Selector {
         Ok(())
     }
 
-    /// `into_selection_network` returns the network with its promise, which it
-    /// holds once one candidate is left to cover every position. It fails while
-    /// candidates are left.
+    /// `into_selection_network` returns the network as a `SelectionNetwork` once one
+    /// candidate is left to cover every position. `into_selection_network` fails
+    /// while candidates are left.
     fn into_selection_network(self) -> Result<SelectionNetwork, NetworkError> {
         match <[Vec<u16>; 1]>::try_from(self.candidates) {
             Ok([outputs]) => Ok(SelectionNetwork::trusted(self.network, outputs)),
@@ -201,15 +201,15 @@ impl Selector {
     }
 }
 
-/// `prove_round` checks one merge round on one pair of candidates. It assumes
-/// each candidate's channels hold an ascending run of 0s and 1s, which is what
-/// the construction guarantees before the round, and checks that the higher
-/// candidate's channels hold as many 1s as the two runs together allow. With
-/// `sort_after` they must also come out in ascending order, which is what the
-/// next round assumes.
+/// `prove_round` checks one merge round on one pair of candidates. `prove_round`
+/// assumes each candidate's channels hold an ascending run of 0s and 1s, which
+/// the construction guarantees before the round. `prove_round` checks that the
+/// higher candidate's channels hold as many 1s as the two runs together allow.
+/// With `sort_after`, the channels must also come out in ascending order, which
+/// the next round assumes.
 ///
 /// A compare of the round that reaches out of the pair makes the round depend on
-/// values the proof knows nothing about, so it fails too.
+/// values the proof knows nothing about, so `prove_round` fails too.
 fn prove_round(
     compares: &[Pair],
     inputs: usize,
@@ -223,7 +223,7 @@ fn prove_round(
     let mut values = vec![false; inputs];
     for lower_ones in 0..=top {
         for higher_ones in 0..=top {
-            // The compares write to the channels they read, so both runs are
+            // The compares write to the channels that the compares read, so both runs are
             // set again for every pair of counts.
             set_sorted_run(&mut values, lower, lower_ones);
             set_sorted_run(&mut values, higher, higher_ones);
@@ -250,8 +250,8 @@ fn prove_round(
 }
 
 /// `channels` returns `outputs` checked to be a non-empty set of distinct
-/// positions below `inputs`, in ascending order. It is how the reader of a file
-/// and a proof both validate channels that a caller handed in.
+/// positions below `inputs`, in ascending order. `channels` is how the reader of
+/// a file and a proof both validate channels that a caller handed in.
 pub(crate) fn channels(outputs: Vec<u16>, inputs: u16) -> Result<Vec<u16>, CheckError> {
     let ascending = outputs.is_sorted_by(|a, b| a < b);
     if ascending && outputs.last().is_some_and(|&last| last < inputs) {
@@ -262,12 +262,13 @@ pub(crate) fn channels(outputs: Vec<u16>, inputs: u16) -> Result<Vec<u16>, Check
 }
 
 /// `needs` returns what the compares of each layer of `network` still have to
-/// deliver to the layers after it and to the `outputs` channels.
+/// deliver to the layers after the layer and to the `outputs` channels.
 ///
-/// It walks the layers backwards with one set of positions: those whose value
-/// something still reads. A layer decides its own answer while that set still
-/// describes the layers after it, and then adds the positions its own pairs
-/// consume, because a compare reads both of them.
+/// `needs` walks the layers backwards with one set of positions: the positions
+/// whose values later compares and channels still read. For each layer, `needs`
+/// computes the answer while the set describes the layers after the layer. `needs`
+/// then adds the positions of the pairs of the layer, because a compare reads both
+/// positions of the pair.
 pub(crate) fn needs(network: &Network, outputs: &[u16]) -> Vec<Needs> {
     let mut read = vec![false; usize::from(network.inputs())];
     for &channel in outputs {
@@ -276,8 +277,8 @@ pub(crate) fn needs(network: &Network, outputs: &[u16]) -> Vec<Needs> {
     let mut answer = Vec::with_capacity(network.layers().len());
     for layer in network.layers().iter().rev() {
         // What the layer writes: the value at the lower position of a pair, and
-        // the value at its upper position. Where nothing reads one of the two
-        // for any pair of the layer, a lowering may leave that position behind.
+        // the value at the upper position of the pair. Where nothing reads one of the two
+        // positions for any pair of the layer, a lowering may leave the position behind.
         let mut lower = false;
         let mut upper = false;
         for pair in layer.pairs() {
@@ -285,9 +286,9 @@ pub(crate) fn needs(network: &Network, outputs: &[u16]) -> Vec<Needs> {
             upper |= read[usize::from(pair.hi())];
         }
         answer.push(match (lower, upper) {
-            // A layer nothing reads is not part of a selection: it is a network
-            // that was cut short. It reports `Both`, which asks for the ordinary
-            // lowering and is always correct.
+            // A layer that nothing reads is not part of a selection: the network misses the
+            // later layers. `needs` reports `Both`, which asks for the ordinary lowering and is
+            // always correct.
             (true, true) | (false, false) => Needs::Both,
             (false, true) => Needs::Upper,
             (true, false) => Needs::Lower,
@@ -302,15 +303,15 @@ pub(crate) fn needs(network: &Network, outputs: &[u16]) -> Vec<Needs> {
 }
 
 /// `every_zero_one` tests every input of 0s and 1s of `network`, which by the
-/// zero-one principle proves that its `channels` hold the largest values: a
-/// network moves the largest values onto its channels for every input exactly
-/// when, for every input of 0s and 1s, those channels hold as many 1s as
-/// possible, the smaller of their own count and the number of 1s in the input.
-/// It fails with a counter example, or when the network has more than
-/// [`check::MAX_PROOF_INPUTS`] inputs.
+/// zero-one principle proves that the `channels` hold the largest values: a
+/// network moves the largest values onto the channels for every input exactly
+/// when, for every input of 0s and 1s, the channels hold as many 1s as
+/// possible, the smaller of the channel count and the number of 1s in the input.
+/// `every_zero_one` fails with a counter example, or when the network has more
+/// than [`check::MAX_PROOF_INPUTS`] inputs.
 ///
-/// It assumes `channels` holds distinct positions below the input count, which
-/// [`channels`] checks.
+/// `every_zero_one` assumes `channels` holds distinct positions below the input
+/// count, which [`channels`] checks.
 pub(crate) fn every_zero_one(network: &Network, channels: &[u16]) -> Result<(), CheckError> {
     let inputs = usize::from(network.inputs());
     check::proof_width(network.inputs())?;
@@ -493,10 +494,10 @@ mod tests {
     }
 
     /// A join sends the larger half of two candidates to the channels of the
-    /// higher one, so nothing reads what the join leaves at the lower position of
-    /// its pairs: the layer needs only its upper positions. The sort that follows
-    /// a join reads both positions of its pairs, because the next round takes the
-    /// candidate as a sorted run.
+    /// higher candidate, so nothing reads what the join leaves at the lower position
+    /// of the pairs of the join: the layer needs only the upper positions of the join.
+    /// The sort that follows a join needs both positions of the pairs of the sort,
+    /// because the next round takes the candidate as a sorted run.
     #[test]
     fn a_join_needs_its_upper_positions_and_a_sort_needs_both() {
         let selection = pair_sorter()
@@ -506,12 +507,11 @@ mod tests {
         assert_eq!(selection.needs(), [both, upper, both, upper, both, upper]);
     }
 
-    /// What a layer that needs only its upper positions promises: overwriting
-    /// what it left at the lower positions of its pairs, with either value,
-    /// cannot change its channels' count of 1s. It is the invariant a lowering
-    /// relies on when it skips the minimum of such a layer (design decision D26),
-    /// so it is checked on every input of 0s and 1s, for every layer the query
-    /// calls one-sided.
+    /// `the_lower_positions_of_a_one_sided_layer_hold_nothing_the_channels_read`
+    /// checks that overwriting the lower positions of a one-sided layer with either
+    /// value cannot change the count of 1s in the channels. A lowering relies on the
+    /// invariant when the lowering skips the minimum of such a layer (design decision
+    /// D26). The test checks every input of 0s and 1s, for every one-sided layer.
     #[test]
     fn the_lower_positions_of_a_one_sided_layer_hold_nothing_the_channels_read() {
         let selection = pair_sorter()

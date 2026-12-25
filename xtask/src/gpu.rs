@@ -15,11 +15,10 @@
 //! 3. The kernel lifted to module scope, which [`unwrap_kernel`] explains.
 //! 4. `mlir-translate --mlir-to-llvmir`.
 //! 5. `llc -mtriple=nvptx64-nvidia-cuda -mcpu=sm_75`: the PTX. Design decision D12
-//!    fixes the GPU, and with it the architecture.
-//! 6. `ptxas -arch=sm_75 -v` and `cuobjdump -sass`: what the kernel costs. These
-//!    two need the CUDA toolkit. A machine without it, a CI runner among them,
-//!    still gets every CPU listing and every PTX file: this step is skipped,
-//!    one warning is printed, and no count table is written.
+//!    fixes the GPU, and with the GPU the architecture.
+//! 6. `ptxas -arch=sm_75 -v` and `cuobjdump -sass`: what the kernel costs. Both tools need the CUDA
+//!    toolkit. A machine without the toolkit, such as a CI runner, still gets every CPU listing and
+//!    every PTX file: the step is skipped, one warning is printed, and no count table is written.
 //!
 //! What each tool writes is kept for the next run like every other stage
 //! ([`crate::cache`]), keyed on the stage, the bytes of the tool, the flags and the
@@ -39,9 +38,10 @@ use crate::toolchain::Cuda;
 
 /// The folder of the PTX files, one per kernel.
 const PTX_DIR: &str = "generated/ptx";
-/// The table of what the CUDA tools report for each kernel. It stands beside the
-/// table of the CPU listings rather than inside it, because its columns count the
-/// instructions of a GPU rather than of a vector register.
+/// The table of what the CUDA tools report for each kernel. The table stands
+/// beside the table of the CPU listings rather than inside that table, because
+/// the columns of the GPU table count the instructions of a GPU rather than of a
+/// vector register.
 pub(crate) const GPU_COUNTS_MD: &str = "generated/gpu-counts.md";
 /// The list the execution check of `crates/sort-functions/sortnet-mlir/tests/gpu.rs` includes, one
 /// line per kernel.
@@ -52,7 +52,7 @@ const TO_GPU: [&str; 1] = ["--sortnet-to-gpu"];
 
 /// The passes from the `gpu` dialect and the `scf.for` of the stage 1 to the LLVM
 /// dialect. `mlir-translate` stops at the `scf.if` of the guard and at the
-/// `cf.cond_br` that replaces it, so both reach `llvm` ops here
+/// `cf.cond_br` that replaces the `scf.if`, so both reach `llvm` ops here
 /// (`docs/research-cuda-route.md`).
 const GPU_TO_LLVM: [&str; 3] = [
     "--convert-gpu-to-nvvm",
@@ -85,14 +85,15 @@ pub(crate) struct Written {
     /// Every generated file of the family.
     pub(crate) outputs: Vec<Output>,
     /// The sentence the run prints once, for the machine that holds no CUDA
-    /// toolkit: the PTX of the family was written and its count table was not.
+    /// toolkit: the PTX of the family was written and the count table of the
+    /// family was not.
     pub(crate) warning: Option<String>,
 }
 
-/// One kernel of the family and what the tools reported for it.
+/// One kernel of the family and what the tools reported for the kernel.
 struct Kernel<'a> {
-    /// The function of the kernel, whose symbol is the name of the kernel inside the PTX and
-    /// the name of the PTX file.
+    /// The function of the kernel. The symbol of the function is the name of the
+    /// kernel inside the PTX and the name of the PTX file.
     function: &'a Function,
     /// What the CUDA tools reported, or `None` when the machine holds no toolkit.
     measures: Option<Measures>,
@@ -112,15 +113,14 @@ struct Measures {
     spills: usize,
 }
 
-/// `outputs` lowers every case the pass `--sortnet-to-gpu` answers and writes its
-/// stage files, its PTX, its row of the count table, and the list the execution
-/// check includes.
+/// `outputs` lowers every case the pass `--sortnet-to-gpu` answers and writes the stage files, the
+/// PTX and the row in the count table of each case, and the list the execution check includes.
 ///
-/// The CUDA toolkit is optional: without it the PTX of every kernel is still
-/// written, because `llc` holds the NVPTX target, and only the two stages that ask
-/// `ptxas` and `cuobjdump` what the kernel costs are skipped. That skip is a
-/// warning and never an error, so a machine with no CUDA toolkit still generates
-/// the whole catalog.
+/// The CUDA toolkit is optional: without the toolkit the PTX of every kernel is
+/// still written, because `llc` holds the NVPTX target, and only the two stages
+/// that ask `ptxas` and `cuobjdump` what the kernel costs are skipped. The skip
+/// is a warning and never an error, so a machine with no CUDA toolkit still
+/// generates the whole catalog.
 pub(crate) fn outputs(
     root: &Path,
     tools: &Tools<'_>,
@@ -257,12 +257,12 @@ fn assemble(cache: &Cache, cuda: &Cuda, ptx: &str) -> Result<(String, String), S
 }
 
 /// `unwrap_kernel` returns the kernel of the `gpu.module` that `mlir-opt` printed,
-/// inside a plain `module` of its own. `mlir-translate` translates no kernel that
-/// sits in a `gpu.module`: it reports success and writes an LLVM module with no
-/// function in it, which is why the route lifts the kernel to module scope
+/// wrapped in a plain `module`. `mlir-translate` translates no kernel that sits in
+/// a `gpu.module`: the tool reports success and writes an LLVM module holding no
+/// function, which is why the route lifts the kernel to module scope
 /// (`docs/research-cuda-route.md`). The two wrappers are dropped by counting
-/// braces: the line of a wrapper and the line that closes it go, and every line of
-/// the kernel stays.
+/// braces: the line of a wrapper and the line that closes the wrapper go, and
+/// every line of the kernel stays.
 fn unwrap_kernel(text: &str) -> String {
     let mut out = String::from("module {\n");
     let mut depth = 0usize;
@@ -298,12 +298,13 @@ fn ptx_instructions(ptx: &str) -> usize {
 }
 
 /// `sass_instructions` counts the instructions of a `cuobjdump -sass` listing. The
-/// tool prints one per line, each behind the address of its word.
+/// tool prints one instruction per line, behind the address of the word.
 fn sass_instructions(sass: &str) -> usize {
     sass.lines()
         .filter(|line| {
-            // One word of the machine code: its address in hex between slashes,
-            // and the instruction the tool read out of it behind that.
+            // One word of the machine code: the address of the word in hex
+            // between slashes, and behind that the instruction read out of the
+            // word.
             let Some(rest) = line.trim_start().strip_prefix("/*") else {
                 return false;
             };
@@ -317,7 +318,7 @@ fn sass_instructions(sass: &str) -> usize {
 
 /// `ptxas_report` returns the registers, the stack frame and the spill bytes that
 /// the `-v` report of `ptxas` holds. A report naming none of the three is an error:
-/// the run asked the tool what it spent on the kernel.
+/// the run asked the tool what the kernel spent.
 fn ptxas_report(report: &str) -> Result<(usize, usize, usize), String> {
     let need = |needle: &str| {
         number_before(report, needle)
@@ -331,7 +332,7 @@ fn ptxas_report(report: &str) -> Result<(usize, usize, usize), String> {
 }
 
 /// `number_before` returns the number that stands in front of `needle`, or nothing
-/// when the report holds no such phrase, or no number in front of it.
+/// when the report holds no such phrase, or no number in front of the phrase.
 fn number_before(text: &str, needle: &str) -> Option<usize> {
     let at = text.find(needle)?;
     let token = text[..at].split_whitespace().next_back()?;
@@ -391,10 +392,11 @@ fn table(kernels: &[Kernel]) -> String {
 }
 
 /// `kernel_list` returns the list the execution check of
-/// `crates/sort-functions/sortnet-mlir/tests/gpu.rs` includes: one line per kernel, naming the symbol
-/// the host loads by, the Rust type of its keys, the keys of one array, the
-/// threads that hold one array, and the order the kernel sorts in. The check reads
-/// `generated/ptx/<symbol>.ptx`, so no line repeats that name.
+/// `crates/sort-functions/sortnet-mlir/tests/gpu.rs` includes: one line per
+/// kernel, naming the symbol the host loads, the Rust type of the keys of the
+/// kernel, the keys of one array, the threads that hold one array, and the order
+/// the kernel sorts in. The check reads `generated/ptx/<symbol>.ptx`, so no line
+/// holds the name of the PTX file.
 fn kernel_list(kernels: &[Kernel]) -> String {
     let mut text = banner(MLIR_COMMENT, Some(Origin::MadeFrom(PTX_DIR)));
     text.push_str("gpu_kernels! {\n");
@@ -422,7 +424,8 @@ mod tests {
     use crate::{fixtures, repository_root};
 
     /// The kernel MLIR one case of the family reaches after the two passes, as
-    /// `mlir-opt` prints it: the two wrappers and the kernel inside them.
+    /// `mlir-opt` prints the kernel: the two wrappers and the kernel inside the
+    /// wrappers.
     const NVVM: &str = "module {\n  gpu.module @sortnet_gpu {\n    \
                         gpu.func @k(%arg0: memref<?xi32>, %arg1: i32) kernel {\n      \
                         %0 = llvm.mlir.constant(1 : i32) : i32\n      llvm.return\n    }\n  \
@@ -465,7 +468,7 @@ mod tests {
     }
 
     /// The count of a SASS listing counts the words `cuobjdump` printed and none
-    /// of the lines around them.
+    /// of the lines around the words.
     #[test]
     fn the_sass_count_reads_the_words_and_not_the_header() {
         let sass = "\nFatbin elf code:\n================\ncode for sm_75\n\t.codegen 7, \
@@ -476,7 +479,7 @@ mod tests {
     }
 
     /// The three numbers of the run come out of the report `ptxas` printed, and a
-    /// report that names none of them is an error rather than a row of zeros.
+    /// report that names none of the three is an error rather than a row of zeros.
     #[test]
     fn the_ptxas_report_gives_the_registers_the_stack_and_the_spills() {
         let report = "ptxas info    : 0 bytes gmem\n\
@@ -510,8 +513,9 @@ mod tests {
 
     /// The family holds one kernel per case the pass answers: the three sizes in
     /// both orders of both signednesses of a 32-bit key, and the same of a 64-bit
-    /// key at 64 keys alone. Each name carries its type, its size, its order, its
-    /// architecture and its version, which is what a host loads a kernel by.
+    /// key at 64 keys alone. Each name carries the type of the key, the size, the
+    /// order, the architecture and the version of the kernel, which is what a host
+    /// loads a kernel by.
     #[test]
     fn the_family_holds_one_kernel_per_case_the_pass_answers() {
         let functions = fixtures::gpus();
@@ -562,9 +566,10 @@ mod tests {
     }
 
     /// The stage 1 of a kernel is the multi form of one apply, which is the shape
-    /// `--sortnet-to-gpu` reads: a function of the module holding one apply, its
-    /// array cast to the span of the batch and walked one array at a time. The pass
-    /// names the kernel after that function, so the two names are one name.
+    /// `--sortnet-to-gpu` reads: a function of the module holding one apply, the
+    /// array of the function cast to the span of the batch and walked one array at
+    /// a time. The pass names the kernel after the function, so the two names are
+    /// one name.
     #[test]
     fn the_stage_one_of_a_kernel_is_the_multi_form_the_pass_reads() {
         let function = fixtures::find(fixtures::gpus(), "sortnet_gpu_sort_u32_32_asc_sm75_v0_1");
@@ -589,9 +594,9 @@ mod tests {
         assert!(stage1.contains("signedness = unsigned"), "{stage1}");
     }
 
-    /// The list the execution check includes names each kernel once, with the four
-    /// facts the check cannot read out of a PTX file: its type, its size, the
-    /// threads of one array, and its order.
+    /// The list the execution check includes names each kernel once, with the four facts the check
+    /// cannot read out of a PTX file: the type of the keys, the count of the keys, the threads of
+    /// one array, and the order.
     #[test]
     fn the_list_names_every_kernel_and_what_the_check_cannot_read_from_the_ptx() {
         let kernels = [Kernel {
@@ -606,11 +611,10 @@ mod tests {
         );
     }
 
-    /// Every tool of the route answers for every kernel of the family, and the PTX
-    /// of each kernel names the kernel the host loads it by. The plain test run
-    /// cannot ask this, because it may run on a machine that holds no LLVM and no
-    /// CUDA toolkit. On the machine that holds both, run
-    /// `cargo test -p xtask -- --ignored every_tool_of_the_route`. The command names the
+    /// Every tool of the route answers for every kernel of the family, and the PTX of each kernel
+    /// names the kernel the host loads. The plain test run cannot ask that, because the plain run
+    /// may land on a machine that holds no LLVM and no CUDA toolkit. On the machine that holds
+    /// both, run `cargo test -p xtask -- --ignored every_tool_of_the_route`. The command names the
     /// test, because another ignored test of xtask rewrites a checked-in file.
     #[test]
     #[ignore = "runs sortnet-opt, mlir-opt, mlir-translate, llc, ptxas and cuobjdump"]

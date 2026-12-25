@@ -1,37 +1,37 @@
 //! The page guard the memory checks of a listing stand on.
 //!
-//! [`Pages`] holds the storage of a check taken from the operating system: the room it
-//! hands out, committed and writable, and one page behind it that is reserved and never
-//! committed, so the processor faults on any access to it. Nothing here touches the
-//! reserved page, so an array whose block ends at the last committed byte has no
-//! readable byte beside it: a listing that reaches a byte outside the block its caller
-//! handed over goes to the reserved page and stops the run with an access fault. The
-//! check is that the caller finishes, which an assert cannot say for an access that
-//! should never have happened. [`Pages::reserve`] gives one page of room, and
-//! [`Pages::reserve_room`] gives an array of any length the room it needs.
-//! [`Pages::reserve_room_after_a_guard_page`] puts a second reserved page in front of
-//! that room, for the check of a block whose first value stands on the first committed
-//! byte: a read of one value before that block reaches the reserved page too.
-//! [`Pages::reserve_beside`] and [`Pages::slice_at`] lay a slice of any type against
-//! either [`Edge`] of the room.
+//! [`Pages`] holds the storage of a check taken from the operating system: the room that the
+//! operating system hands out, committed and writable, and one page behind the room that is
+//! reserved and never committed, so the processor faults on any access to the reserved page.
+//! Nothing in the module touches the reserved page, so an array whose block ends at the last
+//! committed byte has no readable byte beside the block: a listing that reaches a byte outside
+//! the block that the caller handed over goes to the reserved page and stops the run with an
+//! access fault. The check is that the caller finishes, which an assert cannot say for an access
+//! that should never have happened. [`Pages::reserve`] gives one page of room, and
+//! [`Pages::reserve_room`] gives an array of any length the room that the array needs.
+//! [`Pages::reserve_room_after_a_guard_page`] puts a second reserved page in front of the room,
+//! for the check of a block whose first value stands on the first committed byte: a read of one
+//! value before the block reaches the reserved page too.
+//! [`Pages::reserve_beside`] and [`Pages::slice_at`] lay a slice of any type against either
+//! [`Edge`] of the room.
 //!
 //! An array of the aligned form has to start at a 64-byte boundary, so the only place
-//! that hands over a block with nobody beside it is the end of the committed room.
-//! [`Pages::at_the_end`] puts an object there, and [`Pages::block_start`] names where
-//! that block begins, which is what a check reads back to see that nothing beside it
-//! was written.
+//! that hands over a block with nobody beside the block is the end of the committed room.
+//! [`Pages::at_the_end`] puts an object at the end, and [`Pages::block_start`] names where the
+//! block begins, which is what a check reads back to see that nothing beside the block was
+//! written.
 //!
-//! The unsafe code of the test kits stays in this module (rule 10). A check that lays
-//! its own arrays inside the guard names the bytes it covers in a `// SAFETY:`
-//! comment of its own.
+//! The unsafe code of the test kits stays in the guard module (rule 10). A check that lays
+//! the arrays of the check inside the guard names the bytes that the check covers in a
+//! `// SAFETY:` comment of the check.
 //!
-//! A block that stands in ordinary memory of its caller has no page beside it, so
-//! nothing can stop a write there and no access can be the check. [`first_moved`] asks
-//! the same promise of such a block: every value outside the block the listing was
-//! given still holds what its caller left there. [`Guarded`] lays such a block for one
-//! answer: the values a top-k function writes stand between two runs of guard values
-//! the caller's generator drew, so a write beside the answer shows up as a guard that
-//! no longer holds what the draw left there.
+//! A block that stands in ordinary memory of the caller has no page beside the block, so nothing
+//! can stop a write beside the block and no access can be the check. [`first_moved`] asks the same
+//! promise of such a block: every value outside the block that the listing was given is still the
+//! value that the caller left. [`Guarded`] lays such a block for one answer: the values that a
+//! top-k function writes stand between two runs of guard values that the generator of the caller
+//! drew, so a write beside the answer shows up as a guard that no longer holds what the draw left
+//! at the guard.
 
 #![allow(unsafe_code, reason = "a page guard is an OS call, not a listing")]
 
@@ -43,10 +43,10 @@ use crate::{Element, Order, Rng, agree, expected};
 /// The guard values [`Guarded`] lays on each side of the answer of a listing.
 pub const GUARDS: usize = 8;
 
-/// `first_moved` returns the index of the first value of `after` that stands outside
-/// every block of `written` and no longer holds what `before` holds there, and nothing
-/// when every value outside those blocks stayed as its caller left it. A check of a
-/// listing hands `before` the values it drew itself, so a value the listing was never
+/// `first_moved` returns the index of the first value of `after` that stands outside every block
+/// of `written` and no longer holds the value that `before` holds at the index, and nothing when
+/// every value outside the blocks of `written` stayed as the caller left the value. A check of a
+/// listing hands `before` the values that the check drew, so a value that the listing was never
 /// given can only have been written by the listing.
 pub fn first_moved<T: Element>(
     before: &[T],
@@ -58,11 +58,11 @@ pub fn first_moved<T: Element>(
     })
 }
 
-/// `Guarded` holds the answer of a listing between two runs of guard values. The
-/// buffer is the guards, the answer, and the guards again, every value of it drawn
-/// from the caller's generator, so a value the listing was never given can only have
-/// been written by the listing. A check takes the answer window, runs the listing, and
-/// asks [`Guarded::first_moved`] before it reads its own result.
+/// `Guarded` holds the answer of a listing between two runs of guard values. The buffer is the
+/// guards, the answer, and the guards again. Every value of the buffer is drawn from the generator
+/// of the caller, so a value that the listing was never given can only have been written by the
+/// listing. A check takes the answer window, runs the listing, and asks [`Guarded::first_moved`]
+/// before the check reads the result of the check.
 pub struct Guarded<T> {
     /// What the draw left in every value of the buffer.
     before: Vec<T>,
@@ -83,9 +83,9 @@ impl<T: Element> Guarded<T> {
         }
     }
 
-    /// `answers` returns the `K` values the listing writes its answer into, which
-    /// stand between the two guards. The count a check asks for is the count its
-    /// function answers with.
+    /// `answers` returns the `K` values into which the listing writes the answer of the listing,
+    /// which stand between the two guards. The count that a check asks for is the count that the
+    /// function of the check answers with.
     pub fn answers<const K: usize>(&mut self) -> &mut [T; K] {
         assert_eq!(K, self.kept, "the answer holds {} values", self.kept);
         let window: &mut [T] = &mut self.memory[GUARDS..GUARDS + K];
@@ -107,9 +107,8 @@ impl<T: Element> Guarded<T> {
         window.as_chunks_mut::<K>().0
     }
 
-    /// `first_moved` returns the index within the buffer of the first guard value that
-    /// no longer holds what the draw left there, and nothing when both guards still
-    /// hold it.
+    /// `first_moved` returns the index within the buffer of the first guard value that a call
+    /// changed, and nothing when every guard value still holds what the draw left.
     pub fn first_moved(&self) -> Option<usize> {
         let answers = GUARDS..GUARDS + self.kept;
         first_moved(&self.before, &self.memory, std::slice::from_ref(&answers))
@@ -132,23 +131,25 @@ impl<T: Element> Guarded<T> {
 /// `Edge` is the edge of the committed room of a [`Pages`] that a slice stands against.
 #[derive(Clone, Copy, Debug)]
 pub enum Edge {
-    /// The slice ends at the last committed byte, so it has no committed byte behind it.
+    /// `Edge::End` is the case where the slice ends at the last committed byte, so the slice has no
+    /// committed byte behind the slice.
     End,
-    /// The slice starts at the first committed byte, so it has no committed byte before it.
+    /// `Edge::Start` is the case where the slice starts at the first committed byte, so the slice
+    /// has no committed byte before the slice.
     Start,
 }
 
-/// `Pages` holds the storage of a check from the OS: a run of committed and writable
-/// pages, and one page behind them that is reserved and never committed, so the
-/// processor faults on any access to it. Nothing of this module touches the reserved
-/// page, so an array whose block ends at the last committed byte has no readable byte
-/// beside it.
+/// `Pages` holds the storage of a check from the OS: a run of committed and writable pages, and
+/// one page behind the pages that is reserved and never committed, so the processor faults on any
+/// access to the reserved page. Nothing in the module touches the reserved page, so an array whose
+/// block ends at the last committed byte has no readable byte beside the block.
 pub struct Pages {
     base: *mut u8,
-    /// The bytes of one page as this OS sizes them. A guard reserves whole pages, so
-    /// the last committed byte ends a page, which is what keeps an aligned block whole.
+    /// `Pages::page_bytes` is the number of bytes of one page as the OS sizes the page. A guard
+    /// reserves whole pages, so the last committed byte ends a page, which is what keeps an aligned
+    /// block whole.
     page_bytes: usize,
-    /// The bytes this guard commits and hands out.
+    /// `Pages::room_bytes` is the number of bytes that the guard commits and hands out.
     room_bytes: usize,
     /// The bytes of the reserved page in front of the committed room, or zero when the
     /// room starts where the OS handed the range over.
@@ -156,30 +157,30 @@ pub struct Pages {
 }
 
 impl Pages {
-    /// `reserve` takes one committed page and the reserved page behind it.
+    /// `reserve` takes one committed page and the reserved page behind the page.
     pub fn reserve() -> Pages {
         Pages::reserve_room(1)
     }
 
-    /// `reserve_room` takes the `room` bytes as whole committed pages, with the
-    /// reserved page behind them. An array longer than one page needs this: a block of
-    /// that length does not fit beside the one page, and a block that ends anywhere but
-    /// at the last committed byte has a committed byte beside it.
+    /// `reserve_room` takes the `room` bytes as whole committed pages, with the reserved page
+    /// behind the pages. An array longer than one page needs `reserve_room`: a block of that length
+    /// does not fit beside the one page, and a block that ends anywhere but at the last committed
+    /// byte has a committed byte beside the block.
     pub fn reserve_room(room: usize) -> Pages {
         Pages::lay(room, false)
     }
 
-    /// `reserve_room_after_a_guard_page` is [`Pages::reserve_room`] with a reserved page
-    /// in front of the room as well. A block that starts at the first committed byte then
-    /// has no committed byte before it, which is what a read of one value before the
-    /// start of that block needs to fault on.
+    /// `reserve_room_after_a_guard_page` is [`Pages::reserve_room`] with a reserved page in front
+    /// of the room as well. A block that starts at the first committed byte then has no committed
+    /// byte before the block, which is what a read of one value before the start of the block needs
+    /// to fault on.
     pub fn reserve_room_after_a_guard_page(room: usize) -> Pages {
         Pages::lay(room, true)
     }
 
-    /// `reserve_beside` takes the room of `length` values of `T`, with a reserved page at
-    /// `edge` of it: behind the room for [`Edge::End`], and in front of it as well for
-    /// [`Edge::Start`]. [`Pages::slice_at`] of the same edge lays the values there.
+    /// `reserve_beside` takes the room of `length` values of `T`, with a reserved page at `edge` of
+    /// the room: behind the room for [`Edge::End`], and in front of the room as well for
+    /// [`Edge::Start`]. [`Pages::slice_at`] of the same edge lays the values at the edge.
     pub fn reserve_beside<T>(length: usize, edge: Edge) -> Pages {
         let bytes = length * std::mem::size_of::<T>();
         match edge {
@@ -188,9 +189,9 @@ impl Pages {
         }
     }
 
-    /// `slice_at` returns the `length` values of `T` that stand against `edge` of the
-    /// committed room, so the slice has no committed byte beside it at that edge. A room
-    /// of [`Pages::reserve_beside`] has a reserved page there.
+    /// `slice_at` returns the `length` values of `T` that stand against `edge` of the committed
+    /// room, so the slice has no committed byte beside the slice at the edge. A room of
+    /// [`Pages::reserve_beside`] has a reserved page at the edge.
     pub fn slice_at<T>(&mut self, length: usize, edge: Edge) -> &mut [T] {
         let bytes = length * std::mem::size_of::<T>();
         assert!(
@@ -202,22 +203,22 @@ impl Pages {
             Edge::End => self.writable_end() - bytes,
             Edge::Start => self.writable_start(),
         };
-        // SAFETY: the slice covers committed bytes of this object alone, it starts a whole
-        // count of values from a page boundary, and nothing else reaches this storage
+        // SAFETY: the slice covers committed bytes of the object alone. The slice starts a whole
+        // count of values from a page boundary, and nothing else reaches the storage of the object
         // while the borrow lasts.
         unsafe { std::slice::from_raw_parts_mut(start as *mut T, length) }
     }
 
-    /// `lay` reserves the pages and commits the room of them. The last page of the range
-    /// keeps no permission, and the first one does when `guard_before` says so.
+    /// `lay` reserves the pages and commits the room of the pages. The last page of the range keeps
+    /// no permission, and the first page does when `guard_before` says so.
     fn lay(room: usize, guard_before: bool) -> Pages {
         let page_bytes = os::page_bytes();
         let pages = room.div_ceil(page_bytes).max(1);
         let room_bytes = pages * page_bytes;
         let guard_bytes = usize::from(guard_before) * page_bytes;
         let base = os::reserve_pages(page_bytes, pages + 1 + usize::from(guard_before));
-        // SAFETY: the OS chose the address of this range, which is whole pages long, and
-        // the room of it starts one page in when that page was reserved as well.
+        // SAFETY: the OS chose the address of the range, which is whole pages long, and the room of
+        // the range starts one page in when the page was reserved as well.
         let room_start = unsafe { base.add(guard_bytes) };
         os::make_writable(room_start, room_bytes);
         Pages {
@@ -228,19 +229,19 @@ impl Pages {
         }
     }
 
-    /// `room_bytes` returns the count of bytes this guard commits, which is the room an
+    /// `room_bytes` returns the count of bytes that the guard commits, which is the room that an
     /// array of a check has.
     pub fn room_bytes(&self) -> usize {
         self.room_bytes
     }
 
-    /// `writable_start` returns the address of the first byte this object may hold.
+    /// `writable_start` returns the address of the first byte that the object may hold.
     pub fn writable_start(&self) -> usize {
         self.base as usize + self.guard_bytes
     }
 
-    /// `writable_end` returns the address one past the last byte this object may hold,
-    /// which is the address no access may reach.
+    /// `writable_end` returns the address one past the last byte that the object may hold, which is
+    /// the address that no access may reach.
     pub fn writable_end(&self) -> usize {
         self.writable_start() + self.room_bytes
     }
@@ -249,8 +250,8 @@ impl Pages {
     /// listing leaves alone keeps the answer of the check and not the zero the OS gave
     /// the fresh page.
     pub fn fill<T: Copy>(&self, value: T) {
-        // SAFETY: the committed room of this object belongs to nobody else while a
-        // check runs, and holds that many `T`.
+        // SAFETY: the committed room of the object belongs to nobody else while a check runs, and
+        // the room holds that many `T` values.
         unsafe {
             std::slice::from_raw_parts_mut(
                 self.writable_start() as *mut T,
@@ -260,19 +261,19 @@ impl Pages {
         }
     }
 
-    /// `untouched_outside` returns the offset within the committed room of the first `T`
-    /// that stands outside every block of `written` and no longer holds `value`, and
-    /// nothing when every such value still holds it. This is what a listing that wrote
-    /// its answer alone and nothing beside it leaves behind. The blocks are addresses,
-    /// as [`Pages::block_start`] and [`Pages::writable_end`] give them.
+    /// `untouched_outside` returns the offset within the committed room of the first `T` that
+    /// stands outside every block of `written` and no longer holds `value`, and nothing when every
+    /// such value still holds `value`. A listing that wrote the answer alone and no byte beside the
+    /// answer leaves every such value as the fill wrote the value. The blocks are addresses, as
+    /// [`Pages::block_start`] and [`Pages::writable_end`] give the addresses.
     pub fn untouched_outside<T: Copy + PartialEq>(
         &self,
         written: &[Range<usize>],
         value: T,
     ) -> Option<usize> {
         let bytes_of_one = std::mem::size_of::<T>();
-        // SAFETY: the bytes of the committed room belong to this object, which the fill
-        // put `value` into and nothing else holds while a listing runs.
+        // SAFETY: the bytes of the committed room belong to the object, which the fill put `value`
+        // into and nothing else holds while a listing runs.
         let page = unsafe {
             std::slice::from_raw_parts(
                 self.writable_start() as *const T,
@@ -285,10 +286,10 @@ impl Pages {
         })
     }
 
-    /// `check_sort` copies `input`, the values of a `shape`, to `edge` of the room and asks `sort` to sort the copy in
-    /// `order`. The answer has to be the answer of the reference sort. An access past the
-    /// edge stops the run on the reserved page, and a write beside the slice on the other
-    /// side changes a byte of the fill. `sort` returns whether the sort takes the length.
+    /// `check_sort` copies `input`, the values of a `shape`, to `edge` of the room and asks `sort`
+    /// to sort the copy in `order`. The answer has to be the answer of the reference sort. An
+    /// access past the edge stops the run on the reserved page, and a write beside the slice on the
+    /// other side changes a byte of the fill. `sort` returns whether the sort takes the length.
     pub fn check_sort<T: Element>(
         &mut self,
         edge: Edge,
@@ -318,17 +319,16 @@ impl Pages {
         );
     }
 
-    /// `block_start` returns the address [`Pages::at_the_end`] of the same type puts
-    /// its block at, which is where the bytes that have to stay as the fill left them
-    /// end.
+    /// `block_start` returns the address at which [`Pages::at_the_end`] puts the block of the type.
+    /// The committed bytes before the address have to stay as the fill left the bytes.
     pub fn block_start<T>(&self) -> usize {
         self.writable_end() - std::mem::size_of::<T>()
     }
 
-    /// `at_the_end` returns the aligned object of `T` whose block ends at the last
-    /// committed byte of this guard, which is where no access beside it can go
-    /// unnoticed. The block of an aligned object is a whole count of blocks long, and a
-    /// page is a whole count of blocks too, so the object starts where one must.
+    /// `at_the_end` returns the aligned object of `T` whose block ends at the last committed byte
+    /// of the guard, which is where no access beside the block can go unnoticed. The block of an
+    /// aligned object is a whole count of blocks long, and a page is a whole count of blocks too,
+    /// so the object starts at an address that the alignment of the type allows.
     pub fn at_the_end<T>(&mut self) -> &mut T {
         let start = self.block_start::<T>();
         assert_eq!(
@@ -336,9 +336,9 @@ impl Pages {
             0,
             "the block that ends the committed room does not start at a 64-byte boundary",
         );
-        // SAFETY: the block ends at the last committed byte of this object and is
-        // whole blocks long, so it covers committed memory alone, and nothing else
-        // holds this storage while a listing runs.
+        // SAFETY: the block ends at the last committed byte of the object and is whole blocks long,
+        // so the block covers committed memory alone, and nothing else holds the storage of the
+        // object while a listing runs.
         unsafe { &mut *(start as *mut T) }
     }
 }
@@ -398,8 +398,8 @@ mod os {
     }
 
     pub(super) fn make_writable(base: *mut u8, room_bytes: usize) {
-        // SAFETY: base names the first of the reserved pages, and only the room the
-        // caller asked for is committed, so the page behind it keeps no permission.
+        // SAFETY: base names the first of the reserved pages, and only the room that the caller
+        // asked for is committed, so the page behind the room keeps no permission.
         let committed = unsafe { VirtualAlloc(base, room_bytes, MEM_COMMIT, PAGE_READWRITE) };
         assert_eq!(
             committed,
@@ -410,8 +410,8 @@ mod os {
     }
 
     pub(super) fn release(base: *mut u8, _bytes: usize) {
-        // SAFETY: base names the range this module reserved, and MEM_RELEASE gives
-        // back the whole range at once, so the size is left at zero.
+        // SAFETY: base names the range that the module reserved, and MEM_RELEASE gives back the
+        // whole range at once, so the size is left at zero.
         let freed = unsafe { VirtualFree(base, 0, MEM_RELEASE) };
         assert_ne!(freed, 0, "the pages of the guard were not released");
     }
@@ -454,11 +454,12 @@ mod os {
         30
     };
 
-    /// The bytes of one page as this kernel sizes them. An Arm kernel may size a page at
-    /// 64 KiB, which is why the guard asks instead of trusting a constant.
+    /// `page_bytes` returns the number of bytes of one page as the kernel sizes the page. An Arm
+    /// kernel may size a page at 64 KiB, which is why the guard asks instead of trusting a
+    /// constant.
     pub(super) fn page_bytes() -> usize {
-        // SAFETY: `sysconf` reads no memory of the caller, and `SC_PAGESIZE` is a name
-        // this kernel answers, not one it answers with -1.
+        // SAFETY: `sysconf` reads no memory of the caller, and the kernel answers the name
+        // `SC_PAGESIZE` with the size of a page. An unknown name would get the answer -1.
         let bytes = unsafe { sysconf(SC_PAGESIZE) };
         assert!(
             bytes >= 64 && (bytes as usize).is_multiple_of(64),
@@ -468,9 +469,9 @@ mod os {
     }
 
     pub(super) fn reserve_pages(page_bytes: usize, pages: usize) -> *mut u8 {
-        // SAFETY: the OS chooses the address, the length is the whole count of pages of
-        // private anonymous memory, and PROT_NONE leaves every one of them without any
-        // permission until the check asks for one.
+        // SAFETY: the OS chooses the address, and the length is the whole count of pages of private
+        // anonymous memory. PROT_NONE leaves every page without any permission until the check asks
+        // for the page.
         let base = unsafe {
             mmap(
                 std::ptr::null_mut(),
@@ -490,8 +491,8 @@ mod os {
     }
 
     pub(super) fn make_writable(base: *mut u8, room_bytes: usize) {
-        // SAFETY: base names the first of the mapped pages, and only the room the caller
-        // asked for is made writable, so the page behind it keeps PROT_NONE.
+        // SAFETY: base names the first of the mapped pages, and only the room that the caller asked
+        // for is made writable, so the page behind the room keeps PROT_NONE.
         let made = unsafe { mprotect(base, room_bytes, PROT_READ | PROT_WRITE) };
         assert_eq!(
             made,
@@ -502,7 +503,7 @@ mod os {
     }
 
     pub(super) fn release(base: *mut u8, bytes: usize) {
-        // SAFETY: base names the pages this module mapped.
+        // SAFETY: base names the pages that the module mapped.
         let freed = unsafe { munmap(base, bytes) };
         assert_eq!(freed, 0, "the pages of the guard were not released");
     }

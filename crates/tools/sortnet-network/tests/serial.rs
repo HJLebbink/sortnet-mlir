@@ -1,5 +1,5 @@
-//! `Network::serial` runs one network after another on the same inputs. Joined
-//! with the other tools, it builds a sorter from smaller networks.
+//! `Network::serial` runs one network after another on one set of inputs.
+//! Joined with the other tools, `Network::serial` builds a sorter from smaller networks.
 
 use sortnet_network::{Layout, MergeNetwork, NetworkError, SortingNetwork};
 use sortnet_testkit::data::{count, plain};

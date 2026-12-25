@@ -16,38 +16,37 @@ pub(crate) const MULTI_COUNT: usize = 4;
 const REPETITIONS: usize = 32;
 
 /// The passes over the candidates of a function. A pass times every candidate
-/// once, and [`pass_order`] alternates them from one pass to the next, so that a
-/// slow phase of the machine slows all of them alike.
+/// once, and [`pass_order`] alternates the candidates from one pass to the next, so that a
+/// slow phase of the machine slows every candidate alike.
 const PASSES: usize = 5;
 
-/// The factor a candidate's floor may sit below the middle of its own
-/// repetitions and still be the time of its code.
+/// The factor the floor of a candidate may sit below the middle of the
+/// repetitions of the candidate and still be the time of the code.
 ///
 /// The 2,140 rows of `bench/results/xeon-w5-2455x.csv` that time one of our
 /// listings never place the middle repetition more than 1.8 times above the
 /// fastest one, and their mean ratio is 1.04. Three leaves room for a machine
 /// that was busy through part of a candidate and still refuses a reading no sort
-/// of these values can take.
+/// of the values can take.
 const GUARD_FACTOR: f64 = 3.0;
 
 /// The shortest time per call the timer is able to show, in nanoseconds. A timed
 /// repetition holds at most [`timing::MAX_CALLS`] calls, and the clock ticks
 /// every 100 ns (see [`timing::MIN_REPETITION`]), so a time per call below the
 /// two divided means the elapsed of that repetition fell under one tick. No
-/// listing comes near it: the fastest floor of the checked-in benchmark rows is
+/// listing comes near the resolution: the fastest floor of the checked-in benchmark rows is
 /// 0.983 ns, the two `i8` values at AVX2.
 const RESOLUTION_NS: f64 = 100.0 / timing::MAX_CALLS as f64;
 
 /// `floor` returns the time per call to trust as the floor of one candidate,
-/// given the repetitions of all its passes. The fastest of them is the floor as
-/// long as it is a duration the code can really take: at least
-/// [`RESOLUTION_NS`], and no more than [`GUARD_FACTOR`] below the middle of the
-/// repetitions. When it is not, the middle of the lowest quarter of them stands
-/// in, which a handful of bad readings cannot move, or the middle of all of them
-/// when even a quarter of the repetitions read under the resolution. The second value is the
-/// fastest repetition when the guard refuses that repetition, for the warning. `times`
-/// holds at least one repetition, because every candidate is timed in every
-/// pass.
+/// given the repetitions of all the passes of the candidate. The fastest repetition is the floor
+/// as long as the code can really take that duration: at least [`RESOLUTION_NS`], and no more than
+/// [`GUARD_FACTOR`] below the middle of the repetitions. When the code cannot take the fastest
+/// repetition, the middle of the lowest quarter of the repetitions stands in, which a handful of
+/// bad readings cannot move, or the middle of all the repetitions when even a quarter of the
+/// repetitions read under the resolution. The second value is the fastest repetition when the guard
+/// refuses that repetition, for the warning. `times` holds at least one repetition, because every
+/// candidate is timed in every pass.
 ///
 /// The floor decides the choice of design decision D22, so a single reading too
 /// fast would otherwise hand the function to a network that is not faster.
@@ -68,7 +67,7 @@ fn floor(times: &mut [f64]) -> (f64, Option<f64>) {
 }
 
 /// `pass_order` returns the candidate indices of pass `pass` of a function that
-/// has `candidates` candidates. The pass starts where the pass before it stopped
+/// has `candidates` candidates. The pass starts where the earlier pass stopped
 /// and wraps around, so every candidate is first in the same number of passes,
 /// within one. A slow phase of the machine slows the candidates of one pass
 /// alike, and each candidate meets such a phase in the same number of passes
@@ -117,7 +116,7 @@ pub(crate) fn time_values<T: Element, const N: usize, const COUNT: usize>(
 }
 
 /// The two arrays of one row of the key-value family of design decision D18: `COUNT`
-/// arrays of `N` keys, each with the array of `N` values that stand beside them.
+/// arrays of `N` keys, each with the array of `N` values that stand beside the keys.
 /// [`Aligned`] keeps every array of either kind inside an object whose first byte sits at
 /// the 64-byte boundary that the aligned moves of a listing need (design decision D6), and
 /// the arrays of one kind stand back to back at one pointer, which is what the multi form
@@ -139,7 +138,7 @@ pub(crate) struct Pairs<T, C, const N: usize, const COUNT: usize> {
 /// timed rows draw both kinds at random, because the time of a listing must not depend on
 /// how many keys of the row come out equal. `COUNT` is 1 for the aligned form, the pointer
 /// form and the parts form, and [`MULTI_COUNT`] for the multi form of design decision D17,
-/// where every array of keys is sorted with its own array of values and never with the
+/// where every array of keys is sorted with the array of values beside the keys and never with the
 /// pairs of another array.
 pub(crate) fn time_pairs<T, C, const N: usize, const COUNT: usize>(
     rng: &mut Rng,
@@ -189,7 +188,7 @@ pub(crate) fn time_pairs<T, C, const N: usize, const COUNT: usize>(
 
 /// `passes` returns the repetitions of every candidate. Each candidate sorts the arrays
 /// that the row drew, once per pass, in the order of [`pass_order`], so that no candidate
-/// is always the first to run. `empty` is a buffer with no values in it, and `fill` draws
+/// is always the first to run. `empty` is a buffer with no values in the buffer, and `fill` draws
 /// the values of one generator into a buffer. The generator starts at `seed` for every
 /// candidate and every pass, so all candidates sort equal arrays.
 fn passes<A: Copy, S: FnMut(&mut A) + Copy>(
@@ -211,8 +210,8 @@ fn passes<A: Copy, S: FnMut(&mut A) + Copy>(
     repetitions
 }
 
-/// `print_floors` prints one row per candidate, with the floor of its repetitions as
-/// [`floor`] trusts them.
+/// `print_floors` prints one row per candidate, with the floor of the repetitions as
+/// [`floor`] trusts the repetitions.
 fn print_floors(row: &str, repetitions: Vec<Vec<f64>>) {
     for (index, mut times) in repetitions.into_iter().enumerate() {
         let (ns, rejected) = floor(&mut times);
@@ -262,9 +261,9 @@ mod tests {
         }
     }
 
-    /// The fastest repetition is the floor when the machine could take the time: the rest of
-    /// the repetitions agree, a part of the repetitions ran in a slow phase, or the sort is as fast as the
-    /// fastest row of the checked-in results. The guard refuses a repetition of no time, below
+    /// The fastest repetition is the floor when the machine could take the time: the rest of the
+    /// repetitions agree, a part of the repetitions ran in a slow phase, or the sort is as fast as
+    /// the fastest row of the checked-in results. The guard refuses a repetition of no time, below
     /// the resolution of the timer, or far below the rest. The floor is then a time that the
     /// repetitions really show, also behind a whole stretch of bad readings.
     #[test]

@@ -9,7 +9,7 @@ use crate::toolchain::Toolchain;
 /// `cycles_per_call` runs `llvm-mca` on `listing` with `args` and returns the cycles
 /// that the model gives for one call. Pass the raw `llc` output, not a cleaned
 /// listing: `llvm-mca` needs the `.intel_syntax noprefix` line that
-/// [`crate::listing::clean`] removes, and `llvm-mca` rejects a listing without the
+/// [`crate::listing::clean_for`] removes, and `llvm-mca` rejects a listing without the
 /// line.
 pub(crate) fn cycles_per_call(
     toolchain: &Toolchain,

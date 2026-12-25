@@ -1,8 +1,8 @@
 //! The `data/` files the tests and the benchmarks read. Each helper names the
-//! kind of network it wants and panics with the file name when the file holds
-//! another kind, so a test states what it needs and nothing else.
+//! kind of network that the helper wants and panics with the file name when the file holds
+//! another kind, so a test states what the test needs and nothing else.
 //!
-//! The path is relative to this crate, which sits at the same depth as every
+//! The path is relative to the crate, which sits at the same depth as every
 //! crate whose tests read `data/`.
 
 use std::num::NonZeroU16;
@@ -17,7 +17,7 @@ pub fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../data")
 }
 
-/// `sorter` returns the network of `data/<name>` with the promise that it sorts.
+/// `sorter` returns the network of `data/<name>` with the promise that the network sorts.
 pub fn sorter(name: &str) -> SortingNetwork {
     match read(name).network {
         DataNetwork::Sorting(sorting) => sorting,
@@ -33,14 +33,14 @@ fn read(name: &str) -> DataFile {
 }
 
 /// `plain` returns the network of `data/<name>` without a promise, which is what
-/// a test that only reads its layers needs.
+/// a test that only reads the layers of the network needs.
 pub fn plain(name: &str) -> Network {
     read(name).network.network().clone()
 }
 
-/// `plain_text` reads `data/<name>` by its text alone, without the rule that a
-/// file name states its kind and its input count. A picture of a network the
-/// tools wrote, whose header says `# Network for`, needs that looser reader.
+/// `plain_text` reads `data/<name>` by the text of the file alone, without the rule that a
+/// file name states the kind of the file and the input count of the file. A picture of a network
+/// the tools wrote, whose header says `# Network for`, needs that looser reader.
 fn plain_text(name: &str) -> Network {
     let path = folder().join(name);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
@@ -51,14 +51,14 @@ fn plain_text(name: &str) -> Network {
         .clone()
 }
 
-/// `compares` returns the compares of `data/<name>` in the order the file wrote
-/// them: those of its first layer, then those of its second, and so on.
+/// `compares` returns the compares of `data/<name>` in the order of the file: the compares of
+/// the first layer of the file, then the compares of the second layer of the file, and so on.
 pub fn compares(name: &str) -> Vec<Pair> {
     plain_text(name).compares().collect()
 }
 
 /// `layers` returns the layers of `data/<name>`, one list of compares each, as
-/// the file wrote them.
+/// the file wrote the layers.
 pub fn layers(name: &str) -> Vec<Vec<Pair>> {
     plain_text(name)
         .layers()
@@ -73,22 +73,21 @@ pub fn count(value: u16) -> NonZeroU16 {
 }
 
 /// `pair` returns the compare-exchange of two positions. A test that builds an invalid
-/// one has a bug of its own, which is what the panic says.
+/// pair has a bug in the test, which is what the panic says.
 pub fn pair(lo: u16, hi: u16) -> Pair {
     Pair::new(lo, hi).expect("a valid pair")
 }
 
 /// `network` returns the network that the one-line form `spec` names, which is how the
-/// generated list of a function hands the construction of its candidate network to a
-/// check (`Variant::spec` of `xtask/src/catalog/networks.rs`). `file(data/sort-016.txt)` is the
-/// network of a file, `matrix(data/sort-008.txt,2,8)` the matrix network of design
-/// decision D1 over `2` registers of `8` values whose columns that file's network
-/// sorts, and `select(data/sort-008.txt,2,8)` the selection network of design decision
-/// D24 of the same shape, which moves the largest `k` values onto the last `k`
-/// positions in any order. `bitonic` names the column sorter of one value, which has no
-/// compare and leaves the bitonic merges alone. A network name counts from the
-/// repository root, and a reader of this crate counts from inside the `data/` folder.
-/// A caller that sorts a fixed count of values asks the network for that count.
+/// generated list of a function hands the construction of the candidate network of the function to
+/// a check (`Variant::spec` of `xtask/src/catalog/networks.rs`). `file(data/sort-016.txt)` is the
+/// network of a file, `matrix(data/sort-002.txt,2,8)` the matrix network of design decision D1 over
+/// `2` registers of `8` values whose columns that file's network sorts, and
+/// `select(data/sort-008.txt,2,8)` the selection network of design decision D24 of the same shape,
+/// which moves the largest `k` values onto the last `k` positions in any order. `bitonic` names the
+/// column sorter of one value, which has no compare and leaves the bitonic merges alone. A network
+/// name counts from the repository root, and a reader of the crate counts from inside the `data/`
+/// folder. A caller that sorts a fixed count of values asks the network for that count.
 pub fn network(spec: &str) -> Network {
     let (form, rest) = spec
         .strip_suffix(')')

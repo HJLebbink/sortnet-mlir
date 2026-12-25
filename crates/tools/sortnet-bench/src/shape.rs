@@ -14,7 +14,7 @@ pub enum Shape {
     Sorted,
     /// The sorted array reversed.
     Reversed,
-    /// The sorted array with one swap of two values for every [`SWAP_EVERY`] values, and
+    /// The sorted array with one swap of two values for every `SWAP_EVERY` values, and
     /// one swap at least. Each swap trades two places drawn at random.
     NearlySorted,
 }
@@ -90,9 +90,9 @@ mod tests {
         );
     }
 
-    /// The two ordered shapes hold the values of the random shape of the same seed, in the
-    /// order the reference sort gives them, so the three shapes of one seed time the same
-    /// values.
+    /// The two ordered shapes hold the values of the random shape of one seed, in the
+    /// order the reference sort gives the values, so the three shapes of one seed time
+    /// equal values.
     #[test]
     fn the_ordered_shapes_hold_the_random_values_of_their_seed() {
         ordered_shapes_hold_the_random_values::<u32, 64>();

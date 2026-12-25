@@ -1,16 +1,16 @@
 //! Draws the compares of a network as an SVG image: one horizontal wire per
 //! input, and two circles joined by a line for every compare. Each layer gets a
-//! column of its own. Within a column, a compare that crosses another one steps
+//! separate column. Within a column, a compare that crosses another one steps
 //! aside. A gray background marks the first layer, the third, the fifth and
 //! every further odd layer, so that two neighboring layers are easy to tell
-//! apart, and the number of each layer stands below its column. For a matrix
+//! apart, and the number of each layer stands below the column. For a matrix
 //! network, a colored band runs behind the wires of each register, and the
-//! number of the register stands at its left ([`Wires::Registers`]).
+//! number of the register stands at the left ([`Wires::Registers`]).
 //!
 //! The columns of [`draw_layers`] are the layers of the caller. With [`Wires::Plain`], and
 //! with the layers of `Network::from_compares`, the compares and wires are byte for byte what
 //! the script `sortingnetwork.py` of `github.com/brianpursley/sorting-network` printed
-//! with its layout optimization. The reference files under
+//! with the layout optimization of the script. The reference files under
 //! `crates/tools/sortnet-draw/tests/svg/` pin that text. One case differs: where the compares
 //! of the last column step aside past the right edge of the script's picture, the picture of
 //! [`draw_layers`] is wider and spans every compare.
@@ -21,11 +21,11 @@ use std::num::NonZeroU16;
 
 use sortnet_network::Pair;
 
-/// `DrawError` is the one way [`draw_layers`] refuses its input.
+/// `DrawError` is the one way [`draw_layers`] refuses the input.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DrawError {
     /// The height of the image comes from the inputs the compares use, so an
-    /// empty list leaves it unknown.
+    /// empty list leaves the height unknown.
     #[error("nothing to draw: the compares use no input, so the image has no size")]
     Empty,
 }
@@ -34,8 +34,7 @@ pub enum DrawError {
 /// first column of compares, and from one column to the next.
 const X_SCALE: u32 = 105;
 
-/// The x distance a compare moves right to clear one of its column that it
-/// would otherwise cross.
+/// The x distance a compare moves right to clear a crossing compare in the column.
 const X_SCALE_THIN: u32 = 35;
 
 /// The y of the wire of input 0, and the y distance from one wire to the next.
@@ -55,11 +54,11 @@ const COMPARATOR_RADIUS: u32 = 9;
 const REDUCE: u32 = 3;
 
 /// The opacity of the black that shades every odd layer. Shading rather than
-/// a solid gray keeps the color of a register band visible beneath it.
+/// a solid gray keeps the color of a register band visible beneath the shading.
 const LAYER_SHADE: &str = "0.08";
 
-/// How far the background of a layer reaches beyond its leftmost and its
-/// rightmost compare: half the distance between two columns, rounded down.
+/// How far the background of a layer reaches beyond the leftmost and the
+/// rightmost compare of the layer: half the distance between two columns, rounded down.
 const LAYER_MARGIN: u32 = X_SCALE / 2;
 
 /// The font size of the layer numbers and the register numbers.
@@ -80,7 +79,7 @@ pub enum Wires {
     Plain,
     /// The wires form one group per register, of `lanes` wires each. A colored
     /// band runs behind each group, and the number of the register stands in a
-    /// margin at its left. Input `r * lanes + l` is lane `l` of register `r`, the
+    /// margin at the left. Input `r * lanes + l` is lane `l` of register `r`, the
     /// numbering `SortingNetwork::matrix` builds.
     Registers {
         /// The number of lanes of one register.
@@ -96,14 +95,14 @@ fn wire_y(input: u16) -> u32 {
 /// `draw_layers` returns the SVG text of `layers`, with the registers marked as
 /// `wires` says. Each layer becomes one column, so the columns are the caller's
 /// and not a regrouping of the compares. A caller that holds a network wants
-/// this: its picture then agrees with the layer count in the header of the file
-/// it read.
+/// the layer columns, so the picture agrees with the layer count in the header of the file
+/// the caller read.
 ///
 /// The compares within a column are placed so that ones that would cross step
-/// aside for one another. An empty layer holds nothing and takes a column of its
-/// own, which also decides which later columns are shaded and what number each
-/// one carries. Every compare names its smaller position first, which [`Pair`]
-/// guarantees. The text is one line and ends without a newline. It fails with
+/// aside for one another. An empty layer holds nothing and takes a separate column,
+/// which also decides which later columns are shaded and what number each
+/// layer carries. Every compare names the smaller position first, which [`Pair`]
+/// guarantees. The text is one line and ends without a newline. `draw_layers` fails with
 /// [`DrawError::Empty`] when no layer holds a compare, because then no compare
 /// names an input for the image to span.
 pub fn draw_layers(layers: &[Vec<Pair>], wires: Wires) -> Result<String, DrawError> {
@@ -125,11 +124,11 @@ pub fn draw_layers(layers: &[Vec<Pair>], wires: Wires) -> Result<String, DrawErr
         if let Some(&(_, previous_right)) = columns.last() {
             column_start = previous_right + X_SCALE;
         }
-        // The compares of this column drawn so far, each with its x position.
+        // The compares of the column drawn so far, each with an x position.
         let mut column: Vec<(Pair, u32)> = Vec::new();
         for compare in order_within_layer(layer) {
-            // A compare that crosses one of the column steps aside for each of
-            // them in turn, in the order they joined.
+            // A compare that crosses a compare in the column steps aside for each
+            // crossing compare in turn, in the order the crossing compares joined.
             let mut x = column_start;
             for &(other, other_x) in &column {
                 if other_x >= x && crosses(compare, other) {
@@ -137,7 +136,7 @@ pub fn draw_layers(layers: &[Vec<Pair>], wires: Wires) -> Result<String, DrawErr
                 }
             }
             // The circles sit on the two wires the compare joins, and the line
-            // between them starts at the center of the first circle.
+            // between the circles starts at the center of the first circle.
             let y_lo = wire_y(compare.lo());
             let y_hi = wire_y(compare.hi());
             let diameter = 2 * COMPARATOR_RADIUS;
@@ -172,8 +171,8 @@ pub fn draw_layers(layers: &[Vec<Pair>], wires: Wires) -> Result<String, DrawErr
     }
 
     // The band of a register runs across the whole picture, from half a row
-    // above its first wire to half a row below its last one. Its number stands
-    // in the middle of the margin, feature set with the middle of the band.
+    // above the first wire to half a row below the last one. The number of the
+    // register stands in the middle of the margin, level with the middle of the band.
     let mut bands = [String::new(), String::new()];
     let mut numbers = String::new();
     if let Wires::Registers { lanes } = wires {
@@ -204,8 +203,8 @@ pub fn draw_layers(layers: &[Vec<Pair>], wires: Wires) -> Result<String, DrawErr
     }
 
     // The background of every odd layer runs from half a row above the first
-    // wire to half a row below the last one. It stops at the right edge of the
-    // picture, which a last layer with compares stepped aside can reach.
+    // wire to half a row below the last one. The background stops at the right edge
+    // of the picture, which a last layer with compares stepped aside can reach.
     let (top, bottom) = (Y_SCALE / 2, wire_y(last_input) + Y_SCALE / 2);
     let mut backgrounds = String::new();
     for &(leftmost, rightmost) in columns.iter().step_by(2) {
@@ -215,7 +214,7 @@ pub fn draw_layers(layers: &[Vec<Pair>], wires: Wires) -> Result<String, DrawErr
         let _ = write!(backgrounds, "M{left} {top}H{right}V{bottom}H{left}z");
     }
 
-    // The number of each layer, counted from 1, sits below the middle of its
+    // The number of each layer, counted from 1, sits below the middle of the
     // column.
     for (index, &(leftmost, rightmost)) in columns.iter().enumerate() {
         // Writing to a String cannot fail.
@@ -242,16 +241,16 @@ pub fn draw_layers(layers: &[Vec<Pair>], wires: Wires) -> Result<String, DrawErr
     ))
 }
 
-/// `reported` returns a length as the image states it: the user units divided
+/// `reported` returns a length as the image states the length: the user units divided
 /// by [`REDUCE`], printed with a fraction, so a whole number ends in `.0`.
 fn reported(length: u32) -> String {
     format!("{:?}", f64::from(length) / f64::from(REDUCE))
 }
 
 /// `order_within_layer` orders the compares of one layer, whose members share
-/// no input, so that the ones crossing the fewest others lead. Of those it
-/// takes the one that spans the most inputs, and of those again the one whose
-/// smaller position is lowest.
+/// no input, so that the compares crossing the fewest others lead. Among the
+/// compares with the fewest crossings, the compare that spans the most inputs leads.
+/// Among the remaining compares, the compare whose smaller position is lowest leads.
 fn order_within_layer(layer: &[Pair]) -> Vec<Pair> {
     let crossings = |compare: Pair| {
         layer

@@ -1,22 +1,21 @@
-//! Every generated function of the merge family answers with exactly what a plain sort
-//! of the two arrays it reads, laid end to end, keeps. A
-//! function takes two sorted arrays of the same count of values each, reads both, and
-//! writes their merged values into an array of its caller's own, whose length its type
-//! fixes. All three arrays start at a 64-byte boundary, which the type of each of them
-//! promises (design decision D6). The two arrays need no order between them: either of them
-//! may hold the smaller values, and the network of the family merges two sorted parts
-//! rather than sorting the whole it is handed, which is where its cheapness comes from. A
-//! function of the ascending end asks for two ascending arrays and answers with their
-//! ascending merge; the descending end asks for two descending arrays and answers with
-//! their descending merge, the same network with every compare taken the other way round
-//! (design decision D3).
+//! Every generated function of the merge family answers with the values that a plain sort
+//! keeps after the two sorted arrays are laid end to end. A function takes two sorted
+//! arrays with an equal count of values each, reads both arrays, and writes the merged
+//! values into an array owned by the caller, whose length the type of the array fixes. All
+//! three arrays start at a 64-byte boundary, which the type of each array promises (design
+//! decision D6). The two arrays need no order between the arrays: either array may hold the
+//! smaller values, and the network of the family merges two sorted parts rather than
+//! sorting the whole input, which is where the cheapness comes from. A function of the
+//! ascending end asks for two ascending arrays and answers with the ascending merge; the
+//! descending end asks for two descending arrays and answers with the descending merge, the
+//! network with every compare taken the other way round (design decision D3).
 //!
 //! The inputs are every pair of sorted halves of 0s and 1s up to 8 values in each array,
-//! the edge values of the type, one value filling both arrays, random values, and the
-//! two inputs the family exists for: an answer that crosses from one array to the other
-//! at every step, and two arrays whose values do not overlap at all. Every
-//! random input comes from the one seeded generator, and every assertion names its seed
-//! (`docs/design-rules.md` rule 12).
+//! the edge values of the type, one value filling both arrays, random values, and the two
+//! inputs the family exists for: an answer that crosses from one array to the other at every
+//! step, and two arrays whose values do not overlap at all. Every random input comes from
+//! the one seeded generator, and every assertion names the seed (`docs/design-rules.md`
+//! rule 12).
 //!
 //! Three further checks hold the promise of the form beyond the answer. Neither of the two
 //! arrays a function reads changes. Each of the three arrays ends at the last committed byte
@@ -35,14 +34,14 @@ const RANDOM_INPUTS: usize = 1_000;
 const ZERO_ONE_INPUTS: usize = 600;
 /// Inputs of each of the two shapes the family exists for.
 const SHAPE_INPUTS: usize = 100;
-/// Up to this count of values in each of its two arrays, a check takes every pair of
-/// sorted halves of 0s and 1s, which is the whole of the zero-one principle of a merge: a
-/// sorted part of 0s and 1s is some 0s followed by some 1s, so its count of 1s alone says
-/// what it is (`crates/tools/sortnet-network/src/check.rs`).
+/// `MAX_EXHAUSTIVE` is the largest count of values in each of the two arrays for which a
+/// check takes every pair of sorted halves of 0s and 1s. The pairs cover the whole zero-one
+/// principle of a merge: a sorted part of 0s and 1s is some 0s followed by some 1s, so the count
+/// of 1s alone determines the part (`crates/tools/sortnet-network/src/check.rs`).
 const MAX_EXHAUSTIVE: usize = 8;
 
-/// The merge function of one CPU feature set: it reads the `HALF` values of each of the
-/// two arrays and writes the `LENGTH` merged values into the third.
+/// `Merge` is the merge function of one CPU feature set: the function reads the `HALF`
+/// values of each of the two arrays and writes the `LENGTH` merged values into the third.
 type Merge<T, const HALF: usize, const LENGTH: usize> =
     Box<dyn Fn(&Aligned<[T; HALF]>, &Aligned<[T; HALF]>, &mut Aligned<[T; LENGTH]>)>;
 
@@ -97,7 +96,7 @@ fn inputs<T: Element, const HALF: usize>(order: Order) -> Vec<(&'static str, [[T
 }
 
 /// `run` checks one merge function on every kind of input at every feature set of `merges`.
-/// `offer_at!` reports a feature set that this processor does not have.
+/// `offer_at!` reports a feature set that the processor does not have.
 fn run<T: Element, const HALF: usize, const LENGTH: usize>(
     name: &str,
     order: Order,

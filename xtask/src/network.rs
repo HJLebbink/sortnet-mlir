@@ -1,13 +1,12 @@
-//! `cargo xtask network` builds and transforms network files. Each command reads
-//! files in the format of `data/README.md` and writes one back, except `draw`, which writes an SVG image. A result that promises
-//! nothing gets the header `# Network for`; `matrix` proves its network as it
-//! builds it and gets the header `# Sorting network for`, and `select` gets
-//! `# Selection network for`. The result goes to stdout, or to the file that
-//! `--out` names.
+//! `cargo xtask network` builds and transforms network files. Each command reads files in the
+//! format of `data/README.md` and writes one back, except `draw`, which writes an SVG image. A
+//! result that promises nothing gets the header `# Network for`; `matrix` proves the network during
+//! construction and gets the header `# Sorting network for`, and `select` gets `# Selection network
+//! for`. The result goes to stdout, or to the file that `--out` names.
 //!
-//! A command that reads one network file takes it as its first argument. Given
-//! no argument, or the name `-`, it reads the network from standard input, so
-//! one command can pipe its result into the next.
+//! A command that reads one network file takes the file as the first argument.
+//! Given no argument, or the name `-`, the command reads the network from
+//! standard input, so one command can pipe the result into the next.
 //!
 //! ```text
 //! cargo xtask network parallel [FILE] --copies N --layout blocks|interleaved [--out FILE]
@@ -22,8 +21,8 @@
 //!
 //! - `parallel` places `N` copies of the network side by side
 //!   (`Network::parallel`). With `blocks`, copy `k` takes the positions from
-//!   `k * n` on; with `interleaved`, it takes every `N`-th position from `k`
-//!   on.
+//!   `k * n` on; with `interleaved`, the copy takes every `N`-th position from
+//!   `k` on.
 //! - `merge-split` turns every input of a network into a block, and every
 //!   compare into the merge network in `MERGE_FILE` on two blocks
 //!   (`Network::merge_split`). When the network sorts, the result sorts every
@@ -33,36 +32,36 @@
 //! - `matrix` builds a sorting network for R registers x L lanes, where R is
 //!   the input count of the sorting network in `FILE` (`SortingNetwork::matrix`).
 //!   That network sorts the columns, then bitonic merges join the lanes, as in
-//!   x86-simd-sort. Every merge round is proved on the groups it joins before
-//!   the network takes it, which is what lets the result be written as a sorting
-//!   network of any size. The catalog of `gen` builds its wide functions the same
-//!   way (design decision D1), so a file from this command can be lowered with
-//!   `cargo xtask lower` and compared with the function of the library.
+//!   x86-simd-sort. Every merge round is proved on the groups the round joins
+//!   before the network takes the round, which is what lets the result be written
+//!   as a sorting network of any size. The catalog of `gen` builds the wide
+//!   functions the same way (design decision D1), so a file from the command can
+//!   be lowered with `cargo xtask lower` and compared with the function of the
+//!   library.
 //! - `batcher` builds the merge network of a sorted part of `L` inputs and a
-//!   sorted part of `R` inputs after it (`MergeNetwork::batcher`, Batcher's
-//!   odd-even merge). Any two sizes work, and the network is proved before the
-//!   command writes it.
-//! - `select` builds a network that moves the `T` largest values of `R` registers
-//!   of `L` lanes onto its output channels, in any order, and leaves the other
-//!   values wherever the compares put them (`SortingNetwork::selection`). The
-//!   values of one register fill its `L` lanes, and the largest values come out
-//!   in the `T` highest lanes of the last register. The network that sorts one
-//!   group of `T` positions comes from `data/sort-00T.txt`.
+//!   sorted part of `R` inputs that follows the first part
+//!   (`MergeNetwork::batcher`, Batcher's odd-even merge). Any two sizes work, and
+//!   the network is proved before the command writes the network.
+//! - `select` builds a network that moves the `T` largest values of `R` registers of `L` lanes onto
+//!   the output channels of the network, in any order, and leaves the other values wherever the
+//!   compares put the values (`SortingNetwork::selection`). The values of one register fill the `L`
+//!   lanes of the register, and the largest values come out in the `T` highest lanes of the last
+//!   register. The network that sorts one group of `T` positions comes from `data/sort-00T.txt`.
 //! - `fewer-masks` keeps the layers and the depth of a sorting network and gives
-//!   its layers as few different select masks as it can, by adding compares that
-//!   never swap (`masks::share_masks`). A layer of a network at AVX-512 writes one
-//!   mask register, which is one operation on the busiest port, and a compare
-//!   inside a layer costs nothing beyond the shuffle that layer already does, so
-//!   fewer masks means a quicker call. The command prints what the masks of the
-//!   network cost to standard error, because the network itself goes to standard
-//!   output.
+//!   the layers as few different select masks as the free compares allow, by
+//!   adding compares that never swap (`masks::share_masks`). A layer of a network
+//!   at AVX-512 writes one mask register, which is one operation on the busiest
+//!   port, and a compare inside a layer costs nothing beyond the shuffle that
+//!   layer already does, so fewer masks means a quicker call. The command prints
+//!   what the masks of the network cost to standard error, because the network
+//!   goes to standard output.
 //! - `draw` writes a network as an SVG image: one wire per input, two circles
 //!   joined by a line per compare, one column per layer of the file, and a gray
 //!   background behind every odd layer (`sortnet_draw::draw_layers`). With
-//!   `--lanes L`, each register of `L` lanes, as `matrix` numbers them, gets a
-//!   colored band and its number at the left.
+//!   `--lanes L`, each register of `L` lanes, as `matrix` numbers the registers,
+//!   gets a colored band and the number of the register at the left.
 //!
-//! None of these commands runs a tool of the LLVM toolchain.
+//! None of the commands runs a tool of the LLVM toolchain.
 
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
@@ -90,13 +89,14 @@ pub(crate) enum Command {
     Batcher(Batcher),
     /// Move the T largest values of R registers of L lanes onto the top lanes
     Select(Select),
-    /// Give the layers of a sorting network as few select masks as it can share
+    /// Give the layers of a sorting network as few select masks as the free
+    /// compares allow
     FewerMasks(FewerMasks),
     /// Draw a network as an SVG image
     Draw(Draw),
 }
 
-/// `run` carries one `network` command to its construction.
+/// `run` carries one `network` command to the function that builds the network.
 pub(crate) fn run(root: &Path, command: Command) -> Result<(), String> {
     match command {
         Command::Parallel(args) => parallel(&args),
@@ -157,8 +157,8 @@ impl Out {
 
 #[derive(Args)]
 pub(crate) struct Parallel {
-    /// The network file to copy. Without it, or with -, the network comes from
-    /// standard input.
+    /// The network file to copy. Without the file name, or with -, the network
+    /// comes from standard input.
     file: Option<PathBuf>,
     /// How many copies to place side by side.
     #[arg(short, long, value_name = "N", value_parser = count)]
@@ -172,8 +172,8 @@ pub(crate) struct Parallel {
 
 #[derive(Args)]
 pub(crate) struct MergeSplit {
-    /// The network file whose compares become merges. Without it, or with -,
-    /// the network comes from standard input.
+    /// The network file whose compares become merges. Without the file name,
+    /// or with -, the network comes from standard input.
     file: Option<PathBuf>,
     /// The file of the merge network that replaces every compare.
     #[arg(short, long, value_name = "MERGE_FILE")]
@@ -184,7 +184,8 @@ pub(crate) struct MergeSplit {
 
 #[derive(Args)]
 pub(crate) struct Serial {
-    /// The network files, run in this order on the same inputs. At least two.
+    /// The network files, run in the given order on the same inputs. At least
+    /// two.
     #[arg(required = true, num_args = 2.., value_name = "FILE")]
     files: Vec<PathBuf>,
     #[command(flatten)]
@@ -193,8 +194,8 @@ pub(crate) struct Serial {
 
 #[derive(Args)]
 pub(crate) struct Matrix {
-    /// The sorting network that sorts the columns of the matrix. Without it,
-    /// or with -, the network comes from standard input.
+    /// The sorting network that sorts the columns of the matrix. Without the
+    /// file name, or with -, the network comes from standard input.
     file: Option<PathBuf>,
     /// The lanes of one register, which the merges join.
     #[arg(short, long, value_name = "L", value_parser = count)]
@@ -208,7 +209,7 @@ pub(crate) struct Batcher {
     /// The inputs of the sorted part that comes first.
     #[arg(short, long, value_name = "L", value_parser = count)]
     left: NonZeroU16,
-    /// The inputs of the sorted part that comes after it.
+    /// The inputs of the sorted part that comes second.
     #[arg(short, long, value_name = "R", value_parser = count)]
     right: NonZeroU16,
     #[command(flatten)]
@@ -232,8 +233,8 @@ pub(crate) struct Select {
 
 #[derive(Args)]
 pub(crate) struct FewerMasks {
-    /// The sorting network whose layers share masks. Without it, or with -, the
-    /// network comes from standard input.
+    /// The sorting network whose layers share masks. Without the file name, or
+    /// with -, the network comes from standard input.
     file: Option<PathBuf>,
     #[command(flatten)]
     out: Out,
@@ -241,8 +242,8 @@ pub(crate) struct FewerMasks {
 
 #[derive(Args)]
 pub(crate) struct Draw {
-    /// The network file to draw. Without it, or with -, the network comes from
-    /// standard input.
+    /// The network file to draw. Without the file name, or with -, the network
+    /// comes from standard input.
     file: Option<PathBuf>,
     /// The lanes of one register. The image gives each register a colored band.
     #[arg(short, long, value_name = "L", value_parser = count)]
@@ -358,8 +359,8 @@ fn batcher(args: &Batcher) -> Result<(), String> {
 }
 
 /// `select` builds the network that moves the largest values of a matrix of
-/// registers onto its highest lanes. The sorter of one group comes from
-/// `data/`, which `root` holds.
+/// registers onto the highest lanes of the matrix. The sorter of one group comes
+/// from `data/`, which `root` holds.
 fn select(root: &Path, args: &Select) -> Result<(), String> {
     let (registers, lanes, top) = (args.registers, args.lanes, args.top);
     let file = crate::catalog::sorter_file(top.get());
@@ -377,8 +378,9 @@ fn select(root: &Path, args: &Select) -> Result<(), String> {
 }
 
 /// `fewer_masks` gives the layers of a sorting network as few different select
-/// masks as its free compares allow, in the same number of layers. The census of
-/// the masks goes to standard error, because the network goes to standard output.
+/// masks as the free compares of the network allow, in the same number of layers.
+/// The census of the masks goes to standard error, because the network goes to
+/// standard output.
 fn fewer_masks(args: &FewerMasks) -> Result<(), String> {
     let input = crate::input_path(args.file.clone());
     let DataNetwork::Sorting(sorting) = read(&input)? else {
@@ -419,7 +421,7 @@ fn draw(args: &Draw) -> Result<(), String> {
 }
 
 /// `read` reads the network at `path`, of any kind. The name `-` reads
-/// standard input, so one command can pipe its output into another.
+/// standard input, so one command can pipe the output into another.
 fn read(path: &Path) -> Result<DataNetwork, String> {
     let text = crate::read_input(path)?;
     let file = data::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -427,7 +429,7 @@ fn read(path: &Path) -> Result<DataNetwork, String> {
 }
 
 /// `file_name` returns the last part of `path`, for a note in the output. A
-/// piped network has no file name, so the note names what it is instead.
+/// piped network has no file name, so the note names standard input instead.
 fn file_name(path: &Path) -> String {
     if path.as_os_str() == crate::STDIN_NAME {
         return "standard input".to_string();
@@ -476,16 +478,17 @@ mod tests {
         NonZeroU16::new(inputs).expect("a positive number of inputs")
     }
 
-    /// The remark of a composed network names the network it read. A piped
-    /// network has no file name, so the remark says what it is.
+    /// The remark of a composed network names the file of the network that was
+    /// read. A piped network has no file name, so the remark names standard
+    /// input.
     #[test]
     fn a_remark_names_its_file_or_the_standard_input() {
         assert_eq!(file_name(Path::new("data/sort-004.txt")), "sort-004.txt");
         assert_eq!(file_name(Path::new("-")), "standard input");
     }
 
-    /// The matrix file of `data/sort-004.txt` over 16 lanes, which is what four
-    /// registers of sixteen lanes make, so it reads back as `sort-064.txt` does.
+    /// The matrix file of `data/sort-004.txt` over 16 lanes, which is what four registers of
+    /// sixteen lanes make, reads back as a network of 64 inputs, as `sort-064.txt` does.
     #[test]
     fn matrix_writes_a_file_that_reads_back_as_a_sorting_network() {
         let note = "Matrix sort of 4 registers x 16 lanes";
@@ -553,8 +556,8 @@ mod tests {
             "{image}"
         );
         assert!(image.ends_with("</svg>"), "{image}");
-        // The network holds 61 compares, each drawing one line, and its highest
-        // input is 15, so the image draws 16 wires.
+        // The network holds 61 compares, each drawing one line, and the highest
+        // input of the network is 15, so the image draws 16 wires.
         assert_eq!(image.matches("m9 0V").count(), 61, "the file holds 61 CEs");
         assert_eq!(image.matches("M0 ").count(), 16);
     }

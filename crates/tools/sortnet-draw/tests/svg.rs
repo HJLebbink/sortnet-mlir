@@ -1,7 +1,7 @@
-//! The drawing of a network as an SVG image. Its compares and wires are
+//! The drawing of a network as an SVG image. The compares and wires of the drawing are
 //! compared byte for byte with the text that `sortingnetwork.py` of
 //! `github.com/brianpursley/sorting-network` printed for the same compares with
-//! its layout optimization. The gray backgrounds of the odd layers and the
+//! the layout optimization of the script. The gray backgrounds of the odd layers and the
 //! layer numbers are additions, and the picture is one row taller for the
 //! numbers. `tests/svg/` holds the text of the script for four inputs.
 
@@ -12,8 +12,8 @@ use sortnet_draw::{DrawError, Wires, draw_layers};
 use sortnet_network::{Network, Pair};
 use sortnet_testkit::data::{self, pair};
 
-/// The SVG text the script printed for one case, named after the file that
-/// holds it without its extension.
+/// `reference` returns the SVG text the script printed for one case, named after the file
+/// that holds the text without the extension of the file.
 fn reference(name: &str) -> String {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/svg");
     let path = folder.join(format!("{name}.svg"));
@@ -33,7 +33,7 @@ fn backgrounds(image: &str) -> &str {
 }
 
 /// The start of the element that holds the compares. The element of the wires
-/// follows it.
+/// follows the element of the compares.
 const COMPARES: &str = "<path style='stroke:#000;stroke-width:3;fill:#000'";
 
 /// The elements of the compares and of the wires in `image`, which fix where
@@ -70,14 +70,14 @@ fn has_layers(image: &str, layers: usize) {
     assert_eq!(shaded, layers.div_ceil(2), "{image}");
 }
 
-/// The compares of `issue2.in.txt`: not a sorting network, and two of them
+/// The compares of `issue2.in.txt`: not a sorting network, and two compares
 /// share an input inside one line, which is what starts a new layer.
 fn issue2() -> Vec<Pair> {
     vec![pair(2, 5), pair(0, 1), pair(4, 5), pair(0, 3)]
 }
 
-/// The compares of `pr7.in.txt`: not a sorting network, and every one of them
-/// crosses the ones before it, which is what steps a compare aside.
+/// The compares of `pr7.in.txt`: not a sorting network, and every compare
+/// crosses an earlier compare, which is what steps a compare aside.
 fn pr7() -> Vec<Pair> {
     vec![pair(0, 2), pair(1, 5), pair(3, 4)]
 }
@@ -99,9 +99,9 @@ fn every_reference_draws_like_the_script() {
     }
 }
 
-/// The text one compare contributes to the image: two circles, each on the
-/// wire of one of its positions, joined by a line. The two wires fix it, so
-/// counting it counts the compares of the list that the drawing holds.
+/// `shape` returns the text one compare contributes to the image: two circles, each on the
+/// wire of one of the positions of the compare, joined by a line. The two wires fix the shape, so
+/// counting the shape counts the compares of the list that the drawing holds.
 fn shape(compare: Pair) -> String {
     let wire = |position: u16| 60 + u32::from(position) * 60;
     let (y_lo, y_hi) = (wire(compare.lo()), wire(compare.hi()));
@@ -150,7 +150,7 @@ fn every_layer_of_the_caller_is_a_numbered_column() {
 fn every_register_gets_a_colored_band_and_its_number_at_the_left() {
     // Inputs 0 and 1 form register 0, with wires at 60 and 120. Inputs 2 and 3
     // form register 1, with wires at 180 and 240. A band reaches half a row
-    // past the wires of its register, and the two registers get two colors.
+    // past the wires of the register, and the two registers get two colors.
     // The wires start right of the margin of 105 that holds the numbers.
     let lanes = NonZeroU16::new(2).expect("2 is not zero");
     let drawn = draw_layers(&[vec![pair(0, 3), pair(1, 2)]], Wires::Registers { lanes })

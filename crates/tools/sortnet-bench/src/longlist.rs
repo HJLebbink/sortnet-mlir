@@ -9,17 +9,18 @@ use sortnet_mlir::Order;
 use sortnet_testkit::columns::long_times;
 use sortnet_testkit::timing::{Report, SEED, seed_of};
 
-/// The element types every long table can time, in the order a table times them.
+/// `TYPES` holds the element types every long table can time, in the order a table times
+/// the types.
 pub const TYPES: [&str; 6] = ["u32", "i32", "f32", "u64", "i64", "f64"];
 
 /// The two orders a row can ask for, in the order of the rows of a table.
 pub const ORDERS: [Order; 2] = [Order::Ascending, Order::Descending];
 
-/// The options the long tables share beside their own: the seed a row draws its values from,
-/// and the check a row passes before it is timed.
+/// `Shared` holds the options the long tables share beside the options of each table: the seed
+/// a row draws the values from, and the check a row passes before the row is timed.
 #[derive(clap::Args)]
 pub struct Shared {
-    /// The seed a row draws its values from, in decimal or in hexadecimal behind `0x`.
+    /// The seed a row draws the values from, in decimal or in hexadecimal behind `0x`.
     #[arg(long, default_value_t = SEED, value_parser = |text: &str| seed_of("--seed", text))]
     pub seed: u64,
     /// Time the rows without checking the sorted answer of each row first.
@@ -29,7 +30,7 @@ pub struct Shared {
 
 /// `one_of` returns the parser of one word of an option whose values are the items of `all`,
 /// each named by the word that `name_of` prints. A word that names no item stops the run with
-/// the words it could have named.
+/// the words that name the items.
 pub fn one_of<T: Copy + Send + Sync + 'static>(
     all: &'static [T],
     name_of: fn(T) -> &'static str,
@@ -45,9 +46,9 @@ pub fn one_of<T: Copy + Send + Sync + 'static>(
     }
 }
 
-/// `run_with_stack` runs `run` on a thread with a stack of `bytes` and waits for it. The
-/// arrays of a row stand in the stack of the thread that times them, and the largest of
-/// them need far more of it than the default.
+/// `run_with_stack` runs `run` on a thread with a stack of `bytes` and waits for the thread. The
+/// arrays of a row stand in the stack of the thread that times the row, and the largest array
+/// needs far more of the stack than the default.
 pub fn run_with_stack(bytes: usize, run: impl FnOnce() + Send + 'static) {
     let worker = std::thread::Builder::new()
         .stack_size(bytes)
@@ -71,8 +72,8 @@ pub fn note(report: &Report) -> &'static str {
 
 /// `by_length!` evaluates `$call` with `$n` naming, as a constant, the length `$length` of
 /// the run, which must be one of the lengths of the list. The length of an array is a type,
-/// so every length a program holds an array for stands in its list, and a length the list
-/// lacks stops the run with `$unit` in the words that say so.
+/// so every length a program holds an array for stands in the list of the program, and a length
+/// the list lacks stops the run with `$unit` in the words that say so.
 #[macro_export]
 macro_rules! by_length {
     ($length:expr, $unit:literal, $n:ident => $call:expr; $($each:literal),* $(,)?) => {

@@ -2,11 +2,11 @@
 //! and NEON on Arm, AVX2 and SSE4.2 on x86-64 (design decision D21).
 //!
 //! The generated functions of the four feature sets load and store whole registers, so the last
-//! values go through an array. [`PaddedSort::sort`] takes the smallest generated size that holds the
-//! slice. The generated function sorts the first values, whole registers, in place, and reads
+//! values go through an array. [`PaddedSort::sort`] takes the smallest generated size that holds
+//! the slice. The generated function sorts the first values, whole registers, in place, and reads
 //! and writes the last values in an array of the size that is left. Behind the last values, the
-//! array holds the value that sorts last. A slice that fills the size needs no array, and a
-//! slice of at most one register goes through an array as a whole.
+//! array holds the value that sorts last. A slice that fills the size needs no array, and a slice
+//! of at most one register goes through an array as a whole.
 //!
 //! Both copies move whole registers, and no load reads bytes of two earlier stores. A
 //! processor answers a load from a store that has not reached the cache only when one store
@@ -244,7 +244,7 @@ pub(crate) enum Cpu {
 /// is short next to the test (design decision D6).
 ///
 /// Inline on Arm, because the callers that read the value stand in the check of the order and
-/// in the sorts of the `pairs` module, where the call of this function costs a sort of few values.
+/// in the sorts of the `pairs` module, where the call of the function costs a sort of few values.
 #[cfg_attr(not(sortnet_asm_x86), inline)]
 pub(crate) fn cpu() -> Option<Cpu> {
     static CPU: OnceLock<Option<Cpu>> = OnceLock::new();
@@ -302,8 +302,8 @@ mod tests {
     use crate::shapes::check_shapes;
 
     /// `longest` returns the longest slice a generated function of `T` sorts. The three numbers
-    /// are those of `longest_padded_sort` in `xtask/src/bindings/dispatch.rs`, which writes the
-    /// sizes of the included file: a longer slice goes to the splits or to another sort.
+    /// are the numbers of `longest_padded_sort` in `xtask/src/bindings/dispatch.rs`, which writes
+    /// the sizes of the included file: a longer slice goes to the splits or to another sort.
     fn longest<T>() -> usize {
         match size_of::<T>() {
             1 | 2 => 512,

@@ -1,7 +1,7 @@
 //! Calls Google Highway's `VQSort`, which `build.rs` compiles from
-//! `cpp/vqsort.cpp` and the sources of the library itself. This is one of the
-//! two modules of the benchmark that may use unsafe code
-//! (`docs/design-rules.md` rule 10).
+//! `cpp/vqsort.cpp` and the sources of the library itself. The module is one of the
+//! modules of the benchmark that may use unsafe code (`docs/design-rules.md`
+//! rule 10).
 
 use std::sync::LazyLock;
 
@@ -13,8 +13,8 @@ unsafe extern "C" {
     fn vqsort_target_names() -> *const std::ffi::c_char;
 }
 
-/// Proves that the processor runs the library. The library checks the
-/// instruction set of each of its own copies at run time, so what is left for
+/// `Vqsort` proves that the processor runs the library. The library checks the
+/// instruction set of each copy of the sort at run time, so what is left for
 /// the token to prove is that the processor keeps a double in one register,
 /// which the Arm architecture does not promise.
 #[derive(Clone, Copy)]
@@ -26,7 +26,7 @@ impl Vqsort {
     /// `detect` returns the token when the processor runs the library. The first call prints
     /// on standard error the copy of the sort that a call reaches, because the
     /// library keeps one per instruction set and chooses one at run time, so a
-    /// row says which code of the library it timed.
+    /// row says which code of the library the row timed.
     pub fn detect() -> Option<Vqsort> {
         static FOUND: LazyLock<Option<Vqsort>> = LazyLock::new(|| {
             // SAFETY: the call takes no argument and no reference and only reads the
@@ -50,7 +50,7 @@ impl Vqsort {
     }
 }
 
-/// `name` returns the text that `pointer` points at, or a question mark when it
+/// `name` returns the text that `pointer` points at, or a question mark when the pointer
 /// points at nothing.
 fn name(pointer: *const std::ffi::c_char) -> String {
     if pointer.is_null() {
@@ -63,8 +63,8 @@ fn name(pointer: *const std::ffi::c_char) -> String {
         .into_owned()
 }
 
-/// An element type, and whether the library sorts the type on this processor. The library has no
-/// sort for a type that leaves the two functions out.
+/// `VqsortElement` is an element type, and whether the library sorts the type on the processor. The
+/// library has no sort for a type that leaves the two functions out.
 pub trait VqsortElement: Sized {
     /// The greatest length that the library sorts with sorting networks alone at registers of
     /// 128 bits, which is `BaseCaseNumLanes` in the sources of the library: 16 rows of one
@@ -78,7 +78,7 @@ pub trait VqsortElement: Sized {
     fn supported(_: Vqsort) -> bool {
         false
     }
-    /// `sort` sorts `values` in place, in ascending order. It panics for a
+    /// `sort` sorts `values` in place, in ascending order. `sort` panics for a
     /// type that `supported` rejects.
     fn sort(_: Vqsort, _: &mut [Self]) {
         unreachable!("Highway's VQSort has no sort for the type");
@@ -86,7 +86,7 @@ pub trait VqsortElement: Sized {
 }
 
 /// `vqsort_element!` writes the declaration of one `vqsort_*` of the wrapper and
-/// the [`VqsortElement`] impl that calls it, so that the element type and the
+/// the [`VqsortElement`] impl that calls the function, so that the element type and the
 /// link name of a sort are written once, beside each other. The eight calls
 /// below are the whole list of what the library sorts.
 macro_rules! vqsort_element {
@@ -123,7 +123,7 @@ vqsort_element!(i64, vqsort_i64, false);
 vqsort_element!(u64, vqsort_u64, false);
 vqsort_element!(f64, vqsort_f64, true);
 
-// The library has no sort for a key of eight bits. Its half-float sort takes a
+// The library has no sort for a key of eight bits. The half-float sort of the library takes a
 // `float16_t` of the library itself, so the `f16` and `bf16` functions have no
 // row of the library and are timed against Rust's sort alone.
 impl VqsortElement for i8 {}

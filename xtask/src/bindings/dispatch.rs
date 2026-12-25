@@ -5,8 +5,8 @@
 use super::*;
 
 /// The longest slice a generated aligned sort takes, in values of `bits` bits. The
-/// longest slice of a type stands where the aligned sort of the type still takes less
-/// time than the sort behind it, so a longer slice goes to another route
+/// longest slice of a type stands where the aligned sort of the type still takes less time
+/// than the sort behind the aligned sort, so a longer slice goes to another route
 /// (`crates/sort-functions/sortnet-mlir/src/padded.rs`, design decision D21).
 pub(crate) fn longest_padded_sort(bits: u16) -> u16 {
     match bits {
@@ -24,7 +24,7 @@ pub(crate) fn longest_padded_sort(bits: u16) -> u16 {
 /// CPU feature set without a masked move has the methods under equal names, so one list
 /// serves every such feature set (`crates/sort-functions/sortnet-mlir/src/padded.rs`, design
 /// decision D21). A size above [`longest_padded_sort`] of the type sorts no slice, so the
-/// file names none of them, and the release keeps none either.
+/// file names no such size, and the release keeps no such size either.
 pub(crate) fn padded_sorts_rs(functions: &[Function]) -> String {
     let mut text = banner(Comment::Line("//"), None)
         + "\n\
@@ -62,15 +62,15 @@ pub(crate) fn padded_sorts_rs(functions: &[Function]) -> String {
 
 /// The sizes of the masked family of the drop-in sort that a dispatcher calls, one entry
 /// per element type. For one type and one end of the order, a length goes to the size
-/// that costs the fewest modelled cycles among the sizes that hold it, the smaller size
-/// where two of them cost the same (design decision D21). A masked listing of a size no
+/// that costs the fewest modelled cycles among the sizes that hold the length, the smaller
+/// size where two sizes cost the same (design decision D21). A masked listing of a size no
 /// length goes to answers to no arm of no dispatcher, so no package carries one and no
 /// check of the listings counts one (design decision D25).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DropInPlan {
-    /// The size each length goes to, under the name of its element type, one map per end
+    /// The size each length goes to, under the name of the element type, one map per end
     /// of the order. A type the feature set of the drop-in sort builds no masked listing
-    /// of holds no entry, which answers `false` for every size of it.
+    /// of holds no entry, which answers `false` for every size of the type.
     pub(super) taken: BTreeMap<&'static str, [BTreeMap<u16, u16>; 2]>,
 }
 
@@ -93,7 +93,7 @@ impl DropInPlan {
                 let cost = cycles.of_listing(&listing).ok_or_else(|| {
                     format!(
                         "{listing}: the {} feature set has no llvm-mca row, so the drop-in \
-                         picker has no cost to compare it with",
+                         picker has no cost to compare the listing with",
                         drop_in_feature_set().title
                     )
                 })?;
@@ -119,10 +119,10 @@ impl DropInPlan {
     /// `writes` tells whether a run writes the files of `listing`. The masked listing of
     /// a plain sort, at the feature set with a masked move, exists only at a size an arm of
     /// a dispatcher calls, because a listing of another size answers to no length of no
-    /// caller. Every other listing exists whatever the dispatchers do: a route of its own
-    /// family reads it. The run, the bindings, the dispatchers and the release rule all
-    /// read this one answer, so none of them can name a listing another one leaves out
-    /// (design decisions D21 and D25).
+    /// caller. Every other listing exists whatever the dispatchers do: a route of the family
+    /// of the listing reads the listing. The run, the bindings, the dispatchers and the
+    /// release rule all read the one answer, so none of the four readers can name a listing
+    /// that another reader leaves out (design decisions D21 and D25).
     pub(crate) fn writes(&self, listing: &catalog::ListingId) -> bool {
         if let catalog::ListingKind::Sort { element, length } = &listing.kind
             && listing.form == Form::Pointer
@@ -134,7 +134,8 @@ impl DropInPlan {
     }
 
     /// `arms` returns the groups of consecutive lengths of `element` that go to one size
-    /// in `order`: the first length of a group, its last length, and the size they go to.
+    /// in `order`: the first length of a group, the last length of the group, and the size
+    /// the lengths of the group go to.
     pub(crate) fn arms(&self, element: Element, order: Order) -> Vec<(u16, u16, u16)> {
         self.taken
             .get(element.name())
@@ -143,28 +144,30 @@ impl DropInPlan {
 }
 
 /// `dispatch_rs` returns the Rust text of the dispatchers of the drop-in sort
-/// of design decision D21, before rustfmt. `crates/sort-functions/sortnet-mlir/src/dropin.rs`
-/// includes the file as its `dispatch` module, and the dispatchers call the
-/// drop-in form of a size in the `drop_in` module of the AVX-512 crate.
+/// of design decision D21, before rustfmt.
+/// `crates/sort-functions/sortnet-mlir/src/dropin.rs` includes the file as the `dispatch`
+/// module of `dropin.rs`, and the dispatchers call the drop-in form of a size in the
+/// `drop_in` module of the AVX-512 crate.
 ///
 /// For one element type the file holds one function per size that the picker calls,
 /// which sorts a slice with the drop-in form of that size, and one function that
 /// picks the size of a slice. For one element type, one order and one length, that
 /// picker takes the drop-in listing of the fewest modelled cycles among the sizes that
-/// hold the slice, the smaller size where two of them cost the same. The list of
+/// hold the slice, the smaller size where two sizes cost the same. The list of
 /// functions is the only source of the sizes, so a new size needs no change here.
 ///
 /// The size each length goes to comes from [`DropInPlan`], which the release rule reads
-/// as well: a masked listing is in a package exactly when an arm of this file calls it.
+/// as well: a masked listing is in a package exactly when an arm of the dispatch file
+/// calls the listing.
 pub(crate) fn dispatch_rs(functions: &[Function], plan: &DropInPlan) -> String {
     let mut text = dispatch_header(
         "use crate::dropin::Order;\n\
          use crate::{{drop_in, Avx512}};\n",
     );
     for element in dispatched_elements(functions) {
-        // Only the sizes a picker calls need a function of their own, which are the sizes
-        // whose masked listing the run writes: the file declares none whose arm no length
-        // reaches.
+        // Only the sizes a picker calls need a function that sorts that size alone, which
+        // are the sizes whose masked listing the run writes: the file declares no function
+        // whose arm no length reaches.
         let name = element.name();
         let ty = element.rust_type();
         let sizes = methods_by_size(
@@ -176,11 +179,11 @@ pub(crate) fn dispatch_rs(functions: &[Function], plan: &DropInPlan) -> String {
         );
         for (size, [ascending, descending]) in &sizes {
             // rustfmt joins the lines of each signature again, so the template
-            // here stays within the column limit of this file.
+            // here stays within the column limit of the dispatch source file.
             let _ = writeln!(
                 text,
                 "\n/// `sort_{name}_{size}` sorts a slice of at most {size} `{ty}` values\n\
-                 /// with the drop-in form of the generated sort of {size} of them, in the\n\
+                 /// with the drop-in form of the generated sort of {size} values, in the\n\
                  /// order asked for.\n\
                  fn sort_{name}_{size}(cpu: Avx512, values: &mut [{ty}], order: Order)\n\
                  \x20-> bool {{\n\
@@ -198,11 +201,11 @@ pub(crate) fn dispatch_rs(functions: &[Function], plan: &DropInPlan) -> String {
         let _ = writeln!(
             text,
             "\n/// `sort_{name}` sorts `values` with the generated sort whose drop-in form\n\
-             /// holds them and costs the fewest modelled cycles, and returns whether it sorted\n\
-             /// them. The size of each arm is the cheapest of the sizes that hold its lengths,\n\
-             /// so one size stands behind several arms. It returns `false` when `values` is\n\
-             /// longer than the largest generated size, which the caller then sorts as Rust's\n\
-             /// sort does.\n\
+             /// holds the slice and costs the fewest modelled cycles, and returns whether a\n\
+             /// generated sort ran. The size of each arm is the cheapest of the sizes that\n\
+             /// hold the lengths of the arm, so one size stands behind several arms. The\n\
+             /// answer is `false` when `values` is longer than the largest generated size, and\n\
+             /// the caller then sorts the slice as Rust's sort does.\n\
              pub(crate) fn sort_{name}(cpu: Avx512, values: &mut [{ty}], order: Order)\n\
              \x20-> bool {{\n\
              \x20    match (order, values.len()) {{",
@@ -220,8 +223,8 @@ pub(crate) fn dispatch_rs(functions: &[Function], plan: &DropInPlan) -> String {
 /// names the crate version the file was written for, and then the `use` lines of `uses`.
 fn dispatch_header(uses: &str) -> String {
     // The build script of the crate refuses a dispatch file that names another
-    // version, because its calls would then name functions that the bindings do
-    // not declare.
+    // version, because the calls of the dispatch file would then name functions that the
+    // bindings do not declare.
     let version = env!("CARGO_PKG_VERSION");
     banner(
         Comment::Line("//"),
@@ -230,10 +233,10 @@ fn dispatch_header(uses: &str) -> String {
         + uses
 }
 
-/// `methods_by_size` returns the methods of the forms of `functions` by size, in size order:
-/// the ascending method first and the descending method behind it. A method stays an
-/// empty string where `functions` holds no function of its order, which is how a scope
-/// that leaves the listing of that order out reaches a dispatcher.
+/// `methods_by_size` returns the methods of the forms of `functions` by size, in size order: the
+/// ascending method first, then the descending method. A method stays an empty string where
+/// `functions` holds no function of the order, which is how a scope that leaves the listing of that
+/// order out reaches a dispatcher.
 fn methods_by_size<'a>(
     functions: impl Iterator<Item = (&'a Function, Form)>,
 ) -> BTreeMap<u16, [String; 2]> {
@@ -270,8 +273,8 @@ fn push_arms(
     }
 }
 
-/// `end_of` returns the index of `order` in the pair of methods one size holds:
-/// the ascending method first and the descending method behind it.
+/// `end_of` returns the index of `order` in the pair of methods one size holds: the ascending
+/// method first, then the descending method.
 pub(super) fn end_of(order: Order) -> usize {
     match order {
         Order::Ascending => 0,
@@ -280,10 +283,10 @@ pub(super) fn end_of(order: Order) -> usize {
 }
 
 /// `cheapest` returns the size a slice of `length` values goes to: the size of
-/// `modelled` that costs the fewest modelled cycles among the sizes that hold it, the
-/// smaller size where two of them cost the same. The sizes reach [`select::fastest`]
-/// in size order, so the first of a tie is the smaller. `None` for a length that no
-/// size of `modelled` holds (design decision D21).
+/// `modelled` that costs the fewest modelled cycles among the sizes that hold the length,
+/// the smaller size where two sizes cost the same. `cheapest` reads the sizes in size
+/// order, so the first of a tie is the smaller. `None` for a length that no size of
+/// `modelled` holds (design decision D21).
 pub(super) fn cheapest(modelled: &BTreeMap<u16, f64>, length: u16) -> Option<u16> {
     modelled
         .range(length..)
@@ -292,8 +295,8 @@ pub(super) fn cheapest(modelled: &BTreeMap<u16, f64>, length: u16) -> Option<u16
 }
 
 /// `drop_in_row` returns the name the instruction counts give the drop-in listing of
-/// `function`: the listing its dispatcher calls, and the row whose modelled cycles the
-/// picker of design decision D21 compares.
+/// `function`: the listing that the dispatcher of `function` calls, and the row whose
+/// modelled cycles the picker of design decision D21 compares.
 pub(super) fn drop_in_row(function: &Function) -> String {
     catalog::ListingId::of_form(function, Form::Pointer, drop_in_feature_set()).symbol()
 }
@@ -307,7 +310,8 @@ fn by_length(size_of: impl Fn(u16) -> Option<u16>) -> BTreeMap<u16, u16> {
 }
 
 /// `runs` returns the groups of consecutive lengths that go to one size: the first
-/// length of a group, its last length, and the size they go to.
+/// length of a group, the last length of the group, and the size the lengths of the group
+/// go to.
 fn runs(taken: &BTreeMap<u16, u16>) -> Vec<(u16, u16, u16)> {
     let mut groups: Vec<(u16, u16, u16)> = Vec::new();
     for (&length, &size) in taken {
@@ -340,8 +344,8 @@ pub(super) fn dispatched_elements(functions: &[Function]) -> Vec<Element> {
 /// design decision D21, before rustfmt: the [`Element::ALL`] types that have a dispatcher
 /// in [`dispatch_rs`], each beside the dispatcher and the reference
 /// sort. `crates/sort-functions/sortnet-mlir/src/dropin.rs` includes the file as the list
-/// of its `SortElement` impls. The file also holds the largest length of the catalog,
-/// which every target of the crate reads.
+/// of the `SortElement` impls of `dropin.rs`. The file also holds the largest length of the
+/// catalog, which every target of the crate reads.
 pub(crate) fn dispatch_stub_rs(functions: &[Function]) -> String {
     let mut text = banner(Comment::Line("//"), None) + "\nelement_sort! {\n";
     for element in dispatched_elements(functions) {
@@ -370,7 +374,7 @@ pub(crate) fn dispatch_stub_rs(functions: &[Function]) -> String {
 
 /// `drop_in_calls_rs` returns every element type and size whose masked listing an arm of
 /// [`dispatch_rs`] calls, in either end of the order, before rustfmt: one line per type and
-/// size. The checks of the listings compare the masked listings of the run with this list
+/// size. The checks of the listings compare the masked listings of the run with the list
 /// (`crates/sort-functions/sortnet-mlir/tests/listings.rs`, design decisions D21 and D25).
 pub(crate) fn drop_in_calls_rs(functions: &[Function], plan: &DropInPlan) -> String {
     let mut text = banner(Comment::Line("//"), None) + "\ndrop_in_calls! {\n";
@@ -390,12 +394,13 @@ pub(crate) fn drop_in_calls_rs(functions: &[Function], plan: &DropInPlan) -> Str
 }
 
 /// The pairs of a key type and a carried type that the key-value drop-in sort of design
-/// decision D21 takes. Each is a row of the key-value family of design decision D18 whose
-/// listing the AVX-512 feature set builds, and whose keys are the widest of the type a
-/// caller reaches for: an unsigned key with a carried value of its own width, and a
-/// signed key and a float key of the same width, compared by `total_cmp` (design decision
-/// D3), each beside it. A caller of the two other orders of a pair hands the slices to
-/// Rust's sort, and so does a caller of a pair the family does not hold.
+/// decision D21 takes. Each pair is a row of the key-value family of design decision D18
+/// whose listing the AVX-512 feature set builds, and whose keys are the widest of the type a
+/// caller reaches for: an unsigned key with a carried value of the width of the key, and a
+/// signed key and a float key of the width of the key, each with the unsigned carried value
+/// of that width. A float key compares by `total_cmp` (design decision D3). A caller of the
+/// two other orders of a pair hands the slices to Rust's sort, and so does a caller of a pair
+/// the family does not hold.
 pub(crate) const KV_DROP_IN_PAIRS: [(Element, Element); 6] = [
     (Element::U32, Element::U32),
     (Element::I32, Element::U32),
@@ -406,17 +411,18 @@ pub(crate) const KV_DROP_IN_PAIRS: [(Element, Element); 6] = [
 ];
 
 /// `kv_dispatch_rs` returns the Rust text of the dispatchers of the key-value drop-in
-/// sort of design decision D21, before rustfmt. `crates/sort-functions/sortnet-mlir/src/kvdropin.rs` includes
-/// the file as its `kv_dispatch` module, and the dispatchers call the masked key-value
+/// sort of design decision D21, before rustfmt.
+/// `crates/sort-functions/sortnet-mlir/src/kvdropin.rs` includes the file as the
+/// `kv_dispatch` module of `kvdropin.rs`, and the dispatchers call the masked key-value
 /// listing of a size, which is a method of the AVX-512 token.
 ///
-/// For one pair of types the file holds one function per size the family builds, which
-/// sorts the pairs with the masked listing of that size, and one function that picks the
-/// size of a pair. The size of a pair is the smallest generated size that holds it: the
-/// table of instruction counts holds the modelled cycles of the aligned listing of a
-/// function of the family and nothing of its masked one, so a key-value picker has no
-/// cost to compare the sizes with, unlike the picker of the plain drop-in sort. The list
-/// of functions is the only source of the sizes, so a new size needs no change here.
+/// For one pair of types the file holds one function per size the family builds, which sorts the
+/// pairs with the masked listing of that size, and one function that picks the size of a pair. The
+/// size of a pair is the smallest generated size that holds the slices: the table of instruction
+/// counts holds the modelled cycles of the aligned listing of a function of the family and nothing
+/// of the masked listing of the function, so a key-value picker has no cost to compare the sizes
+/// with, unlike the picker of the plain drop-in sort. The list of functions is the only source of
+/// the sizes, so a new size needs no change here.
 pub(crate) fn kv_dispatch_rs(functions: &[Function]) -> String {
     let mut text = dispatch_header(
         "use crate::dropin::Order;\n\
@@ -449,10 +455,10 @@ pub(crate) fn kv_dispatch_rs(functions: &[Function]) -> String {
         let sizes = methods_by_size(kept.map(|function| (function, Form::Pointer)));
         let _ = writeln!(
             text,
-            "\n/// `sort_kv_{name}` sorts `keys` in `order` and moves the value of `values`\n\
-             /// that entered beside each of them, and returns whether it sorted them. It\n\
-             /// returns `false` for a pair longer than the largest generated size, which the\n\
-             /// caller then sorts as Rust's sort does.\n\
+            "\n/// `sort_kv_{name}` sorts `keys` in `order`, moves the value that entered beside\n\
+             /// each key along with the key, and returns whether a generated sort ran. The\n\
+             /// answer is `false` for slices longer than the largest generated size, and the\n\
+             /// caller then sorts the pairs as Rust's sort does.\n\
              pub(crate) fn sort_kv_{name}(cpu: Avx512, keys: &mut [{key}], values: &mut [{value}],\n\
              \x20order: Order) -> bool {{\n\
              \x20    match (order, keys.len()) {{",
@@ -471,21 +477,22 @@ pub(crate) fn kv_dispatch_rs(functions: &[Function]) -> String {
             );
         }
         let _ = write!(text, "        _ => false,\n    }}\n}}\n");
-        // Every size is the smallest one that holds its own length, so an arm calls each
-        // size and each needs a function of its own.
+        // A slice as long as a size goes to that size, so an arm calls each size, and each size
+        // needs a function that sorts that size alone.
         for (size, [ascending, descending]) in &sizes {
             let _ = writeln!(
                 text,
                 "\n/// `sort_kv_{name}_{size}` sorts at most {size} pairs of `{key}` keys and\n\
-                 /// `{value}` values with the masked key-value listing of {size} of them, in\n\
-                 /// the order asked for, and returns whether it sorted them.\n\
+                 /// `{value}` values with the masked key-value listing of {size} pairs, in\n\
+                 /// the order asked for, and returns `true`.\n\
                  ///\n\
                  /// The masked read fills every lane behind the pairs with the key that sorts\n\
-                 /// last beside the greatest value of the carried type, so a pair at that key\n\
-                 /// cannot be told apart from one of those lanes. `keep_the_pairs` gives every\n\
-                 /// such pair back the value that entered beside its key (design decision D21).\n\
-                 /// The array it saves them in holds the pairs of this size, and the step asks\n\
-                 /// for it only once a key of the caller holds that key.\n\
+                 /// last, beside the greatest value of the carried type, so a pair of the\n\
+                 /// caller with that key cannot be told apart from a filled lane.\n\
+                 /// `keep_the_pairs` gives every such pair a value that entered beside an\n\
+                 /// equal key of the caller (design decision D21). The array for the saved\n\
+                 /// values has room for {size} values, and the function makes the array only\n\
+                 /// when a key of the caller equals the key that sorts last.\n\
                  fn sort_kv_{name}_{size}(cpu: Avx512, keys: &mut [{key}], values: &mut [{value}],\n\
                  \x20order: Order) -> bool {{\n\
                  \x20    match order {{",
@@ -510,16 +517,17 @@ pub(crate) fn kv_dispatch_rs(functions: &[Function]) -> String {
 }
 
 /// `pair_name` returns the name of one pair of a key type and a carried type in the
-/// dispatchers of the key-value drop-in sort: the two type names of the family table with
-/// an underscore between them, which is how the family names its functions.
+/// dispatchers of the key-value drop-in sort: the two type names of the family table
+/// joined by an underscore, which is how the family table names a function.
 fn pair_name(key: Element, carried: Element) -> String {
     format!("{}_{}", key.name(), carried.name())
 }
 
-/// `kv_dispatch_stub_rs` returns the pair list of the key-value drop-in sort of design
-/// decision D21, before rustfmt: every [`KV_DROP_IN_PAIRS`] pair beside the dispatcher it
-/// calls, the compare that orders its keys, and the two keys that sort last.
-/// `crates/sort-functions/sortnet-mlir/src/kvdropin.rs` includes the file as the list of its `KvElement` impls.
+/// `kv_dispatch_stub_rs` returns the pair list of the key-value drop-in sort of design decision
+/// D21, before rustfmt: every [`KV_DROP_IN_PAIRS`] pair beside the dispatcher that the pair calls,
+/// the compare that orders the keys of the pair, and the two keys that sort last.
+/// `crates/sort-functions/sortnet-mlir/src/kvdropin.rs` includes the file as the list of the
+/// `KvElement` impls of `kvdropin.rs`.
 pub(crate) fn kv_dispatch_stub_rs() -> String {
     let mut text = banner(Comment::Line("//"), None) + "\nsort_kv_pairs! {\n";
     for (key, carried) in KV_DROP_IN_PAIRS {
@@ -539,10 +547,10 @@ pub(crate) fn kv_dispatch_stub_rs() -> String {
 }
 
 /// `key_compare` returns the closure that orders the keys of `element` the way the
-/// key-value drop-in sort of design decision D21 and the generated listing beside them do.
-/// An integer key takes the order of its own type. A float key reaches the network as the
-/// integer key of design decision D3, which is the order `total_cmp` gives, so the two zeros
-/// and every NaN payload hold one place each.
+/// key-value drop-in sort of design decision D21 and the generated listing beside the
+/// drop-in sort do. An integer key takes the order of the type of the key. A float key
+/// reaches the network as the integer key of design decision D3, which is the order
+/// `total_cmp` gives, so the two zeros and every NaN payload hold one place each.
 fn key_compare(element: Element) -> String {
     let ty = element.rust_type();
     if element.is_float() {
@@ -559,12 +567,13 @@ fn last_bits(element: Element, order: Order) -> u64 {
 
 /// `last_key` returns the literal of the key that sorts last in `order` for `element`, which
 /// is the key a masked read puts into every lane behind the count of pairs (design decision
-/// D21). For an integer that is its greatest key ascending and its least one descending. For
-/// a float it is the not-a-number with every payload bit set and the sign of the side the
-/// order ends at, the widest key of the order of `total_cmp` (design decision D3): no key of
-/// the type sorts behind it, so a pair of the caller never shares the bits of a filled lane
-/// in a way the sort of the drop-in form cannot answer for. Those are the bits
-/// [`Element::last_bits`] gives the padding of a masked read.
+/// D21). For an integer the key is the greatest key of the type ascending and the least key
+/// of the type descending. For a float the key is the not-a-number with every payload bit
+/// set and the sign of the side the order ends at, the widest key of the order of `total_cmp`
+/// (design decision D3): no key of the type sorts behind the not-a-number, so a pair of the
+/// caller never shares the bits of a filled lane in a way the sort of the drop-in form cannot
+/// answer for. The bits that [`Element::last_bits`] gives the padding of a masked read are
+/// the same bits.
 fn last_key(element: Element, order: Order) -> String {
     let ty = element.rust_type();
     if !element.is_float() {

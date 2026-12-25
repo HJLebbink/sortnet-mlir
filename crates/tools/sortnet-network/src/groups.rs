@@ -1,16 +1,16 @@
 //! Sorting a set of positions at a time, which is how a construction proves
-//! that it sorts (`docs/design-rules.md` rule 1).
+//! the sort (`docs/design-rules.md` rule 1).
 //!
 //! A group is a set of positions, read in ascending order of position. A
-//! network sorts its groups when, for every input, the values at each group's
+//! network sorts the groups when, for every input, the values at each group's
 //! positions are in ascending order. Once one group holds every position, the
 //! network sorts every input.
 //!
 //! A merge round is checked the way `check::every_merge_input` checks a merge:
 //! every 0/1 input whose two groups are sorted already. A group of `a`
 //! positions holds some 0s then some 1s, so one shape of input is named by how
-//! many 1s it holds, and a pair needs `(a + 1) * (b + 1)` of them. For 128
-//! positions that is at most 65 × 65, which is quick, and it is exact: no
+//! many 1s the group holds, and a pair needs `(a + 1) * (b + 1)` inputs. For 128
+//! positions that is at most 65 × 65, which is quick, and the proof is exact: no
 //! random sampling stands in for the proof.
 
 use crate::check;
@@ -18,17 +18,17 @@ use crate::error::{CheckError, NetworkError};
 use crate::kinds::SortingNetwork;
 use crate::network::{Network, Pair};
 
-/// `GroupSorter` is a network together with the groups it sorts. Its promise
-/// is that, for every input, the values at each group's positions are in
+/// `GroupSorter` is a network together with the groups the network sorts. The promise
+/// of the sorter is that, for every input, the values at each group's positions are in
 /// ascending order of position.
 ///
-/// A value of it exists only through `columns`, which copies a proved sorter
-/// onto the groups, or through `merge`, which appends a round it proved.
+/// A value of the sorter exists only through `columns`, which copies a proved sorter
+/// onto the groups, or through `merge`, which appends a round the sorter proved.
 #[derive(Debug)]
 pub(crate) struct GroupSorter {
     network: Network,
-    /// The groups, in the order the construction made them. Each holds its
-    /// positions in ascending order, and every position is in exactly one
+    /// `groups` holds the groups, in the order the construction made the groups. Each group holds
+    /// the positions in ascending order, and every position is in exactly one
     /// group.
     groups: Vec<Vec<u16>>,
 }
@@ -37,10 +37,10 @@ impl GroupSorter {
     /// `columns` returns the group sorter whose network places one copy of
     /// `sorter` on each group: copy `g` gives input `k` of the sorter the
     /// `k`-th position of group `g`. The layers hold all copies of one layer
-    /// of the sorter together, so every compare stays inside its own group and
-    /// each group comes out sorted, because `sorter` sorts its inputs.
+    /// of the sorter together, so every compare stays inside the group of the copy and
+    /// each group comes out sorted, because `sorter` sorts the inputs of the sorter.
     ///
-    /// It fails when the groups do not each hold the sorter's input count of
+    /// The call fails when the groups do not each hold the input count of the sorter of
     /// positions in ascending order, or do not cover every position once, or
     /// when the copies together would have more than 65535 inputs.
     pub(crate) fn columns(
@@ -89,13 +89,13 @@ impl GroupSorter {
     /// returns the result with every two neighbouring groups joined into one.
     ///
     /// The round is proved for one pair of groups at a time. Every compare of
-    /// it that touches the pair must keep both its positions inside the pair,
+    /// the round that touches the pair must keep both positions of the compare inside the pair,
     /// which is what makes the pairs independent of each other. Then the pair
     /// must come out sorted for every 0/1 input whose two groups are sorted.
     ///
-    /// It fails when the number of groups is odd, when the round has another
+    /// The call fails when the number of groups is odd, when the round has another
     /// input count than the network, or when a pair does not sort, and names
-    /// the input that shows it.
+    /// the input that shows the failure.
     pub(crate) fn merge(self, round: &Network) -> Result<GroupSorter, NetworkError> {
         let inputs = self.network.inputs();
         if round.inputs() != inputs {
@@ -123,8 +123,8 @@ impl GroupSorter {
         })
     }
 
-    /// `into_sorting_network` returns the network as a sorter, which it is
-    /// once one group holds every position. It fails while groups are left.
+    /// `into_sorting_network` returns the network as a sorter once one group holds every position.
+    /// The call fails while groups are left.
     pub(crate) fn into_sorting_network(self) -> Result<SortingNetwork, NetworkError> {
         let whole = self.groups.first().is_some_and(|group| {
             self.groups.len() == 1 && group.len() == usize::from(self.network.inputs())
@@ -157,7 +157,7 @@ pub(crate) fn column_groups(registers: usize, lanes: usize) -> Vec<Vec<u16>> {
 }
 
 /// `is_partition` reports whether the groups each hold `size` positions in
-/// ascending order, and whether together they hold every position below
+/// ascending order, and whether the groups together hold every position below
 /// `inputs` exactly once.
 fn is_partition(groups: &[Vec<u16>], size: usize, inputs: usize) -> bool {
     let ascending = |group: &Vec<u16>| group.len() == size && group.is_sorted_by(|a, b| a < b);
@@ -168,8 +168,8 @@ fn is_partition(groups: &[Vec<u16>], size: usize, inputs: usize) -> bool {
 
 /// `compares_inside_pair` returns the compares of `compares` whose two positions
 /// both lie inside the positions of the two groups `low` and `high`. A compare
-/// that touches only one of them makes the round depend on values the proof
-/// knows nothing about, so it fails with that compare.
+/// with only one position inside the two groups makes the round depend on values
+/// the proof knows nothing about, so the call fails with the compare.
 pub(crate) fn compares_inside_pair(
     compares: &[Pair],
     inputs: usize,
@@ -194,9 +194,9 @@ pub(crate) fn compares_inside_pair(
 }
 
 /// `prove_pair` checks that the compares of one round sort `low` and `high`
-/// into one ascending run, for every 0/1 input that is sorted within each of
-/// them. It fails when a compare of the round reaches out of the pair, or when
-/// such an input leaves the pair unsorted, and names that input.
+/// into one ascending run, for every 0/1 input that is sorted within each of the groups.
+/// The proof fails when a compare of the round reaches out of the pair, or when
+/// such an input leaves the pair unsorted, and names the input.
 fn prove_pair(
     compares: &[Pair],
     inputs: usize,
@@ -207,7 +207,7 @@ fn prove_pair(
     check::sorts_two_runs(&pair, inputs, low, high).map_err(NetworkError::from)
 }
 
-/// `set_sorted_run` writes an ascending 0/1 run, `ones` of them 1, over the
+/// `set_sorted_run` writes an ascending 0/1 run, with `ones` 1s, over the
 /// positions of `part`, which are already in ascending order.
 pub(crate) fn set_sorted_run(values: &mut [bool], part: &[u16], ones: usize) {
     for (index, &position) in part.iter().enumerate() {
@@ -353,7 +353,7 @@ mod tests {
 
     /// The counter example of a round names the first pair of counts that leaves the
     /// pair unsorted, counting with the count of the lower run outside and the count
-    /// of the upper run inside. The test walks the pairs in that order on its own, so
+    /// of the upper run inside. The test walks the pairs in that order alone, so
     /// a proof that answered with a later pair would fail here. The two runs of the
     /// round interleave by position, which is the case the check reads by rank.
     #[test]
@@ -392,7 +392,7 @@ mod tests {
             .merge(&rounds[0])
             .expect("the scale 2 round merges its pairs");
         // The pairs that the round below joins, which are the groups as the
-        // construction left them.
+        // construction left the groups.
         let groups = proved.groups.clone();
         let error = proved.merge(&damaged).unwrap_err();
         let NetworkError::Unproved(CheckError::UnsortedZeroOne { input, .. }) = error else {

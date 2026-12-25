@@ -5,8 +5,8 @@
 
 use super::*;
 
-/// The instruction-set family a CPU feature set builds for. It holds the `llc` target
-/// flags that every feature set of the family shares.
+/// The instruction-set family a CPU feature set builds for. `Arch` holds the `llc`
+/// target flags that every feature set of the family shares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Arch {
     /// x86-64. The Windows triple makes one listing for both Windows and Linux
@@ -18,7 +18,7 @@ pub(crate) enum Arch {
 }
 
 impl Arch {
-    /// `triple` is the `-mtriple=` flag of the `llc` run of every feature set of this
+    /// `triple` is the `-mtriple=` flag of the `llc` run of every feature set of the
     /// family.
     pub(crate) fn triple(self) -> &'static str {
         match self {
@@ -27,7 +27,7 @@ impl Arch {
         }
     }
 
-    /// `common` returns the `llc` flags every feature set of this family shares,
+    /// `common` returns the `llc` flags every feature set of the family shares,
     /// beyond [`LLC_COMMON`] and the triple. Intel syntax keeps an x86 listing
     /// free of the AT&T punctuation that reads as noise. The reserved frame pointer
     /// lets `llc` align the stack of a listing that spills a 32-byte or a 64-byte
@@ -40,8 +40,8 @@ impl Arch {
         }
     }
 
-    /// `comment` is the comment style of the assembly this family writes, which is
-    /// how a reader of a listing tells a comment from an instruction.
+    /// `comment` is the comment style of the assembly of the family, which is how a
+    /// reader of a listing tells a comment from an instruction.
     pub(crate) fn comment(self) -> Comment {
         match self {
             Arch::X86 => Comment::Line("#"),
@@ -50,11 +50,11 @@ impl Arch {
     }
 
     /// `timed_here` tells whether the timing program of `cargo xtask search`
-    /// (design decision D22) can run the listings of this family. The program assembles
-    /// the candidates with `global_asm!` and calls them as C functions of its own
-    /// processor, so an x86-64 machine times the x86 listings and an aarch64 Linux
-    /// machine times the NEON and SVE2 listings; a machine of another processor times
-    /// nothing of the other family.
+    /// (design decision D22) can run the listings of the family. The program assembles
+    /// the candidates with `global_asm!` and calls the candidates as C functions of the
+    /// processor of the run, so an x86-64 machine times the x86 listings and an
+    /// aarch64 Linux machine times the NEON and SVE2 listings; a machine of another
+    /// processor times nothing of the other family.
     pub(crate) fn timed_here(self) -> bool {
         match self {
             Arch::X86 => cfg!(target_arch = "x86_64"),
@@ -63,8 +63,8 @@ impl Arch {
     }
 
     /// `word` names the family where the target that assembles a listing is what a
-    /// reader needs: the checks of a family walk the sets of their own target alone,
-    /// because `global_asm!` assembles a listing of the other one nowhere.
+    /// reader needs: the checks of a family walk the sets of the target of the family
+    /// alone, because `global_asm!` assembles a listing of the other target nowhere.
     pub(crate) fn word(self) -> &'static str {
         match self {
             Arch::X86 => "x86",
@@ -73,42 +73,48 @@ impl Arch {
     }
 }
 
-/// The listing of another CPU feature set that this one may run in place of its own
-/// (design decisions D23 and D27). One row of [`FEATURE_SETS`] holds at most one.
+/// The listing of another CPU feature set that a feature set may run in place of the
+/// listing of the feature set (design decisions D23 and D27). One row of
+/// [`FEATURE_SETS`] holds at most one.
 #[derive(Clone, Copy)]
 pub(crate) struct Delegate {
     /// The [`FeatureSet::name`] of the feature set whose listing may stand in.
     pub(super) to: &'static str,
-    /// The share of the modelled cycles that listing must save before this feature
-    /// set takes it. Zero means any saving, and the same code never counts.
+    /// The share of the modelled cycles the standing-in listing must save before the
+    /// feature set takes the standing-in listing. Zero means any saving, and equal
+    /// code never counts.
     margin: f64,
     /// What the run does with a listing that stands in.
     pub(crate) when: StandsIn,
-    /// The cell `generated/instruction-counts.md` writes for a row that took it.
+    /// The cell `generated/instruction-counts.md` writes for a row that took the
+    /// standing-in listing.
     pub(crate) mark: &'static str,
     /// The title of the row of `generated/selection.md` that names the choice.
     pub(super) pair_title: &'static str,
-    /// The two candidate words of that row, in the order its kept cell counts them.
+    /// The two candidate words of the row, in the order the kept cell of the row
+    /// counts the words.
     pub(super) candidates: [&'static str; 2],
 }
 
-/// What a CPU feature set does with a listing that stands in for its own. The two
-/// decisions differ here and nowhere else, so a consumer that asks tells the two
-/// policies apart (`docs/design-rules.md` rule 4).
+/// What a CPU feature set does with a listing that stands in for the listing of the
+/// feature set. The two decisions differ here and nowhere else, so a consumer that
+/// asks tells the two policies apart (`docs/design-rules.md` rule 4).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StandsIn {
-    /// D23: write no listing of its own, let the bindings call the other listing,
-    /// and let the package of this feature set carry a copy of it.
+    /// D23: write no listing of the feature set, let the bindings call the other
+    /// listing, and let the package of the feature set carry a copy of the other
+    /// listing.
     Call,
-    /// D27: write the other listing under this feature set's own name.
+    /// D27: write the other listing under the name of the feature set.
     Rename,
 }
 
 impl Delegate {
-    /// `stands_in` tells whether the listing of the other CPU feature set takes this
-    /// one's place: the two listings must be different code, `llvm-mca` must have
-    /// modelled the cost of both of them, and the other must save
-    /// [`Delegate::margin`] of the modelled cost of this one's.
+    /// `stands_in` tells whether the listing of the other CPU feature set takes the
+    /// place of the listing of the feature set: the two listings must be different
+    /// code, `llvm-mca` must have modelled the cost of each listing, and the other
+    /// listing must save [`Delegate::margin`] of the modelled cost of the listing of
+    /// the feature set.
     pub(super) fn stands_in(&self, own: Option<f64>, other: Option<f64>, same_code: bool) -> bool {
         !same_code
             && matches!(
@@ -143,28 +149,28 @@ pub(crate) struct FeatureSet {
     pub(crate) name: &'static str,
     /// The capability token type of `crates/sort-functions/sortnet-mlir`.
     pub(crate) token: &'static str,
-    /// The feature set as the documentation names it.
+    /// The feature set as the documentation names the feature set.
     pub(crate) title: &'static str,
-    /// The instruction-set family of the feature set, with its `llc` target flags.
+    /// The instruction-set family of the feature set, with the `llc` target flags of
+    /// the family.
     pub(crate) arch: Arch,
-    /// The width of one vector register, in bits. It sets how many values a
-    /// register holds, and so which network a function uses (design decision
-    /// D1). The lowering takes its own register width from the row of the same
-    /// feature set in the table of the dialect (`--sortnet-lower-cpu`), so a run
-    /// that names one width here and another one there writes listings the checks
-    /// of `cargo xtask gen` reject.
+    /// The width of one vector register, in bits. The width sets how many values a register holds,
+    /// and so which network a function uses (design decision D1). The lowering takes the register
+    /// width from the row of the same feature set in the table of the dialect
+    /// (`--sortnet-lower-cpu`), so a run that names one width here and another one there writes
+    /// listings the checks of `cargo xtask gen` reject.
     pub(crate) register_bits: u16,
-    /// The `llc` flags of the feature set. They name no extension beyond the ones the
-    /// feature set's capability token tests, so that `llc` cannot emit an instruction
-    /// the token does not prove. [`token_features`] reads the name of every feature
-    /// they turn on, and `cargo xtask gen` writes a check of each into the bindings of
-    /// an x86 feature set (design decision D6).
+    /// The `llc` flags of the feature set. The flags name no extension beyond the ones
+    /// the capability token of the feature set tests, so that `llc` cannot emit an
+    /// instruction the token does not prove. [`token_features`] reads the name of
+    /// every feature the flags turn on, and `cargo xtask gen` writes a check of each
+    /// feature into the bindings of an x86 feature set (design decision D6).
     pub(crate) llc: &'static [&'static str],
-    /// The `-mcpu=` and `-mattr=` flags of the `llvm-mca` run that models the
-    /// listings, or `None` for a feature set whose listings have no cycles per call.
-    /// `llvm-mca` needs a scheduling model, so these name one real CPU, which
-    /// the `-mcpu=` of `llc` deliberately does not: it names the oldest CPU that
-    /// runs the code, so that the capability token proves it.
+    /// The `-mcpu=` and `-mattr=` flags of the `llvm-mca` run that models the listings, or `None`
+    /// for a feature set whose listings have no cycles per call. `llvm-mca` needs a scheduling
+    /// model, so the flags name one real CPU, which the `-mcpu=` of `llc` deliberately does not:
+    /// the `-mcpu=` of `llc` names the oldest CPU that runs the code, so that the capability token
+    /// proves that the code can run.
     pub(crate) mca: Option<&'static [&'static str]>,
     /// The masked move of design decisions D21 and D4: a load and a store that a
     /// mask register selects, so a listing reaches the first values of a slice of
@@ -173,17 +179,17 @@ pub(crate) struct FeatureSet {
     /// feature sets that hold one: LLVM has no masked load at the others, and a
     /// listing there reads the slice one value at a time.
     pub(crate) masked_move: bool,
-    /// The listing of another CPU feature set that this one may run in place of its
-    /// own, or `None` where it runs its own listings alone (design decisions D23 and
-    /// D27).
+    /// The listing of another CPU feature set that the feature set may run in place of the listing
+    /// of the feature set, or `None` where the feature set runs the listings of the feature set
+    /// alone (design decisions D23 and D27).
     pub(crate) delegate: Option<Delegate>,
     /// The features of the `-mattr=` flags that the capability token proves by
-    /// reading `CPUID` itself, because `std::arch::is_x86_feature_detected` has
-    /// no arm for them at this project's Rust version. The rest of them the token
-    /// asks about by name. `llc` takes every name from the flags.
-    /// [`token_features`] leaves these out of the checks it writes, and the test of
-    /// this file fails when a feature of the flags reaches neither those checks nor
-    /// this list.
+    /// reading `CPUID` itself, because `std::arch::is_x86_feature_detected` has no arm
+    /// for the features at the Rust version of the project. The token asks about the
+    /// other features by name. `llc` takes every name from the flags.
+    /// [`token_features`] leaves the features of [`FeatureSet::token_reads`] out of the
+    /// checks, and a test of `generation/tests/llc_flags.rs` fails when a feature of the
+    /// flags reaches neither the checks nor the list of [`FeatureSet::token_reads`].
     pub(crate) token_reads: &'static [&'static str],
     /// The register counts of the two top-k families of design decision D24 that the
     /// feature set builds, and no count where the feature set builds no function of
@@ -231,7 +237,7 @@ pub(crate) static FEATURE_SETS: [FeatureSet; 7] = [
         masked_move: true,
         delegate: Some(Delegate {
             to: AVX2_SET,
-            // The static model is not the machine: it named 37 %, 17 % and 11.5 %
+            // The static model is not the machine: the model named 37 %, 17 % and 11.5 %
             // for three listings the machine found 33 %, 4.6 % and 2.7 % faster.
             // The margin keeps a listing whose two modelled costs sit within that
             // overestimation from moving.
@@ -264,9 +270,9 @@ pub(crate) static FEATURE_SETS: [FeatureSet; 7] = [
             "-mtune=sapphirerapids",
         ],
         // Sapphire Rapids is the first family with AVX-512 FP16, so `llvm-mca`
-        // models `vminph` and `vmaxph` there, and this machine runs them: the
-        // model gives the instruction one uop, a latency of five and port 0,
-        // where `vpminsd` gets a latency of one. The `-mcpu=` of `llc` still
+        // models `vminph` and `vmaxph` there, and a Sapphire Rapids CPU runs the
+        // two instructions: the model gives the instruction one uop, a latency of five
+        // and port 0, where `vpminsd` gets a latency of one. The `-mcpu=` of `llc` still
         // names the baseline the token proves, because a baseline has no
         // scheduling model.
         mca: Some(&["-mcpu=sapphirerapids"]),
@@ -284,23 +290,23 @@ pub(crate) static FEATURE_SETS: [FeatureSet; 7] = [
         arch: Arch::X86,
         register_bits: 512,
         // The minimum and maximum of a `bf16` layer, `vminbf16` and `vmaxbf16`, are
-        // AVX10.2 instructions, so only this feature set builds the type (design
-        // decision D3).
-        // The FP16 feature set's set, plus AVX10.2. Granite Rapids tuning decides the
-        // schedule: it is the first family with AVX10.2, and the `-mcpu=` of
-        // `llc` still names the baseline the token proves.
+        // AVX10.2 instructions, so only the AVX10.2 feature set builds the type
+        // (design decision D3).
+        // The flags of the FP16 feature set, plus AVX10.2. Granite Rapids tuning
+        // decides the schedule, although Granite Rapids has no AVX10.2. The `-mcpu=`
+        // of `llc` still names the baseline the token proves.
         llc: &[
             "-mcpu=x86-64-v4",
             "-mattr=+avx512vbmi,+avx512fp16,+avx10.2,-prefer-256-bit",
             "-mtune=graniterapids",
         ],
-        // No cycles. Sapphire Rapids, the model `llvm-mca` would use here, has no
-        // `vminbf16` or `vmaxbf16`: those are AVX10.2 instructions, and no CPU
-        // this project runs has them. `llvm-mca` still prints a latency and a port
-        // for them, without warning that the CPU it models cannot execute them. A
-        // made-up latency would then choose the network, so the feature set keeps its
-        // cycles cell empty. The cycles come from a machine with AVX10.2, through
-        // `cargo xtask bench`.
+        // No cycles. Sapphire Rapids, the model `llvm-mca` would use here, has no `vminbf16` or
+        // `vmaxbf16`: the two are AVX10.2 instructions, and no CPU that the project measures on has
+        // the two. `llvm-mca` still prints a latency and a port for the two instructions, without
+        // warning that the CPU the model describes cannot execute `vminbf16` and `vmaxbf16`. A
+        // made-up latency would then choose the network, so the AVX10.2 feature set keeps the
+        // cycles cell empty. The cycles come from a machine with AVX10.2, through `cargo xtask
+        // bench`.
         mca: None,
         masked_move: false,
         delegate: None,
@@ -321,11 +327,11 @@ pub(crate) static FEATURE_SETS: [FeatureSet; 7] = [
         // of `dialect/lib/Targets.h` holds the limits of the split.
         register_bits: 256,
         llc: &["-mcpu=x86-64-v3"],
-        // Alder Lake stands for Intel's client cores, which run this feature set, and
-        // `llvm-mca` has a scheduling model for it. The `-mcpu=` of `llc`
-        // cannot serve: it names the baseline that the capability token proves,
-        // and a baseline has no scheduling model. Without a model the feature set
-        // keeps its first candidate network.
+        // Alder Lake stands for Intel's client cores, which run the feature set, and
+        // `llvm-mca` has a scheduling model for Alder Lake. The `-mcpu=` of `llc`
+        // cannot serve: the `-mcpu=` of `llc` names the baseline that the capability
+        // token proves, and a baseline has no scheduling model. Without a model the
+        // AVX2 feature set keeps the first candidate network.
         mca: Some(&["-mcpu=alderlake"]),
         masked_move: false,
         delegate: None,
@@ -363,11 +369,12 @@ pub(crate) static FEATURE_SETS: [FeatureSet; 7] = [
         // feature sets lower (design decision D23).
         register_bits: 128,
         // `-mcpu=generic` is the baseline of the architecture, so the code runs
-        // on every 64-bit Arm CPU. It names no feature, and NEON is always
-        // there, so the feature set needs no extension beyond it. Neoverse V2 tuning
-        // decides the schedule, as the AVX-512 feature set tunes for Sapphire Rapids.
+        // on every 64-bit Arm CPU. `-mcpu=generic` names no feature, and NEON is
+        // always there, so the feature set needs no extension beyond the baseline.
+        // Neoverse V2 tuning decides the schedule, as the AVX-512 feature set tunes
+        // for Sapphire Rapids.
         llc: &["-mcpu=generic", "-mtune=neoverse-v2"],
-        // Cortex-X925 is the big core of the NVIDIA GB10, the machine that runs these
+        // Cortex-X925 is the big core of the NVIDIA GB10, the machine that runs the
         // listings.
         mca: Some(&["-mcpu=cortex-x925"]),
         masked_move: false,
@@ -383,10 +390,9 @@ pub(crate) static FEATURE_SETS: [FeatureSet; 7] = [
         title: "SVE2",
         arch: Arch::Arm,
         register_bits: 128,
-        // SVE2 is the one feature the feature set turns on, which is the set the
-        // run-time check of the next job tests. The minimum of 128 bits lets
-        // `llc` use the shortest code it can while the listing still runs at
-        // every SVE vector length (design decision D23).
+        // SVE2 is the one feature the feature set turns on, and the run-time check of the token
+        // tests that feature. The minimum of 128 bits lets `llc` use the shortest code possible
+        // while the listing still runs at every SVE vector length (design decision D23).
         llc: &[
             "-mattr=+sve2",
             "-aarch64-sve-vector-bits-min=128",
@@ -410,8 +416,8 @@ pub(crate) static FEATURE_SETS: [FeatureSet; 7] = [
 ];
 
 /// `delegation` returns the substitution of design decisions D23 and D27 that
-/// `feature_set` made under the policy `policy`, or `None` when its row holds no
-/// delegation or made it under the other policy.
+/// `feature_set` made under the policy `policy`, or `None` when the row of the
+/// feature set holds no delegation or made the delegation under the other policy.
 pub(crate) fn delegation(feature_set: &FeatureSet, policy: StandsIn) -> Option<Delegate> {
     feature_set
         .delegate
@@ -427,10 +433,10 @@ pub(crate) fn delegate_row(feature_set: &FeatureSet) -> Option<&'static FeatureS
     delegation(feature_set, StandsIn::Call).map(|delegate| FeatureSet::row(delegate.to))
 }
 
-/// `calling_row` returns the one CPU feature set that runs the listing of another
-/// feature set in place of its own (design decision D23): the row whose delegation was
-/// made under [`StandsIn::Call`]. The folder of `generated/asm/` with the name of the row
-/// holds the listings it wrote for itself, which is what [`with_own_listings`] reads.
+/// `calling_row` returns the one CPU feature set that runs the listing of another feature set in
+/// place of the listing of the feature set (design decision D23): the row whose delegation was made
+/// under [`StandsIn::Call`]. The folder of `generated/asm/` with the name of the row holds the
+/// listings the run wrote for the row, which is what [`with_own_listings`] reads.
 pub(crate) fn calling_row() -> &'static FeatureSet {
     FEATURE_SETS
         .iter()
@@ -439,11 +445,11 @@ pub(crate) fn calling_row() -> &'static FeatureSet {
 }
 
 /// `listing_row` returns the CPU feature set whose listing the method of `feature_set`
-/// runs for `form` of `function`: that feature set's own row, or, where its row runs
-/// another feature set's listing in place of its own and the run wrote no listing of
-/// this form there, the row of the listing that stands in (design decision D23). Every
-/// name a binding gives a listing comes from this answer, so a declaration and its
-/// method cannot disagree about which listing the call runs.
+/// runs for `form` of `function`: the row of the feature set, or, where the row of the
+/// feature set runs the listing of another feature set and the run wrote no listing of
+/// the form there, the row of the listing that stands in (design decision D23). Every
+/// name a binding gives a listing comes from the answer, so a declaration and the
+/// method of the declaration cannot disagree about which listing the call runs.
 pub(crate) fn listing_row<'a>(
     function: &catalog::Function,
     form: Form,
@@ -467,11 +473,11 @@ pub(crate) fn listing_row<'a>(
 }
 
 /// `with_own_listings` returns a copy of `functions` that carries, on each function, the
-/// forms whose listing one of `files` names. The listing of a form no file names stands
-/// in for it, and the method of that form calls the standing-in listing (design decision
-/// D23). `files` are the listing files of the CPU feature set of [`calling_row`], as
-/// `cargo xtask gen` names the files it wrote and `cargo xtask package` names those of
-/// the folder it staged.
+/// forms whose listing one of `files` names. For a form no file names, the listing of the
+/// delegate stands in, and the method of the form calls the listing of the delegate
+/// (design decision D23). `files` are the listing files of the CPU feature set of
+/// [`calling_row`], as `cargo xtask gen` names the files the run wrote and `cargo xtask
+/// package` names the files of the folder the package staged.
 pub(crate) fn with_own_listings(
     functions: &[catalog::Function],
     files: &[PathBuf],
@@ -504,10 +510,10 @@ pub(crate) fn with_own_listings(
 
 impl FeatureSet {
     /// `row` returns the row of [`FEATURE_SETS`] whose [`FeatureSet::name`] is `name`
-    /// and stops the run when none carries it. A table that describes a feature set
-    /// names it with this rather than counting rows, so inserting or moving a row of
-    /// [`FEATURE_SETS`] cannot lend the listings of another feature set to an entry
-    /// that says which one it describes.
+    /// and stops the run when no row carries the name. A table that describes a
+    /// feature set names the feature set by the name rather than counting rows, so
+    /// inserting or moving a row of [`FEATURE_SETS`] cannot lend the listings of
+    /// another feature set to an entry that says which feature set the entry describes.
     pub(crate) fn row(name: &str) -> &'static FeatureSet {
         FEATURE_SETS
             .iter()
@@ -517,16 +523,15 @@ impl FeatureSet {
 
     /// `builds` says whether the feature set generates functions for `element`.
     ///
-    /// A type with a hardware minimum and maximum needs the feature that offers
-    /// those two instructions, so only a feature set whose `llc` flags turn that feature
-    /// on builds it. The pairing holds both ways: a feature set that turns on such a
-    /// feature exists for that instruction, so it builds nothing else. Its code for
-    /// any other type would be the AVX-512 feature set's code, byte for byte, under a
-    /// second name.
+    /// A type with a hardware minimum and maximum needs the feature that offers the two
+    /// instructions, so only a feature set whose `llc` flags turn that feature on builds the type.
+    /// The pairing holds both ways: a feature set that turns on such a feature exists for the
+    /// instruction, so the feature set builds nothing else. The code of the feature set for any
+    /// other type would be the code of the AVX-512 feature set, byte for byte, under a second name.
     ///
     /// The one table of which type needs which feature is
-    /// [`Element::hardware`], and the feature set names its features in its `llc` flags,
-    /// which the test of the capability token also reads (design decision D6).
+    /// [`Element::hardware`], and the feature set names the features in the `llc`
+    /// flags, which the test of the capability token also reads (design decision D6).
     pub(crate) fn builds(&self, element: Element) -> bool {
         match element.hardware() {
             Some(hardware) => self.turns_on(hardware.feature),
@@ -537,27 +542,27 @@ impl FeatureSet {
         }
     }
 
-    /// `mask_registers` tells whether a write to a mask register is one of the operations a
-    /// layer costs at the feature set. A 512-bit x86 register has eight mask registers
-    /// beside it, so the select of a layer writes one beside the vector work; a narrower
-    /// register holds none, and the select costs vector work alone.
+    /// `mask_registers` tells whether a write to a mask register is one of the operations a layer
+    /// costs at the feature set. A feature set with 512-bit x86 registers has eight mask registers,
+    /// so the select of a layer writes a mask register beside the vector work. A feature set with
+    /// narrower registers has no mask register, and the select costs vector work alone.
     pub(crate) fn mask_registers(&self) -> bool {
         self.register_bits == 512
     }
 
     /// `shares_masks` tells whether the run lowers at registers whose written select
-    /// mask costs an operation of its own, which is where a layer that borrows the
-    /// bits no pair of its layer decides saves an instruction. Only a feature set
-    /// with a model can tell whether the borrowing pays, so a feature set without one
-    /// lowers the plain form alone (design decision D22).
+    /// mask costs one extra operation, which is where a layer that borrows the
+    /// bits no pair of the layer decides saves an instruction. Only a feature set
+    /// with a model can tell whether the borrowing pays, so a feature set without a
+    /// model lowers the plain form alone (design decision D22).
     pub(crate) fn shares_masks(&self) -> bool {
         self.mask_registers() && self.mca.is_some()
     }
 
-    /// `mattr_entries` returns the entries of the `-mattr=` flags among the `llc` flags of
-    /// the feature set, in their order. An entry names one feature, behind a `+` that
-    /// turns it on or a `-` that turns it off. Every reader of those flags reads them
-    /// through this one split.
+    /// `mattr_entries` returns the entries of the `-mattr=` flags among the `llc` flags of the
+    /// feature set, in the order of the flags. An entry names one feature, behind a `+` that turns
+    /// the feature on or a `-` that turns the feature off. Every reader of the flags takes the
+    /// entries from `mattr_entries`.
     pub(crate) fn mattr_entries(&self) -> impl Iterator<Item = &'static str> {
         self.llc
             .iter()
@@ -566,7 +571,7 @@ impl FeatureSet {
     }
 
     /// `turns_on` tells whether the `llc` flags of the feature set add the feature
-    /// `feature` to the CPU its `-mcpu=` names.
+    /// `feature` to the CPU that the `-mcpu=` of the feature set names.
     fn turns_on(&self, feature: &str) -> bool {
         self.mattr_entries()
             .any(|entry| entry.strip_prefix('+') == Some(feature))

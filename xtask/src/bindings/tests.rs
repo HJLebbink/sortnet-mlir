@@ -40,11 +40,10 @@ fn part<'a>(text: &'a str, header: &str, end: &str) -> &'a str {
     rest.split_once(end).map_or(rest, |(part, _)| part)
 }
 
-/// The table that `sortnet_testkit::offer_at!` reads holds one arm per row of
-/// `FEATURE_SETS`, and each arm hands over the facts of its own row: its token, the
-/// name an assertion prints, and the width of one of its registers. The table ends
-/// with the arm that answers a word no row carries, which is
-/// how a list naming a feature set that no listing was written for stops a build
+/// The table that `sortnet_testkit::offer_at!` reads holds one arm per row of `FEATURE_SETS`, and
+/// each arm hands over the facts of the row: the token, the name an assertion prints, and the width
+/// of one register. The table ends with the arm that answers a word no row carries, which is how a
+/// list naming a feature set that no listing was written for stops a build
 /// (`crates/tools/sortnet-testkit/src/offer.rs`).
 #[test]
 fn the_offer_table_hands_each_row_its_own_facts() {
@@ -72,8 +71,8 @@ fn the_offer_table_hands_each_row_its_own_facts() {
 }
 
 /// The table the checks of the listings read holds one row per feature set of
-/// `FEATURE_SETS`, and each row carries the two facts of its own line: whether the
-/// row holds a masked move, and the feature set whose listing stands in for its own
+/// `FEATURE_SETS`, and each row carries two facts: whether the row holds a masked
+/// move, and the feature set whose listing stands in for the listing of the row
 /// (`crates/sort-functions/sortnet-mlir/tests/listings.rs`).
 #[test]
 fn the_feature_set_table_states_the_masked_move_and_the_standing_in_of_each_row() {
@@ -107,9 +106,10 @@ fn cfg_before(text: &str, header: &str) -> String {
         .map_or(String::new(), |line| format!("{line}\n"))
 }
 
-/// `listing_files` returns the names that the CPU feature set that runs another
-/// feature set's listing in place of its own gives the listings of `forms` of
-/// `function` (design decision D23). A run reports the files it wrote by these names.
+/// `listing_files` returns the names that the CPU feature set that runs the listing of
+/// another feature set in place of the listing of the feature set gives the listings of
+/// `forms` of `function` (design decision D23). A run reports the files the run wrote by the
+/// names.
 fn listing_files(function: &Function, forms: &[Form]) -> Vec<PathBuf> {
     let caller = crate::generation::calling_row();
     forms
@@ -187,14 +187,15 @@ fn every_feature_set_declares_its_listings_and_its_token_under_the_cfg_of_its_ta
 }
 
 /// The feature test that `cargo xtask gen` writes into the bindings of an x86 feature
-/// set asks the processor about every feature its listings may use. [`token_features`]
-/// draws that list from the `llc` flags of the row, which name every feature `llc` may
-/// emit an instruction of (design decision D6). The test carries the `cfg` of its feature
-/// set, because the `detect` method that runs it compiles there alone. An Arm feature
-/// set holds no such text: the build script of a crate copies this file to the host
-/// that builds it, and `std::arch::is_aarch64_feature_detected!` refuses to compile on
-/// any other target, so the one check of an Arm feature set stays in the crate that
-/// owns its token (design decision D23).
+/// set asks the processor about every feature the listings of the feature set may use.
+/// [`token_features`] draws that list from the `llc` flags of the row, which name every
+/// feature `llc` may emit an instruction of (design decision D6). The test carries the
+/// `cfg` of the feature set of the test, because the `detect` method that runs the test
+/// compiles there alone. An Arm feature set holds no such text: the build script of a
+/// crate copies the bindings file to the host that builds the crate, and
+/// `std::arch::is_aarch64_feature_detected!` refuses to compile on any other target, so
+/// the one check of an Arm feature set stays in the crate that owns the token of the
+/// feature set (design decision D23).
 #[test]
 fn the_generated_feature_test_of_each_token_checks_every_feature_its_listings_may_use() {
     for feature_set in &FEATURE_SETS {
@@ -239,11 +240,10 @@ fn the_sve2_method_of_an_unshipped_listing_calls_the_neon_listing() {
     lacks(&bindings(&function), &[STANDS_IN]);
 }
 
-/// The three multi methods of the `Sve2` token of a function whose multi
-/// form has no SVE2 listing all call the NEON multi listing, each with its
-/// own stride argument (design decision D23). The function's array fills a
-/// whole 64-byte block, so every one of its methods hands the whole span to
-/// its listing and the call of each names the listing it reaches.
+/// The three multi methods of the `Sve2` token of a function whose multi form has no SVE2 listing
+/// all call the NEON multi listing, each with the stride argument of the method (design decision
+/// D23). The function's array fills a whole 64-byte block, so every method of the function hands
+/// the whole span to the listing, and each call names the listing that the call reaches.
 #[test]
 fn the_multi_sve2_methods_of_an_unshipped_listing_call_the_neon_listing() {
     let function = multi_whole_block();
@@ -262,11 +262,10 @@ fn the_multi_sve2_methods_of_an_unshipped_listing_call_the_neon_listing() {
     assert_eq!(methods.matches(STANDS_IN).count(), 4, "{methods}");
 }
 
-/// The `Sve2` token of a function whose array listing the run wrote and whose multi
-/// listing it left out calls the SVE2 listing from its array method and the NEON
-/// listing from each of its three multi methods. One answer for the two forms of
-/// one function would name a listing that no run writes, and the crate would fail
-/// to link (design decision D23).
+/// The `Sve2` token of a function whose array listing the run wrote and whose multi listing the run
+/// left out calls the SVE2 listing from the array method of the token and the NEON listing from
+/// each of the three multi methods of the token. One answer for the two forms of one function would
+/// name a listing that no run writes, and the crate would fail to link (design decision D23).
 #[test]
 fn the_sve2_method_of_each_form_calls_the_listing_the_run_wrote_for_that_form() {
     let function = multi_whole_block();
@@ -296,8 +295,8 @@ fn multi_function() -> Function {
 
 /// `multi_whole_block` is a multi function whose array is exactly one
 /// 64-byte block: sixteen `u32` values. A listing loads such an array in
-/// blocks and reaches no byte beside it, so its methods need no copy of the
-/// last array.
+/// blocks and reaches no byte beside the array, so the methods of the function need no copy
+/// of the last array.
 fn multi_whole_block() -> Function {
     let layers = (0..8)
         .map(|pair| vec![Pair::new(2 * pair, 2 * pair + 1).unwrap()])
@@ -316,7 +315,7 @@ fn multi_whole_block() -> Function {
 /// A listing loads an array in whole 64-byte blocks, so the two methods that
 /// sort the caller's own storage keep the last array of the multi out of
 /// that read when the array ends in the middle of a block: the listing sorts
-/// the arrays before it, and the last one goes through the single-array
+/// the arrays before the last array, and the last one goes through the single-array
 /// method on a copy that sits in an `Aligned` object (design decision D6).
 #[test]
 fn the_multi_methods_sort_the_last_array_of_a_part_block_multi_alone() {
@@ -341,8 +340,8 @@ fn the_multi_methods_sort_the_last_array_of_a_part_block_multi_alone() {
     }
 }
 
-/// The aligned form needs no copy of its last array at any length, because
-/// every array it is handed already sits in an `Aligned` object, whose
+/// The aligned form needs no copy of the last array of the slice at any length, because
+/// every array the aligned method is handed already sits in an `Aligned` object, whose
 /// padding is part of the object the listing reads.
 #[test]
 fn the_aligned_multi_method_hands_every_array_of_its_slice_to_its_listing() {
@@ -359,8 +358,8 @@ fn the_aligned_multi_method_hands_every_array_of_its_slice_to_its_listing() {
 }
 
 /// A multi whose array fills whole 64-byte blocks is loaded block by block
-/// and never read beside its last array, so its methods hand the whole span
-/// to the listing and copy nothing.
+/// and never read beside the last array of the multi, so the methods of the multi hand the
+/// whole span to the listing and copy nothing.
 #[test]
 fn a_whole_block_multi_hands_its_last_array_to_the_listing_too() {
     let text = bindings(&multi_whole_block());
@@ -398,10 +397,10 @@ fn every_token_offers_the_three_multi_methods() {
 }
 
 /// The drop-in form exists at the one feature set that has a masked move, as a
-/// module that is public because the drop-in crate calls it and out of the
-/// docs because a caller has to keep its slice within the listing, and its
-/// function calls the masked listing with the pointer of the slice and its
-/// length (design decision D21).
+/// module that is public because the drop-in crate calls the module and out of the
+/// docs because a caller has to keep the slice of the caller within the listing, and the
+/// drop-in function calls the masked listing with the pointer of the slice and the
+/// length of the slice (design decision D21).
 #[test]
 fn the_drop_in_form_is_a_public_module_of_the_feature_set_that_has_a_mask() {
     let function = multi_function();
@@ -441,7 +440,7 @@ fn declarations(text: &str) -> BTreeSet<String> {
 
 /// The names the release bindings of `feature_set` have to declare: the listing of
 /// every form of every function of the catalog that the release holds (design
-/// decision D25), under the name its method calls it by.
+/// decision D25), under the name that the method of the form calls the listing by.
 fn kept_declarations(functions: &[Function], feature_set: &'static FeatureSet) -> BTreeSet<String> {
     let release = Scope::Release(plan());
     let mut names = BTreeSet::new();
@@ -462,7 +461,7 @@ fn kept_declarations(functions: &[Function], feature_set: &'static FeatureSet) -
 
 /// The release bindings of a feature set declare every listing the release holds
 /// there and no listing the release leaves out, so that a package needs no
-/// `cfg` to hide a method whose listing it does not carry (design decision
+/// `cfg` to hide a method whose listing the package does not carry (design decision
 /// D25). The set of declared names is the same set the rule keeps, of the
 /// whole catalog, at every feature set.
 #[test]
@@ -487,9 +486,9 @@ fn the_release_bindings_declare_exactly_the_listings_the_release_holds() {
 /// The dispatchers of a package sort a slice in both ends of the order with a
 /// generated masked listing: a package of the release holds the masked listing of
 /// every size the run built (design decisions D21 and D25). An end no dispatcher
-/// calls would leave the slice to the caller, which sorts it as Rust's sort does.
+/// calls would leave the slice to the caller, which sorts the slice as Rust's sort does.
 /// The two half-width float types are no part of the release, because the feature
-/// set of the drop-in sort builds no listing of them.
+/// set of the drop-in sort builds no listing of the two float types.
 #[test]
 fn the_release_dispatchers_sort_both_orders_with_a_generated_listing() {
     let kept = |function: &&Function| crate::release::holds_any(function, plan());
@@ -537,8 +536,9 @@ fn a_slice_goes_to_the_cheapest_size_and_a_tie_to_the_smaller_one() {
     }
 }
 
-/// A drop-in listing the model never measured stops the run with its name: the
-/// picker that guessed would call a size nobody timed (design decision D21).
+/// A drop-in listing the model never measured stops the run, and the message of the failure
+/// names the listing: a picker that guessed would call a size nobody measured (design
+/// decision D21).
 #[test]
 fn a_drop_in_listing_without_modelled_cycles_stops_the_run() {
     let none = ModelledCycles::of_table("", drop_in_feature_set().title);
@@ -596,9 +596,9 @@ fn every_drop_in_arm_calls_the_size_the_model_rates_cheapest_among_those_that_ho
 
 /// The dispatchers declare one function of one size exactly where an arm calls that
 /// size: a declaration no arm reaches would leave the file holding a function nothing
-/// calls, and an arm with no declaration behind it would call a function the file does
-/// not hold. The list of the drop-in calls names the same sizes (design decisions D21 and
-/// D25).
+/// calls, and an arm with no declaration behind the arm would call a function the file does
+/// not hold. The list of the drop-in calls names the sizes of the arms too (design decisions
+/// D21 and D25).
 #[test]
 fn every_function_of_the_dispatch_file_stands_behind_an_arm() {
     let functions = fixtures::sorts();
@@ -649,9 +649,10 @@ fn every_type_of_the_padded_sorts_names_the_methods_of_both_orders() {
 }
 
 /// The largest lengths the crate reads are the largest sizes the dispatchers call: the
-/// longest slice of a plain dispatcher, and the two largest sizes of a key-value one. A
-/// package reads the same lengths as the repository, even where its scope keeps no
-/// listing, because the files take them from the catalog (design decision D25).
+/// longest slice of a plain dispatcher, and the two largest sizes of a key-value dispatcher.
+/// A package reads the same lengths as the repository, even where the scope of the package
+/// keeps no listing, because the files of the package take the lengths from the catalog
+/// (design decision D25).
 #[test]
 fn the_largest_lengths_are_the_largest_sizes_the_dispatchers_call() {
     let constants = |text: &str| -> Vec<String> {
@@ -714,10 +715,10 @@ fn the_multi_list_holds_the_three_methods_of_every_multi_function() {
 }
 
 /// The two key-value lists of design decision D18 hold the whole family, each
-/// function in exactly one of them: the integer keys in the list the benchmark
+/// function in exactly one of the two lists: the integer keys in the list the benchmark
 /// reads too, the float keys in the list the execution checks read alone. A line
 /// names the method, the two types, the length, the order, and every CPU feature
-/// set that builds the function with the network its listing applies
+/// set that builds the function with the network that the listing of the function applies
 /// (`crates/sort-functions/sortnet-mlir/tests/kv.rs`).
 #[test]
 fn the_two_key_value_lists_hold_every_function_of_the_family_once() {
@@ -728,8 +729,8 @@ fn the_two_key_value_lists_hold_every_function_of_the_family_once() {
             networks.insert((function.symbol.clone(), feature_set.name), list[0].spec());
         }
     }
-    // Every function has a listing of its own at the SVE2 feature set in this
-    // test, so each entry of a line names the network of its own feature set.
+    // The test gives every function a listing of the SVE2 feature set, so each entry
+    // of a line names the network of the feature set of the entry.
     let listed = with_every_listing(functions);
     let integer = kv_list(&listed, &networks, "kv_functions", false);
     let float = kv_list(&listed, &networks, "kv_float_functions", true);
@@ -757,13 +758,12 @@ fn the_two_key_value_lists_hold_every_function_of_the_family_once() {
     }
 }
 
-/// The list of the stable key-value family holds one line per pair and count, naming
-/// both methods of the pair, its two types, the count of its arrays and the CPU feature
+/// The list of the stable key-value family holds one line per pair and count, naming both methods
+/// of the pair, the two types of the pair, the count of the arrays of the pair and the CPU feature
 /// sets that build the pair. The stability checks
-/// (`crates/sort-functions/sortnet-mlir/tests/kvs.rs`) make one
-/// test per line and hand the same input to both methods of a line, so a line that
-/// names a pair twice, or a pair the family holds not at all, is a function read twice
-/// over or read by nothing.
+/// (`crates/sort-functions/sortnet-mlir/tests/kvs.rs`) make one test per line and hand the same
+/// input to both methods of a line, so a line that names a pair twice, or a pair the family holds
+/// not at all, is a function read twice over or read by nothing.
 #[test]
 fn the_stable_key_value_list_holds_both_orders_of_every_pair_and_count_once() {
     let family = fixtures::stable_key_values();

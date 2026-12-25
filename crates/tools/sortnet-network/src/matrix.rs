@@ -1,9 +1,9 @@
 //! A sorting network shaped for vector registers: the matrix construction of
 //! design decision D1.
 //!
-//! The construction states what it proves through [`GroupSorter`]: the column
-//! sort leaves one sorted group per lane, and every merge round is proved on
-//! its own before the network takes it. The result therefore carries the
+//! The construction states the proof through [`GroupSorter`]: the column
+//! sort leaves one sorted group per lane, and every merge round is proved alone before the network
+//! takes the round. The result therefore carries the
 //! promise of a `SortingNetwork` at any size, with no check of all the 0/1
 //! inputs, which is out of reach above 32 positions.
 
@@ -18,7 +18,7 @@ impl SortingNetwork {
     /// `matrix` returns a sorting network for `registers × lanes` positions,
     /// where `registers` is the input count of `self`, a sorting network.
     /// Position `r * lanes + l` stands for lane `l` of register `r`, which is
-    /// where the lowering places it, and the result is sorted in that order.
+    /// where the lowering places the position, and the result is sorted in that order.
     ///
     /// The construction follows Intel's x86-simd-sort:
     ///
@@ -29,21 +29,21 @@ impl SortingNetwork {
     ///    of half the registers taken in mirrored order, then compares inside
     ///    registers.
     ///
-    /// x86-simd-sort reverses the lanes of a register to mirror them. A
+    /// x86-simd-sort reverses the lanes of a register to mirror the lanes. A
     /// network cannot move values, so the construction tracks which position
     /// each lane holds after such a reversal, and writes every compare with
-    /// those positions. At the end every lane holds its own position again.
+    /// the positions. At the end every lane holds the position of the lane again.
     ///
-    /// Every round is proved on the pairs of groups it merges before the
-    /// network appends it, so a round that does not merge its pairs fails with
-    /// the input that shows it, and never becomes part of the result.
+    /// Every round is proved on the pairs of groups the round merges before the
+    /// network appends the round, so a round that does not merge the pairs fails with
+    /// the input that shows the failure, and never becomes part of the result.
     ///
     /// The merge rounds are the rounds of the next power of two of registers without the
     /// compares that touch a register behind the last one. A value that sorts last in such a
     /// register never moves, because every compare leaves the larger value at the larger
     /// position, so the compares that stay sort the registers in front.
     ///
-    /// It fails when the number of lanes is not a power of two, or when the positions of the
+    /// The call fails when the number of lanes is not a power of two, or when the positions of the
     /// next power of two of registers do not fit in 16 bits.
     pub fn matrix(&self, lanes: NonZeroU16) -> Result<SortingNetwork, NetworkError> {
         let registers = self.network().inputs();
@@ -65,9 +65,9 @@ impl SortingNetwork {
 }
 
 /// `rounds` returns the merge rounds of the matrix construction for
-/// `registers` registers and `lanes` lanes, in the order they run. Each round
+/// `registers` registers and `lanes` lanes, in the order the rounds run. Each round
 /// is one network over all `registers × lanes` positions: the compares across
-/// the registers, then those inside them. The grid has a power of two of registers,
+/// the registers, then the compares inside the registers. The grid has a power of two of registers,
 /// and a round leaves out the compares that touch a register behind `registers`.
 pub(crate) fn rounds(registers: usize, lanes: usize) -> Result<Vec<Network>, NetworkError> {
     let whole = registers.next_power_of_two();
@@ -105,7 +105,7 @@ struct Grid {
 
 impl Grid {
     /// `round` returns the merge round at `scale` lanes on the first `registers` registers:
-    /// the layers of `merge_across`, then those of `merge_inside`.
+    /// the layers of `merge_across`, then the layers of `merge_inside`.
     fn round(&mut self, scale: usize, registers: usize) -> Result<Network, NetworkError> {
         let mut layers = self.merge_across(scale);
         layers.extend(self.merge_inside(scale));
@@ -151,7 +151,7 @@ impl Grid {
 
     /// `merge_across` compares across registers, as `merge_substep_n_vec` of
     /// x86-simd-sort does: for groups of `n` registers, from all registers
-    /// down to pairs, it mirrors the lanes of the upper half of each group,
+    /// down to pairs, the construction mirrors the lanes of the upper half of each group,
     /// then compares register `i` with register `n - 1 - i` in every lane.
     fn merge_across(&mut self, scale: usize) -> Vec<Vec<(u16, u16)>> {
         let mut layers = Vec::new();
@@ -175,7 +175,7 @@ impl Grid {
     }
 
     /// `merge_inside` compares inside registers, as `internal_merge_n_vec`
-    /// of x86-simd-sort does: first each lane with its mirror within a block
+    /// of x86-simd-sort does: first each lane with the mirror of the lane within a block
     /// of `scale` lanes, then each lane with the one half a block away, for
     /// blocks of `scale / 2` lanes down to 2. The smaller value always goes
     /// to the lower lane.

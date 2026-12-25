@@ -1,6 +1,6 @@
-//! `Network::parallel` places copies of a network as its layout says, and each
-//! copy of a sorter sorts its own group of positions. The plain network kind of
-//! the data format, which the parallel tool writes, reads back to the same text.
+//! `Network::parallel` places copies of a network as the layout says, and each
+//! copy of a sorter sorts the group of positions of the copy. The plain network
+//! kind of the data format, which the parallel tool writes, reads back to the exact text.
 
 use sortnet_network::data::{self, DataFile, DataNetwork};
 use sortnet_network::{Layout, Network, NetworkError, Rng};

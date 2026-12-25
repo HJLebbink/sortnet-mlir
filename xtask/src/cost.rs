@@ -5,35 +5,35 @@
 //! function at one CPU feature set
 //! ([`crate::generation::FeatureSetBuild::static_choice`]), among the candidates of one
 //! form of a function, which every form of a function that no design decision ties to
-//! another form reads to pick the network of its own listings
+//! another form reads to pick the network of the listings of the form
 //! ([`crate::generation::FeatureSetBuild::static_kept_form`]), among the ordering methods
 //! of one network ([`crate::generation::Built::kept`]), among the timed rows of a form
 //! whose listings changed since the timing
 //! ([`crate::generation::static_kept_among`]), and among the timed rows a search run just
-//! measured ([`crate::select::timed_choice`]). Each place once held a rule of its own, so
-//! two of them could read one pair of listings differently. [`rank`] holds the rule, and
-//! every one of those choices calls it.
+//! measured ([`crate::select::timed_choice`]). One rule serves the five places, so no two
+//! of the places read one pair of listings differently. [`rank`] holds the rule, and each
+//! of the five choices calls [`rank`].
 //!
 //! The keys follow one after the other. A timing decides first, and only where the faster
 //! of the two listings holds the margin of [`MARGIN`] over the slower, because a smaller
 //! gap is noise (design decision D9). The memory trips come next: `llvm-mca` underrates
 //! the cost of a trip, so no modelled cycle outranks a trip (design decision D5). The
 //! modelled cycles come behind the trips, then the instructions, then the plain select
-//! masks, because a borrowed mask has to earn its keep in the model. Where no key
+//! masks, because a borrowed mask has to show a saving in the model. Where no key
 //! separates two costs, the caller keeps the earlier one, which is the candidate that
 //! leaves the route of design decision D5 to the measured limits of the pass and then the
 //! plain ordering method.
 //!
-//! A key decides nothing where the run holds no number for it. A feature set without a
-//! model measures no cycles, and a form that no search file times holds no timing, so both
-//! keys are inert there and the next key answers.
+//! A key decides nothing where the run holds no number for the key. A feature set without
+//! a model measures no cycles, and a form that no search file times holds no timing, so
+//! both keys are inert there and the next key answers.
 
 use std::cmp::Ordering;
 
 /// The factor the faster of two timed listings has to hold over the slower before the
 /// timing decides. Two runs of one row differ by 3% to 19% on an idle machine (design
 /// decision D9), so a smaller gap is noise, and the counts of the two listings say which
-/// of them the generator would have kept without any timing at all.
+/// listing the generator would have kept without any timing at all.
 pub(crate) const MARGIN: f64 = 1.05;
 
 /// The nanoseconds of one cycle at 4 GHz. The time of a sort that takes a few cycles moves
@@ -41,9 +41,9 @@ pub(crate) const MARGIN: f64 = 1.05;
 /// even where the gap holds [`MARGIN`]. The two margins meet at 5 ns.
 const CYCLE_NS: f64 = 0.25;
 
-/// What one choice knows of one candidate listing. Every choice reads the same five
-/// numbers and hands the numbers it has: the ordering methods of one network hold no
-/// timing, and a listing of a feature set without a model holds no cycles.
+/// What one choice knows of one candidate listing. Every choice reads the same five numbers and
+/// hands over the numbers the choice knows: the ordering methods of one network hold no timing, and
+/// a listing of a feature set without a model holds no cycles.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Cost {
     /// The memory trips of the listing ([`crate::counts::trips]), which the model of
@@ -54,12 +54,12 @@ pub(crate) struct Cost {
     pub(crate) cycles: Option<f64>,
     /// The instructions of the listing ([`crate::counts::instructions]).
     pub(crate) instructions: usize,
-    /// Whether the candidate takes the bits no pair of its layer decides from a select
-    /// mask it already wrote, which is the answer of the pass option
-    /// `share-select-masks`.
+    /// Whether the candidate takes the bits no pair of the layer of the candidate decides
+    /// from a select mask the candidate already wrote, which is the answer of the pass
+    /// option `share-select-masks`.
     pub(crate) shares: bool,
     /// The time one call costs on the machine that timed the listing, or `None` where no
-    /// search file timed it.
+    /// search file timed the listing.
     pub(crate) time: Option<f64>,
 }
 
@@ -69,9 +69,9 @@ pub(crate) struct Cost {
 /// The timing of both decides first, and only where the slower listing costs at least
 /// [`MARGIN`] times the faster and at least one processor cycle more. The counts decide the
 /// two listings that the timing leaves alike, and the counts decide two listings of which
-/// the search timed neither: fewer memory trips, then fewer modelled cycles, then fewer instructions, then the plain
-/// select masks. Two costs that no key separates are equal, which leaves the earlier of
-/// them to the caller.
+/// the search timed neither: fewer memory trips, then fewer modelled cycles, then fewer
+/// instructions, then the plain select masks. Two costs that no key separates are equal,
+/// which leaves the earlier cost to the caller.
 pub(crate) fn rank(a: &Cost, b: &Cost) -> Ordering {
     if let Some(decisive) = decisive(a, b) {
         return decisive;
@@ -79,8 +79,8 @@ pub(crate) fn rank(a: &Cost, b: &Cost) -> Ordering {
     a.trips
         .cmp(&b.trips)
         .then_with(|| match (a.cycles, b.cycles) {
-            // A listing that no model measured brings no price for its cycles, so the
-            // model cannot separate it from any other listing.
+            // A listing that no model measured brings no price for the cycles of the
+            // listing, so the model cannot separate the listing from any other listing.
             (Some(cost), Some(other_cost)) => cost.total_cmp(&other_cost),
             (None, None) | (Some(_), None) | (None, Some(_)) => Ordering::Equal,
         })
@@ -94,9 +94,10 @@ pub(crate) fn pick(costs: &[Cost]) -> Option<usize> {
     (0..costs.len()).min_by(|&a, &b| rank(&costs[a], &costs[b]))
 }
 
-/// `decisive` returns the order that the timings of two costs give them, and `None` where
-/// the timings leave the two alike: either of them holds no timing, or the faster of the
-/// two holds less than the margin of [`MARGIN`] or less than [`CYCLE_NS`] over the slower.
+/// `decisive` returns the order that the timings of two costs give the two costs, and
+/// `None` where the timings leave the two alike: either cost holds no timing, or the
+/// faster of the two costs holds less than the margin of [`MARGIN`] or less than
+/// [`CYCLE_NS`] over the slower.
 fn decisive(a: &Cost, b: &Cost) -> Option<Ordering> {
     let (a_ns, b_ns) = (a.time?, b.time?);
     let beats = |fast: f64, slow: f64| slow >= fast * MARGIN && slow >= fast + CYCLE_NS;
@@ -114,7 +115,7 @@ mod tests {
     use super::*;
 
     /// `cost` returns the cost of the given numbers. `None` of `cycles` says that no model
-    /// measured the listing, and `None` of `time` that no search file timed it.
+    /// measured the listing, and `None` of `time` that no search file timed the listing.
     fn cost(
         trips: usize,
         cycles: Option<f64>,
@@ -227,8 +228,9 @@ mod tests {
         );
     }
 
-    /// A listing that no model measured brings no price for its own cycles, so the model
-    /// separates it from no other listing and the keys behind the cycles answer.
+    /// A listing that no model measured brings no price for the cycles of the listing, so
+    /// the model separates the listing from no other listing and the keys behind the
+    /// cycles answer.
     #[test]
     fn an_unmeasured_listing_ties_with_every_listing_of_the_model() {
         assert_eq!(
@@ -243,8 +245,8 @@ mod tests {
         );
     }
 
-    /// The instructions outrank the sharing answer, and the plain select masks win a tie of
-    /// the counts, because a borrowed mask has to earn its keep in the model.
+    /// The instructions outrank the sharing answer, and the plain select masks win a tie of the
+    /// counts, because a borrowed mask has to show a saving in the model.
     #[test]
     fn the_instructions_outrank_the_shared_select_masks() {
         assert_eq!(
@@ -307,7 +309,7 @@ mod tests {
 
     /// The case the pair of trips and modelled cycles used to decide alone among the
     /// ordering methods of one network: two methods of as many trips and the same modelled
-    /// cycles, one of them shorter than the other by one instruction. The shorter one
+    /// cycles, one method shorter than the other by one instruction. The shorter method
     /// stands now, wherever the two stand in the order of the methods.
     #[test]
     fn the_case_the_trips_and_cycles_rule_used_to_decide() {
@@ -322,7 +324,7 @@ mod tests {
 
     /// The case the pair of trips and modelled cycles used to decide alone among the timed
     /// rows of a stale timing: two rows of one network of as many trips, the same modelled
-    /// cycles and the same instructions, one of them sharing select masks. The row with
+    /// cycles and the same instructions, one row sharing select masks. The row with
     /// the plain masks stands now, wherever the two stand in the order of the rows.
     #[test]
     fn the_case_the_stale_timing_rule_used_to_decide() {
@@ -336,8 +338,9 @@ mod tests {
     }
 
     /// The case the band of the fastest timed row used to decide alone: a listing that
-    /// holds the margin over another keeps that listing whatever its counts, and a listing
-    /// inside the margin loses to the equally fast listing of the fewer trips.
+    /// holds the margin over another listing keeps the faster listing whatever the counts
+    /// of the faster listing are, and a listing inside the margin loses to the equally fast
+    /// listing of the fewer trips.
     #[test]
     fn the_case_the_band_of_the_fastest_used_to_decide() {
         assert_eq!(

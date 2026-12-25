@@ -1,26 +1,26 @@
 //! The GPU kernels of design decision D11, checked on the GPU of design decision D12.
 //!
 //! `cargo xtask gen` writes one PTX file per case the pass `--sortnet-to-gpu`
-//! answers (`xtask/src/gpu.rs`). This file runs each of them: it loads the PTX
+//! answers (`xtask/src/gpu.rs`). The file runs each case: the file loads the PTX
 //! through the CUDA driver API, sorts [`ARRAYS`] arrays of random, all-equal,
 //! sorted and reversed keys in place, and compares every answer with the
-//! reference sort of `sortnet_testkit` for the same input. Host and kernel agree
-//! on the launch by construction: `threads` neighbouring threads hold one array
+//! reference sort of `sortnet_testkit` for the input. Host and kernel agree on the
+//! launch by construction: `threads` neighbouring threads hold one array
 //! (`docs/gpu-lowering.md`), so a batch needs `arrays * threads` threads, of
 //! [`BLOCK`] to a block.
 //!
 //! The checks are `#[ignore]`d, because a machine without the GPU of design
-//! decision D12 must still run the whole suite: a GTX 1630 is the only GPU this
-//! project measures on, and most machines hold none. Run them
+//! decision D12 must still run the whole suite: a GTX 1630 is the only GPU the
+//! project measures on, and most machines hold none. Run the checks
 //! with `cargo test -p sortnet-mlir --test gpu -- --ignored`. The file is written for Windows,
 //! where that GPU stands; elsewhere one ignored test says so.
 //!
-//! The driver is reached by its own API rather than by a crate: the entry points
+//! The driver is reached by the API of the driver rather than by a crate: the entry points
 //! are declared here and read out of the installed driver library. A `cudarc`
-//! dev-dependency would buy nothing over those declarations and would have to be
+//! dev-dependency would buy nothing over the declarations and would have to be
 //! fetched, and the C++ host of `research/cuda/gpu1/gpu1.cu` cannot stand in for
-//! a test of this crate, because it checks against a C++ `std::sort` rather than
-//! against the Rust reference sort these checks use.
+//! a test of the crate, because the host checks against a C++ `std::sort` rather than
+//! against the Rust reference sort the checks use.
 
 /// The checks of the GPU kernels, and the driver API that loads a kernel through.
 #[cfg(windows)]
@@ -36,9 +36,9 @@ mod gpu {
     use sortnet_testkit::timing::SEED;
     use sortnet_testkit::{Element, Order, Rng, agree, drawn, expected};
 
-    /// The arrays one check puts in front of a kernel. The trials of
-    /// `research/cuda` timed a batch of this order, and a batch this wide covers
-    /// every block of a launch of the widest case.
+    /// `ARRAYS` is the number of arrays one check puts in front of a kernel. The trials of
+    /// `research/cuda` timed a batch of that order, and a batch of that width covers every
+    /// block of a launch of the widest case.
     const ARRAYS: usize = 100_000;
 
     /// The threads of one block, the block size of the trials of
@@ -47,9 +47,9 @@ mod gpu {
     /// answers the same.
     const BLOCK: u32 = 256;
 
-    // The two calls that reach the installed driver: its library is loaded by
-    // name and its entry points are read out of the handle. Nothing of the driver
-    // is fixed at link time, which is what lets this binary build and run where no
+    // The two calls that reach the installed driver: the library of the driver is loaded by
+    // name and the entry points of the driver are read out of the handle. Nothing of the
+    // driver is fixed at link time, which is what lets the binary build and run where no
     // CUDA driver stands at all.
     #[link(name = "kernel32")]
     unsafe extern "system" {
@@ -101,10 +101,10 @@ mod gpu {
     }
 
     impl Driver {
-        /// `open` loads the driver library, asks the driver for one context and
-        /// points this thread at it. The two library names are the two the
-        /// installed driver answers to; where neither loads, no driver is
-        /// installed, which the checks report rather than fail on.
+        /// `open` loads the driver library, asks the driver for one context and makes the context
+        /// current for the thread. The two library names are the two the installed driver answers
+        /// to; where neither loads, no driver is installed, which the checks report rather than
+        /// fail on.
         fn open() -> Result<Driver, String> {
             let library = [c"nvidia.dll", c"nvcuda.dll"]
                 .into_iter()
@@ -115,10 +115,10 @@ mod gpu {
                 .ok_or("no CUDA driver: neither nvidia.dll nor nvcuda.dll loads")?;
             let driver = Driver::bound(library)?;
             let (mut device, mut context) = (0, null_mut());
-            // SAFETY: the flag is one of the two the driver documents, and no
-            // other thread of this test uses the driver. The addresses belong to values the
-            // driver may write, 0 is a device the driver names whenever the driver names any, and each
-            // call takes what the call before handed back.
+            // SAFETY: the flag is one of the two the driver documents, and no other thread of the
+            // test uses the driver. The addresses belong to values the driver may write, 0 is a
+            // device the driver names whenever the driver names any, and each call takes what the
+            // call before handed back.
             unsafe {
                 driver.check("cuInit", (driver.init)(0))?;
                 driver.check("cuDeviceGet", (driver.device_get)(&mut device, 0))?;
@@ -129,8 +129,8 @@ mod gpu {
             Ok(driver)
         }
 
-        /// `kernel` compiles `ptx` for the GPU and returns the kernel `symbol` of
-        /// it, which is the name `cargo xtask gen` gave the case.
+        /// `kernel` compiles `ptx` for the GPU and returns the kernel `symbol` of the PTX text.
+        /// `cargo xtask gen` gives each case the symbol as the name.
         fn kernel(&self, ptx: &str, symbol: &str) -> Result<Kernel<'_>, String> {
             let (image, name) = (nul(ptx), nul(symbol));
             let mut kernel = Kernel {
@@ -160,7 +160,7 @@ mod gpu {
             let mut text = null();
             // SAFETY: the address is that of a pointer the driver fills with a
             // string the driver owns, and the code is one the driver gave. The string is
-            // NUL-terminated and the driver holds it for the life of the process.
+            // NUL-terminated and the driver holds the string for the life of the process.
             let words = unsafe {
                 if (self.error_string)(answered, &mut text) != 0 || text.is_null() {
                     return Err(format!("{what} answered {answered}"));
@@ -171,8 +171,8 @@ mod gpu {
         }
     }
 
-    /// One kernel of the family, compiled by the driver and ready to launch. The
-    /// module it came from goes when this goes.
+    /// `Kernel` is one kernel of the family, compiled by the driver and ready to launch. The
+    /// module of the kernel goes when the kernel goes.
     struct Kernel<'a> {
         driver: &'a Driver,
         module: *mut c_void,
@@ -182,9 +182,9 @@ mod gpu {
     impl Drop for Kernel<'_> {
         fn drop(&mut self) {
             if !self.module.is_null() {
-                // SAFETY: the module is the one this kernel was read out of, and no
-                // launch of the module is in flight, because a synchronise follows every launch
-                // before a drop can run.
+                // SAFETY: the driver gave the handle of the module when `Driver::kernel` loaded the
+                // module, and no launch of the module is in flight, because a synchronise follows
+                // every launch before a drop can run.
                 let _ = unsafe { (self.driver.module_unload)(self.module) };
             }
         }
@@ -192,7 +192,7 @@ mod gpu {
 
     impl Kernel<'_> {
         /// `sorted` sorts `batch` in place on the GPU: the batch goes to the
-        /// device, one launch runs the kernel over it, and the answer comes back.
+        /// device, one launch runs the kernel over the batch, and the answer comes back.
         ///
         /// The parameters are the six that `docs/research-cuda-route.md` records
         /// for a `gpu.func` of an unranked memref and a count: the five fields of
@@ -251,7 +251,7 @@ mod gpu {
     fn bind<T>(library: *mut c_void, name: &str) -> Result<T, String> {
         let asked = nul(name);
         // SAFETY: the library is a handle that LoadLibraryA gave back, and the name
-        // is a NUL-terminated ASCII string the call reads before it returns.
+        // is a NUL-terminated ASCII string the call reads before the call returns.
         let entry = unsafe { GetProcAddress(library, asked.as_ptr()) }
             .ok_or_else(|| format!("the CUDA driver holds no {name}"))?;
         // SAFETY: T is the type of the entry point that `name` names, a pointer to a
@@ -313,10 +313,10 @@ mod gpu {
     }
 
     /// `wrong_selects` returns `ptx` with the two values of every `selp` exchanged,
-    /// which hands every compare of the kernel its opposite: the end it should
-    /// keep behind the answer it now keeps in front. The count of exchanges comes
-    /// back beside the text, so a caller can tell a kernel that fails the check
-    /// from a kernel the function never changed.
+    /// which hands every compare of the kernel the opposite result: the end the compare should
+    /// keep goes behind the end the exchanged values keep in front. The count of exchanges
+    /// comes back beside the text, so a caller can tell a kernel that fails the check from a
+    /// kernel the function never changed.
     fn wrong_selects(ptx: &str) -> (String, usize) {
         let mut exchanges = 0;
         let lines = ptx.lines().map(|line| {
@@ -341,8 +341,8 @@ mod gpu {
     }
 
     /// `gpu_kernels!` makes one ignored test per kernel of the family, as the list
-    /// `cargo xtask gen` writes names it: its symbol, the type of its keys, the
-    /// keys of one array, the threads that hold one array, and its order.
+    /// `cargo xtask gen` writes names the kernel: the symbol of the kernel, the type of the keys,
+    /// the keys of one array, the threads that hold one array, and the order of the kernel.
     macro_rules! gpu_kernels {
         ($($symbol:ident, $keys:ty, $length:literal, $threads:literal, $order:ident;)*) => {$(
             #[test]
@@ -365,10 +365,9 @@ mod gpu {
         "/../../../generated/rust/gpu_functions.rs"
     ));
 
-    /// A kernel that takes the wrong end of every compare fails the check. This is
-    /// the proof that the checks above check something: a kernel that sorted
-    /// nothing at all would pass a check that only asked whether the batch came
-    /// back.
+    /// A kernel that takes the wrong end of every compare fails the check. The test proves that
+    /// the checks above read the answers of a kernel: a kernel that sorted nothing at all would
+    /// pass a check that only asked whether the batch came back.
     #[test]
     #[ignore = "sorts 100000 arrays on the GPU of design decision D12"]
     fn a_kernel_that_keeps_the_wrong_end_of_every_compare_fails_the_check() {
@@ -392,7 +391,7 @@ mod gpu {
 }
 
 /// The GPU of design decision D12 is reached from Windows alone, so
-/// elsewhere these checks stay where they are: written, counted, and not run.
+/// elsewhere the checks remain written, counted, and not run.
 #[cfg(not(windows))]
 #[test]
 #[ignore = "the GPU of design decision D12 is reached from Windows alone"]

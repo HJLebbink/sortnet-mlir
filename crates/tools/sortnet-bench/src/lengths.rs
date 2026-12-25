@@ -4,10 +4,11 @@
 //! `cargo xtask bench` times the drop-in sort at the generated sizes alone. The release
 //! rule of design decision D25 compares two sorts at every length, and the drop-in sort
 //! picks a size for a length, so a length between two sizes pays for the padding of the
-//! larger one. These rows answer what the stored rows cannot: where, between the sizes,
+//! larger one. The rows answer what the stored rows cannot: where, between the sizes,
 //! does the drop-in sort lose?
 //!
-//! A row sorts the first `length` values of an aligned array of the size that holds them.
+//! A row sorts the first `length` values of an aligned array with enough values for the
+//! length.
 //! The places behind the values are never read: the drop-in sort stops at the length, as
 //! the bounds of the other two sorts do.
 
@@ -20,11 +21,11 @@ use crate::library::Sorts;
 
 /// The longest length a run reaches. Above the largest generated size the drop-in sort
 /// splits the slice around pivots and finishes the parts with the generated sorts, and counts
-/// a slice of `u8` or `i8`, and the rows say what those routes cost.
+/// a slice of `u8` or `i8`, and the rows say what the routes cost.
 pub(crate) const MAX_LENGTH: usize = 640;
 
 /// `walk` times every length of `span` of every element type of [`TYPES`]. One type
-/// follows the other, so a run that is stopped leaves the types before it complete.
+/// follows the other, so a stopped run leaves the earlier types complete.
 pub(crate) fn walk(bench: &mut Bench, span: (usize, usize)) {
     for &(element, rows) in TYPES {
         for length in span.0..=span.1 {
@@ -38,9 +39,9 @@ pub(crate) fn walk(bench: &mut Bench, span: (usize, usize)) {
 /// fits in and writes the row of every sort that answers that length.
 type Rows = fn(&mut Bench, &str, usize);
 
-/// Every element type the drop-in sort takes, with the rows of one length of it. A type
-/// that has no masked listing of the AVX-512 feature set answers with Rust's sort under
-/// the name of the drop-in sort, and a test of this module refuses the table then.
+/// `TYPES` holds every element type the drop-in sort takes, with the rows of one length of the
+/// type. A type that has no masked listing of the AVX-512 feature set answers with Rust's sort
+/// under the name of the drop-in sort, and a test of the module refuses the table then.
 const TYPES: &[(&str, Rows)] = &[
     ("u8", at_size::<u8>),
     ("i8", at_size::<i8>),

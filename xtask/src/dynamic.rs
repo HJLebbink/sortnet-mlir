@@ -1,13 +1,12 @@
 //! The timing step of `cargo xtask search` (design decision D22).
 //!
-//! [`files`] makes a listing of every candidate of every form the run times, where the
-//! listing renames the candidate to a link name of the candidate's own. [`files`] also
-//! makes the list of candidates that the program `crates/tools/sortnet-select` reads.
-//! The search writes both texts into `generated/select/`, and `cargo xtask gen` keeps the
-//! two files empty. [`time`] then builds the timing program in several layouts, runs the
-//! builds in turns on one core, and reads the time per call of each candidate. The program
-//! times only the feature sets that the processor has, and only the rows that the form of
-//! its call can make.
+//! [`files`] makes a listing of every candidate of every form the run times, where the listing
+//! renames the candidate to a link name of the candidate's own. [`files`] also makes the list of
+//! candidates that the program `crates/tools/sortnet-select` reads. The search writes both texts
+//! into `generated/select/`, and `cargo xtask gen` keeps the two files empty. [`time`] then builds
+//! the timing program in several layouts, runs the builds in turns on one core, and reads the time
+//! per call of each candidate. The program times only the feature sets that the processor has, and
+//! only the rows that the program can call.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -67,25 +66,24 @@ fn middles(processes: &[BTreeMap<usize, Vec<f64>>]) -> BTreeMap<usize, Vec<f64>>
 
 /// `build` builds the release of the timing program of the package `sortnet-select`,
 /// which assembles the candidate listings that [`files`] wrote into
-/// `generated/select/`. A run that times nothing still calls this, to answer whether the
-/// candidates of the run assemble and link beside the program.
+/// `generated/select/`. A run that times nothing still calls the function, to answer
+/// whether the candidates of the run assemble and link beside the program.
 pub(crate) fn build(root: &Path) -> Result<(), String> {
     bench::build_release(root, PACKAGE, &[])
 }
 
-/// `files` returns the text of `candidates.s`, every candidate listing renamed to the
-/// link name of the candidate, and of `candidates.rs`, one row of the macro `candidates!`
-/// per function, feature set and form. A row names the function, the feature set, the
-/// form, the capability token of the feature set, the element type, the type of a carried
-/// value or `none`, the length, the order, the two parts of the form that splits an array,
-/// and the link names. The type of a carried value says that a listing of the key-value
-/// family of design decision D18 takes the values that stand beside the keys, and `none`
-/// says that a value sort takes the one array of its caller. The timing program runs on
-/// the machine that ran the generator, so the listings take the lines of that machine's
-/// object format, as the build script of a feature set crate does for the target of the
-/// crate (design decision D6). The listings of `llc` are COFF, and a program that the ELF
-/// assembler builds takes neither the `.seh_` lines of Windows unwind information nor the
-/// COFF line that opens a function in a section of the function's own.
+/// `files` returns the text of `candidates.s`, every candidate listing renamed to the link name of
+/// the candidate, and of `candidates.rs`, one row of the macro `candidates!` per function, feature
+/// set and form. A row names the function, the feature set, the form, the capability token of the
+/// feature set, the element type, the type of a carried value or `none`, the length, the order, the
+/// two parts of the form that splits an array, and the link names. The type of a carried value says
+/// that a listing of the key-value family of design decision D18 takes the values that stand beside
+/// the keys, and `none` says that a value sort takes one array alone. The timing program runs on
+/// the machine that ran the generator, so the listings take the lines of that machine's object
+/// format, as the build script of a feature set crate does for the target of the crate (design
+/// decision D6). The listings of `llc` are COFF, and a program that the ELF assembler builds takes
+/// neither the `.seh_` lines of Windows unwind information nor the COFF line that opens a function
+/// in a section of the function's own.
 pub(crate) fn files(rows: &[TimingRow]) -> (String, String) {
     let mut listings = String::new();
     let mut list = String::from("candidates! {\n");

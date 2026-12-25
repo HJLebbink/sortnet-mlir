@@ -1,14 +1,13 @@
 //! The timing program of the candidate search of design decision D22.
 //!
 //! `cargo xtask search` writes the listing of every candidate
-//! network of a function, each under a name of its own, and builds this
-//! program around them. The program times each candidate in the throughput
-//! mode of design decision D9, at every CPU feature set the processor has. It prints
-//! one CSV row per candidate, with the columns of [`HEADER`]: the floor of its
-//! repetitions over all the passes, which `floor` of the module `timed` keeps to a duration the code
-//! can take. It alternates the candidates of one function from one pass to the
-//! next, so that a slow phase of the machine slows them all alike. Its progress
-//! goes to stderr.
+//! network of a function, each under a separate name, and builds the program around the listings.
+//! The program times each candidate in the throughput mode of design decision D9, at every CPU
+//! feature set the processor has. The program prints one CSV row per candidate, with the columns of
+//! `HEADER`: the floor of the repetitions over all the passes, which `floor` of the module
+//! `timed` keeps to a duration the code can take. The program alternates the candidates of one
+//! function from one pass to the next, so that a slow phase of the machine slows every candidate
+//! alike. The progress goes to stderr.
 //!
 //! `--seed <n>` names the seed that draws the random input of the rows, so that a
 //! run can be repeated. Without the option the run draws from [`SEED`]
@@ -17,11 +16,10 @@
 use sortnet_testkit::Rng;
 use sortnet_testkit::timing::{SEED, seed_of};
 
-/// The settings the run reads from its command line.
+/// The settings the run reads from the command line.
 #[derive(Debug, clap::Parser)]
 struct Line {
-    /// The seed the run draws its random input from, in decimal or in hexadecimal
-    /// behind `0x`.
+    /// The seed the run draws the random input from, in decimal or in hexadecimal behind `0x`.
     #[arg(long, default_value_t = SEED, value_parser = |text: &str| seed_of("--seed", text))]
     seed: u64,
 }
@@ -33,7 +31,7 @@ struct Line {
 )]
 mod timed;
 
-/// The candidate listings and the list of them, which `cargo xtask search` writes
+/// The candidate listings and the list of the listings, which `cargo xtask search` writes
 /// into `generated/select/` (design decision D22). Each candidate is the listing
 /// of one CPU feature set of the machine, x86-64 or Arm, so the timing program has
 /// candidates to time on both processor families.
@@ -44,16 +42,16 @@ mod timed;
 )]
 mod candidates;
 
-/// A build for another target assembles no x86 listing, so it holds no candidate
-/// to time and needs no linker. The program prints its header and no row.
+/// A build for another target assembles no listing, so `candidates` holds no candidate to time.
+/// The program prints the header and no row.
 #[cfg(not(any(sortnet_asm_x86, sortnet_asm_arm)))]
 mod candidates {
     /// `time_all` times nothing, because the build holds no candidate listing.
     pub(crate) fn time_all(_rng: &mut ::sortnet_testkit::Rng) {}
 }
 
-/// The columns this program prints. `cargo xtask search` reads them in this
-/// order. The `form` column names the form whose listing the row timed, and the `row`
+/// `HEADER` holds the columns the program prints. `cargo xtask search` reads the columns in the
+/// order of `HEADER`. The `form` column names the form whose listing the row timed, and the `row`
 /// column is the index of the listing within the listings that the search gave the
 /// program for one function, feature set and form.
 const HEADER: &str = "function,feature_set,form,row,min_ns";

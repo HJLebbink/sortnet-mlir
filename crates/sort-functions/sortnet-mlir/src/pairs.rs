@@ -314,8 +314,8 @@ where
         return false;
     }
     // The rounds sort every part ascending and leave the reversal of a descending order to
-    // `turned`, because a round hands its parts to `rounds` again. The direct sort answers for
-    // the whole count and may leave the slices turned itself.
+    // `turned`, because a round hands the parts of the round to `rounds` again. The direct sort
+    // answers for the whole count and may leave the slices turned itself.
     let rounds_sort = |keys: &mut [K::Key], values: &mut [V]| {
         SortPairs::sort_pairs(cpu, keys, values, Order::Ascending);
     };

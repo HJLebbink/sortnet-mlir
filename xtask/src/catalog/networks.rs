@@ -209,7 +209,7 @@ impl Source {
 
     /// `spec` returns the network in the single-line form that the execution checks
     /// read: `file(data/sort-016.txt)` for the network of a file,
-    /// `matrix(data/sort-008.txt,2,8)` for the matrix construction of design
+    /// `matrix(data/sort-002.txt,2,8)` for the matrix construction of design
     /// decision D1 over `registers` registers of `lanes` values, whose columns
     /// the named file sorts, and `select(data/sort-008.txt,2,8)` for the
     /// selection construction of design decision D24 over the shape of `registers`
@@ -496,7 +496,7 @@ pub(super) fn matrix_network(
 /// [`sorters`] reads as the single network of the length: [`sorters`] skips every file
 /// with a word, so a second network never takes the place of the first. Every file
 /// of the list joins the candidates of a function under the rule of the file, which
-/// [`candidates_at`] holds, and a file with no rule there is an error rather than a
+/// [`Inputs::candidates_at`] holds, and a file with no rule there is an error rather than a
 /// network offered everywhere.
 const SECOND_CANDIDATES: [(Second, &str); 2] = [
     (Second::Masks, "data/sort-006-masks.txt"),
@@ -505,7 +505,7 @@ const SECOND_CANDIDATES: [(Second, &str); 2] = [
 
 /// The second network that a function may be handed beside the network of the
 /// length of the function: one file of `data/` each, with the rule that decides
-/// where the file joins the candidates of a function ([`candidates_at`],
+/// where the file joins the candidates of a function ([`Inputs::candidates_at`],
 /// `docs/design-rules.md` rule 5).
 ///
 /// A file of `data/` carries a word after the digits of the length of the file, and
@@ -514,7 +514,7 @@ const SECOND_CANDIDATES: [(Second, &str); 2] = [
 /// which [`sorters`] reads as the single network of the length: [`sorters`] skips
 /// every file with a word, so a second network never takes the place of the first.
 /// Every arm of the enum joins the candidates of a function under a separate rule,
-/// which [`candidates_at`] holds, so an arm that no rule answers is a compile error
+/// which [`Inputs::candidates_at`] holds, so an arm that no rule answers is a compile error
 /// rather than a network offered at every function of the length of the arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Second {

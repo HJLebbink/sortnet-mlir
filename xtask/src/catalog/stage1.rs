@@ -228,10 +228,10 @@ pub(super) fn emit_apply(
     )
 }
 
-/// `emit_signature` returns the opening lines of the function of a stage-1 file: the
-/// `func.func` line that names the function and its arguments, the opening brace, and the
-/// index constants the function names once at its top. Every form of the generic writer
-/// and the stable key-value writer open their function this way.
+/// `emit_signature` returns the opening lines of the function of a stage-1 file: the `func.func`
+/// line that names the function and the arguments of the function, the opening brace, and the index
+/// constants the function names once at the top of the function. Every form of the generic writer
+/// and the stable key-value writer open a function that way.
 pub(super) fn emit_signature(name: &str, arguments: &str, constants: &[(&str, u32)]) -> String {
     let mut text = format!("func.func @{name}({arguments}) {{\n");
     for (constant, value) in constants {

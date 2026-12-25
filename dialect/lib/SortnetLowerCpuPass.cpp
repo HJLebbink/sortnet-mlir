@@ -49,8 +49,8 @@ void addVectorLowering(OpPassManager &pipeline,
 /// `ordering` asks for an order, with the register counts of `target`: the pass
 /// that gives every register of an array a read and a write of that register
 /// alone, and the order pass. The machine answer runs neither pass, which
-/// leaves the operations in the order that the lowering wrote them, for the
-/// machine scheduler of `llc` to change.
+/// leaves the operations in the order that the lowering wrote, for the machine
+/// scheduler of `llc` to change.
 void addOrder(OpPassManager &pipeline, const targets::CpuTarget &target,
               OrderingChoice ordering) {
   if (ordering == OrderingChoice::Machine) {
@@ -95,8 +95,8 @@ void addLLVMConversion(OpPassManager &pipeline, bool branches) {
 
 /// `addCallingConvention` puts the step that names the convention of the
 /// listing in `pipeline`, for the feature sets whose listings follow a
-/// convention that the target does not give them by itself (design decision
-/// D6).
+/// convention that the target does not give the listings by default (design
+/// decision D6).
 void addCallingConvention(OpPassManager &pipeline,
                           const targets::CpuTarget &target) {
   if (!target.listingConvention) {

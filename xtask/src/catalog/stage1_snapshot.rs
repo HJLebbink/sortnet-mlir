@@ -2,17 +2,16 @@
 //!
 //! `cargo xtask gen` writes one stage-1 file per function, CPU feature set, candidate
 //! network and form. The writer decides the text of a listing before a tool of the
-//! toolchain sees it, and a later run names its cache entry by a hash of that text
-//! (`cache::key`), so one changed byte is another listing. The assertions beside the
-//! writer check single lines of one file; this check compares the whole text of every
-//! file the writer makes.
+//! toolchain sees the text, and a later run names the cache entry of the run by a hash
+//! of that text (`cache::key`), so one changed byte is another listing. The assertions
+//! beside the writer check single lines of one file; the check here compares the whole
+//! text of every file the writer makes.
 //!
-//! `xtask/tests/stage1-digests.tsv` holds the expected texts in the small form the
-//! repository can carry: one line per stage-1 file, keyed by the name that
-//! [`each_text`] gives, with the
-//! byte count of the text and a 64-bit digest of it. A digest cannot be read, so the
-//! check prints the whole text of the first file whose digest differs, which the reader
-//! compares with the text that file held before the change.
+//! `xtask/tests/stage1-digests.tsv` holds the expected texts in the small form the repository can
+//! carry: one line per stage-1 file, keyed by the name that [`each_text`] gives, with the byte
+//! count of the text and a 64-bit digest of the text. A digest cannot be read, so the check prints
+//! the whole text of the first file whose digest differs, which the reader compares with the text
+//! that file held before the change.
 //!
 //! The ignored test [`write_the_recorded_digests`] rewrites the checked-in file with the
 //! text the writer makes now. Run that test only for a change that is meant to move the
@@ -24,7 +23,8 @@ use crate::fixtures;
 /// The file, below the repository root, that holds one digest per stage-1 file.
 const RECORDED: &str = "xtask/tests/stage1-digests.tsv";
 
-/// The lines that open the digest file: what the file holds and which test writes it.
+/// The lines that open the digest file: what the file holds and which test writes the
+/// file.
 const HEADER: &str = concat!(
     "# One line per stage-1 file that `cargo xtask gen` writes.\n",
     "# Columns: the name of the file, its byte count, a 64-bit FNV-1a hash of its\n",

@@ -11,12 +11,12 @@ Reload lines (design decision D5).
 The "Trips with the order of LLVM" column counts the listing that `llc`
 writes before any order pass ran. The scheduler of `llc` picks the order of
 the operations. The "Trips of the kept listing" column counts the listing
-that the run keeps. The run lowers four orderings of the candidate network it
-keeps, named by design decision D5: the order of LLVM, the order of the order
+that the run keeps. The run lowers four orderings of the kept candidate
+network, named by design decision D5: the order of LLVM, the order of the order
 pass, that order with the machine scheduler off, and that order with the
-option `overlap` on. The kept listing is one of them. The first of them is the
-listing with the order of LLVM. The second column therefore never holds more
-trips than the first column.
+option `overlap` on. The kept listing has one of the four orderings, and the
+listing with the order of LLVM takes part in the choice. The second column
+therefore never holds more trips than the first column.
 
 | Element | FeatureSet | Size | Trips with the order of LLVM | Trips of the kept listing |
 | ------- | ---------- | ---: | ---------------------------: | ----------------------: |

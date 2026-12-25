@@ -11,7 +11,7 @@ use crate::dropin::Order;
 use crate::raw::keys_of;
 use crate::split::Split;
 
-/// The most values of a network of this module.
+/// The most values of a network of the module.
 pub(crate) const LONGEST: usize = 8;
 
 /// `sort` sorts `keys`, at most [`LONGEST`], in `order`, and moves the value of `values` at the
@@ -24,7 +24,7 @@ pub(crate) fn sort<K: Split, V: Copy>(keys: &mut [K], values: &mut [V], order: O
 }
 
 /// `sort_partial` is [`sort`] for 3, 5, 6 and 7 keys, and declines every other count. A masked
-/// AVX-512 listing sorts 4 or 8 keys in less time than a network of this module, and takes more
+/// AVX-512 listing sorts 4 or 8 keys in less time than a network of the module, and takes more
 /// time when the keys leave lanes of the listing empty.
 #[cfg(sortnet_asm_x86)]
 pub(crate) fn sort_partial<K: Split, V: Copy>(
@@ -142,8 +142,9 @@ mod tests {
         every_type!(u8 i8 u16 i16 u32 i32 u64 i64 f32 f64);
     }
 
-    /// A network that sorts every input of zeros and ones sorts every input. The value beside a
-    /// key is the place of the key in the input, so every value has to lead back to its own key.
+    /// A network that sorts every input of zeros and ones sorts every input. The value beside a key
+    /// is the place of the key in the input, so every value has to lead back to the key that
+    /// entered beside the value.
     #[test]
     fn every_network_sorts_every_input_of_zeros_and_ones_and_keeps_every_pair() {
         for length in 2..=LONGEST {

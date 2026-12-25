@@ -39,7 +39,7 @@ const DIGEST_HEADER: &str = "\
 ";
 
 /// The tag of the GitHub release that holds the archives, and the name of the folder in
-/// the cargo target folder that holds the archives of this machine.
+/// the cargo target folder that holds the archives of the machine.
 const RELEASE: &str = "generated-files";
 
 /// The folder that receives the files of an archive before the check of the digest. The
@@ -156,7 +156,7 @@ fn lines(entries: &[String]) -> String {
     entries.iter().map(|entry| format!("{entry}\n")).collect()
 }
 
-/// `archives` returns the folder that holds the archives of this machine.
+/// `archives` returns the folder that holds the archives of the machine.
 fn archives(root: &Path) -> PathBuf {
     crate::target_dir(root).join(RELEASE)
 }

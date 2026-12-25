@@ -1,8 +1,8 @@
 //! The seeded random generator that every random check uses
 //! (`docs/design-rules.md` rule 12).
 
-/// A SplitMix64 generator. The same seed always gives the same sequence, so a
-/// failed random check repeats when it runs again with the seed it reported.
+/// A SplitMix64 generator. One seed always gives one sequence, so a failed random check repeats
+/// when the generator runs again with the seed the check reported.
 #[derive(Clone, Debug)]
 pub struct Rng {
     state: u64,
@@ -23,15 +23,15 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    /// `below` returns a draw less than `bound`, every draw of it equally likely. The
+    /// `below` returns a draw less than `bound`, every draw equally likely. The
     /// range has to hold a value, so a `bound` of 0 panics.
     pub fn below(&mut self, bound: usize) -> usize {
         (self.next_u64() % bound as u64) as usize
     }
 
-    /// `pick` returns one of `choices`, drawn. An empty list panics the way an index of 0
-    /// into an empty slice panics: a caller that may have nothing to pick from asks
-    /// [`Rng::below`] with the count it drew.
+    /// `pick` returns one of `choices`, drawn. An empty list panics, as [`Rng::below`] panics
+    /// at a `bound` of 0, so a caller that may have nothing to pick from checks the list
+    /// first.
     pub fn pick<'a, T>(&mut self, choices: &'a [T]) -> &'a T {
         &choices[self.below(choices.len())]
     }

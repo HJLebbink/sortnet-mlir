@@ -16,10 +16,10 @@ const FIRST: usize = 16;
 pub(crate) trait Neighbors: Split {
     /// `compare` compares each key of a place of the first `first` places, for `first` below
     /// [`FIRST`] and short of the last place of `keys`, which the one caller holds: the mask of a
-    /// step reads the keys of its own places alone, so a count that reaches past the last place
-    /// would read a key outside the slice. The first result holds the places whose key is above
-    /// the key behind, and the second result holds the places whose key is below the key behind.
-    /// The token `token` proves that the processor has the feature set of the compares.
+    /// step reads the keys of the places of the step alone, so a count that reaches past the last
+    /// place would read a key outside the slice. The first result holds the places whose key is
+    /// above the key behind, and the second result holds the places whose key is below the key
+    /// behind. The token `token` proves that the processor has the feature set of the compares.
     fn compare(token: Avx512, keys: &[Self::Key], first: usize) -> (u16, u16);
 }
 

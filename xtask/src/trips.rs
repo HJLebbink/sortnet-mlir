@@ -21,7 +21,7 @@ pub(crate) const MEMORY_TRIPS_MD: &str = "generated/memory-trips.md";
 /// The element types whose sorts the table records.
 const ELEMENTS: [Element; 2] = [Element::U32, Element::U64];
 
-/// The text between the banner of [`MEMORY_TRIPS_MD`] and its table.
+/// The text between the banner of [`MEMORY_TRIPS_MD`] and the table of the file.
 const TABLE_INTRO: &str = "\n\
      # Memory trips\n\
      \n\
@@ -34,12 +34,12 @@ const TABLE_INTRO: &str = "\n\
      The \"Trips with the order of LLVM\" column counts the listing that `llc`\n\
      writes before any order pass ran. The scheduler of `llc` picks the order of\n\
      the operations. The \"Trips of the kept listing\" column counts the listing\n\
-     that the run keeps. The run lowers four orderings of the candidate network it\n\
-     keeps, named by design decision D5: the order of LLVM, the order of the order\n\
+     that the run keeps. The run lowers four orderings of the kept candidate\n\
+     network, named by design decision D5: the order of LLVM, the order of the order\n\
      pass, that order with the machine scheduler off, and that order with the\n\
-     option `overlap` on. The kept listing is one of them. The first of them is the\n\
-     listing with the order of LLVM. The second column therefore never holds more\n\
-     trips than the first column.\n\
+     option `overlap` on. The kept listing has one of the four orderings, and the\n\
+     listing with the order of LLVM takes part in the choice. The second column\n\
+     therefore never holds more trips than the first column.\n\
      \n";
 
 /// The header line and the separator line of the table of [`MEMORY_TRIPS_MD`].
@@ -66,14 +66,12 @@ pub(crate) struct Row {
     pub(crate) trips: usize,
 }
 
-/// `row_of` returns the trips row of the aligned listing `listing`, or `None` for a
-/// listing that the table leaves out. Only the plain ascending sort of
-/// an element type of [`ELEMENTS`] has a row, and only where the run wrote the listing
-/// of the feature set itself: a feature set whose bindings call the listing of another
-/// feature set has no listing of its own to show (design decision D23). The row of a
-/// feature set that runs the listing of another feature set under its own name counts
-/// the trips of that other listing, because that listing is the code the feature set
-/// runs (design decision D27).
+/// `row_of` returns the trips row of the aligned listing `listing`, or `None` for a listing that
+/// the table leaves out. Only the plain ascending sort of an element type of [`ELEMENTS`] has a
+/// row, and only where the run wrote the listing of the feature set itself: a feature set whose
+/// bindings call the listing of another feature set has no listing to show (design decision D23). A
+/// feature set that ships the listing of another feature set has a row with the trips of that other
+/// listing, because that listing is the code the feature set runs (design decision D27).
 pub(crate) fn row_of(
     listing: &catalog::ListingId,
     ships: bool,
@@ -184,9 +182,9 @@ mod tests {
         }
     }
 
-    /// Only the plain ascending aligned sort of an element type of [`ELEMENTS`] has a
-    /// row: the run writes no row for another family, another order, another form, an
-    /// element type of no table, or a feature set with no listing of its own.
+    /// Only the plain ascending aligned sort of an element type of [`ELEMENTS`] has a row: the run
+    /// writes no row for another family, another order, another form, an element type of no table,
+    /// or a feature set that ships no listing of the function.
     #[test]
     fn only_a_plain_ascending_aligned_sort_of_a_shown_type_has_a_row() {
         let avx512 = FeatureSet::row("avx512");

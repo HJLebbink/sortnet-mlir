@@ -78,9 +78,10 @@ struct Division {
 }
 
 /// `overwritesEveryRegister` tells whether the chain of inserts that starts at
-/// `insert` writes every register of its vector, so that nothing of the vector
-/// that the chain starts from survives to the end of the chain. The tracked
-/// lowering builds its answer that way, on top of the vector it read.
+/// `insert` writes every register of the vector of the chain, so that nothing
+/// of the vector that the chain starts from survives to the end of the chain.
+/// The tracked lowering builds the answer on top of the vector that the tracked
+/// lowering read.
 [[nodiscard]] bool overwritesEveryRegister(vector::InsertStridedSliceOp insert,
                                            const Division &division) {
   SmallVector<bool> written(division.count, false);
@@ -112,10 +113,10 @@ struct Division {
 }
 
 /// `readsWholeRegisters` tells whether every op that reads `value` takes one
-/// whole register of it, which is what the tracked lowering of
+/// whole register of `value`, which is what the tracked lowering of
 /// `--sortnet-to-vector` does, or starts a chain of inserts that overwrites
 /// every register. A vector that the whole-vector lowering reads stays one
-/// wide move, because LLVM divides that vector itself.
+/// wide move, because LLVM itself divides the vector.
 [[nodiscard]] bool readsWholeRegisters(Value value, const Division &division) {
   return !value.use_empty() &&
          llvm::all_of(value.getUsers(), [&](Operation *user) {
@@ -269,8 +270,9 @@ void splitRead(Operation *read, unsigned registerBits) {
   }
   for (Operation *user : llvm::make_early_inc_range(result.getUsers())) {
     if (auto insert = dyn_cast<vector::InsertStridedSliceOp>(user)) {
-      // The chain overwrites every register, so the vector it starts from
-      // only gives the chain its type: a constant does that without a load.
+      // The chain overwrites every register, so the vector that the chain
+      // starts from only gives the chain the type of the vector: a constant
+      // does that without a load.
       Value placeholder = arith::ConstantOp::create(builder, loc, type,
                                                     builder.getZeroAttr(type));
       insert.getDestMutable().assign(placeholder);
@@ -324,10 +326,10 @@ void splitWrite(Operation *write, unsigned registerBits) {
 
 } // namespace
 
-/// `splitWideMoves` gives every register of an array a read and a write of its
-/// own, so the order search can place the read of a register beside the first
-/// op that reads the register, and the write beside the last op that writes
-/// it.
+/// `splitWideMoves` gives every register of an array a read and a write of that
+/// register alone, so the order search can place the read of a register beside
+/// the first op that reads the register, and the write beside the last op that
+/// writes the register.
 inline void splitWideMoves(Operation *root, unsigned registerBits) {
   SmallVector<Operation *> moves;
   root->walk([&](Operation *op) {

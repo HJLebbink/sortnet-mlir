@@ -1,22 +1,22 @@
-//! The rule that says which generated listings the release holds, and which it
-//! leaves for a user to generate (design decision D25).
+//! The rule that says which generated listings the release holds, and which
+//! listings a user generates (design decision D25).
 //!
 //! The repository generates and tests every combination of the dimensions. A
-//! package holds a selection of them, and the selection answers to five: the
-//! family, the element type, the form, the CPU feature set, and the sizes a
-//! dispatcher of the drop-in sort calls.
-//! [`holds`] answers for one listing, and names each part of its answer once,
-//! so that the package step and the test of the package read one rule.
+//! package holds a selection of the combinations, and the selection answers to
+//! five: the family, the element type, the form, the CPU feature set, and the
+//! sizes a dispatcher of the drop-in sort calls.
+//! [`holds`] answers for one listing, and names each part of the answer once, so
+//! that the package step and the test of the package read one rule.
 //!
 //! `cargo xtask package` applies the answer twice, and both times to the same
-//! facts. It copies only the kept listings into a crate, and it writes the
-//! bindings of that crate from the same answer. A package therefore holds no
-//! method whose listing it left out, and the crate needs no `cfg` switch to
+//! facts. The package step copies only the kept listings into a crate, and writes
+//! the bindings of that crate from the same answer. A package therefore holds no
+//! method whose listing the rule left out, and the crate needs no `cfg` switch to
 //! hide one.
 //!
 //! What the rule leaves out stays reachable: `cargo xtask gen` writes every
 //! listing into `generated/` at the root of the repository, and a program that
-//! needs one builds the crates of a checkout of this repository, whose build
+//! needs one builds the crates of a checkout of the repository, whose build
 //! scripts read that folder.
 
 use std::collections::BTreeMap;
@@ -25,40 +25,46 @@ use crate::bindings::{DropInPlan, KV_DROP_IN_PAIRS};
 use crate::catalog::{self, Element, Form, Function, ListingId, ListingKind};
 use crate::generation::{FEATURE_SETS, FeatureSet};
 
-/// The listings the catalog builds, each held by the name of the file that holds it. The
-/// one writer of these names is [`ListingId::stem`], so a name outside a `Listings` is the
-/// name of no listing of the build. `cargo xtask package` reads one set for both directions
-/// of that check: a file whose name no listing has is an error that names the file, and a
-/// listing the release keeps whose file is gone is an error that names the listing (design
+/// The listings the catalog builds, each held by the name of the file that holds
+/// the listing. The one writer of the names is [`ListingId::stem`], so a name
+/// outside a `Listings` is the name of no listing of the build.
+/// `cargo xtask package` reads one set for both directions of that check: a file
+/// whose name no listing has is an error that names the file, and a listing the
+/// release keeps whose file is gone is an error that names the listing (design
 /// decision D25).
 pub(crate) struct Listings {
     map: BTreeMap<String, ListingId>,
 }
 
 impl Listings {
-    /// `built` holds every CPU listing of `functions`, each by the name of the file that
-    /// holds it, which is the answer of [`catalog::listing_map`].
+    /// `built` holds every CPU listing of `functions`, each by the name of the
+    /// file that holds the listing, which is the answer of
+    /// [`catalog::listing_map`].
     pub(crate) fn built(functions: &[Function]) -> Listings {
         Listings {
             map: catalog::listing_map(functions),
         }
     }
 
-    /// `named` returns the listing that the file stem `stem` states at `feature_set`, and
-    /// nothing when the catalog builds no listing of that name at that feature set. The
-    /// folder of a listing states its feature set and its name states it too, so a file
-    /// that one feature set owns in the folder of another states no listing there.
+    /// `named` returns the listing that the file stem `stem` states at
+    /// `feature_set`, and nothing when the catalog builds no listing of that name
+    /// at that feature set. The folder of a listing states the feature set of the
+    /// listing, and the name of the listing states the feature set too, so a file
+    /// that one feature set owns in the folder of a second feature set states no
+    /// listing there.
     pub(crate) fn named(&self, stem: &str, feature_set: &'static FeatureSet) -> Option<&ListingId> {
         let listing = self.map.get(stem)?;
         std::ptr::eq(listing.feature_set, feature_set).then_some(listing)
     }
 
-    /// `held` returns every listing of `feature_set` that the release keeps, in the order
-    /// of their file names. The bindings of a crate name one method for each of them, and
-    /// its build script assembles the file that defines the symbol the method calls, so
-    /// each of them needs a file (design decision D25). `plan` is the drop-in picker's
-    /// answer, which the bindings of the package are written from too, so a crate carries
-    /// a masked listing exactly where one of its dispatchers calls it.
+    /// `held` returns every listing of `feature_set` that the release keeps, in
+    /// the order of the file names of the listings. The bindings of a crate name
+    /// one method for each kept listing, and the build script of the crate
+    /// assembles the file that defines the symbol the method calls, so each kept
+    /// listing needs a file (design decision D25). `plan` is the drop-in picker's
+    /// answer, which the bindings of the package are written from too, so a crate
+    /// carries a masked listing exactly where one dispatcher of the crate calls
+    /// the listing.
     pub(crate) fn held(
         &self,
         feature_set: &'static FeatureSet,
@@ -73,13 +79,14 @@ impl Listings {
 /// Whether a generated file declares every listing, or only the ones the release
 /// holds (design decision D25). A build script of the repository asks for
 /// [`Scope::All`], and `cargo xtask package` asks for [`Scope::Release`] of the
-/// crate it stages.
+/// crate the package step stages.
 ///
-/// Both variants carry [`DropInPlan`], the answer of the picker of design decision D21 about
-/// the sizes its dispatchers call, so a file that asks its scope what it keeps holds one
-/// decision in hand rather than a copy of the dispatch file that already states it. The
-/// two scopes of the repository read the plan of the run that writes `generated/`; a scope
-/// that keeps everything answers yes before it looks at it.
+/// Both variants carry [`DropInPlan`], the answer of the picker of design decision
+/// D21 about the sizes the dispatchers of the drop-in sort call, so a file that
+/// asks the scope what the scope keeps holds one decision in hand rather than a
+/// copy of the dispatch file that already states the decision. The two scopes of
+/// the repository read the plan of the run that writes `generated/`; a scope that
+/// keeps everything answers yes before the scope looks at the plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scope<'a> {
     /// Every listing the repository generates.
@@ -90,7 +97,7 @@ pub(crate) enum Scope<'a> {
 }
 
 impl<'a> Scope<'a> {
-    /// `keeps` tells whether bindings of this scope declare the listing of
+    /// `keeps` tells whether bindings of the scope declare the listing of
     /// `function` in `form` at `feature_set`.
     pub(crate) fn keeps(
         self,
@@ -126,8 +133,9 @@ impl<'a> Scope<'a> {
 /// `cargo xtask gen` writes every other listing in a checkout of the repository.
 ///
 /// `plan` is the answer of the picker of design decision D21, the same answer
-/// [`crate::bindings::dispatch_rs`] writes its arms from, so the rule reads that decision
-/// rather than a copy of the file which states it.
+/// [`crate::bindings::dispatch_rs`] writes the arms of the dispatch file from, so
+/// the rule reads the decision rather than a copy of the file that states the
+/// decision.
 pub(crate) fn holds(listing: &ListingId, plan: &DropInPlan) -> bool {
     listing.feature_set.packaged
         && holds_kind(listing, plan)
@@ -135,11 +143,12 @@ pub(crate) fn holds(listing: &ListingId, plan: &DropInPlan) -> bool {
         && listing.feature_set.builds(listing.element())
 }
 
-/// `holds_any` answers whether `function` has a listing of any form at any CPU feature
-/// set that the release keeps. `cargo xtask package` reads it for the functions whose
-/// bindings it writes, so a family the rule keeps nothing of reaches no bindings file,
-/// and a family the rule later takes brings its functions along by itself (design
-/// decision D25). `plan` is the drop-in picker's answer, as in [`holds`].
+/// `holds_any` answers whether `function` has a listing of any form at any CPU
+/// feature set that the release keeps. `cargo xtask package` reads the answer for
+/// the functions whose bindings the package step writes, so a family the rule
+/// keeps nothing of reaches no bindings file, and a family the rule later takes
+/// brings the functions of the family along (design decision D25). `plan` is the
+/// drop-in picker's answer, as in [`holds`].
 pub(crate) fn holds_any(function: &Function, plan: &DropInPlan) -> bool {
     FEATURE_SETS.iter().any(|feature_set| {
         Form::ALL.into_iter().any(|form| {
@@ -167,23 +176,22 @@ const KV_PADDED_PAIRS: [(Element, Element); 4] = [
     (Element::I64, Element::U64),
 ];
 
-/// The release holds the plain sorts and the key-value sorts, which are the families
-/// of design decision D25 whose functions the drop-in sorts offer. A key-value listing
-/// is kept only for a pair of a key type and a carried type that the drop-in sort of the
-/// feature set names: the family generates and tests many more pairs than that, and no
-/// method of a package calls their listings. The padded key-value sort sorts ascending
-/// alone, because the split rounds hand every longer pair of slices to the ascending
-/// listing. Every other family of the plan has no listing in
-/// a package, because the release holds no function of it: no top-k selection of design
-/// decision D24, no stable key-value sort, no top-k selection that answers beside its
-/// values, and no merge.
+/// The release holds the plain sorts and the key-value sorts, which are the families of design
+/// decision D25 whose functions the drop-in sorts offer. A key-value listing is kept only for a
+/// pair of a key type and a carried type that the drop-in sort of the feature set names: the family
+/// generates and tests many more pairs than the drop-in sort names, and no method of a package
+/// calls the listings of the pairs left out. The padded key-value sort sorts ascending alone,
+/// because the split rounds hand every longer pair of slices to the ascending listing. Every other
+/// family of the plan has no listing in a package, because the release holds no function of the
+/// family: no top-k selection of design decision D24, no stable key-value sort, no top-k selection
+/// that answers beside the carried values, and no merge.
 ///
-/// The masked listing of a plain sort stays in only at a size a dispatcher of the drop-in
-/// sort calls, which is where `plan` says the run writes it. The picker of design decision
-/// D21 sends every length to one size, so a listing of another size answers to no arm of
-/// no dispatcher, and a package that carried it would carry a listing nothing calls. The
-/// aligned listing stays in up to [`crate::bindings::longest_padded_sort`] of the type,
-/// because a longer slice goes to another route than an aligned array (design decision D25).
+/// The masked listing of a plain sort stays in only at a size a dispatcher of the drop-in sort
+/// calls, which is where `plan` says the run writes the listing. The picker of design decision D21
+/// sends every length to one size, so a listing of another size answers to no arm of no dispatcher,
+/// and a package that carried such a listing would carry a listing nothing calls. The aligned
+/// listing stays in up to [`crate::bindings::longest_padded_sort`] of the type, because a longer
+/// slice goes to another route than an aligned array (design decision D25).
 fn holds_kind(listing: &ListingId, plan: &DropInPlan) -> bool {
     match &listing.kind {
         ListingKind::Sort { .. } => holds_reaches(listing, plan),
@@ -206,9 +214,10 @@ fn holds_kind(listing: &ListingId, plan: &DropInPlan) -> bool {
     }
 }
 
-/// `holds_reaches` tells whether the drop-in sort of the feature set of a plain sort reaches
-/// the size of the listing: the masked sort reaches the sizes its dispatcher calls, and the
-/// padded sort the sizes up to the longest slice of the type.
+/// `holds_reaches` tells whether the drop-in sort of the feature set of a plain
+/// sort reaches the size of the listing: the masked sort reaches the sizes the
+/// dispatcher of the masked sort calls, and the padded sort the sizes up to the
+/// longest slice of the type.
 fn holds_reaches(listing: &ListingId, plan: &DropInPlan) -> bool {
     match listing.feature_set.masked_move {
         true => plan.writes(listing),

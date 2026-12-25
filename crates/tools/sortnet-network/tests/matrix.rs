@@ -1,8 +1,8 @@
 //! `SortingNetwork::matrix` builds a sorting network for registers × lanes.
-//! Each merge round is proved on the groups it joins, so the result is a
+//! Each merge round is proved on the groups of the round, so the result is a
 //! `SortingNetwork` at any size. Up to 32 inputs a proof still tests every
-//! input of 0s and 1s; above that, random inputs check it, as for the large
-//! networks in `data/`.
+//! input of 0s and 1s; above that, random inputs check the network, as for the
+//! large networks in `data/`.
 
 use sortnet_network::{Network, NetworkError, Rng, SortingNetwork};
 use sortnet_network::{check, data};
@@ -100,10 +100,11 @@ fn a_shape_has_the_expected_size() {
     }
 }
 
-/// The layers do not depend on the proof that accompanies them, so the shape
-/// that a proof of every 0/1 input can still reach keeps its exact compares:
-/// the 2-input sorter in every lane, then one layer across the registers and
-/// one inside them for scale 2, and one across and two inside for scale 4.
+/// The layers do not depend on the accompanying proof, so the shape that a proof
+/// of every 0/1 input can still reach keeps the exact compares of the shape: the
+/// 2-input sorter in every lane, then one layer across the registers and one layer
+/// inside the registers for scale 2, and one layer across and two layers inside for
+/// scale 4.
 #[test]
 fn two_registers_of_four_lanes_has_the_documented_layers() {
     let network = built("sort-002.txt", 4);

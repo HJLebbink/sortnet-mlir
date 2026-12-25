@@ -1,15 +1,15 @@
 //! `SortingNetwork::selection` moves the largest values of a matrix of
 //! registers onto the channels of a `SelectionNetwork`, in any order. The
-//! construction proves every merge round on the two candidates it joins, so the
-//! result carries its promise at any size. Up to 32 inputs a proof still tests
-//! every input of 0s and 1s; above that, random values check the channels
-//! against a sorted copy, as for the large networks in `data/`.
+//! construction proves every merge round on the two candidates of the round, so
+//! the result carries the promise of the `SelectionNetwork` at any size. Up to 32
+//! inputs a proof still tests every input of 0s and 1s; above that, random values
+//! check the channels against a sorted copy, as for the large networks in `data/`.
 
 use sortnet_network::data::{self, DataFile, DataNetwork};
 use sortnet_network::{Needs, Network, Order, Rng, SelectionNetwork};
 use sortnet_testkit::data::{count, sorter};
 
-/// The seed every random check of this file starts from. A failure names it, so
+/// The seed every random check of the file starts from. A failure names the seed, so
 /// the run repeats from the same sequence.
 const SEED: u64 = 0x2026_1117;
 
@@ -90,9 +90,9 @@ fn a_selection_keeps_one_end_of_the_values_on_the_last_positions() {
 }
 
 /// The last merge is what moves the larger half of two registers into the
-/// channels. Without it the channels hold only the largest values of one
+/// channels. Without the last merge the channels hold only the largest values of one
 /// register, and the proof that admits a network as a `SelectionNetwork` is the
-/// check that finds it.
+/// check that finds the missing merge.
 #[test]
 fn a_network_without_its_last_merge_is_a_counter_example() {
     let selection = built("sort-002.txt", 4, 4);
@@ -136,9 +136,9 @@ fn the_selection_of_512_values_has_six_layers_that_need_their_upper_positions_on
     }
 }
 
-/// The header of a selection file states its promise and names its channels, and
-/// reading that text back gives the same network with the same channels
-/// (`docs/design-rules.md` rule 9).
+/// The header of a selection file states the promise of the file and names the
+/// channels of the file, and reading that text back gives the same network with the
+/// same channels (`docs/design-rules.md` rule 9).
 #[test]
 fn the_selection_file_round_trips_its_header_and_channels() {
     let selection = built("sort-004.txt", 4, 4);
@@ -160,9 +160,9 @@ fn the_selection_file_round_trips_its_header_and_channels() {
     assert_eq!(back, file);
 }
 
-/// A selection file is refused when the line after its header does not name
-/// distinct channels of the network, in ascending order, with the count it gives
-/// equal to their own.
+/// A selection file is refused when the line after the header of the file does not name
+/// distinct channels of the network, in ascending order, with the count of the line equal
+/// to the number of channels.
 #[test]
 fn a_selection_file_without_usable_channels_is_refused() {
     let whole = "# Selection network for 4 inputs, 1 CE, 1 layer.\n\

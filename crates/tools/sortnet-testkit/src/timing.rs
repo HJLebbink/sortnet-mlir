@@ -1,6 +1,6 @@
 //! The timing loop of design decision D9. The benchmark and the dynamic
-//! selection of design decision D22 both use it, so that they time code the
-//! same way.
+//! selection of design decision D22 both use the timing loop, so the benchmark and the
+//! dynamic selection time code alike.
 
 use std::fmt::Debug;
 use std::hint::black_box;
@@ -8,21 +8,23 @@ use std::time::{Duration, Instant};
 
 use crate::{Element, Order, Rng};
 
-/// One timed repetition lasts at least this long. The Windows clock ticks every
-/// 100 ns, so the rounding error of a repetition stays under 0.2%. The count of calls
-/// a repetition holds is never a number the caller sets: a block that lasts less than
-/// this sorts its arrays again, and again, until it lasts that long.
+/// `MIN_REPETITION` is the least duration of one timed repetition. The Windows clock ticks
+/// every 100 ns, so the rounding error of a repetition stays under 0.2%. The count of calls
+/// a repetition holds is never a number that the caller sets: a block that lasts less than
+/// `MIN_REPETITION` sorts the arrays of the block again and again until the block lasts
+/// `MIN_REPETITION`.
 pub const MIN_REPETITION: Duration = Duration::from_micros(50);
 
-/// The most calls in one timed repetition. It bounds the buffer of the throughput
-/// mode and the passes a block makes over it.
+/// `MAX_CALLS` is the most calls in one timed repetition. `MAX_CALLS` bounds the buffer of
+/// the throughput mode and the passes that a block makes over the buffer.
 pub const MAX_CALLS: usize = 1 << 16;
 
-/// The bytes one pass of a timed block of the throughput mode holds in arrays, beside
-/// the same again of arrays the sort works on. A block of this much stays within the L2
-/// of the core that runs it, which is where a sort of a few hundred values belongs: a
-/// block that reaches past the cache measures the memory controller beside the code, and
-/// it costs a row of the sweep time that no sort of 32 values can pay for.
+/// `BLOCK_BYTES` is the number of bytes that one pass of a timed block of the throughput
+/// mode holds in arrays, beside the same number of bytes in the arrays that the sort works
+/// on. A block of `BLOCK_BYTES` bytes stays within the L2 cache of the core that runs the
+/// block, which is where a sort of a few hundred values belongs: a block that reaches past
+/// the cache measures the memory controller beside the code, and the block costs a row of
+/// the sweep time that no sort of 32 values can pay for.
 const BLOCK_BYTES: usize = 256 << 10;
 
 /// The fewest arrays one timed block of the throughput mode sorts. A block of one array
@@ -31,39 +33,38 @@ const BLOCK_BYTES: usize = 256 << 10;
 /// slice apart.
 const MIN_ARRAYS: usize = 16;
 
-/// The most bytes one timed block of the throughput mode holds, counting the arrays it
-/// drew once and the arrays the sort works on. The count of arrays of a block stops at
-/// this limit, so an array larger than 1 MiB is timed over fewer than [`MIN_ARRAYS`] of
-/// them. The largest array a program of this repository times holds a million values of
-/// eight bytes.
+/// `MAX_BLOCK_BYTES` is the most bytes that one timed block of the throughput mode holds,
+/// counting the arrays that the block drew once and the arrays that the sort works on. The
+/// count of arrays of a block stops at `MAX_BLOCK_BYTES`, so an array larger than 1 MiB is
+/// timed over fewer than [`MIN_ARRAYS`] arrays. The largest array that a program of the
+/// repository times holds a million values of eight bytes.
 const MAX_BLOCK_BYTES: usize = 32 << 20;
 
-/// `arrays_of` returns the count of arrays one timed block of the throughput mode sorts:
-/// as many arrays of `bytes` as [`BLOCK_BYTES`] holds, at least [`MIN_ARRAYS`] of them,
-/// at most [`MAX_CALLS`] of them, and few enough that the drawn arrays and the arrays
-/// the sort works on stay within [`MAX_BLOCK_BYTES`]. It follows from the size of one
+/// `arrays_of` returns the count of arrays that one timed block of the throughput mode sorts:
+/// as many arrays of `bytes` as [`BLOCK_BYTES`] holds, at least [`MIN_ARRAYS`] arrays,
+/// at most [`MAX_CALLS`] arrays, and few enough that the drawn arrays and the arrays that the
+/// sort works on stay within [`MAX_BLOCK_BYTES`]. `arrays_of` follows from the size of one
 /// array alone, so every implementation of one element type and one length sorts the same
-/// count of them.
+/// count of arrays.
 fn arrays_of(bytes: usize) -> usize {
     let bytes = bytes.max(1);
     let count = (BLOCK_BYTES / bytes).clamp(MIN_ARRAYS, MAX_CALLS);
     count.min((MAX_BLOCK_BYTES / (2 * bytes)).max(1))
 }
 
-/// The default number of repetitions of a row. The repetitions of a row are its
-/// samples: the fastest of them is the floor of the code, and their spread is
-/// the spread of the row. Another process on the machine can slow every
-/// repetition that runs while it runs, which one repetition cannot show.
-/// One process streaming 32 MB on any of the twelve cores took the AVX2 sort of
-/// 128 `u32` from 80 ns to 190 ns. Design decision D9 asks for five before a
-/// choice rests on a time, and `cargo xtask bench -r` asks for more.
+/// `REPETITIONS` is the default number of repetitions of a row. The repetitions of the row
+/// are the samples of the row: the fastest sample is the floor of the code, and the spread of the
+/// samples is the spread of the row. Another process on the machine can slow every repetition that
+/// runs beside the process, which one repetition cannot show. One process streaming 32 MB on any of
+/// the twelve cores took the AVX2 sort of 128 `u32` from 80 ns to 190 ns. Design decision D9 asks
+/// for five before a choice rests on a time, and `cargo xtask bench -r` asks for more.
 pub const REPETITIONS: usize = 5;
 
-/// The seed of the random input. It is fixed, so two runs time the same input. A test
-/// that draws random input takes its seed here and prints it in the message of its
-/// assertion, so a failing run can be repeated (`docs/design-rules.md` rule 12). A
-/// benchmark program of `crates/tools/sortnet-bench` starts from this seed too, and `--seed` on its
-/// command line names another one.
+/// `SEED` is the seed of the random input. `SEED` is fixed, so two runs time the same input.
+/// A test that draws random input takes the seed of `SEED` and prints the seed in the message
+/// of the assertion of the test, so a failing run can be repeated (`docs/design-rules.md` rule 12).
+/// A benchmark program of `crates/tools/sortnet-bench` starts from `SEED` too, and `--seed` on the
+/// command line of the benchmark program names another seed.
 pub const SEED: u64 = 0x5EED;
 
 /// `SeedError` says that the text of a seed option is not a seed: the text holds neither a
@@ -77,10 +78,10 @@ pub struct SeedError {
 }
 
 /// `seed_of` reads the seed of a run out of `text`: a decimal number, or a hexadecimal
-/// one that starts with `0x` or `0X`. A benchmark program takes its seed from
-/// `--seed <n>` on its command line, and falls back to [`SEED`] when the option is
-/// absent (`docs/design-rules.md` rules 12 and 13). The words that say what a rejected
-/// value holds name the option, because that is where a reader meets them.
+/// number that starts with `0x` or `0X`. A benchmark program takes the seed of the run from
+/// `--seed <n>` on the command line of the benchmark program, and falls back to [`SEED`] when
+/// the option is absent (`docs/design-rules.md` rules 12 and 13). The words that say what a
+/// rejected value holds name the option, because the reader meets the option there.
 pub fn seed_of(option: &str, text: &str) -> Result<u64, SeedError> {
     let number = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         Some(digits) => u64::from_str_radix(digits, 16),
@@ -92,10 +93,11 @@ pub fn seed_of(option: &str, text: &str) -> Result<u64, SeedError> {
     })
 }
 
-/// The logical processor a timed run pins itself to. It is 2, because Windows sends
-/// most interrupts to processor 0, where a timed row would measure them beside its own
-/// work. The affinity mask that `cargo xtask bench` passes and the process affinity
-/// that a timed program sets for itself are both built from this one number.
+/// `PINNED_CORE` is the logical processor that a timed run pins the run to. `PINNED_CORE` is 2,
+/// because Windows sends most interrupts to processor 0, where a timed row would measure the
+/// interrupts beside the work of the row. The affinity mask that `cargo xtask bench` passes and
+/// the process affinity that a timed program sets for the program are both built from
+/// `PINNED_CORE`.
 pub const PINNED_CORE: usize = 2;
 
 /// How a measurement calls a sort function (design decision D9).
@@ -104,9 +106,9 @@ pub enum Mode {
     /// Sort many independent arrays, one after the other. A processor can
     /// overlap one call with the next, as in a loop over many arrays.
     Throughput,
-    /// Sort one array again and again in place, so that each call waits for
-    /// the result of the one before. This gives the cost of a single sort,
-    /// including the load and the store of the array.
+    /// Sort one array again and again in place, so that each call waits for the result of the
+    /// preceding call. `Mode::Latency` gives the cost of a single sort, including the load and the
+    /// store of the array.
     Latency,
 }
 
@@ -132,23 +134,22 @@ impl Mode {
     }
 }
 
-/// `throughput` returns the time per call, in nanoseconds, of each of
-/// `repetitions` timed blocks that sort many independent arrays. `empty` is one array
-/// with no values in it, `draw` writes the values of one generator into one array, and
-/// `sort` is the code timed. A processor can overlap one call with the next, as in a
-/// loop over many arrays. `sort` is an `FnMut` because a row hands it the scratch array
-/// it built once, which is what keeps the zeroing of a large scratch out of the timed
-/// code.
+/// `throughput` returns the time per call, in nanoseconds, of each of `repetitions` timed
+/// blocks that sort many independent arrays. `empty` is one array with no values, `draw`
+/// writes the values of one generator into one array, and `sort` is the code timed. A processor
+/// can overlap one call with the next, as in a loop over many arrays. `sort` is an `FnMut`
+/// because `sort` holds the scratch array that the row made once, which is what keeps the
+/// zeroing of a large scratch array out of the timed code.
 ///
-/// The row draws its arrays once, from a generator that [`SEED`] seeds, and a block
-/// sorts those arrays, so the fastest block of a row is one work done with the least
-/// disturbance, and not the easiest input that sort was ever given. Two implementations
-/// of one element type and one length draw the same arrays from the same seed. The count
-/// of arrays comes from [`arrays_of`], so it is the same for both of them too. A block
-/// that lasts less than [`MIN_REPETITION`] copies the drawn arrays over the arrays the
-/// sort works on and sorts them again, outside the timed time of every pass, until the
-/// block lasts that long, which keeps the 100 ns ticks of the clock a rounding error and
-/// every pass sorting the same arrays.
+/// The row draws the arrays of the row once, from a generator that [`SEED`] seeds, and every block
+/// sorts the drawn arrays, so the fastest block of the row is one work done with the least
+/// disturbance, and not the easiest input that the sort was ever given. Two implementations of
+/// one element type and one length draw the same arrays from the same seed. The count of arrays
+/// comes from `arrays_of`, so the count is the same for both implementations too. A block that
+/// lasts less than [`MIN_REPETITION`] copies the drawn arrays over the arrays that the sort works
+/// on and sorts the arrays again, outside the timed time of every pass, until the block lasts
+/// that long, which keeps the 100 ns ticks of the clock a rounding error and every pass sorting
+/// the same arrays.
 pub fn throughput<A: Copy>(
     repetitions: usize,
     empty: A,
@@ -173,10 +174,10 @@ pub fn throughput<A: Copy>(
         .collect()
 }
 
-/// `block` sorts every array of `working` `passes` times and returns the time of the
-/// sorts. Before every pass the `drawn` arrays are copied over `working`, outside the
-/// timed time, which is what keeps a pass sorting the arrays the row drew and not the
-/// ones the pass before it left sorted.
+/// `block` sorts every array of `working` `passes` times and returns the time of the sorts.
+/// Before every pass the `drawn` arrays are copied over `working`, outside the timed time, which
+/// is what keeps a pass sorting the arrays that the row drew and not the arrays that the preceding
+/// pass left sorted.
 fn block<A: Copy>(
     working: &mut [A],
     drawn: &[A],
@@ -203,11 +204,11 @@ fn many<A>(buffer: &mut [A], sort: &mut impl FnMut(&mut A)) -> Duration {
     elapsed
 }
 
-/// `latency` returns the time per call, in nanoseconds, of each of
-/// `repetitions` timed blocks that sort one array again and again in place.
-/// Each call then waits for the result of the one before, so this is the cost of
-/// a single sort, with the load and the store of the array. `draw` writes the values of
-/// one generator into the array before every block, outside the timed time.
+/// `latency` returns the time per call, in nanoseconds, of each of `repetitions` timed blocks
+/// that sort one array again and again in place. Each call then waits for the result of the
+/// preceding call, so `latency` gives the cost of a single sort, with the load and the store of
+/// the array. `draw` writes the values of one generator into the array before every block, outside
+/// the timed time.
 pub fn latency<A: Copy>(
     repetitions: usize,
     empty: A,
@@ -227,9 +228,9 @@ pub fn latency<A: Copy>(
 
 /// `timed` returns the time per call, in nanoseconds, of each of `repetitions` timed blocks
 /// of `sort` in `mode`, which says whether a block sorts many independent arrays or one array
-/// again and again in place (design decision D9). `empty` is one array with no values in it, and
-/// `draw` writes the values of one generator into one array before every block, outside the
-/// timed time. A row of a program times one mode and prints what its report holds.
+/// again and again in place (design decision D9). `empty` is one array with no values, and `draw`
+/// writes the values of one generator into one array before every block, outside the timed time.
+/// A row of a program times one mode and prints the report of the row.
 pub fn timed<A: Copy>(
     repetitions: usize,
     mode: Mode,
@@ -243,9 +244,9 @@ pub fn timed<A: Copy>(
     }
 }
 
-/// `again` draws `values` with `rng`, untimed, and returns the time to sort it `calls`
-/// times. A sorting network runs the same instructions on sorted and on
-/// unsorted input, so the calls after the first cost the same as the first.
+/// `again` draws `values` with `rng`, untimed, and returns the time to sort `values` `calls`
+/// times. A sorting network runs the same instructions on sorted and on unsorted input, so the
+/// calls after the first cost the same as the first call.
 fn again<A>(
     values: &mut A,
     calls: usize,
@@ -264,8 +265,8 @@ fn again<A>(
     elapsed
 }
 
-/// The factor from which a row says out loud how far apart its repetitions were,
-/// because a machine that was busy throughout cannot be trusted.
+/// `REPORT_SPREAD` is the factor from which a row says out loud how far apart the repetitions of
+/// the row were, because a machine that was busy throughout cannot be trusted.
 pub const REPORT_SPREAD: f64 = 1.25;
 
 /// The factor from which the mean of several processes lies too far above the middle process
@@ -373,14 +374,15 @@ pub struct CheckError<T: Debug> {
     pub expected: Vec<T>,
 }
 
-/// `check` draws `length` ordinary random values, sorts them with `sort` and fails when the
-/// answer differs from the reference sort in `order`, because the time of a wrong sort means
-/// nothing. `sort` takes an array of `N` values, the form a fixed-size listing takes, so a
-/// run that sorts whole arrays passes `N` and a row of one length passes that length. Only
-/// the first `length` values are drawn and only those are compared; the places behind them
-/// hold [`Element::zero_one`], so a listing that reads them can answer with a value no
-/// reference sort produced. On ordinary values every implementation agrees with the
-/// reference sort; the execution checks of the `sortnet` crate cover the edge values.
+/// `check` draws `length` ordinary random values, sorts the values with `sort` and fails when
+/// the answer differs from the reference sort in `order`, because the time of a wrong sort means
+/// nothing. `sort` takes an array of `N` values, the form that a fixed-size listing takes, so a
+/// run that sorts whole arrays passes `N` and a row of one length passes that length. Only the
+/// first `length` values are drawn and only the first `length` values are compared; the places
+/// behind the first `length` values hold [`Element::zero_one`], so a listing that reads the places
+/// can answer with a value that no reference sort produced. On ordinary values every
+/// implementation agrees with the reference sort; the execution checks of the `sortnet` crate
+/// cover the edge values.
 pub fn check<T: Element, const N: usize>(
     rng: &mut Rng,
     order: Order,
@@ -468,9 +470,9 @@ mod tests {
         assert_eq!(latency(2, [0; 4], &mut draw, &mut sort).len(), 2);
     }
 
-    /// `timed` sends each mode to its own calls: a call of the throughput mode sorts an
-    /// array the draw filled, and a call of the latency mode sorts what the call before
-    /// it left in the same array.
+    /// `timed` sends each mode to the calls of the mode: a call of the throughput mode sorts an
+    /// array that the draw filled, and a call of the latency mode sorts what the preceding call
+    /// left in the array of the latency mode.
     #[test]
     fn timed_gives_each_mode_the_calls_of_that_mode() {
         const MARKER: u32 = 0xA5A5_A5A5;
@@ -526,9 +528,9 @@ mod tests {
         assert_eq!(drawn.len(), arrays);
     }
 
-    /// No block of any array size holds more bytes than [`MAX_BLOCK_BYTES`], holds no
-    /// array at all, or holds more calls than [`MAX_CALLS`]. A block of an array small
-    /// enough to stay well within the limit holds at least [`MIN_ARRAYS`] of them.
+    /// No block of any array size holds more bytes than [`MAX_BLOCK_BYTES`], holds no array at
+    /// all, or holds more calls than [`MAX_CALLS`]. A block of an array small enough to stay well
+    /// within the limit holds at least [`MIN_ARRAYS`] arrays.
     #[test]
     fn a_block_holds_no_more_bytes_than_one_block_may_hold() {
         for bytes in [1usize, 64, 2048, 4096, 1 << 20, 8 << 20] {
@@ -546,8 +548,8 @@ mod tests {
         }
     }
 
-    /// A sort that sorts passes the check, in both orders, and one that
-    /// returns its input unchanged fails it.
+    /// A sort that sorts passes the check, in both orders, and a sort that returns the input of
+    /// the sort unchanged fails the check.
     #[test]
     fn the_check_tells_a_sort_from_a_copy() {
         let mut rng = Rng::new(2);
@@ -564,9 +566,9 @@ mod tests {
         assert!(check(&mut rng, Order::Ascending, 8, |values: [u32; 8]| values).is_err());
     }
 
-    /// The check reads the `length` values a sort is asked for and nothing else: a sort of
-    /// four values that fills the four places behind them with its own choice still passes,
-    /// and one that leaves a wanted value behind fails.
+    /// The check reads the `length` values that a sort is asked for and nothing else: a sort of
+    /// four values that fills the four places behind the `length` values with the choice of the
+    /// sort still passes, and a sort that leaves a wanted value behind fails.
     #[test]
     fn the_check_reads_the_length_it_is_given_and_no_further() {
         let mut rng = Rng::new(2);

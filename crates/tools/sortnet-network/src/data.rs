@@ -1,5 +1,5 @@
 //! Reads and writes the network files in `data/`. `data/README.md` describes
-//! the format. This module is the only code that reads or writes it
+//! the format. The module is the only code that reads or writes the format
 //! (`docs/code-style.md` section 3).
 //!
 //! Reading a file gives a `SortingNetwork`, a `MergeNetwork` or a
@@ -19,11 +19,11 @@ use crate::select;
 /// The content of one network file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataFile {
-    /// The network, with the promise that its kind states.
+    /// `network` is the network, with the promise that the kind of the network states.
     pub network: DataNetwork,
-    /// The comment lines after the header, without their `# ` prefix. For a
+    /// `notes` holds the comment lines after the header, without the `# ` prefix. For a
     /// merging network, the line that states the two parts is not a note:
-    /// the writer makes it from the network.
+    /// the writer makes the line from the network.
     pub notes: Vec<String>,
 }
 
@@ -34,17 +34,17 @@ pub enum DataNetwork {
     Sorting(SortingNetwork),
     /// A file `merge-NNN.txt`.
     Merging(MergeNetwork),
-    /// A network without a promise, such as the output of a tool that
-    /// places copies of a network side by side. Its header reads `# Network for ...`, and it has no
-    /// file name of its own in `data/`.
+    /// A network without a promise, such as the output of a tool that places copies of a network
+    /// side by side. The header reads `# Network for ...`, and the network has no file name in
+    /// `data/`.
     Plain(Network),
     /// A file `select-NNN.txt`, which states the channels that hold the largest
-    /// values on the line after its header.
+    /// values on the line after the header of the file.
     Selecting(SelectionNetwork),
 }
 
 impl DataNetwork {
-    /// `network` returns the network without its promise.
+    /// `network` returns the network without the promise of the network.
     pub fn network(&self) -> &Network {
         match self {
             DataNetwork::Sorting(sorting) => sorting.network(),
@@ -95,12 +95,12 @@ const FILE_PREFIXES: [(Kind, &str); 3] = [
 /// The file names that the reader accepts, in words, for the message of a wrong file name.
 pub(crate) const FILE_FORMS: &str = "sort-NNN.txt, merge-NNN.txt or select-NNN.txt";
 
-/// A written remark is at most this wide behind the `# ` of the line. [`wrap`] breaks a
-/// longer remark at spaces, never inside a word.
+/// `REMARK_WIDTH` is the greatest width of a written remark behind the `# ` of the line. [`wrap`]
+/// breaks a longer remark at spaces, never inside a word.
 const REMARK_WIDTH: usize = 80 - "# ".len();
 
 /// `wrap` breaks `text` at spaces into lines of at most `width` characters. A word
-/// longer than the width stays whole on a line of its own. An empty text gives one
+/// longer than the width stays whole on a line alone. An empty text gives one
 /// empty line.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = Vec::new();
@@ -119,7 +119,7 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 /// `read` reads the network file at `path`. Besides the checks of [`parse`],
-/// it fails when the file name is not `sort-NNN.txt`, `merge-NNN.txt` or
+/// the read fails when the file name is not `sort-NNN.txt`, `merge-NNN.txt` or
 /// `select-NNN.txt`, or when the name states another kind or input count than
 /// the header.
 pub fn read(path: &Path) -> Result<DataFile, DataError> {
@@ -145,9 +145,9 @@ pub fn read(path: &Path) -> Result<DataFile, DataError> {
 /// `name_facts` returns the kind and the input count that a file name such as
 /// `sort-016.txt` states, or `None` for any other name.
 ///
-/// A sorting network may carry one lowercase word after its digits, as in
-/// `sort-006-masks.txt`. The word names what that second network of the size
-/// optimizes, and it leaves the kind and the input count as they are.
+/// A sorting network may carry one lowercase word after the digits of the size, as in
+/// `sort-006-masks.txt`. The word names what the second network of the size
+/// optimizes, and the word leaves the kind and the input count unchanged.
 fn name_facts(path: &Path) -> Option<(Kind, u16)> {
     let name = path.file_name()?.to_str()?.strip_suffix(".txt")?;
     FILE_PREFIXES.into_iter().find_map(|(kind, prefix)| {
@@ -170,11 +170,11 @@ fn name_facts(path: &Path) -> Option<(Kind, u16)> {
     })
 }
 
-/// `parse` reads the text of a network file. It fails when the header is
-/// missing or its counts differ from the network, when a line is neither a
+/// `parse` reads the text of a network file. The parse fails when the header is
+/// missing or the counts of the header differ from the network, when a line is neither a
 /// comment nor a layer, when a layer breaks a rule of the network shape, when a
-/// merging network does not state its two parts, or when a selection network
-/// does not state its output channels.
+/// merging network does not state the two parts, or when a selection network
+/// does not state the output channels.
 pub fn parse(text: &str) -> Result<DataFile, ParseError> {
     let mut lines = text.lines().enumerate().map(|(i, line)| (i + 1, line));
     let at = |line: usize| move |problem: ParseProblem| ParseError { line, problem };
@@ -290,7 +290,7 @@ fn parse_split(line: &str, inputs: u16) -> Option<u16> {
 /// `parse_outputs` reads the line
 /// `# Outputs 2,3 hold the 2 largest values, in any order.` and returns the
 /// channels that hold the largest values. The count in the line must be the
-/// number of channels listed. The caller checks that they are positions of the
+/// number of channels listed. The caller checks that the channels are positions of the
 /// network.
 fn parse_outputs(line: &str) -> Option<Vec<u16>> {
     let rest = line
@@ -303,7 +303,7 @@ fn parse_outputs(line: &str) -> Option<Vec<u16>> {
     (values == "values" && count == channels.len().to_string()).then_some(channels)
 }
 
-/// `parse_layer` reads a line such as `[(0,2),(1,3)]` into its number pairs.
+/// `parse_layer` reads a line such as `[(0,2),(1,3)]` into the number pairs of the line.
 /// Blanks anywhere are ignored. An empty layer `[]` gives no pairs, which the
 /// caller rejects.
 fn parse_layer(line: &str) -> Option<Vec<(u16, u16)>> {
@@ -324,9 +324,9 @@ fn parse_layer(line: &str) -> Option<Vec<(u16, u16)>> {
 }
 
 /// `layer_text` returns the line one layer is written as: every pair of the layer
-/// in its parentheses, separated by commas, the whole list in brackets, with no
-/// space. The generator writes the same line into the network attribute of a
-/// stage-1 file, so this module owns it with the rest of the format
+/// in the parentheses of the pair, separated by commas, the whole list in brackets, with no
+/// space. The generator writes the line into the network attribute of a
+/// stage-1 file, so the module owns the line with the rest of the format
 /// (`docs/code-style.md` section 3).
 pub fn layer_text(layer: &Layer) -> String {
     let mut text = String::from("[");
@@ -341,7 +341,7 @@ pub fn layer_text(layer: &Layer) -> String {
 
 /// `write` returns the text of a network file. Reading that text with
 /// [`parse`] gives back the same `DataFile`. A remark longer than
-/// [`REMARK_WIDTH`] comes back as one note per line it was wrapped to.
+/// `REMARK_WIDTH` comes back as one note per line of the wrapped remark.
 pub fn write(file: &DataFile) -> String {
     let network = file.network.network();
     let plural = |count: usize, one: &str, many: &str| {
@@ -393,7 +393,7 @@ pub fn write(file: &DataFile) -> String {
 mod tests {
     use super::*;
 
-    /// The invariant `wrap` keeps: a line, its `# ` prefix included, never
+    /// The invariant `wrap` keeps: a line, the `# ` prefix included, never
     /// exceeds the width, and no word is broken.
     #[test]
     fn long_remarks_wrap_at_spaces_within_the_width() {
@@ -454,7 +454,7 @@ mod tests {
     }
 
     /// The line `layer_text` writes is the line `parse_layer` reads back, which is
-    /// what the generator relies on when it writes that line into the network
+    /// what the generator relies on when the generator writes the line into the network
     /// attribute of a stage-1 file (`docs/design-rules.md` rule 9).
     #[test]
     fn the_line_of_a_layer_reads_back_as_its_pairs() {
