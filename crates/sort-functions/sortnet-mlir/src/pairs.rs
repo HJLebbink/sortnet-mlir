@@ -319,7 +319,7 @@ where
     let rounds_sort = |keys: &mut [K::Key], values: &mut [V]| {
         SortPairs::sort_pairs(cpu, keys, values, Order::Ascending);
     };
-    split::turned(keys, values, order, |keys, values| match K::PARTS {
+    split::turned(cpu, keys, values, order, |keys, values| match K::PARTS {
         Some(parts) if keys.len() > longest => {
             split::rounds(cpu, keys, values, parts, 0, None, rounds_sort);
             false

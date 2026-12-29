@@ -37,6 +37,19 @@ pub(crate) trait Splits<K: Ord + Copy>: Copy {
     ) -> usize {
         split_values(keys, values, |key| accepts::<EQUAL, K>(key, pivot))
     }
+
+    /// `turn` replaces every key of `keys` with the answer of `turned` for the key.
+    fn turn(self, keys: &mut [K], turned: impl Fn(K) -> K) {
+        turn_each(keys, turned);
+    }
+}
+
+/// `turn_each` is [`Splits::turn`], which the compiler builds for the feature set of the caller.
+#[inline(always)]
+pub(crate) fn turn_each<K: Copy>(keys: &mut [K], turned: impl Fn(K) -> K) {
+    for key in keys {
+        *key = turned(*key);
+    }
 }
 
 /// `accepts` returns whether a split moves `key` to the front.

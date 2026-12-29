@@ -66,7 +66,7 @@ pub(crate) fn sort<Cpu: Splits<T::Key>, T: Split<Key: PaddedSort<Cpu>>>(
     longest: usize,
 ) {
     let mut carried = vec![(); values.len()];
-    turned(values, &mut carried, order, |keys, carried| {
+    turned(cpu, values, &mut carried, order, |keys, carried| {
         rounds(cpu, keys, carried, longest, 0, None, |keys, _| {
             let sorted = T::Key::sort(cpu, keys, Order::Ascending);
             assert!(sorted, "a generated function holds {longest} values");
@@ -79,16 +79,17 @@ pub(crate) fn sort<Cpu: Splits<T::Key>, T: Split<Key: PaddedSort<Cpu>>>(
 /// ascending order and moves the elements of `carried` with the keys. `sort` may answer that the
 /// keys already stand in the requested order, in which case the two slices stand where the
 /// slices have to stand and a descending order needs no reversal.
-pub(crate) fn turned<T: Split, V>(
+pub(crate) fn turned<Cpu: Splits<T::Key>, T: Split, V>(
+    cpu: Cpu,
     values: &mut [T],
     carried: &mut [V],
     order: Order,
     sort: impl FnOnce(&mut [T::Key], &mut [V]) -> bool,
 ) {
     let keys = keys_of(values);
-    keys.iter_mut().for_each(|key| *key = T::turn(*key));
+    cpu.turn(keys, T::turn);
     let ordered = sort(keys, carried);
-    keys.iter_mut().for_each(|key| *key = T::turn(*key));
+    cpu.turn(keys, T::turn);
     if order == Order::Descending && !ordered {
         keys.reverse();
         carried.reverse();
@@ -116,7 +117,7 @@ pub(crate) fn rounds<Cpu: Splits<K>, K: Ord + PaddedSort<Cpu>, V: Copy>(
             finish(keys, values);
             return;
         }
-        let pivot = pivot(cpu, keys);
+        let pivot = pivot(cpu, keys, floor);
         if floor == Some(pivot) {
             // No key is below the pivot, so the copies of the pivot are in place in front.
             let copies = cpu.split::<true, V>(keys, values, pivot);
@@ -171,13 +172,22 @@ fn heapsort<K: Ord, V>(keys: &mut [K], values: &mut [V]) {
     }
 }
 
-/// `pivot` returns the middle of [`SAMPLES`] keys that stand at even distances in `keys`.
-fn pivot<Cpu, K: PaddedSort<Cpu>>(cpu: Cpu, keys: &[K]) -> K {
+/// `pivot` returns the middle of [`SAMPLES`] keys that stand at even distances in `keys`. Where
+/// the middle is the smallest key of the sample, the next larger key of the sample is the pivot. A
+/// split at the smallest key of a part moves no key to the front, and one split at the larger of
+/// two keys sorts a part that holds the two keys alone. A middle that equals `floor` stays the
+/// pivot, because [`rounds`] then brings every copy of `floor` to the front.
+fn pivot<Cpu, K: Ord + PaddedSort<Cpu>>(cpu: Cpu, keys: &[K], floor: Option<K>) -> K {
     let step = keys.len() / SAMPLES;
     let mut samples: [K; SAMPLES] = std::array::from_fn(|place| keys[step * place + step / 2]);
     let sorted = K::sort(cpu, &mut samples, Order::Ascending);
     assert!(sorted, "a generated function holds {SAMPLES} values");
-    samples[SAMPLES / 2]
+    let middle = samples[SAMPLES / 2];
+    let mut upper = samples[SAMPLES / 2..].iter();
+    match upper.find(|key| **key > samples[0]) {
+        Some(larger) if floor != Some(middle) => *larger,
+        _ => middle,
+    }
 }
 
 #[cfg(test)]
@@ -188,7 +198,7 @@ mod tests {
     use sortnet_testkit::timing::SEED;
     use sortnet_testkit::{Element, Rng, expected};
 
-    use super::{SPLIT_LIMIT, heapsort, rounds, sort};
+    use super::{SAMPLES, SPLIT_LIMIT, heapsort, pivot, rounds, sort};
     use crate::dropin::Order;
     use crate::padded::{First, PaddedLengths, Second};
     use crate::shapes::check_shapes;
@@ -291,6 +301,33 @@ mod tests {
     #[test]
     fn no_access_leaves_the_slice_on_the_second_feature_set() {
         every_type!(check_edges, Second);
+    }
+
+    /// `check_pivot!` asks for the pivot of parts that hold `small` copies of the key 1 in front of
+    /// other keys, on the feature set `$cpu`, where the processor has the feature set.
+    macro_rules! check_pivot {
+        ($cpu:ty) => {
+            if let Some(cpu) = <$cpu>::detect() {
+                let part = |small: usize, other: fn(usize) -> u32| -> Vec<u32> {
+                    let key = |at| if at < small { 1 } else { other(at) };
+                    (0..SAMPLES).map(key).collect()
+                };
+                let middle = SAMPLES / 2;
+                let next = middle as u32 + 1;
+                assert_eq!(pivot(cpu, &part(0, |at| at as u32), None), middle as u32);
+                assert_eq!(pivot(cpu, &part(middle, |_| 2), None), 2);
+                assert_eq!(pivot(cpu, &part(SAMPLES - 1, |_| 2), None), 2);
+                assert_eq!(pivot(cpu, &part(middle + 1, |at| at as u32), None), next);
+                assert_eq!(pivot(cpu, &part(SAMPLES, |_| 2), None), 1);
+                assert_eq!(pivot(cpu, &part(SAMPLES - 1, |_| 2), Some(1)), 1);
+            }
+        };
+    }
+
+    #[test]
+    fn a_pivot_has_a_smaller_key_in_the_sample_where_a_split_needs_one() {
+        check_pivot!(First);
+        check_pivot!(Second);
     }
 
     #[test]

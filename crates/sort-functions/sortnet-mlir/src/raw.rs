@@ -22,7 +22,7 @@ use std::mem::MaybeUninit;
 
 use sortnet_mlir_core::Aligned;
 
-use crate::blocks::{AHEAD, BLOCK, Splits, accepts};
+use crate::blocks::{AHEAD, BLOCK, Splits, accepts, turn_each};
 use crate::dropin::SortElement;
 use crate::padded::{Padding, REGISTER_BYTES};
 use crate::split::Split;
@@ -766,6 +766,15 @@ macro_rules! splits {
                 // the implementation of `Splits`, so the token of the caller proves that the
                 // processor has the feature set.
                 unsafe { split::<EQUAL, V>(keys, values, pivot) }
+            }
+
+            #[inline]
+            fn turn(self, keys: &mut [$key], turned: impl Fn($key) -> $key) {
+                #[target_feature(enable = $feature)]
+                fn turn(keys: &mut [$key], turned: impl Fn($key) -> $key) {
+                    turn_each(keys, turned);
+                }
+                on_feature(self, turn, keys, turned);
             }
         })*)*
         $(impl Splits<$single> for $cpu {})*

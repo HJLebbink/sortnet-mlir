@@ -186,15 +186,8 @@ pub(crate) trait Part: Rounds {
 /// key the sample carries beyond the key the pivot replaces, and both sides of the round
 /// have something to move. The pivot keeps the key at the other end of the sample, because
 /// a round at the key there does move the rest of the part. Where the whole sample is one
-/// key the pivot stays in the middle, because the read of the part answers for the part,
-/// and no round is spent on the part.
-///
-/// The second answer says whether the whole sample is one value, which is the question
-/// that asks [`Part::all_equal`] whether the part holds that value too, before a round is
-/// spent on the part. The sample cannot answer the question alone: the sample reads a part
-/// of two distinct values as one value one time in two to the power of the count of the
-/// sample.
-fn pivot<T: Part>(token: Avx512, values: &[T], order: Order) -> (T, bool) {
+/// key the pivot stays in the middle.
+fn pivot<T: Part>(token: Avx512, values: &[T], order: Order) -> T {
     let step = values.len() / (2 * SAMPLES);
     let mut sample: [T; SAMPLES] = std::array::from_fn(|bucket| values[step * (2 * bucket + 1)]);
     let sorted = T::finish(token, &mut sample, Order::Ascending);
@@ -209,7 +202,7 @@ fn pivot<T: Part>(token: Avx512, values: &[T], order: Order) -> (T, bool) {
         Order::Descending if key(middle) == key(SAMPLES - 1) => (0..middle).rev().find(other),
         Order::Ascending | Order::Descending => None,
     };
-    (sample[slot.unwrap_or(middle)], key(0) == key(SAMPLES - 1))
+    sample[slot.unwrap_or(middle)]
 }
 
 /// `quicksort` sorts `keys` so that the keys read in `order`: a part longer than `stop`
@@ -249,6 +242,12 @@ fn quicksort<T: Part, const PAIRS: bool>(
     // stop length.
     let listed = if PAIRS { None } else { T::LISTED };
     loop {
+        // A part that holds one key reads in order already, and with few distinct keys the
+        // rounds make such parts. The read ends at the first key that differs, so an ordinary
+        // part pays one register.
+        if keys.len() >= T::LANES && T::all_equal(token, keys, keys[0]) {
+            return;
+        }
         // A part of at most the stop length goes to the dispatcher of the type. Above the
         // stop length, a part that the widest listing covers goes to a listing instead of
         // another round, because for some types the half of the network that the padding of
@@ -257,13 +256,6 @@ fn quicksort<T: Part, const PAIRS: bool>(
         if keys.len() <= stop
             || listed.is_some_and(|listed| (listed..=LARGEST_GENERATED).contains(&keys.len()))
         {
-            // A part that holds one key reads in order already. With few distinct keys the
-            // rounds make such parts below the stop length, where the equal read a step
-            // further down never sees the parts. The read ends at the first key that
-            // differs, so an ordinary part pays one register.
-            if keys.len() >= T::LANES && T::all_equal(token, keys, keys[0]) {
-                return;
-            }
             if keys.len() < 2 || !listing(token, keys, values, order) {
                 reference(keys, values, order);
             }
@@ -277,14 +269,7 @@ fn quicksort<T: Part, const PAIRS: bool>(
             return;
         }
         depth += 1;
-        let (pivot, sample_is_one_value) = pivot::<T>(token, keys, order);
-        // A part whose whole sample is one value may be all of that value, which is the
-        // state a round has nothing left to do: the part already reads in the order the
-        // caller asked for, whatever the order of the copies of the pivot is. The read of
-        // the part answers for the sample, which is too small to answer alone.
-        if sample_is_one_value && T::all_equal(token, keys, pivot) {
-            return;
-        }
+        let pivot = pivot::<T>(token, keys, order);
         let mid = T::split::<PAIRS>(token, keys, values, pivot, order, false);
         if mid == 0 {
             // Nothing sorts before the pivot, so the pivot is the first value of the

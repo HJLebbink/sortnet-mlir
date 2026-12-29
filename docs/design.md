@@ -757,10 +757,13 @@ sort for a long slice of an 8-bit type.
   longer slice around pivots until the padded sort holds each part. The table of
   the lengths names the longest part of each type. The longest part is 128 values
   of 32 bits, because two listings of 128 values and a split take less time than
-  the listing of 256 values. A pivot is the middle of 16 values of the part.
+  the listing of 256 values. A pivot is the middle of 16 values of the part, or
+  the next larger of the 16 values where the middle is the smallest: a split at
+  the smallest value of a part moves nothing to the front.
   Floats turn into the integer keys of D3 before
   the splits and back after the splits, because one integer compare costs less
-  than one `total_cmp` for every value of every split. A part in order
+  than one `total_cmp` for every value of every split. Both passes over the
+  floats run in the registers of the CPU feature set. A part in order
   needs no more splits: the check for order below reads every part. A part split
   64 times goes to Rust's sort. With SSE4.2, the 64-bit integers have no splits, because
   Rust's sort takes less time on values in near order.

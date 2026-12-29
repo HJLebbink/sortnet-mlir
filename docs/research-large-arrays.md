@@ -11,10 +11,9 @@ what the study measures, how, and what the result means.
   drop-in sort splits the slice with AVX-512 compress instructions, and a
   generated listing finishes each part. The long-list sort takes about the
   time of x86-simd-sort and much less time than Rust's sort.
-- **A split round that stops on a part of one value.** A round spends a pass on
-  a part whose values are all one value, because the sample of the round
-  cannot answer for the whole part. One read of the part answers, and the
-  round skips the pass.
+- **A split round that stops on a part of one value.** A round would spend a
+  pass on a part whose values are all one value. One read of the part in front
+  of the round finds such a part, and the round skips the pass.
 - **The slice that already reads in order.** A split does not ask whether a
   part needs a split, so a slice in order would pay for every round. One read
   of the slice sorts the slice.
@@ -747,14 +746,12 @@ value to one side and returns one part of the full length, and the next round
 repeats the work. A part of copies of one value is already sorted, because
 every key of the part is one key.
 
-The round therefore reads the part when the sample is one value. The sample is
-a gate, not an answer: `pivot` reads the middle of the sample and the two ends
-of the sample, which is too few values to answer for a part of 100,000 values.
-`Part::all_equal` gives the answer.
+Every part is therefore read in front of the round, before the round draws a
+sample. `Part::all_equal` compares the part with the first value of the part.
 
 - `all_equal` loads one register of the part at a time, compares every lane
-  with the pivot on the keys of design decision D3, and stops at the first
-  register that holds another value.
+  with the first value on the keys of design decision D3, and stops at the first
+  register that holds another value. A part of many values costs one register.
 - The last register starts where a whole register still lies inside the part,
   so `all_equal` reads a few values twice and reads no byte beside the part
   (design decision D4).
@@ -762,8 +759,8 @@ of the sample, which is too few values to answer for a part of 100,000 values.
   type, for the integers. For the floats the mapping of design decision D3 comes
   before the integer compare, so the two zeros and the distinct payloads of a
   NaN do not count as one value.
-- A listing finishes a part at or below the stop length in one pass, so the
-  rounds never read such a part.
+- The read covers a part at or below the stop length too, which a listing would
+  finish otherwise. With few distinct values the rounds make many such parts.
 
 The table holds the `few-different` rows of `longsort` on the Intel Xeon
 w5-2455X: five passes of two builds alternating in one loop, values from eight
