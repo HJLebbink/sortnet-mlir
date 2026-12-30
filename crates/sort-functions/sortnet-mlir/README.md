@@ -62,11 +62,11 @@ Rust's sort takes over on a processor without any of the feature sets. The
 result equals the result of Rust's sort in every case.
 
 2 to 8 values are sorted in registers, on every processor. With AVX-512, a longer
-short slice is read and written in place. With the other feature sets, a longer
-short slice is sorted in place, but for the values that fill no whole register, which
-go through an array on the stack. No method touches memory outside the slice. From 5 values on, a slice that stands in the requested order needs one read
-and no sort. From 21 values on, a slice in the reverse order is read once and
-reversed.
+short slice is read and written in place. With the other feature sets, a longer short
+slice is sorted in place, but for the values that fill no whole register, which go
+through an array on the stack. No method touches memory outside the slice. From 5
+values on, a slice that stands in the requested order needs one read and no sort. From
+21 values on, a slice in the reverse order is read once and reversed.
 
 On most processors, `f64` values sort in the least time where the slice holds no NaN
 and no `-0.0`. With a NaN or `-0.0` in the slice, the result still equals the order of
@@ -111,26 +111,55 @@ Rust's sort sorts the pairs in every other case.
 ## Speed
 
 The table compares `sort_unstable` of sortnet-mlir with Rust's `sort_unstable`
-on an Intel Xeon w5-2455X, which has AVX-512, at commit `67983fa06698`. Each
-cell is the mean of five timed blocks, in nanoseconds per ascending sort,
-followed by the standard deviation of the five blocks. A block sorts many
-separate slices of random values, one after the other, and both sorts get equal
-slices.
+on an Intel Xeon w5-2455X, which has AVX-512, at commit `625665cdc20d`. Each
+cell is the mean of 16 processes, in nanoseconds per ascending sort, followed by
+the standard deviation of the 16 processes. A process sorts many separate slices
+of random values, one after the other, and both sorts get equal slices.
 
-| Type  | Length |  sortnet-mlir | Rust `sort_unstable` |
-| ----- | -----: | ------------: | -------------------: |
-| `u32` |     16 |   7.67 ± 0.15 |        125.35 ± 1.19 |
-| `u32` |     64 |  34.22 ± 0.04 |        360.10 ± 4.97 |
-| `u32` |    128 |  78.30 ± 1.71 |       820.94 ± 13.81 |
-| `u64` |     16 |  14.02 ± 0.13 |        130.01 ± 3.25 |
-| `u64` |     64 |  78.56 ± 0.05 |       347.97 ± 15.15 |
-| `u64` |    128 | 192.89 ± 0.17 |       812.27 ± 31.80 |
-| `f32` |     16 |   7.09 ± 0.04 |        157.31 ± 2.86 |
-| `f32` |     64 |  38.83 ± 1.52 |        735.18 ± 7.81 |
-| `f32` |    128 |  89.77 ± 0.11 |      1554.34 ± 15.84 |
+| Type  | Length |   sortnet-mlir | Rust `sort_unstable` |
+| ----- | -----: | -------------: | -------------------: |
+| `u32` |     16 |    9.30 ± 1.62 |        124.28 ± 6.58 |
+| `u32` |     64 |   33.13 ± 3.63 |       344.02 ± 47.86 |
+| `u32` |    128 |   77.20 ± 3.07 |       768.49 ± 34.08 |
+| `u64` |     16 |   14.99 ± 0.94 |        130.09 ± 7.59 |
+| `u64` |     64 |   77.08 ± 3.79 |       348.40 ± 44.17 |
+| `u64` |    128 | 187.17 ± 10.46 |       757.30 ± 41.61 |
+| `f32` |     16 |    9.47 ± 0.30 |        149.07 ± 5.59 |
+| `f32` |     64 |   36.53 ± 2.02 |       862.04 ± 48.20 |
+| `f32` |    128 |   87.60 ± 1.75 |      1905.29 ± 34.02 |
 
 The repository holds every timed row, the method, and the comparison of the
 fixed-size functions with x86-simd-sort and with Highway's VQSort.
+
+### Where another sort takes less time
+
+The drop-in sorts were timed at commit `625665cdc20d`, at 34 lengths from 2 to
+1,000,000, on six shapes of input, with and without values beside the keys. The
+table counts the cases in which a drop-in sort takes over 5 % more time than
+Rust's sort or the vectorized library sort of the processor.
+
+| Processor           | Feature set | Library sort   | Timed cases | Slower cases |
+| ------------------- | ----------- | -------------- | ----------: | -----------: |
+| Intel Xeon w5-2455X | AVX-512     | x86-simd-sort  |       2,448 |            5 |
+| Intel Xeon w5-2455X | AVX2        | x86-simd-sort  |       2,448 |           36 |
+| Intel Xeon w5-2455X | SSE4.2      | none           |       2,448 |           64 |
+| Arm Cortex-X925     | SVE2        | Highway VQSort |       2,448 |           18 |
+| Arm Cortex-X925     | NEON        | Highway VQSort |       2,448 |           38 |
+
+Four groups hold 82 of the 105 slower cases on the Intel Xeon w5-2455X:
+
+| Input                                                                | Feature set    | Faster sort                  | The faster sort saves |
+| -------------------------------------------------------------------- | -------------- | ---------------------------- | --------------------- |
+| 10 to 16 values or pairs, nearly in order                            | AVX2 or SSE4.2 | Rust's sort                  | up to 42 %, or 13 ns  |
+| More than 32 pairs with 64-bit keys                                  | SSE4.2         | Rust's sort                  | up to 10 %            |
+| More than 64 values of 64 bits, reversed or with few distinct values | SSE4.2         | Rust's sort                  | up to 14 %            |
+| 128 or more pairs with few distinct keys                             | AVX2           | x86-simd-sort or Rust's sort | up to 18 %            |
+
+A generated function does equal work on every input, and Rust's sort moves the one
+value that stands out of order. With SSE4.2, the crate hands more than 32 pairs with
+64-bit keys to Rust's sort, so the difference is the time of the checks before the
+call. On the Arm Cortex-X925, 51 of the 56 slower cases have 10 to 16 values or
+pairs, and VQSort or Rust's sort saves at most 15 ns there.
 
 ## Platforms
 

@@ -19,7 +19,7 @@ GPUs.
   values in 5.07 ns. Intel's x86-simd-sort takes 21.55 ns for the same arrays.
   On an Arm Cortex-X925, the SVE2 function takes 7.29 ns and Highway's VQSort
   takes 11.66 ns. [Speed](#speed) has the tables.
-- **Broad.** The generator covers 12 element types, 30 sizes, ascending and
+- **Broad.** The generator covers 13 element types, 30 sizes, ascending and
   descending order, and seven CPU feature sets on x86-64 and 64-bit Arm.
 - **More than sorting.** The same pipeline generates key-value sorts, top-k
   selection, merges of sorted arrays, and functions that sort many arrays in
@@ -90,8 +90,9 @@ input on each row:
   on an Arm Cortex-X925;
 - Rust's `slice::sort_unstable`.
 
-Each cell is the mean time of one ascending sort over five timed blocks,
-followed by the standard deviation of the five blocks. A block sorts many
+Each cell is the mean time of one ascending sort over 16 processes, followed by
+the standard deviation of the 16 processes. A process times five blocks and
+keeps the fastest block. A block sorts many
 arrays one after the other, each array drawn from a separate seed, and the
 three sorts of one row sort identical arrays. The input holds random values
 from the whole range of the type, random values in sorted order, or sorted
@@ -109,94 +110,90 @@ the other.
 **The drop-in sort against x86-simd-sort and Rust's sort**
 
 - Processor: Intel(R) Xeon(R) w5-2455X
-- Measured at commit: `9c5e53c97435`
+- Measured at commit: `625665cdc20d`
 - All measurements: [`bench/results/xeon-w5-2455x-dropin.csv`](bench/results/xeon-w5-2455x-dropin.csv)
 
-| Type  |    Values | Input         | sortnet-mlir `sort_unstable` |      x86-simd-sort | Rust `sort_unstable` |
-| ----- | --------: | ------------- | ---------------------------: | -----------------: | -------------------: |
-| `u32` |        16 | random        |               7.80 ± 0.47 ns |    23.24 ± 0.02 ns |     123.63 ± 1.40 ns |
-| `u32` |       128 | random        |              80.29 ± 0.04 ns |    92.03 ± 0.09 ns |    838.48 ± 15.37 ns |
-| `u32` |     1,000 | random        |           1159.69 ± 62.43 ns | 1546.15 ± 37.18 ns |   8038.46 ± 79.96 ns |
-| `u32` | 1,000,000 | random        |            2549.01 ± 4.09 µs | 3068.66 ± 13.64 µs |  13803.92 ± 40.96 µs |
-| `u64` |        16 | random        |              13.80 ± 0.02 ns |    27.52 ± 0.03 ns |     118.80 ± 4.04 ns |
-| `u64` |       128 | random        |            203.83 ± 12.71 ns |   201.64 ± 0.33 ns |    834.77 ± 32.51 ns |
-| `u64` |     1,000 | random        |           2493.75 ± 66.77 ns | 3209.38 ± 34.87 ns |  8087.50 ± 164.81 ns |
-| `u64` | 1,000,000 | random        |           4941.67 ± 29.50 µs | 6585.33 ± 65.51 µs |  14487.44 ± 38.11 µs |
-| `f64` |       128 | random        |             204.69 ± 0.00 ns |   239.77 ± 1.15 ns |   1546.02 ± 23.00 ns |
-| `f64` | 1,000,000 | random        |           5247.96 ± 31.44 µs | 6067.85 ± 47.01 µs |  20889.70 ± 47.73 µs |
-| `u32` |        16 | sorted        |               7.66 ± 0.38 ns |    23.62 ± 0.02 ns |       6.47 ± 0.10 ns |
-| `u32` |       128 | sorted        |              10.80 ± 0.13 ns |    91.45 ± 0.05 ns |      36.96 ± 0.08 ns |
-| `u32` |       128 | nearly sorted |              88.12 ± 6.86 ns |    91.70 ± 0.07 ns |    544.84 ± 12.90 ns |
+| Type  |    Values | Input         | sortnet-mlir `sort_unstable` |       x86-simd-sort | Rust `sort_unstable` |
+| ----- | --------: | ------------- | ---------------------------: | ------------------: | -------------------: |
+| `u32` |        16 | random        |              10.11 ± 1.48 ns |     23.51 ± 4.15 ns |     136.85 ± 7.38 ns |
+| `u32` |       128 | random        |              78.56 ± 0.80 ns |     88.29 ± 4.68 ns |    799.79 ± 10.60 ns |
+| `u32` |     1,000 | random        |           1148.94 ± 60.84 ns |  1468.65 ± 48.75 ns |   7938.85 ± 57.66 ns |
+| `u32` | 1,000,000 | random        |           2366.41 ± 51.93 µs |  2885.63 ± 48.02 µs |  13132.82 ± 95.79 µs |
+| `u64` |        16 | random        |              15.85 ± 0.07 ns |     27.31 ± 0.67 ns |     134.27 ± 3.04 ns |
+| `u64` |       128 | random        |             193.93 ± 2.04 ns |    197.98 ± 7.21 ns |    812.33 ± 95.82 ns |
+| `u64` |     1,000 | random        |          2483.40 ± 104.44 ns | 3177.54 ± 210.11 ns |  8073.24 ± 978.86 ns |
+| `u64` | 1,000,000 | random        |           4687.68 ± 68.55 µs |  6044.61 ± 60.18 µs | 13803.73 ± 391.48 µs |
+| `f64` |       128 | random        |             140.40 ± 5.36 ns |   227.59 ± 38.76 ns |  1996.46 ± 211.24 ns |
+| `f64` | 1,000,000 | random        |           5254.38 ± 83.56 µs |  5638.71 ± 98.81 µs | 22692.81 ± 245.13 µs |
+| `u32` |        16 | sorted        |               4.06 ± 0.88 ns |     23.08 ± 5.39 ns |       8.63 ± 0.75 ns |
+| `u32` |       128 | sorted        |              10.70 ± 0.15 ns |     87.07 ± 3.98 ns |     53.74 ± 16.61 ns |
+| `u32` |       128 | nearly sorted |              83.81 ± 0.93 ns |     86.58 ± 2.22 ns |     541.58 ± 3.75 ns |
 
 **The drop-in sort against Highway VQSort and Rust's sort**
 
 - Processor: Cortex-X925
-- Measured at commit: `98479b0585bd`
+- Measured at commit: `625665cdc20d`
 - All measurements: [`bench/results/cortex-x925-dropin.csv`](bench/results/cortex-x925-dropin.csv)
 
 | Type  |    Values | Input         | sortnet-mlir `sort_unstable` |       Highway VQSort | Rust `sort_unstable` |
 | ----- | --------: | ------------- | ---------------------------: | -------------------: | -------------------: |
-| `u32` |        16 | random        |               9.04 ± 0.18 ns |      13.07 ± 0.31 ns |      88.72 ± 2.67 ns |
-| `u32` |       128 | random        |              77.14 ± 2.10 ns |     259.92 ± 7.52 ns |    498.03 ± 22.56 ns |
-| `u32` |     1,000 | random        |           1744.25 ± 56.96 ns |  3302.31 ± 115.47 ns |  5613.90 ± 127.00 ns |
-| `u32` | 1,000,000 | random        |           4800.70 ± 28.84 µs |   6953.70 ± 73.47 µs | 12164.56 ± 146.81 µs |
-| `u64` |        16 | random        |               9.01 ± 0.16 ns |      11.76 ± 0.08 ns |      79.07 ± 8.79 ns |
-| `u64` |       128 | random        |             223.20 ± 9.25 ns |     799.84 ± 4.40 ns |    470.19 ± 42.32 ns |
-| `u64` |     1,000 | random        |          3047.91 ± 172.35 ns |   8275.73 ± 27.02 ns |  5464.52 ± 309.47 ns |
-| `u64` | 1,000,000 | random        |          9783.55 ± 242.33 µs | 15749.38 ± 240.93 µs | 13124.82 ± 252.17 µs |
-| `f64` |       128 | random        |             254.24 ± 8.89 ns |     888.84 ± 2.97 ns |    737.41 ± 52.40 ns |
-| `f64` | 1,000,000 | random        |              10.15 ± 0.10 ms |      16.83 ± 0.37 ms |      15.45 ± 0.18 ms |
-| `u32` |        16 | sorted        |               3.05 ± 0.00 ns |      11.95 ± 0.12 ns |       5.67 ± 0.03 ns |
-| `u32` |       128 | sorted        |               8.48 ± 0.02 ns |     251.50 ± 0.99 ns |      36.40 ± 0.44 ns |
-| `u32` |       128 | nearly sorted |              81.34 ± 0.51 ns |     259.36 ± 2.58 ns |     393.25 ± 2.37 ns |
+| `u32` |        16 | random        |               8.88 ± 0.10 ns |      12.29 ± 0.18 ns |      82.75 ± 1.75 ns |
+| `u32` |       128 | random        |              73.01 ± 0.40 ns |     243.53 ± 1.40 ns |     479.95 ± 5.57 ns |
+| `u32` |     1,000 | random        |           1670.46 ± 13.34 ns |   3076.65 ± 14.65 ns |   5385.38 ± 35.10 ns |
+| `u32` | 1,000,000 | random        |          4162.81 ± 170.32 µs |  6292.47 ± 171.40 µs | 11075.80 ± 214.59 µs |
+| `u64` |        16 | random        |               9.09 ± 0.08 ns |      11.22 ± 0.07 ns |      69.82 ± 2.30 ns |
+| `u64` |       128 | random        |             213.00 ± 2.76 ns |     757.08 ± 6.16 ns |    472.46 ± 13.65 ns |
+| `u64` |     1,000 | random        |           2829.61 ± 39.14 ns |   7841.56 ± 37.78 ns |  5331.32 ± 104.29 ns |
+| `u64` | 1,000,000 | random        |          8101.86 ± 331.18 µs | 13927.18 ± 481.82 µs | 11532.61 ± 438.07 µs |
+| `f64` |       128 | random        |             235.23 ± 2.49 ns |     820.17 ± 5.18 ns |    658.90 ± 23.40 ns |
+| `f64` | 1,000,000 | random        |          8460.64 ± 395.73 µs | 14684.99 ± 657.12 µs | 13432.28 ± 445.76 µs |
+| `u32` |        16 | sorted        |               2.76 ± 0.11 ns |      12.25 ± 0.15 ns |       5.35 ± 0.36 ns |
+| `u32` |       128 | sorted        |               7.87 ± 0.17 ns |     237.49 ± 1.65 ns |      35.91 ± 2.70 ns |
+| `u32` |       128 | nearly sorted |              74.30 ± 0.31 ns |     249.67 ± 1.73 ns |     373.98 ± 1.87 ns |
 
 **AVX-512 against x86-simd-sort**
 
 - Processor: Intel(R) Xeon(R) w5-2455X
-- Measured at commit: `67983fa06698`
+- Measured at commit: `625665cdc20d`
 - All measurements: [`bench/results/xeon-w5-2455x.csv`](bench/results/xeon-w5-2455x.csv)
 
-| Type  | Size |  sortnet-mlir | x86-simd-sort |
-| ----- | ---: | ------------: | ------------: |
-| `u32` |   16 |   5.07 ± 0.01 |  21.55 ± 0.03 |
-| `u32` |   64 |  31.66 ± 0.03 |  51.03 ± 0.05 |
-| `u32` |  128 |  75.78 ± 0.00 |  90.35 ± 3.07 |
-| `u64` |   16 |  13.54 ± 0.01 |  27.49 ± 0.00 |
-| `u64` |   64 |  73.65 ± 0.04 |  81.54 ± 0.07 |
-| `u64` |  128 | 178.01 ± 0.17 | 200.23 ± 0.21 |
-| `f32` |   16 |   5.89 ± 0.01 |  31.87 ± 0.80 |
-| `f32` |   64 |  36.60 ± 1.08 | 108.03 ± 0.24 |
-| `f32` |  128 |  85.82 ± 2.36 | 193.87 ± 0.22 |
+| Type  | Size |   sortnet-mlir |  x86-simd-sort |
+| ----- | ---: | -------------: | -------------: |
+| `u32` |   16 |    5.06 ± 0.29 |   23.01 ± 2.77 |
+| `u32` |   64 |   29.93 ± 2.56 |   48.63 ± 3.29 |
+| `u32` |  128 |   75.10 ± 2.97 |   82.21 ± 5.37 |
+| `u64` |   16 |   12.30 ± 0.78 |   25.79 ± 1.71 |
+| `u64` |   64 |   71.85 ± 4.13 |   80.13 ± 4.34 |
+| `u64` |  128 | 172.17 ± 10.57 | 189.25 ± 10.62 |
+| `f32` |   16 |    6.37 ± 0.23 |   30.32 ± 1.13 |
+| `f32` |   64 |   35.43 ± 1.01 |  107.51 ± 3.06 |
+| `f32` |  128 |   83.83 ± 1.69 |  183.73 ± 7.09 |
 
 **SVE2 against Highway VQSort**
 
 - Processor: Cortex-X925
-- Measured at commit: `67983fa06698`
+- Measured at commit: `6bae5a0a54af`
 - All measurements: [`bench/results/cortex-x925.csv`](bench/results/cortex-x925.csv)
 
 | Type  | Size |  sortnet-mlir | Highway VQSort |
 | ----- | ---: | ------------: | -------------: |
-| `u32` |   16 |   7.29 ± 0.04 |   11.66 ± 0.05 |
-| `u32` |   64 |  29.82 ± 0.04 |   39.56 ± 0.44 |
-| `u32` |  128 |  73.46 ± 0.71 |  253.48 ± 2.76 |
-| `u64` |   16 |   7.16 ± 0.11 |   11.42 ± 0.06 |
-| `u64` |   64 |  47.42 ± 3.06 |  340.11 ± 1.86 |
-| `u64` |  128 | 182.93 ± 1.94 |  782.28 ± 3.85 |
-| `f32` |   16 |   9.68 ± 0.01 |   14.54 ± 0.01 |
-| `f32` |   64 |  36.14 ± 0.40 |   47.81 ± 0.25 |
-| `f32` |  128 |  79.58 ± 0.02 |  274.66 ± 0.78 |
+| `u32` |   16 |   7.08 ± 0.01 |   11.24 ± 0.14 |
+| `u32` |   64 |  28.92 ± 0.04 |   37.71 ± 0.13 |
+| `u32` |  128 |  69.73 ± 0.14 |  243.00 ± 2.63 |
+| `u64` |   16 |   6.96 ± 0.04 |   11.00 ± 0.13 |
+| `u64` |   64 |  43.13 ± 0.11 |  317.53 ± 5.01 |
+| `u64` |  128 | 124.48 ± 0.18 |  755.42 ± 2.79 |
+| `f32` |   16 |   9.45 ± 0.01 |   14.19 ± 0.09 |
+| `f32` |   64 |  34.67 ± 0.04 |   45.32 ± 0.39 |
+| `f32` |  128 |  77.23 ± 0.12 |  268.51 ± 2.60 |
 
 <!-- End of the text that cargo xtask bench writes. -->
 
 On the Intel Xeon w5-2455X, the drop-in sort takes less time than both other
-sorts in 11 of the 13 rows. The two other rows:
-
-- On 16 sorted `u32` values, Rust's sort takes 16 % less time than the drop-in
-  sort. Rust's sort uses insertion sort for up to 20 values, and insertion sort
-  reads a sorted slice once.
-- On 128 random `u64` values, x86-simd-sort takes 1 % less time than the
-  drop-in sort, which is less than the standard deviation of the row of the
-  drop-in sort.
+sorts in all 13 rows. Against x86-simd-sort, the drop-in sort takes 2 % less time
+on 128 random `u64` values and 3 % less time on 128 nearly sorted `u32` values, both
+within the standard deviation. In the other 11 rows, the drop-in sort takes at least
+6 % less time than x86-simd-sort.
 
 On the Arm Cortex-X925, the drop-in sort takes less time than both other sorts
 in all 13 rows. The drop-in sort runs the SVE2 listings there, and the SVE2
@@ -207,9 +204,9 @@ that the processor offers, and has no option to run a lower one.
 In every row of both tables of the focus set, the sortnet-mlir function takes
 less time than the library sort. The results files also hold the latency mode,
 which sorts one array again and again, so that each sort waits for the previous
-sort. In that mode, VQSort takes less time for 16 `u32` values (13.93 ± 0.02 ns
-against 15.10 ± 0.03 ns) and for 16 `f32` values (15.88 ± 0.19 ns against
-18.44 ± 0.33 ns). For `u32` and `f32`, the SVE2 functions run the NEON code,
+sort. In that mode, VQSort takes less time for 16 `u32` values (13.62 ± 0.04 ns
+against 14.60 ± 0.01 ns) and for 16 `f32` values (15.20 ± 0.23 ns against
+17.87 ± 0.03 ns). For `u32` and `f32`, the SVE2 functions run the NEON code,
 because only the functions of 64-bit keys have separate SVE2 code.
 
 The tables of the focus set compare functions with different interfaces.
@@ -234,9 +231,10 @@ function from a network file to a timed row.
 | Top-k            | Writes the `k` largest values of an array, in any order    | `topk_u32_256_k8`       |
 | Merge            | Merges two sorted arrays into a third array                | `merge_u32_64x64_asc`   |
 
-The sort functions cover 12 element types (`u8` to `u64`, `i8` to `i64`, `f16`,
-`bf16`, `f32` and `f64`) at up to 30 sizes from 2 to 512 values, in ascending and in
-descending order.
+The sort functions cover 13 element types (`u8` to `u64`, `i8` to `i64`, `f16`,
+`bf16`, `f32`, `f64` and `N64`) at up to 30 sizes from 2 to 512 values, in ascending
+and in descending order. `N64` is an `f64` that is no NaN and not `-0.0`, which the
+processor sorts with float instructions.
 Floats sort in the order of Rust's `total_cmp`, so every value comes back bit
 for bit, NaN and `-0.0` included. `f16` and `bf16` compare with the minimum and
 maximum instructions of the processor, and give the numeric order.
