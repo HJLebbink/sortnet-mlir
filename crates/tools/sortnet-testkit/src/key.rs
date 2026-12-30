@@ -85,5 +85,13 @@ macro_rules! float_key {
     )*};
 }
 
+/// A number compares as the number stands, so a number is the key.
+impl KeyDomain for sortnet_mlir_core::N64 {
+    type Key = Self;
+    fn key(self) -> Self::Key {
+        self
+    }
+}
+
 integer_key!(u8, i8, u16, i16, u32, i32, u64, i64);
 float_key!(f32 => u32 => i32, f64 => u64 => i64);

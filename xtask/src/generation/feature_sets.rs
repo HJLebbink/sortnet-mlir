@@ -533,12 +533,13 @@ impl FeatureSet {
     /// [`Element::hardware`], and the feature set names the features in the `llc`
     /// flags, which the test of the capability token also reads (design decision D6).
     pub(crate) fn builds(&self, element: Element) -> bool {
-        match element.hardware() {
-            Some(hardware) => self.turns_on(hardware.feature),
+        let feature_of = |element: Element| element.hardware().and_then(|compare| compare.feature);
+        match feature_of(element) {
+            Some(feature) => self.turns_on(feature),
             None => !Element::ALL
-                .iter()
-                .filter_map(|element| element.hardware())
-                .any(|hardware| self.turns_on(hardware.feature)),
+                .into_iter()
+                .filter_map(feature_of)
+                .any(|feature| self.turns_on(feature)),
         }
     }
 

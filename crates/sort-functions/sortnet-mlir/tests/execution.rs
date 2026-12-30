@@ -17,7 +17,7 @@
 //! the length would be compiled for each of the 346 pairs of a type and a length, which takes
 //! more than 3 GB of memory.
 
-use sortnet_mlir::{Aligned, BF16, F16};
+use sortnet_mlir::{Aligned, BF16, F16, N64};
 use sortnet_testkit::guard::{Edge, Pages};
 use sortnet_testkit::timing::SEED;
 use sortnet_testkit::{Element, Order, Rng, Shapes, agree, drawn, each_draw, expected};

@@ -18,14 +18,26 @@
 )]
 
 use std::arch::asm;
+use std::hint::select_unpredictable;
 use std::mem::MaybeUninit;
 
 use sortnet_mlir_core::Aligned;
 
+use crate::N64;
 use crate::blocks::{AHEAD, BLOCK, Splits, accepts, turn_each};
 use crate::dropin::SortElement;
 use crate::padded::{Padding, REGISTER_BYTES};
 use crate::split::Split;
+
+/// The look at the order of the first neighbors, for the `order` module.
+mod look;
+/// The floats that sort as numbers, and the read that looks for the other floats.
+mod numbers;
+
+pub(crate) use look::Compared;
+#[cfg(test)]
+pub(crate) use numbers::numbers_of;
+pub(crate) use numbers::{Numbers, faster_numbers, floats_of};
 
 #[cfg(target_arch = "aarch64")]
 use arm::{Slice, first, of_bits, window};
@@ -93,6 +105,16 @@ pub(crate) fn no_select() {
     unsafe {
         asm!("", options(nomem, nostack, preserves_flags));
     }
+}
+
+/// `units` returns `count` empty tuples, the values of a sort of keys alone. An array of empty
+/// tuples would have an address on the stack, and a function with such an array cannot jump
+/// straight into the next function.
+#[inline(always)]
+pub(crate) fn units(count: usize) -> &'static mut [()] {
+    // SAFETY: a slice of a type without bytes takes no memory, so every aligned pointer but null
+    // starts such a slice.
+    unsafe { std::slice::from_raw_parts_mut(std::ptr::dangling_mut(), count) }
 }
 
 /// `keys_of` returns the values as keys with equal bits, which [`Split::turn`] turns.
@@ -595,6 +617,21 @@ trait Lanes<K>: Register {
     ///
     /// [`Lanes::side`] returned `row`, and the processor has the feature set.
     unsafe fn part(self, row: usize) -> Self;
+
+    /// `third` returns `found` with bits set where a lane holds neither the key of `low` nor
+    /// the key of `high`, two registers of [`Lanes::pivots`].
+    ///
+    /// # Safety
+    ///
+    /// The processor has the feature set.
+    unsafe fn third(self, low: Self, high: Self, found: Self) -> Self;
+
+    /// `is_zero` returns whether no bit is set.
+    ///
+    /// # Safety
+    ///
+    /// The processor has the feature set.
+    unsafe fn is_zero(self) -> bool;
 }
 
 /// `Held` is a register of keys beside the register of the values of the keys. The values of
@@ -651,11 +688,12 @@ impl<K, V> Room<K, V> {
 ///
 /// The processor has the feature set of `R`.
 #[inline(always)]
-unsafe fn split_blocks<R: Lanes<K>, K: Ord + Copy, V: Copy, const EQUAL: bool>(
+unsafe fn split_blocks<R: Lanes<K>, K: Ord + Copy, V: Copy, const EQUAL: bool, const TWO: bool>(
     keys: &mut [K],
     values: &mut [V],
+    low: K,
     pivot: K,
-) -> usize {
+) -> (usize, bool) {
     const { assert!(size_of::<V>() == size_of::<K>() || size_of::<V>() == 0) };
     assert_eq!(keys.len(), values.len(), "a value stands beside each key");
     let lanes = R::BYTES / size_of::<K>();
@@ -663,6 +701,7 @@ unsafe fn split_blocks<R: Lanes<K>, K: Ord + Copy, V: Copy, const EQUAL: bool>(
     let whole = keys.len() - keys.len() % lanes;
     let mut accepted = 0;
     let mut single = 0;
+    let mut two = TWO;
     if whole >= 2 * block {
         let mut room = Room {
             keys: keys.as_mut_ptr(),
@@ -694,6 +733,8 @@ unsafe fn split_blocks<R: Lanes<K>, K: Ord + Copy, V: Copy, const EQUAL: bool>(
                 fetch(value.cast(), block * size_of::<V>());
             };
             let pivots = R::pivots(pivot);
+            let lows = R::pivots(low);
+            let mut found = R::splat(&[0; REGISTER_BYTES]);
             let mut held = [(pivots, MaybeUninit::uninit()); 2 * BLOCK];
             for at in 0..BLOCK {
                 held[at] = load(at * lanes);
@@ -701,7 +742,11 @@ unsafe fn split_blocks<R: Lanes<K>, K: Ord + Copy, V: Copy, const EQUAL: bool>(
             }
             let (mut front, mut back) = (block, whole - block);
             while (back - front) % block != 0 {
-                room.put::<R, EQUAL>(load(front), pivots);
+                let read = load(front);
+                if TWO {
+                    found = read.0.third(lows, pivots, found);
+                }
+                room.put::<R, EQUAL>(read, pivots);
                 front += lanes;
             }
             while front < back {
@@ -721,12 +766,67 @@ unsafe fn split_blocks<R: Lanes<K>, K: Ord + Copy, V: Copy, const EQUAL: bool>(
                     *register = load(from + at * lanes);
                 }
                 for register in read {
+                    if TWO {
+                        found = register.0.third(lows, pivots, found);
+                    }
                     room.put::<R, EQUAL>(register, pivots);
                 }
             }
             for register in held {
+                if TWO {
+                    found = register.0.third(lows, pivots, found);
+                }
                 room.put::<R, EQUAL>(register, pivots);
             }
+            two = TWO && found.is_zero();
+        }
+        accepted = room.low;
+        single = whole;
+    } else if whole >= 2 * lanes {
+        let (first_key, first_value) = (keys.as_mut_ptr(), values.as_mut_ptr());
+        let mut room = Room {
+            keys: first_key,
+            values: first_value,
+            low: 0,
+            high: whole,
+        };
+        // SAFETY: the places from `front` to `back` are the unread ones, so every load stands
+        // inside the two slices. The room around the unread places holds two registers before
+        // each step. A register comes from the side with less room, so each side then has at
+        // least one free register for the store of that side. The two registers at the end fill
+        // the two free ones.
+        unsafe {
+            let load = |place: usize| -> Held<R> {
+                let values = if size_of::<V>() != 0 {
+                    MaybeUninit::new(R::load(first_value.add(place).cast()))
+                } else {
+                    MaybeUninit::uninit()
+                };
+                (R::load(first_key.add(place).cast()), values)
+            };
+            let (pivots, lows) = (R::pivots(pivot), R::pivots(low));
+            let mut found = R::splat(&[0; REGISTER_BYTES]);
+            let held = [load(0), load(whole - lanes)];
+            let (mut front, mut back) = (lanes, whole - lanes);
+            // A short part has too few steps for a guess of the side, so the side is a select here.
+            while front < back {
+                let at_front = front - room.low <= room.high - back;
+                let from = select_unpredictable(at_front, front, back - lanes);
+                front += select_unpredictable(at_front, lanes, 0);
+                back -= select_unpredictable(at_front, 0, lanes);
+                let read = load(from);
+                if TWO {
+                    found = read.0.third(lows, pivots, found);
+                }
+                room.put::<R, EQUAL>(read, pivots);
+            }
+            for register in held {
+                if TWO {
+                    found = register.0.third(lows, pivots, found);
+                }
+                room.put::<R, EQUAL>(register, pivots);
+            }
+            two = TWO && found.is_zero();
         }
         accepted = room.low;
         single = whole;
@@ -734,9 +834,11 @@ unsafe fn split_blocks<R: Lanes<K>, K: Ord + Copy, V: Copy, const EQUAL: bool>(
     for place in single..keys.len() {
         keys.swap(place, accepted);
         values.swap(place, accepted);
-        accepted += usize::from(accepts::<EQUAL, K>(keys[accepted], pivot));
+        let key = keys[accepted];
+        two &= key == low || key == pivot;
+        accepted += usize::from(accepts::<EQUAL, K>(key, pivot));
     }
-    accepted
+    (accepted, two)
 }
 
 /// `splits!` writes [`Splits`] for one capability token per line: the keys that move in
@@ -745,6 +847,8 @@ unsafe fn split_blocks<R: Lanes<K>, K: Ord + Copy, V: Copy, const EQUAL: bool>(
 macro_rules! splits {
     ($($cpu:ident $feature:literal: $($register:ident [$($key:ident)*])* | $($single:ident)*;)*) => {$(
         $($(impl Splits<$key> for $cpu {
+            const IN_REGISTERS: bool = true;
+
             #[inline]
             fn split<const EQUAL: bool, V: Copy>(
                 self,
@@ -760,7 +864,7 @@ macro_rules! splits {
                 ) -> usize {
                     // SAFETY: the attribute of the function names the feature set of the
                     // register, and the token of the caller proves the feature set.
-                    unsafe { split_blocks::<$register, _, _, EQUAL>(keys, values, pivot) }
+                    unsafe { split_blocks::<$register, _, _, EQUAL, false>(keys, values, pivot, pivot).0 }
                 }
                 // SAFETY: the attribute of the function names the feature set whose token selects
                 // the implementation of `Splits`, so the token of the caller proves that the
@@ -769,10 +873,34 @@ macro_rules! splits {
             }
 
             #[inline]
+            fn split_two<V: Copy>(
+                self,
+                keys: &mut [$key],
+                values: &mut [V],
+                low: $key,
+                pivot: $key,
+            ) -> (usize, bool) {
+                #[target_feature(enable = $feature)]
+                fn split<V: Copy>(
+                    keys: &mut [$key],
+                    values: &mut [V],
+                    low: $key,
+                    pivot: $key,
+                ) -> (usize, bool) {
+                    // SAFETY: as for `split`.
+                    unsafe { split_blocks::<$register, _, _, false, true>(keys, values, low, pivot) }
+                }
+                // SAFETY: as for `split`.
+                unsafe { split::<V>(keys, values, low, pivot) }
+            }
+
+            #[inline]
             fn turn(self, keys: &mut [$key], turned: impl Fn($key) -> $key) {
                 #[target_feature(enable = $feature)]
                 fn turn(keys: &mut [$key], turned: impl Fn($key) -> $key) {
-                    turn_each(keys, turned);
+                    turn_each::<{ <$register as Register>::BYTES / size_of::<$key>() }, _>(
+                        keys, turned,
+                    );
                 }
                 on_feature(self, turn, keys, turned);
             }
@@ -835,8 +963,8 @@ mod arm {
     }
 
     splits! {
-        First "neon": uint8x16_t [u16 i16 u32 i32 u64 i64] | u8 i8;
-        Second "neon": uint8x16_t [u16 i16 u32 i32 u64 i64] | u8 i8;
+        First "neon": uint8x16_t [u16 i16 u32 i32 u64 i64 N64] | u8 i8;
+        Second "neon": uint8x16_t [u16 i16 u32 i32 u64 i64 N64] | u8 i8;
     }
 
     /// `lanes!` writes [`Lanes`] for the key types of one width per block: the instructions of
@@ -845,14 +973,17 @@ mod arm {
     /// count of the accepted lanes above.
     macro_rules! lanes {
         ($($weigh:ident $sum:ident $load_weights:ident $weights:expr, $rows:ident {$(
-            $key:ident $load:ident $of:ident $splat:ident $below:ident $equal:ident;
+            $key:ident $load:ident $of:ident $splat:ident $below:ident $equal:ident $value:expr, $mask:ident;
         )*})*) => {$($(
             impl Lanes<$key> for uint8x16_t {
                 #[inline(always)]
                 unsafe fn pivots(pivot: $key) -> Self {
                     // SAFETY: the instructions touch registers alone, and the caller proves the
                     // feature set.
-                    unsafe { $load($splat(pivot)) }
+                    unsafe {
+                        let value: fn($key) -> _ = $value;
+                        $load($splat(value(pivot)))
+                    }
                 }
 
                 #[inline(always)]
@@ -873,6 +1004,23 @@ mod arm {
                     // SAFETY: the caller gives a row of the table, and the table is one register.
                     unsafe { vqtbl1q_u8(self, vld1q_u8($rows.0.as_ptr().add(row).cast())) }
                 }
+
+                #[inline(always)]
+                unsafe fn third(self, low: Self, high: Self, found: Self) -> Self {
+                    // SAFETY: the instructions touch registers alone, and the caller proves the
+                    // feature set.
+                    unsafe {
+                        let own = $of(self);
+                        let either = vorrq_u8($mask($equal(own, $of(low))), $mask($equal(own, $of(high))));
+                        vornq_u8(found, either)
+                    }
+                }
+
+                #[inline(always)]
+                unsafe fn is_zero(self) -> bool {
+                    // SAFETY: as above.
+                    unsafe { vmaxvq_u8(self) == 0 }
+                }
             }
         )*)*};
     }
@@ -880,16 +1028,17 @@ mod arm {
     lanes! {
         vandq_u16 vaddvq_u16 vld1q_u16
             [0x101, 0x102, 0x104, 0x108, 0x110, 0x120, 0x140, 0x180], BYTES_BY_2 {
-            u16 vreinterpretq_u8_u16 vreinterpretq_u16_u8 vdupq_n_u16 vcltq_u16 vceqq_u16;
-            i16 vreinterpretq_u8_s16 vreinterpretq_s16_u8 vdupq_n_s16 vcltq_s16 vceqq_s16;
+            u16 vreinterpretq_u8_u16 vreinterpretq_u16_u8 vdupq_n_u16 vcltq_u16 vceqq_u16 |key| key, vreinterpretq_u8_u16;
+            i16 vreinterpretq_u8_s16 vreinterpretq_s16_u8 vdupq_n_s16 vcltq_s16 vceqq_s16 |key| key, vreinterpretq_u8_u16;
         }
         vandq_u32 vaddvq_u32 vld1q_u32 [0x101, 0x102, 0x104, 0x108], BYTES_BY_4 {
-            u32 vreinterpretq_u8_u32 vreinterpretq_u32_u8 vdupq_n_u32 vcltq_u32 vceqq_u32;
-            i32 vreinterpretq_u8_s32 vreinterpretq_s32_u8 vdupq_n_s32 vcltq_s32 vceqq_s32;
+            u32 vreinterpretq_u8_u32 vreinterpretq_u32_u8 vdupq_n_u32 vcltq_u32 vceqq_u32 |key| key, vreinterpretq_u8_u32;
+            i32 vreinterpretq_u8_s32 vreinterpretq_s32_u8 vdupq_n_s32 vcltq_s32 vceqq_s32 |key| key, vreinterpretq_u8_u32;
         }
         vandq_u64 vaddvq_u64 vld1q_u64 [0x101, 0x102], BYTES_BY_8 {
-            u64 vreinterpretq_u8_u64 vreinterpretq_u64_u8 vdupq_n_u64 vcltq_u64 vceqq_u64;
-            i64 vreinterpretq_u8_s64 vreinterpretq_s64_u8 vdupq_n_s64 vcltq_s64 vceqq_s64;
+            u64 vreinterpretq_u8_u64 vreinterpretq_u64_u8 vdupq_n_u64 vcltq_u64 vceqq_u64 |key| key, vreinterpretq_u8_u64;
+            i64 vreinterpretq_u8_s64 vreinterpretq_s64_u8 vdupq_n_s64 vcltq_s64 vceqq_s64 |key| key, vreinterpretq_u8_u64;
+            N64 vreinterpretq_u8_f64 vreinterpretq_f64_u8 vdupq_n_f64 vcltq_f64 vceqq_f64 |key| key.get(), vreinterpretq_u8_u64;
         }
     }
 }
@@ -1041,8 +1190,8 @@ mod x86 {
     }
 
     splits! {
-        First "avx2,popcnt": __m128i [u16 i16] __m256i [u32 i32 u64 i64] | u8 i8;
-        Second "sse4.2,popcnt": __m128i [u16 i16 u32 i32] | u8 i8 u64 i64;
+        First "avx2,popcnt": __m128i [u16 i16] __m256i [u32 i32 u64 i64 N64] | u8 i8;
+        Second "sse4.2,popcnt": __m128i [u16 i16 u32 i32] | u8 i8 u64 i64 N64;
     }
 
     /// `shuffle` returns the bytes of `register` in the order of `row`.
@@ -1068,6 +1217,46 @@ mod x86 {
             let words = _mm256_cvtepu8_epi32(_mm_loadl_epi64(row.as_ptr().cast()));
             _mm256_permutevar8x32_epi32(register, words)
         }
+    }
+
+    /// `Bits` holds the two operations on whole registers that no key type changes.
+    trait Bits: Sized {
+        /// `joined` returns the bits of either register.
+        ///
+        /// # Safety
+        ///
+        /// The processor has the feature set.
+        unsafe fn joined(self, other: Self) -> Self;
+
+        /// `no_bit` returns whether no bit is set.
+        ///
+        /// # Safety
+        ///
+        /// The processor has the feature set.
+        unsafe fn no_bit(self) -> bool;
+    }
+
+    /// `bits!` writes [`Bits`] for one register per line.
+    macro_rules! bits {
+        ($($register:ident $or:ident $test:ident;)*) => {$(
+            impl Bits for $register {
+                #[inline(always)]
+                unsafe fn joined(self, other: Self) -> Self {
+                    // SAFETY: the caller proves the feature set.
+                    unsafe { $or(self, other) }
+                }
+
+                #[inline(always)]
+                unsafe fn no_bit(self) -> bool {
+                    // SAFETY: the caller proves the feature set.
+                    unsafe { $test(self, self) != 0 }
+                }
+            }
+        )*};
+    }
+    bits! {
+        __m128i _mm_or_si128 _mm_testz_si128;
+        __m256i _mm256_or_si256 _mm256_testz_si256;
     }
 
     /// `lanes!` writes [`Lanes`] for the key types of one register and one width per line: the
@@ -1102,6 +1291,25 @@ mod x86 {
                     // SAFETY: the caller gives a row of the table.
                     unsafe { $shuffle(self, &$rows.0[row]) }
                 }
+
+                #[inline(always)]
+                unsafe fn third(self, low: Self, high: Self, found: Self) -> Self {
+                    const FLIP: $key = <$key>::MIN ^ 1 << (<$key>::BITS - 1);
+                    // SAFETY: the caller proves the feature set. A lane that equals one of the
+                    // two keys sets every bit of the lane, and the xor with ones turns the
+                    // bits.
+                    unsafe {
+                        let own = $xor(self, $splat(FLIP as _));
+                        let either = $equal(own, low).joined($equal(own, high));
+                        found.joined($xor(either, $splat(!0)))
+                    }
+                }
+
+                #[inline(always)]
+                unsafe fn is_zero(self) -> bool {
+                    // SAFETY: the caller proves the feature set.
+                    unsafe { self.no_bit() }
+                }
             }
         )*)*};
     }
@@ -1117,6 +1325,48 @@ mod x86 {
         __m256i [u64 i64] _mm256_set1_epi64x _mm256_xor_si256 _mm256_cmpgt_epi64 _mm256_cmpeq_epi64,
             |accepted| _mm256_movemask_pd(_mm256_castsi256_pd(accepted)), shuffle_words WORDS_BY_8;
     }
+
+    /// The hardware compares of `f64` give the order of the numbers.
+    impl Lanes<N64> for __m256i {
+        #[inline(always)]
+        unsafe fn pivots(pivot: N64) -> Self {
+            // SAFETY: the caller proves the feature set.
+            unsafe { _mm256_castpd_si256(_mm256_set1_pd(pivot.get())) }
+        }
+
+        #[inline(always)]
+        unsafe fn side<const EQUAL: bool>(self, pivots: Self) -> (usize, usize) {
+            // SAFETY: the caller proves the feature set.
+            unsafe {
+                let (own, pivots) = (_mm256_castsi256_pd(self), _mm256_castsi256_pd(pivots));
+                let accepted = if EQUAL {
+                    _mm256_cmp_pd::<_CMP_EQ_OQ>(own, pivots)
+                } else {
+                    _mm256_cmp_pd::<_CMP_LT_OQ>(own, pivots)
+                };
+                let mask = _mm256_movemask_pd(accepted) as usize;
+                (mask, mask.count_ones() as usize)
+            }
+        }
+
+        #[inline(always)]
+        unsafe fn part(self, row: usize) -> Self {
+            // SAFETY: the caller gives a row of the table.
+            unsafe { shuffle_words(self, &WORDS_BY_8.0[row]) }
+        }
+
+        #[inline(always)]
+        unsafe fn third(self, low: Self, high: Self, found: Self) -> Self {
+            // SAFETY: the caller proves the feature set. Equal numbers have equal bits.
+            unsafe { <Self as Lanes<i64>>::third(self, low, high, found) }
+        }
+
+        #[inline(always)]
+        unsafe fn is_zero(self) -> bool {
+            // SAFETY: the caller proves the feature set.
+            unsafe { self.no_bit() }
+        }
+    }
 }
 
 /// The compares of AVX-512 over a few keys.
@@ -1125,9 +1375,9 @@ pub(crate) mod avx512 {
     use std::arch::x86_64::*;
     use std::convert::identity;
 
-    use crate::Avx512;
     use crate::kvdropin::KvElement;
     use crate::neighbors::Neighbors;
+    use crate::{Avx512, N64};
 
     /// `any_key_holds` returns whether any key of `keys` holds the bits of `last`. Two keys hold
     /// equal bits only when the order that the generated listing compares the keys with calls
@@ -1223,10 +1473,39 @@ pub(crate) mod avx512 {
         i16 u16 [0] _mm256_maskz_loadu_epi16 identity _mm256_cmpgt_epi16_mask _mm256_cmplt_epi16_mask;
         u32 u16 [0] _mm512_maskz_loadu_epi32 identity _mm512_cmpgt_epu32_mask _mm512_cmplt_epu32_mask;
         i32 u16 [0] _mm512_maskz_loadu_epi32 identity _mm512_cmpgt_epi32_mask _mm512_cmplt_epi32_mask;
-        f32 u16 [0] _mm512_maskz_loadu_epi32 f32_keys _mm512_cmpgt_epi32_mask _mm512_cmplt_epi32_mask;
+        f32 u16 [0] _mm512_maskz_loadu_epi32 identity f32_above f32_below;
         u64 u8 [0 8] _mm512_maskz_loadu_epi64 identity _mm512_cmpgt_epu64_mask _mm512_cmplt_epu64_mask;
         i64 u8 [0 8] _mm512_maskz_loadu_epi64 identity _mm512_cmpgt_epi64_mask _mm512_cmplt_epi64_mask;
-        f64 u8 [0 8] _mm512_maskz_loadu_epi64 f64_keys _mm512_cmpgt_epi64_mask _mm512_cmplt_epi64_mask;
+        f64 u8 [0 8] _mm512_maskz_loadu_epi64 identity f64_above f64_below;
+        N64 u8 [0 8] _mm512_maskz_loadu_epi64 f64_keys _mm512_cmpgt_epi64_mask _mm512_cmplt_epi64_mask;
+    }
+
+    /// `quicks!` writes the compares of two registers of floats: the lanes whose first float is
+    /// neither equal bit for bit to the second float nor below the second float (above, for the
+    /// second function). The compares take fewer instructions than the turn of the bits into
+    /// keys. A lane with a NaN, and a lane with `-0.0` beside `0.0`, counts as above and as
+    /// below.
+    macro_rules! quicks {
+        ($($above:ident $below:ident $mask:ident $floats:ident $compare:ident $unequal:ident;)*) => {$(
+            #[inline(always)]
+            unsafe fn $above(front: __m512i, back: __m512i) -> $mask {
+                // SAFETY: the caller proves the feature set.
+                unsafe {
+                    let above = $compare::<_CMP_NLT_UQ>($floats(front), $floats(back));
+                    $unequal(above, front, back)
+                }
+            }
+
+            #[inline(always)]
+            unsafe fn $below(front: __m512i, back: __m512i) -> $mask {
+                // SAFETY: the caller proves the feature set.
+                unsafe { $above(back, front) }
+            }
+        )*};
+    }
+    quicks! {
+        f32_above f32_below __mmask16 _mm512_castsi512_ps _mm512_cmp_ps_mask _mm512_mask_cmpneq_epi32_mask;
+        f64_above f64_below __mmask8 _mm512_castsi512_pd _mm512_cmp_pd_mask _mm512_mask_cmpneq_epi64_mask;
     }
 
     /// `f32_keys` is [`Split::turn`](crate::split::Split::turn) for a register of `f32`.
@@ -1255,12 +1534,12 @@ mod rounds {
     use std::convert::identity;
 
     use super::avx512::{f32_keys, f64_keys};
-    use super::fetch;
-    use crate::Avx512;
+    use super::{faster_numbers, fetch};
     use crate::blocks::{AHEAD, WORDS_BY_4};
-    use crate::dropin::{LARGEST_GENERATED, Order, dispatch};
+    use crate::dropin::{LARGEST_GENERATED, Order, SortElement, dispatch};
     use crate::qsort::{BLOCK, HELD, MIN_BLOCK_REGISTERS, Part, Rounds, sort, vbmi2};
     use crate::split::Split;
+    use crate::{Avx512, N64};
 
     /// `split_step!` writes the function `step`, the split step of one element type: the keys
     /// that stand in the relation `KEPT` to `pivot` go to the front, the rest to the back, and
@@ -1276,16 +1555,20 @@ mod rounds {
         ($ty:ty, $value:ty, $lanes:literal $int:ident $mask:ident, |$one:ident| $bits:expr,
          $turn:ident $splat:ident $compare:ident $load:ident $compress:ident, $features:literal) => {
             #[target_feature(enable = $features)]
-            fn step<const PAIRS: bool, const KEPT: _MM_CMPINT_ENUM>(
+            fn step<const PAIRS: bool, const KEPT: _MM_CMPINT_ENUM, const TWO: bool>(
                 keys: &mut [$ty],
                 values: &mut [$value],
-                $one: $ty,
-            ) -> usize {
+                pivot: $ty,
+                other: $ty,
+            ) -> (usize, bool) {
+                let bits = |$one: $ty| $bits;
                 debug_assert!(
                     !PAIRS || values.len() == keys.len(),
                     "one value stands beside one key"
                 );
-                let pivot = $splat($bits);
+                let (pivot, other) = ($splat(bits(pivot)), $splat(bits(other)));
+                // With `TWO`, the lanes that held neither the pivot nor the other key.
+                let mut thirds: $mask = 0;
                 let nothing = _mm512_setzero_si512();
                 let whole = keys.len();
                 let base = keys.as_mut_ptr().cast::<$int>();
@@ -1305,8 +1588,13 @@ mod rounds {
                     let hold = |lanes: $mask,
                                 (moved, moved_values): (__m512i, __m512i),
                                 low: &mut usize,
-                                high: &mut usize| {
+                                high: &mut usize,
+                                thirds: &mut $mask| {
                         let kept = $compare::<KEPT>($turn(moved), pivot) & lanes;
+                        if TWO {
+                            let third = $compare::<_MM_CMPINT_NE>($turn(moved), pivot);
+                            *thirds |= third & $compare::<_MM_CMPINT_NE>($turn(moved), other) & lanes;
+                        }
                         let rest = !kept & lanes;
                         let to_front = kept.count_ones() as usize;
                         let to_back = rest.count_ones() as usize;
@@ -1329,8 +1617,8 @@ mod rounds {
                     let (mut low, mut high) = (0, whole);
                     let registers = whole / $lanes;
                     if registers == 0 {
-                        hold(part, part_read, &mut low, &mut high);
-                        return low;
+                        hold(part, part_read, &mut low, &mut high, &mut thirds);
+                        return (low, TWO && thirds == 0);
                     }
                     // The registers the step has read and not stored yet, from both ends of the
                     // region. The values that a key register carries stand at the matching place
@@ -1378,7 +1666,7 @@ mod rounds {
                                 fetch(values.wrapping_byte_offset(ahead).cast(), bytes);
                             }
                             block_round!(
-                                PAIRS KEPT, base value_base from pivot low high,
+                                PAIRS KEPT TWO, base value_base from pivot other thirds low high,
                                 $lanes $turn $compare $load $compress,
                                 0 key0 value0 kept0 count0, 1 key1 value1 kept1 count1,
                                 2 key2 value2 kept2 count2, 3 key3 value3 kept3 count3,
@@ -1401,14 +1689,14 @@ mod rounds {
                                 front += $lanes;
                                 front - $lanes
                             };
-                            hold(!0, read(!0, from), &mut low, &mut high);
+                            hold(!0, read(!0, from), &mut low, &mut high, &mut thirds);
                         }
                     }
                     for index in 0..count {
-                        hold(!0, (held[index], held_values[index]), &mut low, &mut high);
+                        hold(!0, (held[index], held_values[index]), &mut low, &mut high, &mut thirds);
                     }
-                    hold(part, part_read, &mut low, &mut high);
-                    low
+                    hold(part, part_read, &mut low, &mut high, &mut thirds);
+                    (low, TWO && thirds == 0)
                 }
             }
         };
@@ -1424,8 +1712,9 @@ mod rounds {
     /// memory and read the block back at each store, so the compiler loads every value from
     /// the array three times instead of once.
     macro_rules! block_round {
-        ($pairs:ident $relation:ident,
-         $base:ident $value_base:ident $from:ident $pivot:ident $low:ident $high:ident,
+        ($pairs:ident $relation:ident $two:ident,
+         $base:ident $value_base:ident $from:ident $pivot:ident $other:ident $thirds:ident
+         $low:ident $high:ident,
          $lanes:literal $turn:ident $compare:ident $load:ident $compress:ident,
          $($at:literal $key:ident $value:ident $kept:ident $count:ident),*) => {
             // A list of another length would leave values unread.
@@ -1439,6 +1728,10 @@ mod rounds {
             $(
                 let $kept = $compare::<$relation>($turn($key), $pivot);
                 let $count = $kept.count_ones() as usize;
+                if $two {
+                    let third = $compare::<_MM_CMPINT_NE>($turn($key), $pivot);
+                    $thirds |= third & $compare::<_MM_CMPINT_NE>($turn($key), $other);
+                }
             )*
             if $lanes == 8 && !$pairs {
                 // One shuffle brings the kept lanes of 8 to the front of the register and the
@@ -1492,7 +1785,7 @@ mod rounds {
     macro_rules! rounds {
         ($($ty:ident $value:ty, $lanes:literal $int:ident $mask:ident, |$one:ident| $bits:expr,
             $turn:ident $splat:ident $compare:ident $load:ident $compress:ident,
-            $dispatch:ident $stop:literal $listed:expr, $features:literal $supported:expr;)*) => {$(
+            $dispatch:ident $stop:literal $listed:expr, $features:literal $supported:expr $(, $numbers:ident)?;)*) => {$(
             // No listing finishes a longer part.
             const _: () = assert!($stop <= LARGEST_GENERATED);
 
@@ -1503,6 +1796,11 @@ mod rounds {
                 fn sort(token: Avx512, values: &mut [Self], order: Order) -> bool {
                     sort(token, values, order)
                 }
+
+                $(#[inline]
+                fn sort_numbers(token: Avx512, values: &mut [Self], order: Order) -> bool {
+                    $numbers(token, values, order)
+                })?
             }
 
             impl Part for $ty {
@@ -1527,19 +1825,60 @@ mod rounds {
                     unsafe {
                         match (order, keeps_equal) {
                             (Order::Ascending, false) => {
-                                step::<PAIRS, _MM_CMPINT_LT>(keys, values, pivot)
+                                step::<PAIRS, _MM_CMPINT_LT, false>(keys, values, pivot, pivot).0
                             }
                             (Order::Ascending, true) => {
-                                step::<PAIRS, _MM_CMPINT_LE>(keys, values, pivot)
+                                step::<PAIRS, _MM_CMPINT_LE, false>(keys, values, pivot, pivot).0
                             }
                             (Order::Descending, false) => {
-                                step::<PAIRS, _MM_CMPINT_NLE>(keys, values, pivot)
+                                step::<PAIRS, _MM_CMPINT_NLE, false>(keys, values, pivot, pivot).0
                             }
                             (Order::Descending, true) => {
-                                step::<PAIRS, _MM_CMPINT_NLT>(keys, values, pivot)
+                                step::<PAIRS, _MM_CMPINT_NLT, false>(keys, values, pivot, pivot).0
                             }
                         }
                     }
+                }
+
+                #[inline]
+                fn split_two<const PAIRS: bool>(
+                    _token: Avx512,
+                    keys: &mut [Self],
+                    values: &mut [Self::Value],
+                    pivot: Self,
+                    other: Self,
+                    order: Order,
+                ) -> (usize, bool) {
+                    split_step!($ty, $value, $lanes $int $mask, |$one| $bits,
+                                $turn $splat $compare $load $compress, $features);
+                    // SAFETY: as for `split`.
+                    unsafe {
+                        match order {
+                            Order::Ascending => {
+                                step::<PAIRS, _MM_CMPINT_LT, true>(keys, values, pivot, other)
+                            }
+                            Order::Descending => {
+                                step::<PAIRS, _MM_CMPINT_NLE, true>(keys, values, pivot, other)
+                            }
+                        }
+                    }
+                }
+
+                #[inline]
+                fn opens_with_two(_token: Avx512, keys: &[Self]) -> bool {
+                    #[target_feature(enable = $features)]
+                    fn read(keys: &[$ty; $lanes]) -> bool {
+                        let bits = |$one: $ty| $bits;
+                        // SAFETY: the load reads the keys of the array.
+                        let own = unsafe { $turn($load(!0, keys.as_ptr().cast())) };
+                        let other = $compare::<_MM_CMPINT_NE>(own, $splat(bits(keys[0])));
+                        let Some(second) = keys.get(other.trailing_zeros() as usize) else {
+                            return true;
+                        };
+                        $compare::<_MM_CMPINT_NE>(own, $splat(bits(*second))) & other == 0
+                    }
+                    // SAFETY: as for the split steps, which take the same features.
+                    keys.first_chunk().is_some_and(|keys| unsafe { read(keys) })
                 }
 
                 #[inline]
@@ -1608,7 +1947,26 @@ mod rounds {
             sort_i64 256 None, "avx512f,popcnt" true;
         f64 u64, 8 i64 __mmask8, |value| f64::turn(value.to_bits() as i64), f64_keys _mm512_set1_epi64
             _mm512_cmp_epi64_mask _mm512_maskz_loadu_epi64 _mm512_mask_compressstoreu_epi64,
-            sort_f64 256 Some(449), "avx512f,popcnt" true;
+            sort_f64 256 Some(449), "avx512f,popcnt" true, sort_as_numbers;
+        N64 (), 8 i64 __mmask8, |value| value.get().to_bits() as i64, identity _mm512_set1_epi64
+            compare_n64 _mm512_maskz_loadu_epi64 _mm512_mask_compressstoreu_epi64,
+            sort_n64 256 Some(449), "avx512f,popcnt" true;
+    }
+
+    /// `sort_as_numbers` is [`Rounds::sort_numbers`] of `f64`.
+    #[inline]
+    fn sort_as_numbers(token: Avx512, values: &mut [f64], order: Order) -> bool {
+        faster_numbers::<_, ()>(token, values).is_some_and(|numbers| {
+            numbers.len() > crate::qsort::LISTED && N64::sort_long(token, numbers, order)
+                || N64::sort_generated(token, numbers, order)
+        })
+    }
+
+    /// The numbers of the integer relations name the same relations of two numbers in `vcmppd`.
+    #[inline]
+    #[target_feature(enable = "avx512f")]
+    fn compare_n64<const KEPT: _MM_CMPINT_ENUM>(one: __m512i, other: __m512i) -> __mmask8 {
+        _mm512_cmp_pd_mask::<KEPT>(_mm512_castsi512_pd(one), _mm512_castsi512_pd(other))
     }
 
     // The two types of 8 bits have no split rounds: no compress instruction reaches a value of

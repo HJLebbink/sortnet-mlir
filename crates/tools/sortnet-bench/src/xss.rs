@@ -82,6 +82,7 @@ xss_element!(f64, xss_qsort_f64, false);
 impl XssElement for i8 {}
 impl XssElement for u8 {}
 impl XssElement for sortnet_mlir::BF16 {}
+impl XssElement for sortnet_mlir::N64 {}
 impl XssElement for sortnet_mlir::F16 {}
 
 /// `XssKeyValue` is a key type that x86-simd-sort sorts with a value beside each key, with the

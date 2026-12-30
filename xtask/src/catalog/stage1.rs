@@ -317,7 +317,7 @@ impl<'a> Stage1Shape<'a> {
         // padding, so one masked move covers the values of the array and the lanes
         // the network needs beyond the values. Every other element reads a vector of
         // `n` lanes.
-        let wide_move = form == Form::Multi && m > n && element.hardware().is_some();
+        let wide_move = form == Form::Multi && m > n && element.needs_power_of_two_lanes();
         Stage1Shape {
             function,
             variant,
@@ -776,6 +776,106 @@ impl<'a> Stage1Shape<'a> {
         )
     }
 
+    /// `write_whole` is [`Stage1Shape::write_masked`] in whole stores, for a slice of more than
+    /// `above` values. Each register in front of the last register goes out as the register
+    /// stands. The last store ends at the last value of the slice: one permute picks the lanes
+    /// of that store from the last two registers, or from the one register of a short function.
+    fn write_whole(&self, array: &Array<'_>) -> String {
+        let Array {
+            prefix,
+            stored,
+            memref,
+            sorted,
+            ..
+        } = array;
+        let (kind, bits) = stored.0.split_at(1);
+        let bits: u16 = bits
+            .parse()
+            .expect("the type of a value ends in the count of bits");
+        let lanes = families::MASKED_BITS / bits;
+        let (store, before) = families::whole_stores(bits, self.n);
+        let (from, to) = (stored.vector(self.width), stored.memref(self.n));
+        let (register, part) = (stored.vector(lanes), stored.vector(store));
+        let picks = format!("vector<{lanes}xi{bits}>");
+        let places: Vec<String> = (0..lanes).map(|place| place.to_string()).collect();
+        let mut text = String::new();
+        let slice = |name: &str, of: &str, first: u16, count: u16, ty: &str| {
+            format!(
+                "  %{prefix}{name} = vector.extract_strided_slice {of} {{offsets = [{first}], sizes = [{count}], \
+                 strides = [1]}} : {ty} to {}\n",
+                stored.vector(count)
+            )
+        };
+        // The whole stores in front of the last store.
+        for first in (0..before).step_by(store.into()) {
+            text += &slice(&format!("whole_{first}"), sorted, first, store, &from);
+            text += &format!(
+                "  %{prefix}at_{first} = arith.constant {first} : index\n  \
+                 vector.store %{prefix}whole_{first}, {memref}[%{prefix}at_{first}] : {to}, {part}\n"
+            );
+        }
+        // The register that ends with the last lanes of the vector, with any value behind the
+        // lanes.
+        let (last, count) = if self.n > lanes {
+            (before, self.n - before)
+        } else {
+            (0, self.n)
+        };
+        text += &slice("last_lanes", sorted, last, count, &from);
+        text += &format!(
+            "  %{prefix}behind = arith.constant dense<{}> : {register}\n  \
+             %{prefix}last_register = vector.insert_strided_slice %{prefix}last_lanes, %{prefix}behind \
+             {{offsets = [0], strides = [1]}} : {} into {register}\n  \
+             %{prefix}before = arith.constant {before} : index\n  \
+             %{prefix}skipped = arith.subi %length, %{prefix}before : index\n  \
+             %{prefix}skipped_lanes = arith.index_cast %{prefix}skipped : index to i{bits}\n  \
+             %{prefix}first_pick = vector.broadcast %{prefix}skipped_lanes : i{bits} to {picks}\n  \
+             %{prefix}places = arith.constant dense<[{}]> : {picks}\n  \
+             %{prefix}picks = arith.addi %{prefix}first_pick, %{prefix}places : {picks}\n",
+            stored.zero(),
+            stored.vector(count),
+            places.join(", "),
+        );
+        let float = kind == "f";
+        let picked = if self.n > lanes {
+            text += &slice("second_last", sorted, before - lanes, lanes, &from);
+            let name = match (bits, float) {
+                (8, _) => "qi",
+                (16, _) => "hi",
+                (32, false) => "d",
+                (32, true) => "ps",
+                (_, false) => "q",
+                (_, true) => "pd",
+            };
+            text += &format!(
+                "  %{prefix}tail = llvm.call_intrinsic \"llvm.x86.avx512.vpermi2var.{name}.512\"\
+                 (%{prefix}second_last, %{prefix}picks, %{prefix}last_register) : \
+                 ({register}, {picks}, {register}) -> {register}\n"
+            );
+            format!("%{prefix}tail")
+        } else {
+            let name = match (bits, float) {
+                (8, _) => "qi",
+                (16, _) => "hi",
+                (32, false) => "si",
+                (32, true) => "sf",
+                (_, false) => "di",
+                (_, true) => "df",
+            };
+            text += &format!(
+                "  %{prefix}tail = llvm.call_intrinsic \"llvm.x86.avx512.permvar.{name}.512\"\
+                 (%{prefix}last_register, %{prefix}picks) : ({register}, {picks}) -> {register}\n"
+            );
+            text += &slice("tail_lanes", &format!("%{prefix}tail"), 0, store, &register);
+            format!("%{prefix}tail_lanes")
+        };
+        text + &format!(
+            "  %{prefix}store = arith.constant {store} : index\n  \
+             %{prefix}tail_at = arith.subi %length, %{prefix}store : index\n  \
+             vector.store {picked}, {memref}[%{prefix}tail_at] : {to}, {part}\n"
+        )
+    }
+
     /// `store` returns the lines that write the sorted vector back to memory and
     /// close the function and the loop of the multi form.
     fn store(&self) -> String {
@@ -798,7 +898,10 @@ impl<'a> Stage1Shape<'a> {
                 let to = format!("%answers[%out_offset] : {}", self.stored.rows());
                 self.answer(&arrays[0], out, offset, &to)
             }
-            (Form::Pointer, None) => each(&|array| self.write_masked(array)),
+            (Form::Pointer, None) => each(&|array| match self.function.above() {
+                Some(_) => self.write_whole(array),
+                None => self.write_masked(array),
+            }),
             (Form::Aligned | Form::Multi, None) => match self.variant.tail(self.form, n) {
                 // A selection promises the kept positions alone. When the kept
                 // positions are the last of the array, the function moves the kept

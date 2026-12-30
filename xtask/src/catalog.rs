@@ -59,30 +59,40 @@ pub(crate) struct HardwareCompare {
     /// The feature that offers the minimum and the maximum of the type, as
     /// `llc` and the processor feature bits name the feature. The `llc` flags
     /// of a feature set must turn the feature on, and the capability token of
-    /// the feature set must test for the feature.
-    pub(crate) feature: &'static str,
+    /// the feature set must test for the feature. `None` names a type whose minimum and
+    /// maximum every feature set offers that sorts the ten plain types.
+    pub(crate) feature: Option<&'static str>,
     /// The bits of positive infinity of the type, as an unsigned integer of the
     /// width of the type. The padding of a padded or a masked array is the
     /// value that sorts last: `+inf` for an ascending sort, and `-inf` for a
     /// descending sort, where `-inf` is `+inf` with the sign bit set. The two
     /// 16-bit formats share a width and differ in the exponent field, so the
     /// bits are a fact per type and not a formula.
-    pub(crate) infinity: u16,
+    pub(crate) infinity: u64,
 }
 
 /// `vminph` and `vmaxph`: the hardware minimum and maximum of `f16`. The
 /// feature set `avx512fp16` offers the two instructions, and `llvm-mca` models
 /// the pair on Sapphire Rapids.
 static F16_COMPARE: HardwareCompare = HardwareCompare {
-    feature: "avx512fp16",
+    feature: Some("avx512fp16"),
     infinity: 0x7C00,
 };
 
 /// `vminbf16` and `vmaxbf16`: the hardware minimum and maximum of `bf16`. The
 /// two instructions need AVX10.2, which no processor that the project runs has.
 static BF16_COMPARE: HardwareCompare = HardwareCompare {
-    feature: "avx10.2",
+    feature: Some("avx10.2"),
     infinity: 0x7F80,
+};
+
+/// The hardware minimum and maximum of `f64`, such as `vminpd` and `vmaxpd`, for the values of
+/// the type `N64`: an `f64` that is no NaN and not `-0.0`. The hardware instructions order such
+/// values as `total_cmp` does. A 64-bit integer minimum takes a compare and a select below
+/// AVX-512, so the integer keys of design decision D3 take more time.
+static N64_COMPARE: HardwareCompare = HardwareCompare {
+    feature: None,
+    infinity: 0x7FF0_0000_0000_0000,
 };
 
 /// The element types of the sort functions.
@@ -105,11 +115,12 @@ pub(crate) enum Element {
     BF16,
     F32,
     F64,
+    N64,
 }
 
 impl Element {
     /// `ALL` holds every element type that the project knows.
-    pub(crate) const ALL: [Element; 12] = [
+    pub(crate) const ALL: [Element; 13] = [
         Element::I8,
         Element::I16,
         Element::I32,
@@ -122,6 +133,7 @@ impl Element {
         Element::BF16,
         Element::F32,
         Element::F64,
+        Element::N64,
     ];
 
     /// `hardware` returns what the hardware offers an element type that has a
@@ -137,6 +149,7 @@ impl Element {
         match self {
             Element::F16 => Some(&F16_COMPARE),
             Element::BF16 => Some(&BF16_COMPARE),
+            Element::N64 => Some(&N64_COMPARE),
             // The ten types without a hardware compare follow a rule per type
             // group: an integer compares as the signedness of the integer says,
             // and a plain float compares through the integer keys of design
@@ -182,6 +195,7 @@ impl Element {
             Element::BF16 => "bf16",
             Element::F32 => "f32",
             Element::F64 => "f64",
+            Element::N64 => "n64",
         }
     }
 
@@ -195,6 +209,7 @@ impl Element {
         match self {
             Element::F16 => "F16",
             Element::BF16 => "BF16",
+            Element::N64 => "N64",
             Element::I8
             | Element::I16
             | Element::I32
@@ -213,13 +228,13 @@ impl Element {
             Element::I8 | Element::U8 => 8,
             Element::I16 | Element::U16 | Element::F16 | Element::BF16 => 16,
             Element::I32 | Element::U32 | Element::F32 => 32,
-            Element::I64 | Element::U64 | Element::F64 => 64,
+            Element::I64 | Element::U64 | Element::F64 | Element::N64 => 64,
         }
     }
 
     pub(crate) fn is_float(self) -> bool {
         match self {
-            Element::F16 | Element::BF16 | Element::F32 | Element::F64 => true,
+            Element::F16 | Element::BF16 | Element::F32 | Element::F64 | Element::N64 => true,
             Element::I8
             | Element::I16
             | Element::I32
@@ -244,7 +259,8 @@ impl Element {
             | Element::F16
             | Element::BF16
             | Element::F32
-            | Element::F64 => false,
+            | Element::F64
+            | Element::N64 => false,
         }
     }
 
@@ -294,17 +310,21 @@ impl Element {
         }
     }
 
+    /// `infinity_bits` returns `infinity`, with the sign bit set for a descending sort.
+    fn infinity_bits(self, infinity: u64, order: Order) -> u64 {
+        match order {
+            Order::Ascending => infinity,
+            Order::Descending => infinity | 1 << (self.bits() - 1),
+        }
+    }
+
     /// `inf_literal` writes the MLIR literal of the float whose bits are
     /// `infinity`, with the sign bit set for a descending sort, which is the
     /// value that sorts last. A float literal takes the bits of the float in
     /// hex, of as many digits as the type has bits divided by four, because
     /// infinity has no decimal form that a literal holds exactly.
-    fn inf_literal(self, infinity: u16, order: Order) -> String {
-        let sign = 1_u16 << (self.bits() - 1);
-        let bits = match order {
-            Order::Ascending => infinity,
-            Order::Descending => infinity | sign,
-        };
+    fn inf_literal(self, infinity: u64, order: Order) -> String {
+        let bits = self.infinity_bits(infinity, order);
         format!("0x{:0width$X}", bits, width = (self.bits() / 4) as usize)
     }
 
@@ -317,7 +337,7 @@ impl Element {
             Element::BF16 => "bf16",
             Element::F16 => "f16",
             Element::F32 => "f32",
-            Element::F64 => "f64",
+            Element::F64 | Element::N64 => "f64",
             Element::I8 | Element::U8 => "i8",
             Element::I16 | Element::U16 => "i16",
             Element::I32 | Element::U32 => "i32",
@@ -339,6 +359,7 @@ impl Element {
             Element::BF16 | Element::F16 => true,
             Element::F32
             | Element::F64
+            | Element::N64
             | Element::I8
             | Element::U8
             | Element::I16
@@ -382,6 +403,9 @@ impl Element {
     /// domain, before the mapping of design decision D3 turns the value into the
     /// key of the value, so the padding has to be the bits and not the key.
     pub(crate) fn last_bits(self, order: Order) -> i128 {
+        if let Some(hardware) = self.hardware() {
+            return self.infinity_bits(hardware.infinity, order).into();
+        }
         // The mapping of design decision D3 undoes a pass of the mapping: the
         // mapping flips the bits below the sign when the sign is set, so applying
         // the mapping twice returns the bits that the mapping started from.
@@ -948,6 +972,11 @@ pub(crate) struct Function {
     /// The count of the values that the parts form reads from the slice of a caller, and
     /// `None` for a function without that form (`front_of` of `catalog::families`).
     front: Option<u16>,
+    /// The count of values that a slice of the pointer form exceeds, for a function whose pointer
+    /// form ends with a whole store (`masked_above` of `catalog::families`). `None` for a pointer
+    /// form that writes under the mask of the read and takes every length up to the length of the
+    /// function.
+    above: Option<u16>,
     /// The candidate networks of each of [`Function::feature_sets`], in that order.
     /// The first candidate of a feature set is the network of the rule of design
     /// decision D1. The ascending and the descending function of one length and
@@ -1001,6 +1030,7 @@ impl Function {
             extra_forms,
             feature_sets,
             front: None,
+            above: None,
             candidates,
             own_forms: None,
         }
@@ -1191,6 +1221,12 @@ impl Function {
     /// for a function without that form.
     pub(crate) fn front(&self) -> Option<(u16, u16)> {
         self.front.map(|front| (front, self.length() - front))
+    }
+
+    /// `above` returns the count of values that a slice of the pointer form exceeds, or `None`
+    /// where the pointer form takes every length up to the length of the function.
+    pub(crate) fn above(&self) -> Option<u16> {
+        self.above
     }
 
     /// `forms` returns every form the run writes for the function at `feature_set`,

@@ -422,7 +422,7 @@ fn the_drop_in_form_is_a_public_module_of_the_feature_set_that_has_a_mask() {
                     feature_set.token
                 ),
                 &format!("unsafe {{ {link}(values.as_mut_ptr(), values.len()) }}"),
-                "// SAFETY: the mask of the length",
+                "// SAFETY: the check above keeps the slice",
             ],
         );
     }

@@ -5,6 +5,19 @@
 use super::*;
 
 impl Function {
+    /// `whole_store` returns the sentence about the end of a pointer form that writes whole
+    /// registers ([`Function::above`]), and nothing for a pointer form that writes under the
+    /// mask of the read.
+    fn whole_store(&self) -> String {
+        self.above().map_or(String::new(), |above| {
+            format!(
+                " The slice holds more than {above} values, and the last store writes a whole \
+                 register that ends at the last value: the first load behind the slice would wait \
+                 for a masked store."
+            )
+        })
+    }
+
     /// `packed_banner` returns the comments that open the stage-1 file of one
     /// stable key-value function, which say what the function promises, how the pack
     /// holds that promise, how the values reach the positions the pack carries, and
@@ -269,7 +282,8 @@ impl Function {
                  {order} order, with {phrase}, and moves the values of type {carried} that \
                  stood beside those keys in the array beside them. The mask of the first \
                  `length` lanes moves only what the caller owns of either array, so a pair \
-                 of slices needs no copy into an aligned array (design decisions D4 and D21)."
+                 of slices needs no copy into an aligned array (design decisions D4 and D21).{}",
+                self.whole_store()
             ),
             Form::Multi => {
                 format!(
@@ -339,7 +353,8 @@ impl Function {
                 "Sorts the values of a slice of at most {n} of type {name} in place, in {order} \
                  order, with {phrase}. The mask of the first `length` lanes moves only what the \
                  slice owns, so the values need no copy into an aligned array (design decisions D4 \
-                 and D21)."
+                 and D21).{}",
+                self.whole_store()
             ),
             Form::Multi => format!(
                 "Sorts `count` arrays of {n} values of type {name} in place, one after another, \

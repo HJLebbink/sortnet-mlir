@@ -150,8 +150,9 @@ pub(crate) fn kvs_functions_rs(functions: &[Function]) -> String {
 }
 
 /// `kv_form_functions_rs` returns the list of the key-value sorts that have the two extra
-/// forms: the pointer method and the three multi methods. Both forms stand at the one feature
-/// set with the masked move, so a line names no feature set
+/// forms: the pointer method and the three multi methods. The number behind the length is the
+/// shortest count of pairs that the pointer method takes ([`Function::above`]). Both forms stand
+/// at the one feature set with the masked move, so a line names no feature set
 /// (`crates/sort-functions/sortnet-mlir/tests/kv_forms.rs`, design decisions D17, D18 and
 /// D21).
 pub(crate) fn kv_form_functions_rs(functions: &[Function]) -> String {
@@ -163,10 +164,11 @@ pub(crate) fn kv_form_functions_rs(functions: &[Function]) -> String {
         })
         .map(|function| {
             format!(
-                "{}, {}, {}, {}",
+                "{}, {}, {}, {}, {}",
                 function.form_method(Form::Pointer),
                 function.multi_methods().join(", "),
                 shape(function),
+                function.above().map_or(0, |above| above + 1),
                 function.order.variant(),
             )
         });

@@ -2,24 +2,24 @@
 //! decision D21). Rust's sort reads such a slice once and is done, so a sort without the check
 //! takes more time than Rust's sort on every slice in order.
 //!
-//! The first values answer for a random slice, without a jump between the compares: the first 17
-//! values with AVX-512 (the `neighbors` module), and the first five values below AVX-512, without a
-//! call. Only one random slice in 60 passes the compares of five values, so a processor predicts
-//! the one jump. A slice that is nearly in order often passes five values, but seldom 17. Below
-//! AVX-512 the compares of 17 values cost a random slice up to 27 % more time. A slice that passes
-//! is read in the registers of the best CPU feature set.
-
-use std::ops::RangeInclusive;
+//! The first 17 values answer for a random slice, with one jump for all compares. A random slice
+//! and a slice that is nearly in order both fail there, so the processor predicts the jump. A jump
+//! behind five values lets every second slice pass that is nearly in order, and a wrong guess of
+//! the processor takes more time than the other compares. The registers of the best CPU feature
+//! set hold the compares: the `neighbors` module for AVX-512, and the `raw` module for the other
+//! feature sets.
+//!
+//! The rounds of the `split` module read each part with [`rises`], which stops at the first five
+//! keys on almost every part.
 
 use crate::dropin::Order;
 #[cfg(sortnet_asm_x86)]
-use crate::neighbors::Neighbors;
+pub(crate) use crate::neighbors::Neighbors;
 use crate::padded::{Cpu, First, Second, cpu};
-#[cfg(target_arch = "x86_64")]
-use crate::raw::on_feature;
-use crate::raw::{either, keys_of};
+use crate::raw::{Compared, either, keys_of, on_feature};
+use crate::split::Split;
 #[cfg(not(sortnet_asm_x86))]
-use crate::split::Split as Neighbors;
+pub(crate) use crate::split::Split as Neighbors;
 
 /// The neighbors that [`stands`] compares in registers before a jump, in a slice of at most
 /// [`SHORT`] values and in a longer slice.
@@ -27,90 +27,80 @@ pub(crate) const NEIGHBORS: usize = 8;
 const MANY_NEIGHBORS: usize = 32;
 const SHORT: usize = 64;
 
-/// The most bytes of values alone that get no check below AVX-512. The generated functions sort so
-/// few bytes in less time than two wrong guesses of the processor take, and a slice that is nearly
-/// in order costs the guesses. Pairs take more time, so more than [`NEIGHBORS`] pairs get the
-/// check.
-const UNCHECKED_BYTES: usize = 128;
+/// The longest slice that Rust's sort inserts value by value. Such an insertion takes more time
+/// than a generated function on a slice in reverse order.
+const INSERTED: usize = 20;
 
-/// The bytes of values alone that get the check with AVX-512, besides more than
-/// [`UNCHECKED_BYTES`]: more than one register and less than two. A slice that is nearly in order
-/// costs no wrong guess there. The generated functions sort one or two full registers in 6 to 17 ns
-/// on an Intel Core i9-11900K, and the check would cost such a slice in random order up to 6 ns.
-#[cfg(sortnet_asm_x86)]
-const CHECKED_BYTES: RangeInclusive<usize> = 65..=127;
-
-/// The bytes of values alone that get the check on Arm, besides more than [`UNCHECKED_BYTES`]: from
-/// one register of `u64` or two of `u32` up to [`UNCHECKED_BYTES`]. Rust's sort reads the input
-/// before the sort splits the input, so a slice of the lengths that already stands in order takes
-/// Rust's sort 5 ns, where the listing takes 8 to 14 ns. A slice in random order pays up to 1.1 ns
-/// more for the failed check, on a Cortex-X925.
-#[cfg(not(sortnet_asm_x86))]
-const CHECKED_BYTES: RangeInclusive<usize> = 64..=128;
-
-/// `settle` returns whether `values` stood in order or in reverse order. The function then has
-/// put the values in `order` and has moved the elements of `carried` with the values. The
-/// shortest slices get no check ([`checked`]).
+/// `settle` returns whether `values`, more than [`NEIGHBORS`], stood in order or in reverse
+/// order. The function then has put the values in `order` and has moved the elements of `carried`
+/// with the values. `cpu` proves the feature set of the compares. A short slice of values alone
+/// that stands against `order` may stay with the sort, which takes less time than Rust's sort
+/// there.
 #[inline(always)]
-pub(crate) fn settle<T: Neighbors, V>(values: &mut [T], carried: &mut [V], order: Order) -> bool {
-    checked::<T, V>(values.len()) && settle_checked(values, carried, order)
-}
-
-/// `settle_checked` is [`settle`] for a slice that gets the check. The function stands alone,
-/// because the registers of the check cost the sort of 3 to 8 pairs up to 7 % more time when the
-/// compiler builds the check into the function of a caller.
-#[inline(never)]
-fn settle_checked<T: Neighbors, V>(values: &mut [T], carried: &mut [V], order: Order) -> bool {
+pub(crate) fn settle<Cpu: Looks<T>, T: Neighbors, V>(
+    cpu: Cpu,
+    values: &mut [T],
+    carried: &mut [V],
+    order: Order,
+) -> bool {
     let keys = keys_of(values);
-    let Some(stood) = order_of::<T>(keys) else {
+    let both = size_of::<V>() > 0 || keys.len() > INSERTED;
+    let Some(stood) = cpu.look(keys, order, both) else {
         return false;
     };
     if stood != order {
-        keys.reverse();
-        carried.reverse();
+        reverse(keys, carried);
     }
     true
 }
 
-/// `order_of` returns the order in which `keys`, the keys of elements of `T`, stand.
-#[inline(always)]
-fn order_of<T: Neighbors>(keys: &[T::Key]) -> Option<Order> {
-    #[cfg(sortnet_asm_x86)]
-    if let Some(token) = crate::dropin::avx512() {
-        return on_feature(token, crate::neighbors::order_of::<T>, token, keys);
-    }
-    let rising = |front: T::Key, back: T::Key| T::turn(front) <= T::turn(back);
-    let falling = |front: T::Key, back: T::Key| T::turn(front) >= T::turn(back);
-    if !either(opens(keys, rising), opens(keys, falling)) {
-        None
-    } else if stands_in_registers(keys, rising) {
-        Some(Order::Ascending)
-    } else if stands_in_registers(keys, falling) {
-        Some(Order::Descending)
-    } else {
-        None
-    }
+/// `reverse` turns the two slices round. The function stands alone, so a sort of other values does
+/// not save the registers of the two loops.
+#[inline(never)]
+fn reverse<K, V>(keys: &mut [K], carried: &mut [V]) {
+    keys.reverse();
+    carried.reverse();
 }
 
-/// `has_window` returns whether the processor runs the functions that [`CHECKED_BYTES`] was
-/// measured with.
-#[inline(always)]
-fn has_window() -> bool {
-    #[cfg(sortnet_asm_x86)]
-    return crate::dropin::avx512().is_some();
-    #[cfg(not(sortnet_asm_x86))]
-    true
+/// `Looks` is the token of a feature set whose registers compare the neighbors of `T`.
+pub(crate) trait Looks<T: Split>: Copy {
+    /// `look` returns the order in which `keys` stand. Without `both`, the look asks for `order`
+    /// alone. A slice of floats in order may give nothing where the first 17 floats hold a NaN, or
+    /// `-0.0` beside `0.0`.
+    fn look(self, keys: &[T::Key], order: Order, both: bool) -> Option<Order>;
 }
 
-/// `checked` returns whether a slice of `length` values of `T`, each with a value of `V` beside
-/// the element, gets the check.
-#[inline(always)]
-fn checked<T, V>(length: usize) -> bool {
-    let bytes = length * size_of::<T>();
-    length > NEIGHBORS
-        && (size_of::<V>() > 0
-            || bytes > UNCHECKED_BYTES
-            || CHECKED_BYTES.contains(&bytes) && has_window())
+/// `looks!` writes [`Looks`] for the feature sets below AVX-512, in a function with the
+/// instructions of the feature set.
+macro_rules! looks {
+    ($($cpu:ty, $feature:literal;)*) => {$(
+        impl<T: Compared<$cpu>> Looks<T> for $cpu {
+            #[inline(always)]
+            fn look(self, keys: &[T::Key], order: Order, both: bool) -> Option<Order> {
+                #[inline]
+                #[target_feature(enable = $feature)]
+                fn look<T: Compared<$cpu>>(
+                    keys: &[T::Key],
+                    (cpu, order, both): ($cpu, Order, bool),
+                ) -> Option<Order> {
+                    T::look(cpu, keys, order, both)
+                }
+                on_feature(self, look::<T>, keys, (self, order, both))
+            }
+        }
+    )*};
+}
+#[cfg(target_arch = "x86_64")]
+looks! { First, "avx2"; Second, "sse4.2"; }
+#[cfg(target_arch = "aarch64")]
+looks! { First, "neon"; Second, "neon"; }
+
+#[cfg(sortnet_asm_x86)]
+impl<T: Neighbors> Looks<T> for crate::Avx512 {
+    #[inline(always)]
+    fn look(self, keys: &[T::Key], _: Order, _: bool) -> Option<Order> {
+        on_feature(self, crate::neighbors::order_of::<T>, self, keys)
+    }
 }
 
 /// `rises` returns whether `keys` stands in ascending order.
@@ -232,54 +222,76 @@ mod tests {
     use sortnet_testkit::timing::SEED;
     use sortnet_testkit::{Element, Rng, agree, expected};
 
-    use super::{Neighbors, Reads, checked, settle};
+    use super::{INSERTED, Looks, NEIGHBORS, Neighbors, Reads, settle};
     use crate::dropin::Order;
     use crate::padded::{First, Second};
 
     /// The longest slice of a check: more than two steps of the longer step.
     const LONGEST: usize = 100;
+    /// The values in front of the first jump.
+    const OPENING: usize = 17;
+    const ORDERS: [Order; 2] = [Order::Ascending, Order::Descending];
 
     /// `check` gives [`settle`] every length at both edges of a room between reserved pages, so
-    /// an access outside the slice stops the run: values in order, in reverse order, and with one
-    /// pair of neighbors changed at every place. The value beside a key is the place of the key.
-    fn check<T: Element + Neighbors>() {
+    /// an access outside the slice stops the run: values in order, in reverse order, and with
+    /// one pair of neighbors changed at every place. `V` is the value beside a key, which is
+    /// the place of the key, or `()`.
+    fn check<Cpu: Looks<T>, T: Element + Neighbors + PartialOrd, V: Copy>(
+        cpu: Cpu,
+        name: fn(usize) -> V,
+        place: fn(V) -> Option<usize>,
+    ) {
         let mut rng = Rng::new(SEED);
         for edge in [Edge::Start, Edge::End] {
             let mut pages = Pages::reserve_beside::<T>(LONGEST, edge);
-            for length in 0..=LONGEST {
+            for length in NEIGHBORS + 1..=LONGEST {
                 let drawn: Vec<T> = (0..length).map(|_| T::random(&mut rng)).collect();
                 let ascending = expected(&drawn, Order::Ascending);
                 for changed in 0..=length {
-                    for (order, reversed) in [
-                        (Order::Ascending, false),
-                        (Order::Ascending, true),
-                        (Order::Descending, false),
-                        (Order::Descending, true),
-                    ] {
+                    for (order, stands) in ORDERS
+                        .into_iter()
+                        .flat_map(|one| ORDERS.map(|other| (one, other)))
+                    {
                         let mut input = ascending.clone();
                         if changed + 1 < length {
                             input.swap(changed, changed + 1);
                         }
-                        if reversed {
+                        if stands == Order::Descending {
                             input.reverse();
                         }
                         let values = pages.slice_at::<T>(length, edge);
                         values.copy_from_slice(&input);
-                        let mut places: Vec<usize> = (0..length).collect();
-                        let settled = settle(values, &mut places, order);
-                        let stood = [Order::Ascending, Order::Descending]
-                            .iter()
-                            .any(|&order| agree(&input, &expected(&input, order)));
+                        let mut places: Vec<V> = (0..length).map(name).collect();
+                        let settled = settle(cpu, values, &mut places, order);
                         let what = std::any::type_name::<T>();
                         let what = format!("{length} values of {what}, {changed} changed");
-                        assert_eq!(settled, stood && checked::<T, usize>(length), "{what}");
+                        let stood = |order| agree(&input, &expected(&input, order));
+                        // A slice in reverse order may stay with the sort where the sort takes
+                        // no more time, and so may floats that open with a NaN or with zeros of
+                        // both signs.
+                        let both = size_of::<V>() > 0 || length > INSERTED;
+                        let opening = &input[..length.min(OPENING)];
+                        let plain = opening.windows(2).all(|pair| {
+                            (pair[0].partial_cmp(&pair[1]))
+                                .is_some_and(|order| order.is_ne() || T::same(pair[0], pair[1]))
+                        });
+                        if plain && (both || stood(order)) {
+                            assert_eq!(settled, ORDERS.into_iter().any(stood), "{what}");
+                        }
+                        assert!(!settled || ORDERS.into_iter().any(stood), "{what}");
                         let wanted = if settled {
                             expected(&input, order)
                         } else {
                             input.clone()
                         };
-                        let kept: Vec<T> = places.iter().map(|&place| input[place]).collect();
-                        assert!(agree(values, &wanted) && agree(&kept, &wanted), "{what}");
+                        assert!(agree(values, &wanted), "{what}");
+                        let kept = places.iter().zip(&wanted);
+                        let kept =
+                            kept.filter_map(|(&at, &value)| Some((input[place(at)?], value)));
+                        assert!(
+                            kept.into_iter().all(|(one, other)| T::same(one, other)),
+                            "{what}"
+                        );
                     }
                 }
             }
@@ -288,11 +300,59 @@ mod tests {
 
     #[test]
     fn a_slice_in_order_or_in_reverse_order_is_settled_and_no_other_slice() {
-        macro_rules! every_type { ($($ty:ty)*) => { $(check::<$ty>();)* }; }
-        every_type!(u8 i8 u16 i16 u32 i32 u64 i64 f32 f64);
+        fn every_type<Cpu>(cpu: Option<Cpu>)
+        where
+            Cpu: Looks<u8> + Looks<i8> + Looks<u16> + Looks<i16> + Looks<u32> + Looks<i32>,
+            Cpu: Looks<u64> + Looks<i64> + Looks<f32> + Looks<f64> + Looks<crate::N64>,
+        {
+            let Some(cpu) = cpu else { return };
+            macro_rules! every { ($($ty:ty)*) => { $(
+                check::<Cpu, $ty, usize>(cpu, |place| place, Some);
+                check::<Cpu, $ty, ()>(cpu, |_| (), |()| None);
+            )* }; }
+            every!(u8 i8 u16 i16 u32 i32 u64 i64 f32 f64);
+            every!(crate::N64);
+        }
+        #[cfg(sortnet_asm_x86)]
+        every_type(crate::Avx512::detect());
+        every_type(First::detect());
+        every_type(Second::detect());
     }
 
-    /// The processor of a test runs one feature set in [`settle`], so every token runs here.
+    /// A NaN at the end, and zeros of both signs behind the first values, stand in the order of
+    /// `total_cmp`, so a long slice in order stays with one read.
+    #[test]
+    fn a_nan_or_a_zero_behind_the_first_floats_leaves_a_slice_in_order_settled() {
+        fn check<Cpu: Looks<f32> + Looks<f64>>(cpu: Option<Cpu>) {
+            let Some(cpu) = cpu else { return };
+            macro_rules! floats { ($($ty:ident)*) => { $(
+                for length in OPENING + 3..=LONGEST {
+                    for zero in OPENING..length - 2 {
+                        let below = |place: usize| place as $ty - zero as $ty;
+                        let mut values: Vec<$ty> = (0..length).map(below).collect();
+                        (values[zero], values[zero + 1]) = (-0.0, 0.0);
+                        values[length - 1] = $ty::NAN;
+                        for order in ORDERS {
+                            let mut input = values.clone();
+                            if order == Order::Descending {
+                                input.iter_mut().for_each(|value| *value = -*value);
+                            }
+                            assert!(agree(&input, &expected(&input, order)));
+                            let settled = settle::<_, _, ()>(cpu, &mut input, &mut [], order);
+                            assert!(settled, "{length} floats, {zero} below zero");
+                        }
+                    }
+                }
+            )* }; }
+            floats!(f32 f64);
+        }
+        #[cfg(sortnet_asm_x86)]
+        check(crate::Avx512::detect());
+        check(First::detect());
+        check(Second::detect());
+    }
+
+    /// The processor of a test runs one feature set in the rounds, so every token runs here.
     #[test]
     fn every_feature_set_sees_a_wrong_neighbor_at_every_place() {
         fn check(cpu: Option<impl Reads + Copy>) {

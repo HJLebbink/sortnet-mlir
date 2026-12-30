@@ -17,9 +17,11 @@ use std::mem::size_of;
 use std::ops::RangeInclusive;
 use std::sync::OnceLock;
 
+use crate::N64;
 use crate::blocks::Splits;
 use crate::dropin::Order;
-use crate::raw::{Parts, on_feature, sort_in_array};
+use crate::order::{self, Looks, Neighbors};
+use crate::raw::{Numbers, Parts, keys_of, on_feature, sort_in_array, units};
 use crate::short;
 use crate::split::{self, Split};
 
@@ -140,7 +142,7 @@ macro_rules! padded_sorts {
         if $values.len() == $size {
             $cpu.$sort(whole($values));
         } else if $size <= 2 * short::LONGEST && $values.len() <= short::LONGEST {
-            short::sort($values, &mut [(); short::LONGEST], $order);
+            short::sort($values, units(short::LONGEST), $order);
         } else {
             on_feature($cpu, sort_parts, $cpu, $values)
         }
@@ -180,25 +182,27 @@ pub(crate) use {crate::Neon as Second, crate::Sve2 as First};
 // The lengths come from timings of random values against Rust's sort, on an Intel Core
 // i9-11900K and on an Arm Cortex-X925. A row starts at the shortest length that takes less time
 // than the `short` module. A row with `Some` names the parts that sort long slices in the least
-// time.
-// One function of 256 values of 32 bits takes more time than two functions of 128 values and a
-// split, because the registers of a processor do not hold 256 values. A row with `None` leaves a
-// longer slice to the counting sort, or to Rust's sort, which takes less time on 64-bit integers
-// in near order than the splits of SSE4.2.
+// time. A row with `None` leaves a longer slice to the counting sort.
+// On the Cortex-X925, one function of 256 values of 32 bits takes more time than two functions of
+// 128 values and a split. On the i9-11900K, the function of 256 values takes less time. A slice of
+// few distinct values pays for the longer parts, because a function does the whole work on every
+// input: 2,000 values drawn from 16 values take a quarter more time with AVX2 than in parts of 128
+// values, and still less time than Rust's sort.
 #[cfg(target_arch = "x86_64")]
 padded_lengths! {
     // AVX2, SSE4.2
     PaddedLengths;
     u8 9..=512 => None, 9..=512 => None;
     i8 9..=512 => None, 9..=512 => None;
-    u16 9..=512 => Some(512), 9..=128 => Some(128);
-    i16 9..=512 => Some(512), 9..=128 => Some(128);
-    u32 9..=256 => Some(128), 9..=64 => Some(64);
-    i32 9..=256 => Some(128), 9..=64 => Some(64);
-    u64 9..=64 => Some(64), 9..=64 => None;
-    i64 9..=64 => Some(64), 9..=64 => None;
-    f32 8..=256 => Some(128), 9..=64 => Some(64);
+    u16 9..=512 => Some(512), 9..=512 => Some(512);
+    i16 9..=512 => Some(512), 9..=512 => Some(512);
+    u32 9..=256 => Some(256), 9..=256 => Some(256);
+    i32 9..=256 => Some(256), 9..=256 => Some(256);
+    u64 9..=64 => Some(64), 9..=64 => Some(64);
+    i64 9..=64 => Some(64), 9..=64 => Some(64);
+    f32 8..=256 => Some(256), 9..=256 => Some(256);
     f64 9..=64 => Some(64), 9..=64 => Some(64);
+    N64 9..=64 => Some(64), 9..=64 => Some(64);
 }
 #[cfg(target_arch = "aarch64")]
 padded_lengths! {
@@ -214,6 +218,7 @@ padded_lengths! {
     i64 9..=64 => Some(64), 9..=64 => Some(64);
     f32 9..=256 => Some(128), 9..=256 => Some(128);
     f64 9..=64 => Some(64), 9..=64 => Some(64);
+    N64 9..=64 => Some(64), 9..=64 => Some(64);
 }
 
 /// The sorts of [`First`].
@@ -245,7 +250,7 @@ pub(crate) enum Cpu {
 ///
 /// Inline on Arm, because the callers that read the value stand in the check of the order and
 /// in the sorts of the `pairs` module, where the call of the function costs a sort of few values.
-#[cfg_attr(not(sortnet_asm_x86), inline)]
+#[inline]
 pub(crate) fn cpu() -> Option<Cpu> {
     static CPU: OnceLock<Option<Cpu>> = OnceLock::new();
     *CPU.get_or_init(|| {
@@ -260,29 +265,71 @@ pub(crate) fn cpu() -> Option<Cpu> {
 /// another sort, and every length on a processor without the two feature sets.
 pub(crate) fn sort<T>(values: &mut [T], order: Order) -> bool
 where
+    T: Neighbors,
+    First: Looks<T>,
+    Second: Looks<T>,
     T: PaddedLengths<First> + PaddedSort<First> + PaddedLengths<Second> + PaddedSort<Second>,
-    T: Split<Key: PaddedSort<First> + PaddedSort<Second>>,
-    First: Splits<T::Key>,
-    Second: Splits<T::Key>,
+    T: Split<
+            Key: PaddedSort<First> + PaddedSort<Second>,
+            Number: PaddedSort<First> + PaddedSort<Second>,
+        >,
+    First: Splits<T::Key> + Splits<T::Number>,
+    Second: Splits<T::Key> + Splits<T::Number>,
 {
     match cpu() {
-        Some(Cpu::First(cpu)) => sort_on(cpu, values, order),
-        Some(Cpu::Second(cpu)) => sort_on(cpu, values, order),
+        Some(Cpu::First(cpu)) => on_feature(cpu, sort_first, values, (cpu, order)),
+        Some(Cpu::Second(cpu)) => on_feature(cpu, sort_second, values, (cpu, order)),
         None => false,
     }
 }
 
+/// `routes!` writes the route of each feature set: the check of the order, and [`sort_on`]. The
+/// check is built into the function, so a slice that stands in order costs one call.
+macro_rules! routes {
+    ($($cpu:ident $name:ident $feature:literal;)*) => {$(
+        #[target_feature(enable = $feature)]
+        fn $name<T>(values: &mut [T], (cpu, order): ($cpu, Order)) -> bool
+        where
+            T: Neighbors + PaddedLengths<$cpu> + PaddedSort<$cpu>,
+            T: Split<Key: PaddedSort<$cpu>, Number: PaddedSort<$cpu>>,
+            $cpu: Splits<T::Key> + Splits<T::Number> + Looks<T> + Numbers,
+        {
+            if order::settle::<_, _, ()>(cpu, values, &mut [], order) {
+                return true;
+            }
+            let (longest, parts) = (*T::LENGTHS.end(), T::PARTS);
+            if let Some(numbers) = T::numbers::<_, ()>(cpu, values)
+                && let Some(part) = parts
+            {
+                if numbers.len() > longest || split::splits_two::<$cpu, T::Number, ()>(numbers) {
+                    split::sort_numbers(cpu, numbers, order, part);
+                    return true;
+                }
+                return PaddedSort::sort(cpu, numbers, order);
+            }
+            sort_on(cpu, values, order)
+        }
+    )*};
+}
+#[cfg(target_arch = "x86_64")]
+routes! { First sort_first "avx2"; Second sort_second "sse4.2"; }
+#[cfg(target_arch = "aarch64")]
+routes! { First sort_first "neon"; Second sort_second "neon"; }
+
 /// `sort_on` is [`sort`] on the feature set that `cpu` proves.
+#[inline(always)]
 fn sort_on<Cpu: Splits<T::Key>, T>(cpu: Cpu, values: &mut [T], order: Order) -> bool
 where
     T: PaddedLengths<Cpu> + PaddedSort<Cpu> + Split<Key: PaddedSort<Cpu>>,
 {
     let (shortest, longest) = T::LENGTHS.into_inner();
     if values.len() < shortest {
-        short::sort(values, &mut [(); short::LONGEST], order);
+        short::sort(values, units(short::LONGEST), order);
         return true;
     }
-    if values.len() <= longest {
+    if values.len() <= longest
+        && !(T::PARTS.is_some() && split::splits_two::<Cpu, T::Key, ()>(keys_of(values)))
+    {
         return <T as PaddedSort<Cpu>>::sort(cpu, values, order);
     }
     if let Some(part) = T::PARTS {
@@ -295,11 +342,14 @@ where
 mod tests {
     use sortnet_testkit::guard::{Edge, Pages};
     use sortnet_testkit::timing::SEED;
-    use sortnet_testkit::{Element, Rng};
+    use sortnet_testkit::{Element, Rng, expected};
 
-    use super::{First, PaddedLengths, PaddedSort, Second};
+    use super::{First, PaddedLengths, PaddedSort, Second, on_feature};
+    use crate::N64;
     use crate::dropin::Order;
+    use crate::raw::{Numbers, numbers_of};
     use crate::shapes::check_shapes;
+    use crate::short;
 
     /// `longest` returns the longest slice a generated function of `T` sorts. The three numbers
     /// are the numbers of `longest_padded_sort` in `xtask/src/bindings/dispatch.rs`, which writes
@@ -321,6 +371,7 @@ mod tests {
         ($check:ident, $cpu:ty) => {
             if <$cpu>::detect().is_some() {
                 every_type!($check, $cpu, u8 i8 u16 i16 u32 i32 u64 i64 f32 f64);
+                every_type!($check, $cpu, N64);
             }
         };
         ($check:ident, $cpu:ty, $($ty:ty)*) => {
@@ -385,6 +436,71 @@ mod tests {
         every_type!(check_edges, Second);
     }
 
+    /// `check_numbers` puts each value that [`N64`] leaves out at every place of a slice
+    /// of numbers.
+    fn check_numbers(cpu: Option<impl Numbers>) {
+        let Some(cpu) = cpu else { return };
+        let mut rng = Rng::new(SEED);
+        for length in 8..=70 {
+            let numbers: Vec<N64> = (0..length).map(|_| Element::random(&mut rng)).collect();
+            let mut doubles: Vec<f64> = numbers.iter().map(|number| number.get()).collect();
+            doubles[length / 2] = 0.0;
+            assert!(numbers_of(cpu, &mut doubles).is_some(), "{length} numbers");
+            for place in 0..length {
+                for other in [
+                    f64::NAN,
+                    -f64::NAN,
+                    f64::from_bits(0x7FF0_0000_0000_0001),
+                    -0.0,
+                ] {
+                    let kept = std::mem::replace(&mut doubles[place], other);
+                    assert!(
+                        numbers_of(cpu, &mut doubles).is_none(),
+                        "{other} at {place}"
+                    );
+                    doubles[place] = kept;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_nan_or_a_minus_zero_at_any_place_keeps_a_slice_from_the_sorts_of_numbers() {
+        check_numbers(First::detect());
+        check_numbers(Second::detect());
+    }
+
+    /// `route!` checks the route of the feature set `$cpu` on every shape of input, where the
+    /// processor has the feature set. The drop-in sort of the processor of a test may take a
+    /// faster feature set, so the test calls the route itself.
+    macro_rules! route {
+        ($cpu:ident $route:ident, $($ty:ty)*) => {
+            if let Some(cpu) = <$cpu>::detect() {
+                let mut rng = Rng::new(SEED);
+                let long = [127, 128, 129, 200, 256, 257, 300, 512, 513, 1_000, 4_097];
+                for length in (short::LONGEST + 1..=70).chain(long) {
+                    $(for order in ORDERS {
+                        let takes = length <= *<$ty as PaddedLengths<$cpu>>::LENGTHS.end()
+                            || <$ty as PaddedLengths<$cpu>>::PARTS.is_some();
+                        check_shapes::<$ty>(&mut rng, length, order, |values, order| {
+                            let sorted = on_feature(cpu, super::$route, values, (cpu, order));
+                            if !sorted && !takes {
+                                values.copy_from_slice(&expected(values, order));
+                            }
+                            sorted || !takes
+                        });
+                    })*
+                }
+            }
+        };
+    }
+
+    #[test]
+    fn the_route_of_each_feature_set_sorts_like_the_reference() {
+        route!(First sort_first, u8 i8 u16 i16 u32 i32 u64 i64 f32 f64);
+        route!(Second sort_second, u8 i8 u16 i16 u32 i32 u64 i64 f32 f64);
+    }
+
     /// The route of the processor takes every length up to the longest length of the table, and
     /// a longer slice of a type with parts.
     #[test]
@@ -402,7 +518,7 @@ mod tests {
         } else {
             return;
         };
-        for length in 0..=longest::<u64>() + 1 {
+        for length in short::LONGEST + 1..=longest::<u64>() + 1 {
             let mut values: Vec<u64> = (0..length as u64).rev().collect();
             let sorted = super::sort(&mut values, Order::Ascending);
             let takes = parts.is_some() || length <= *lengths.end();

@@ -15,6 +15,7 @@
 
 use std::ops::AddAssign;
 
+use crate::N64;
 use crate::dropin::{LARGEST_GENERATED, Order};
 
 /// The count of distinct values of a type of 8 bits, which is the count of counters one
@@ -149,6 +150,7 @@ impl Counted for u64 {}
 impl Counted for i64 {}
 impl Counted for f32 {}
 impl Counted for f64 {}
+impl Counted for N64 {}
 
 /// `wide_histogram_and_runs` is [`histogram_and_runs`] for a slice whose length does not fit 32
 /// bits. The function stands alone, so the wide counters take no room on the stack of the sort

@@ -261,12 +261,11 @@ The x86 functions run on Windows and Linux, and the Arm functions on Linux. The
 drop-in sort runs the functions of AVX-512, AVX2, SSE4.2, SVE2 or NEON, the first
 feature set that the processor has. Without AVX-512, the drop-in sort splits a
 long slice around pivots, and a generated function sorts each part. A counting
-sort takes a slice of more than 512 values of `u8` or `i8`. Rust's sort takes a
-slice of more than 64 values of `u64` or `i64` on a processor that has SSE4.2
-and no AVX2. The key-value drop-in sort chooses the functions in the order of the
-drop-in sort. Without AVX-512, Rust's sort takes more than 64 pairs with `u64` or
-`i64` keys. No test machine has AVX10.2, so the AVX10.2 functions are built but
-have not run on hardware.
+sort takes a slice of more than 512 values of `u8` or `i8`. The key-value
+drop-in sort chooses the functions in the order of the drop-in sort. Rust's sort
+takes more than 32 pairs with 64-bit keys on a processor that has SSE4.2 and no
+AVX2. No test machine has AVX10.2, so the AVX10.2 functions are built but have
+not run on hardware.
 
 ## How sortnet-mlir works
 

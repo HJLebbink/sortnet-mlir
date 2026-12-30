@@ -158,14 +158,24 @@ pub fn zero_one<T: Element, const N: usize>(bits: u128) -> [T; N] {
 }
 
 /// `shapes` returns every shape that a slice of `length` values arrives in at a sort of any
-/// length, each with a name: random values, a few distinct values, one value, values in order
-/// and in reverse order, an organ pipe, and the edge values of the type.
+/// length, each with a name: random values, values that are no NaN and not `-0.0`, a few distinct
+/// values, two distinct values without and with one other value, one value, values in order and in
+/// reverse order, an organ pipe, and the edge values of the type.
 pub fn shapes<T: Element>(rng: &mut Rng, length: usize) -> Vec<(&'static str, Vec<T>)> {
     let one = T::random(rng);
     let ordered = expected(&drawn(rng, length, T::random), Order::Ascending);
     let organ = (0..length).map(|place| ordered[place.min(length - 1 - place)]);
+    let pair = [T::ordinary(rng), T::ordinary(rng)];
+    let two: Vec<T> = (0..length).map(|_| *rng.pick(&pair)).collect();
+    let mut third = two.clone();
+    if length > 0 {
+        third[rng.next_u64() as usize % length] = T::ordinary(rng);
+    }
     vec![
         ("random", drawn(rng, length, T::random)),
+        ("ordinary", drawn(rng, length, T::ordinary)),
+        ("two distinct", two),
+        ("two distinct and one other", third),
         ("few distinct", drawn(rng, length, T::small)),
         ("equal", vec![one; length]),
         ("organ pipe", organ.collect()),
@@ -426,6 +436,37 @@ macro_rules! float_element {
 }
 float_element!(f32, u32, 0x7FC0_0000);
 float_element!(f64, u64, 0x7FF8_0000_0000_0000);
+
+/// `N64` takes the draws of `f64` without the values that `N64` leaves out.
+impl Element for sortnet_mlir_core::N64 {
+    fn zero_one(one: bool) -> Self {
+        Self::new(f64::zero_one(one)).expect("a number")
+    }
+    fn random(rng: &mut Rng) -> Self {
+        std::iter::repeat_with(|| Self::new(f64::random(rng)))
+            .flatten()
+            .next()
+            .expect("a number")
+    }
+    fn small(rng: &mut Rng) -> Self {
+        std::iter::repeat_with(|| Self::new(f64::small(rng)))
+            .flatten()
+            .next()
+            .expect("a number")
+    }
+    fn ordinary(rng: &mut Rng) -> Self {
+        Self::new(f64::ordinary(rng)).expect("a number")
+    }
+    fn edges() -> Vec<Self> {
+        f64::edges().into_iter().filter_map(Self::new).collect()
+    }
+    fn reference(values: &mut [Self]) {
+        values.sort_unstable();
+    }
+    fn same(a: Self, b: Self) -> bool {
+        f64::same(a.get(), b.get())
+    }
+}
 
 /// The two 16-bit floats of `sortnet-mlir-core`, which a listing compares with
 /// the hardware minimum and maximum of their own type (design decision D3). Their

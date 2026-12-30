@@ -19,7 +19,8 @@ pub(crate) trait Neighbors: Split {
     /// step reads the keys of the places of the step alone, so a count that reaches past the last
     /// place would read a key outside the slice. The first result holds the places whose key is
     /// above the key behind, and the second result holds the places whose key is below the key
-    /// behind. The token `token` proves that the processor has the feature set of the compares.
+    /// behind. A float that is a NaN, or a zero beside a zero of the other sign, may stand in both
+    /// results. The token `token` proves that the processor has the feature set of the compares.
     fn compare(token: Avx512, keys: &[Self::Key], first: usize) -> (u16, u16);
 }
 

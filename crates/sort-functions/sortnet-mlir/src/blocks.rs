@@ -25,6 +25,10 @@ pub(crate) const AHEAD: isize = 2048;
 /// `Splits` is the split of a slice of `K` on one CPU feature set. The type that implements the
 /// trait is the capability token of the feature set.
 pub(crate) trait Splits<K: Ord + Copy>: Copy {
+    /// Whether a split moves the keys in registers, which pays also for a part that one
+    /// generated function holds.
+    const IN_REGISTERS: bool = false;
+
     /// `split` moves the accepted keys to the front of `keys` and every value of `values` with
     /// the key at the place of the value. The function returns the count of the accepted keys:
     /// the keys equal to `pivot` with `EQUAL`, and the keys below `pivot` without `EQUAL`. A
@@ -38,16 +42,43 @@ pub(crate) trait Splits<K: Ord + Copy>: Copy {
         split_values(keys, values, |key| accepts::<EQUAL, K>(key, pivot))
     }
 
+    /// `split_two` is [`Splits::split`] at `pivot` for keys that seem to be `low` or `pivot`.
+    /// The second result says that every key is one of the two, so each side of the split holds
+    /// one key alone. A feature set without the answer returns false.
+    fn split_two<V: Copy>(
+        self,
+        keys: &mut [K],
+        values: &mut [V],
+        low: K,
+        pivot: K,
+    ) -> (usize, bool) {
+        let _ = low;
+        (self.split::<false, V>(keys, values, pivot), false)
+    }
+
     /// `turn` replaces every key of `keys` with the answer of `turned` for the key.
     fn turn(self, keys: &mut [K], turned: impl Fn(K) -> K) {
-        turn_each(keys, turned);
+        turn_each::<1, K>(keys, turned);
     }
 }
 
-/// `turn_each` is [`Splits::turn`], which the compiler builds for the feature set of the caller.
+/// `turn_each` is [`Splits::turn`], which the compiler builds for the feature set of the caller, in
+/// steps of four registers of `LANES` keys. A step writes each register in one store. A generated
+/// function loads whole registers behind the pass, and a load of the keys of two stores waits until
+/// both stores have reached the cache.
 #[inline(always)]
-pub(crate) fn turn_each<K: Copy>(keys: &mut [K], turned: impl Fn(K) -> K) {
-    for key in keys {
+pub(crate) fn turn_each<const LANES: usize, K: Copy>(keys: &mut [K], turned: impl Fn(K) -> K) {
+    let (registers, rest) = keys.as_chunks_mut::<LANES>();
+    let (fours, registers) = registers.as_chunks_mut::<4>();
+    for four in fours {
+        for register in four {
+            *register = register.map(&turned);
+        }
+    }
+    for register in registers {
+        *register = register.map(&turned);
+    }
+    for key in rest {
         *key = turned(*key);
     }
 }
@@ -110,6 +141,7 @@ mod tests {
     use sortnet_testkit::timing::SEED;
 
     use super::{BLOCK, Splits};
+    use crate::N64;
     use crate::padded::{First, Second};
 
     /// The longest slice of a check: the registers that both ends hold, two blocks, and one key
@@ -176,12 +208,62 @@ mod tests {
         }
     }
 
+    /// `check_two` splits keys that hold `distinct` different keys at the largest key, and
+    /// wants the answer that no third key stands in the slice where `distinct` is two and only
+    /// there.
+    fn check_two<Cpu: Splits<K>, K: Ord + Copy>(cpu: Cpu, draw: impl Fn(u64) -> K) {
+        let mut rng = Rng::new(SEED);
+        for length in 2..=LONGEST {
+            // The third key stands at every place in turn.
+            for third in 0..=length {
+                let mut keys: Vec<K> = (0..length)
+                    .map(|_| draw(2 * (rng.next_u64() % 2)))
+                    .collect();
+                if third < length {
+                    keys[third] = draw(1);
+                }
+                let mut sorted = keys.clone();
+                sorted.sort_unstable();
+                let (low, high) = (draw(0), draw(2));
+                let below = sorted.partition_point(|key| *key < high);
+                let mut values = vec![(); length];
+                let answer = cpu.split_two(&mut keys, &mut values, low, high);
+                assert_eq!(
+                    answer,
+                    (below, third == length),
+                    "{length} keys, third at {third}"
+                );
+                assert!(keys[..below].iter().all(|key| *key < high));
+                assert!(keys[below..].iter().all(|key| *key >= high));
+            }
+        }
+    }
+
+    #[test]
+    fn a_split_of_two_keys_sees_a_third_key_at_every_place() {
+        fn check(cpu: Option<impl Splits<u32> + Splits<i32> + Splits<u16>>) {
+            let Some(cpu) = cpu else { return };
+            check_two::<_, u32>(cpu, |key| key as u32);
+            check_two::<_, i32>(cpu, |key| key as i32 - 1);
+            check_two::<_, u16>(cpu, |key| key as u16);
+        }
+        check(First::detect());
+        check(Second::detect());
+        if let Some(cpu) = First::detect() {
+            check_two::<_, u64>(cpu, |key| key);
+            check_two::<_, i64>(cpu, |key| key as i64 - 1);
+            check_two::<_, N64>(cpu, |key| N64::new(key as f64 - 1.0).expect("a number"));
+        }
+    }
+
     /// `every_key!` checks the split of every key type on the feature set `$cpu`, where the
     /// processor has the feature set.
     macro_rules! every_key {
         ($cpu:ty) => {
             if let Some(cpu) = <$cpu>::detect() {
                 every_key!(cpu, u8 u8, i8 u8, u16 u16, i16 u16, u32 u32, i32 u32, u64 u64, i64 u64);
+                let number = |bits: u64| N64::new(bits as i64 as f64).expect("a number");
+                check::<_, N64, u64>(cpu, number, |place| place as u64);
             }
         };
         ($cpu:ident, $($key:ident $value:ident),*) => {

@@ -37,7 +37,7 @@ pub(super) fn emitters(
             (Kind::TopK, Form::Pointer) => topk_pointer_method(function, &names),
             (Kind::TopK, Form::Multi) => topk_multi_methods(function, &names),
             (Kind::KeyValue | Kind::StableKeyValue, Form::Aligned) => kv_method(function, &names),
-            (Kind::KeyValue, Form::Pointer) => kv_ptr_method(&names),
+            (Kind::KeyValue, Form::Pointer) => kv_ptr_method(&names, function.above()),
             (Kind::KeyValue, Form::Multi) => kv_multi_methods(function, &names),
             (Kind::TopKKeyValue, Form::Aligned) => topk_kv_method(function, &names),
             (Kind::Merge, Form::Aligned) => merge_method(&names),
@@ -592,7 +592,7 @@ fn kv_method(function: &Function, names: &Names) -> (String, String) {
 /// method takes the two slices of one pair and sorts the keys with the values beside the
 /// keys, and reads and writes exactly the places the caller owns (design decisions D4, D18
 /// and D21).
-fn kv_ptr_method(names: &Names) -> (String, String) {
+fn kv_ptr_method(names: &Names, above: Option<u16>) -> (String, String) {
     let Names {
         method,
         link,
@@ -602,12 +602,13 @@ fn kv_ptr_method(names: &Names) -> (String, String) {
         carried,
         order,
     } = names;
+    let shortest = above.map_or(0, |above| above + 1);
     let text = format!(
         "\n/// `{method}` sorts the values of `keys` in place, in {order} order, and moves\n\
-         /// each value of `carried` with the key that entered beside the value. The mask of\n\
-         /// the length moves only the values of the two slices, so no slice needs a copy\n\
-         /// into an aligned array (design decisions D4 and D21). Each slice holds at most\n\
-         /// {length} values, and the two slices are equally long.\n\
+         /// each value of `carried` with the key that entered beside the value. The listing\n\
+         /// moves only the values of the two slices, so no slice needs a copy\n\
+         /// into an aligned array (design decisions D4 and D21). Each slice holds from\n\
+         /// {shortest} to {length} values, and the two slices are equally long.\n\
          ///\n\
          /// The read fills every lane behind the count with the key that sorts last in\n\
          /// {order} order, beside the greatest value of the carried type, so the filled\n\
@@ -620,11 +621,11 @@ fn kv_ptr_method(names: &Names) -> (String, String) {
          pub fn {method}(self, keys: &mut [{ty}], carried: &mut [{carried}]) {{\n\
          {PAIRS_CHECK}\n\
          assert!(\n\
-             keys.len() <= {length},\n\
-             \"the masked listing of {length} pairs sorts at most {length} pairs\"\n\
+             ({shortest}..={length}).contains(&keys.len()),\n\
+             \"the masked listing of {length} pairs sorts from {shortest} to {length} pairs\"\n\
          );\n\
          // SAFETY: the two checks above keep the count of pairs within both slices and\n\
-         // within the {length} pairs that the listing sorts, and the mask of the count moves\n\
+         // within the counts that the listing sorts, so the listing reads and writes\n\
          // no place outside the slices.\n\
          // {safety}\n\
          unsafe {{ {link}(keys.as_mut_ptr(), carried.as_mut_ptr(), keys.len()) }}\n\
@@ -834,6 +835,12 @@ pub(super) fn drop_in_module(
 ) -> String {
     let (token, title) = (feature_set.token, feature_set.title);
     let (mut declarations, mut methods) = (String::new(), String::new());
+    let numbers = |function: &Function| function.element() == Element::N64;
+    let kept = |function: &&Function| drop_in_kept(function, scope);
+    let number = match functions.iter().filter(kept).any(numbers) {
+        true => "use super::N64;\n",
+        false => "",
+    };
     for function in functions
         .iter()
         .filter(|function| drop_in_kept(function, scope))
@@ -848,17 +855,20 @@ pub(super) fn drop_in_module(
         } = Names::of(function, Form::Pointer, feature_set);
         // Writing to a String cannot fail.
         let _ = writeln!(declarations, "fn {link}(values: *mut {ty}, length: usize);");
+        let shortest = function.above().map_or(0, |above| above + 1);
         let _ = writeln!(
             methods,
             "\n/// `{method}` sorts the values of `values` in place, in {order} order.\n\
-             /// `values` holds at most {length} `{ty}` values; the caller of the drop-in\n\
-             /// sort keeps the slice within the size of the listing, and the mask of the\n\
-             /// length moves no value outside the slice.\n\
+             /// `values` holds from {shortest} to {length} `{ty}` values, and the listing moves\n\
+             /// no value outside the slice.\n\
              #[inline]\n\
              pub fn {method}(_cpu: {token}, values: &mut [{ty}]) {{\n\
-             // SAFETY: the mask of the length reads and writes exactly the first\n\
-             // `values.len()` places of the slice, which the caller of the drop-in sort\n\
-             // keeps within the {length} values that the listing sorts, and the token\n\
+             assert!(\n\
+                 ({shortest}..={length}).contains(&values.len()),\n\
+                 \"the masked listing of {length} values sorts from {shortest} to {length} values\"\n\
+             );\n\
+             // SAFETY: the check above keeps the slice within the lengths that the listing\n\
+             // sorts, so the listing reads and writes no place outside the slice, and the token\n\
              // proves that the CPU has the {title} extensions the listing uses.\n\
              unsafe {{ {link}(values.as_mut_ptr(), values.len()) }}\n\
              }}"
@@ -873,7 +883,7 @@ pub(super) fn drop_in_module(
          /// the caller has to keep the slice within the values the listing sorts.\n\
          {}#[doc(hidden)]\n\
          pub mod drop_in {{\n\
-         use crate::{token};\n\n\
+         use crate::{token};\n{number}\n\
          {}{declarations}}}\n\
          {methods}}}\n",
         cfg_of(feature_set),

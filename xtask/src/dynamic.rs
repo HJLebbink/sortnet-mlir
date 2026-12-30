@@ -242,7 +242,7 @@ mod tests {
             (
                 find(key_values(), "sortnet_kv_i32_u32_32_asc"),
                 "neon",
-                "sortnet_kv_i32_u32_32_asc, neon, aligned, Neon, i32, u32, 32, Ascending, 16",
+                "sortnet_kv_i32_u32_32_asc, neon, aligned, Neon, i32, u32, 32, Ascending, 24",
             ),
         ] {
             let symbol = &function.symbol;

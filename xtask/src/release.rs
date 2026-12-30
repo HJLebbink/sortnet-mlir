@@ -609,10 +609,14 @@ mod tests {
         assert!(holds_any(sort, plan()), "a sort that a dispatcher calls");
         for function in crate::fixtures::key_values() {
             let pair = (function.element(), function.carried().unwrap());
+            // A count that AVX-512 lacks has the ascending listing alone in the package.
+            let called = function.builds_at(FeatureSet::row("avx512"))
+                || function.order == catalog::Order::Ascending;
             assert_eq!(
                 holds_any(function, plan()),
-                KV_DROP_IN_PAIRS.contains(&pair),
-                "{pair:?}"
+                KV_DROP_IN_PAIRS.contains(&pair) && called,
+                "{pair:?} {}",
+                function.symbol
             );
         }
         let others = [crate::fixtures::topks(), crate::fixtures::merges()];

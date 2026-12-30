@@ -129,4 +129,5 @@ vqsort_element!(f64, vqsort_f64, true);
 impl VqsortElement for i8 {}
 impl VqsortElement for u8 {}
 impl VqsortElement for sortnet_mlir::BF16 {}
+impl VqsortElement for sortnet_mlir::N64 {}
 impl VqsortElement for sortnet_mlir::F16 {}

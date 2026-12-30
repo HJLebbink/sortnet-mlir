@@ -1,47 +1,142 @@
-//! The sort of 2 to 8 values, and of 2 to 8 keys with the values that move with the keys, on
-//! every CPU feature set without a masked move (design decision D21). The values stay in
-//! registers from the first load to the last store, and every compare is a select, so no jump
-//! depends on a value. The padded sort copies values into an array and back, and
-//! each copy waits for the stores before, which costs more time than the sort of so few values.
+//! The sort of 2 to 8 values, and of 2 to 8 keys with the values that move with the keys (design
+//! decision D21). The values stay in registers from the first load to the last store, and every
+//! compare is a select, so no jump depends on a value. The padded sort copies values into an
+//! array and back, and each copy waits for the stores before, which costs more time than the
+//! sort of so few values.
+//!
+//! The way to the network takes as much time as the network, so [`sort_few`] stands in front of
+//! every question about the processor, and one jump through a table leads to the function of the
+//! count.
 
 use std::cell::Cell;
 use std::hint::select_unpredictable as select;
+use std::marker::PhantomData;
 
 use crate::dropin::Order;
-use crate::raw::keys_of;
+use crate::raw::{either, keys_of};
 use crate::split::Split;
 
 /// The most values of a network of the module.
 pub(crate) const LONGEST: usize = 8;
 
+/// The fewest values alone that [`sort_count`] first reads for the order. A network of fewer
+/// values takes no more time than the read. Pairs get no read, because Rust's sort of pairs
+/// takes more time than the network also on pairs in order.
+const CHECKED: usize = 5;
+
 /// `sort` sorts `keys`, at most [`LONGEST`], in `order`, and moves the value of `values` at the
-/// place of each key with the key. A sort without values passes [`LONGEST`] empty tuples.
+/// place of each key with the key. A sort without values passes empty tuples.
 pub(crate) fn sort<K: Split, V: Copy>(keys: &mut [K], values: &mut [V], order: Order) {
+    sort_in(keys, values, order);
+}
+
+/// `sort_in` is [`sort`], which the compiler builds into the function of the caller.
+#[inline(always)]
+fn sort_in<K: Split, V: Copy>(keys: &mut [K], values: &mut [V], order: Order) {
     match order {
         Order::Ascending => sort_by(keys, values, |front, back| back < front),
         Order::Descending => sort_by(keys, values, |front, back| front < back),
     }
 }
 
-/// `sort_partial` is [`sort`] for 3, 5, 6 and 7 keys, and declines every other count. A masked
-/// AVX-512 listing sorts 4 or 8 keys in less time than a network of the module, and takes more
-/// time when the keys leave lanes of the listing empty.
-#[cfg(sortnet_asm_x86)]
-pub(crate) fn sort_partial<K: Split, V: Copy>(
+/// `sort_few` is [`sort`] for a slice of any length but 0 and 1, and returns whether the slice
+/// has at most [`LONGEST`] keys. The compiler builds the sort of 2 keys into the function of the
+/// caller, because a call takes more time than the one compare.
+#[inline(always)]
+pub(crate) fn sort_few<K: Split, V: Copy>(keys: &mut [K], values: &mut [V], order: Order) -> bool {
+    let count = keys.len();
+    if count == 2 {
+        sort_in(keys, values, order);
+        return true;
+    }
+    let counts = match order {
+        Order::Ascending => &Counts::<K, V>::ASCENDING,
+        Order::Descending => &Counts::<K, V>::DESCENDING,
+    };
+    counts.get(count).is_some_and(|sort| {
+        sort(keys, values);
+        true
+    })
+}
+
+/// `Counts` holds one function per count of keys and order.
+struct Counts<K, V>(PhantomData<(K, V)>);
+
+/// `counts!` writes the functions of one order. [`sort_few`] calls no function for fewer than 3
+/// keys.
+macro_rules! counts {
+    ($rises:literal) => {
+        [
+            |_, _| (),
+            |_, _| (),
+            |_, _| (),
+            sort_count::<K, V, 3, $rises>,
+            sort_count::<K, V, 4, $rises>,
+            sort_count::<K, V, 5, $rises>,
+            sort_count::<K, V, 6, $rises>,
+            sort_count::<K, V, 7, $rises>,
+            sort_count::<K, V, 8, $rises>,
+        ]
+    };
+}
+
+/// `Count` sorts one count of keys and values.
+type Count<K, V> = fn(&mut [K], &mut [V]);
+
+impl<K: Split, V: Copy> Counts<K, V> {
+    const ASCENDING: [Count<K, V>; LONGEST + 1] = counts!(true);
+    const DESCENDING: [Count<K, V>; LONGEST + 1] = counts!(false);
+}
+
+/// `sort_count` is [`sort`] of `N` keys, ascending with `RISES`. Each count has a separate
+/// function, so a call saves and restores the registers of that count alone.
+fn sort_count<K: Split, V: Copy, const N: usize, const RISES: bool>(
     keys: &mut [K],
     values: &mut [V],
-    order: Order,
-) -> bool {
-    let partial = matches!(keys.len(), 3 | 5..=7);
-    if partial {
-        sort(keys, values, order);
+) {
+    let order = if RISES {
+        Order::Ascending
+    } else {
+        Order::Descending
+    };
+    let keys: &mut [K; N] = keys
+        .try_into()
+        .expect("the table holds one function per count");
+    let alone = size_of::<V>() == 0;
+    if alone && N >= CHECKED && stands(keys_of(keys), order, K::turn) {
+        return;
     }
-    partial
+    // A masked listing sorts 8 values in less time than the network. Fewer values leave lanes of
+    // the listing empty.
+    #[cfg(sortnet_asm_x86)]
+    if alone
+        && N == LONGEST
+        && let Some(cpu) = crate::dropin::avx512()
+        && K::sort_generated(cpu, keys, order)
+    {
+        return;
+    }
+    sort_in(keys, &mut values[..N], order);
+}
+
+/// `stands` returns whether `keys` stands in `order`, with one jump for all compares. Rust's sort
+/// reads such a slice once, which takes less time than a network.
+#[inline(always)]
+fn stands<K: Ord + Copy>(keys: &[K], order: Order, turn: impl Fn(K) -> K) -> bool {
+    let mut wrong = false;
+    for pair in keys.windows(2) {
+        let (front, back) = (turn(pair[0]), turn(pair[1]));
+        wrong |= match order {
+            Order::Ascending => back < front,
+            Order::Descending => front < back,
+        };
+    }
+    !either(wrong, false)
 }
 
 /// `sort_by` is [`sort`] in the order of `wrong`, which returns whether two keys have to change
 /// places.
-#[inline]
+#[inline(always)]
 fn sort_by<K: Split, V: Copy>(
     keys: &mut [K],
     values: &mut [V],
@@ -118,7 +213,7 @@ mod tests {
     use sortnet_testkit::timing::SEED;
     use sortnet_testkit::{Element, Rng};
 
-    use super::{LONGEST, sort};
+    use super::{LONGEST, sort_few};
     use crate::dropin::Order;
     use crate::shapes::check_shapes;
     use crate::split::Split;
@@ -127,10 +222,9 @@ mod tests {
     fn check<T: Element + Split>() {
         let mut rng = Rng::new(SEED);
         for order in [Order::Ascending, Order::Descending] {
-            for length in 0..=LONGEST {
+            for length in 2..=LONGEST {
                 check_shapes::<T>(&mut rng, length, order, |values, order| {
-                    sort(values, &mut [(); LONGEST], order);
-                    true
+                    sort_few(values, &mut [(); LONGEST], order)
                 });
             }
         }
@@ -147,11 +241,11 @@ mod tests {
     /// entered beside the value.
     #[test]
     fn every_network_sorts_every_input_of_zeros_and_ones_and_keeps_every_pair() {
-        for length in 2..=LONGEST {
+        for length in 3..=LONGEST {
             for bits in 0..1_u32 << length {
                 let input: Vec<u32> = (0..length).map(|place| bits >> place & 1).collect();
                 let (mut keys, mut places) = (input.clone(), Vec::from_iter(0..length));
-                sort(&mut keys, &mut places, Order::Ascending);
+                assert!(sort_few(&mut keys, &mut places, Order::Ascending));
                 assert!(keys.is_sorted(), "{length} keys from {bits:b}");
                 let found: Vec<u32> = places.iter().map(|&place| input[place]).collect();
                 assert_eq!(found, keys, "{length} pairs from {bits:b}");

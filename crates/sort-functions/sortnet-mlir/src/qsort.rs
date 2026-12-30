@@ -3,11 +3,11 @@
 //! parts are short enough for the generated sorts, and the generated sorts finish the
 //! parts.
 //!
-//! A split step loads one register of values, compares the values with the pivot, and
-//! moves the two sides with two compressing stores. The values that do not fill a
-//! register make one step of their own, under a mask. The pivot is the middle value of a sample taken at the
-//! middle of each bucket of the part, so the two sides of a split stay near equal and the
-//! count of rounds stays down.
+//! A split step loads one register of values, compares the values with the pivot, and moves the
+//! two sides with two compressing stores. The values that do not fill a register make one step
+//! of their own, under a mask. The pivot is the middle value of a sample taken at the middle of
+//! each bucket of the part, so the two sides of a split stay near equal and the count of rounds
+//! stays down.
 //!
 //! Two rules hold a split step together. The first rule says that a store may write only
 //! a value that the step has read already. The step keeps the
@@ -100,6 +100,14 @@ pub(crate) trait Rounds: SortElement {
         let _ = (token, values, order);
         false
     }
+
+    /// `sort_numbers` sorts `values` as [`N64`](crate::N64), where the type is `f64` and no
+    /// value is a NaN or `-0.0`, and returns whether the sort ran. Every other type declines
+    /// the call.
+    fn sort_numbers(token: Avx512, values: &mut [Self], order: Order) -> bool {
+        let _ = (token, values, order);
+        false
+    }
 }
 
 /// `Part` is the code the split rounds need of one element type: the four split steps,
@@ -148,6 +156,23 @@ pub(crate) trait Part: Rounds {
         keeps_equal: bool,
     ) -> usize;
 
+    /// `split_two` is [`Part::split`] without `keeps_equal` for keys that seem to be `pivot` or
+    /// `other`. The second result says that every key is one of the two, so each side of the
+    /// split holds one key alone.
+    fn split_two<const PAIRS: bool>(
+        token: Avx512,
+        keys: &mut [Self],
+        values: &mut [Self::Value],
+        pivot: Self,
+        other: Self,
+        order: Order,
+    ) -> (usize, bool);
+
+    /// `opens_with_two` returns whether the first register of `keys` holds at most two
+    /// different keys. Random keys never do. One split sorts a slice of two different keys,
+    /// and a listing does the whole work of the size of the listing.
+    fn opens_with_two(token: Avx512, keys: &[Self]) -> bool;
+
     /// `key` returns the bits of the number that the registers compare for `value`. Two
     /// values have one key only when the bits of the two values are equal.
     fn key(value: Self) -> i64;
@@ -187,7 +212,9 @@ pub(crate) trait Part: Rounds {
 /// have something to move. The pivot keeps the key at the other end of the sample, because
 /// a round at the key there does move the rest of the part. Where the whole sample is one
 /// key the pivot stays in the middle.
-fn pivot<T: Part>(token: Avx512, values: &[T], order: Order) -> T {
+///
+/// The second result is the other key of a sample that holds two different keys.
+fn pivot<T: Part>(token: Avx512, values: &[T], order: Order) -> (T, Option<T>) {
     let step = values.len() / (2 * SAMPLES);
     let mut sample: [T; SAMPLES] = std::array::from_fn(|bucket| values[step * (2 * bucket + 1)]);
     let sorted = T::finish(token, &mut sample, Order::Ascending);
@@ -202,7 +229,16 @@ fn pivot<T: Part>(token: Avx512, values: &[T], order: Order) -> T {
         Order::Descending if key(middle) == key(SAMPLES - 1) => (0..middle).rev().find(other),
         Order::Ascending | Order::Descending => None,
     };
-    sample[slot.unwrap_or(middle)]
+    let last = SAMPLES - 1;
+    let ends = [key(0), key(last)];
+    let two = ends.contains(&key(middle))
+        && ends[0] != ends[1]
+        && (0..SAMPLES).all(|at| ends.contains(&key(at)));
+    let other = match order {
+        Order::Ascending => sample[0],
+        Order::Descending => sample[last],
+    };
+    (sample[slot.unwrap_or(middle)], two.then_some(other))
 }
 
 /// `quicksort` sorts `keys` so that the keys read in `order`: a part longer than `stop`
@@ -253,10 +289,9 @@ fn quicksort<T: Part, const PAIRS: bool>(
         // another round, because for some types the half of the network that the padding of
         // the listing wastes costs less than a round and the two listings of the parts a
         // round makes.
-        if keys.len() <= stop
-            || listed.is_some_and(|listed| (listed..=LARGEST_GENERATED).contains(&keys.len()))
-        {
-            if keys.len() < 2 || !listing(token, keys, values, order) {
+        let listed = listed.is_some_and(|from| (from..=LARGEST_GENERATED).contains(&keys.len()));
+        if (keys.len() <= stop || listed) && !splits_two(token, keys) {
+            if keys.len() >= 2 && !listing(token, keys, values, order) {
                 reference(keys, values, order);
             }
             return;
@@ -269,8 +304,16 @@ fn quicksort<T: Part, const PAIRS: bool>(
             return;
         }
         depth += 1;
-        let pivot = pivot::<T>(token, keys, order);
-        let mid = T::split::<PAIRS>(token, keys, values, pivot, order, false);
+        let (pivot, other) = pivot::<T>(token, keys, order);
+        let mid = if let Some(other) = other {
+            let (mid, two) = T::split_two::<PAIRS>(token, keys, values, pivot, other, order);
+            if two {
+                return;
+            }
+            mid
+        } else {
+            T::split::<PAIRS>(token, keys, values, pivot, order, false)
+        };
         if mid == 0 {
             // Nothing sorts before the pivot, so the pivot is the first value of the
             // part in the order of the call. One more split brings all of the copies of
@@ -301,6 +344,16 @@ fn quicksort<T: Part, const PAIRS: bool>(
             reference,
         );
     }
+}
+
+/// The longest part that goes to a listing whatever the keys are.
+pub(crate) const LISTED: usize = 64;
+
+/// `splits_two` returns whether a part of more than [`LISTED`] keys starts with a register of
+/// at most two different keys. One split sorts a part of two different keys, and a listing does
+/// the whole work of the size of the listing.
+fn splits_two<T: Part>(token: Avx512, keys: &[T]) -> bool {
+    keys.len() > LISTED && T::opens_with_two(token, keys)
 }
 
 /// `keys_listing` and `keys_reference` are the two steps that finish a part of keys alone,
@@ -343,7 +396,8 @@ thread_local! {
 /// mapping of the register that a step loads as the step compares the register
 /// (`docs/research-large-arrays.md`).
 pub(crate) fn sort<T: Part>(token: Avx512, values: &mut [T], order: Order) -> bool {
-    if values.len() < T::SWITCH || !T::split_supported() {
+    // The read of the first keys needs the processor features of the split steps.
+    if !T::split_supported() || values.len() < T::SWITCH && !splits_two(token, values) {
         return false;
     }
     // The shape of the keys alone reads nothing of the values, so an empty slice stands for
@@ -386,7 +440,7 @@ pub(crate) fn sort_pairs<T: Part + KvElement<Value = <T as Part>::Value>>(
     // The split steps move the values through a pointer, and count the keys alone.
     assert_eq!(keys.len(), values.len(), "one value stands beside one key");
     let in_window = (SECOND_LARGEST_KV_GENERATED + 1..=window).contains(&keys.len());
-    if keys.len() <= LARGEST_KV_GENERATED && !in_window {
+    if keys.len() <= LARGEST_KV_GENERATED && !in_window && !splits_two(token, keys) {
         return false;
     }
     let stop = if window == 0 {
@@ -464,11 +518,83 @@ mod tests {
             $check::<u64>($($argument),*);
             $check::<i64>($($argument),*);
             $check::<f64>($($argument),*);
+            $check::<crate::N64>($($argument),*);
             if vbmi2() {
                 $check::<u16>($($argument),*);
                 $check::<i16>($($argument),*);
             }
         };
+    }
+
+    /// `check_two` splits slices of two different keys, with a third key at every place in turn
+    /// and then without a third key. The step has to put every key on the right side, and says
+    /// that no third key stands in the slice only where none does. The first register shows a
+    /// third key in the same way.
+    fn check_two<T: Part + Element>(token: Avx512) {
+        let mut rng = Rng::new(SEED);
+        let mut three: Vec<T> = Vec::new();
+        while three.len() < 3 {
+            let key = T::random(&mut rng);
+            if three.iter().all(|other| T::key(*other) != T::key(key)) {
+                three.push(key);
+            }
+        }
+        let three = expected(&three, Order::Ascending);
+        let lengths =
+            (2..=2 * T::LANES + 1).chain([MIN_BLOCK_REGISTERS * T::LANES + 3 * T::LANES / 2]);
+        for (order, length) in ORDERS
+            .into_iter()
+            .flat_map(|order| lengths.clone().map(move |length| (order, length)))
+        {
+            let (pivot, other) = match order {
+                Order::Ascending => (three[2], three[0]),
+                Order::Descending => (three[0], three[2]),
+            };
+            for third in 0..=length {
+                let mut keys: Vec<T> = (0..length)
+                    .map(|_| three[2 * (rng.next_u64() % 2) as usize])
+                    .collect();
+                if third < length {
+                    keys[third] = three[1];
+                }
+                let first = keys
+                    .iter()
+                    .filter(|key| T::key(**key) != T::key(pivot))
+                    .count();
+                let opens = length >= T::LANES && {
+                    let mut seen: Vec<i64> =
+                        keys[..T::LANES].iter().map(|key| T::key(*key)).collect();
+                    seen.sort_unstable();
+                    seen.dedup();
+                    seen.len() <= 2
+                };
+                assert_eq!(
+                    T::opens_with_two(token, &keys),
+                    opens,
+                    "{length} keys, third at {third}"
+                );
+                let answer = T::split_two::<false>(token, &mut keys, &mut [], pivot, other, order);
+                assert_eq!(
+                    answer,
+                    (first, third == length),
+                    "{length} keys, third at {third}"
+                );
+                let sides = keys[..first]
+                    .iter()
+                    .all(|key| T::key(*key) != T::key(pivot))
+                    && keys[first..]
+                        .iter()
+                        .all(|key| T::key(*key) == T::key(pivot));
+                assert!(sides, "{length} keys, third at {third}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_split_of_two_keys_sees_a_third_key_at_every_place() {
+        if let Some(token) = token() {
+            every_round_type!(check_two, token);
+        }
     }
 
     /// `check_split` splits `length` values around a pivot. The values that sort before the

@@ -57,7 +57,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
-use sortnet_mlir::{Aligned, BF16, F16, KvElement, Order, SortElement, sort, sort_kv};
+use sortnet_mlir::{Aligned, BF16, F16, KvElement, N64, Order, SortElement, sort, sort_kv};
 use sortnet_testkit::carried::{kept_every_pair, position, position_of};
 use sortnet_testkit::timing;
 use sortnet_testkit::{Element, Rng, agree, expected, order_word};

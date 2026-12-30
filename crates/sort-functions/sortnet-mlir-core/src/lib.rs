@@ -50,6 +50,71 @@ pub struct F16(u16);
 #[repr(transparent)]
 pub struct BF16(u16);
 
+/// An `f64` that is no NaN and not `-0.0`. The hardware minimum and maximum order such values as
+/// [`f64::total_cmp`] does, and two equal values have equal bits, so a sort function for `N64`
+/// compares with the hardware instructions and still keeps every value (design decision D3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(transparent)]
+pub struct N64(f64);
+
+impl N64 {
+    /// `new` returns `value`, or nothing for a NaN and for `-0.0`.
+    #[inline(always)]
+    pub fn new(value: f64) -> Option<Self> {
+        let zero = value.to_bits() == (-0.0_f64).to_bits();
+        (!value.is_nan() && !zero).then_some(Self(value))
+    }
+
+    /// `get` returns the float.
+    #[inline(always)]
+    pub fn get(self) -> f64 {
+        self.0
+    }
+
+    /// `total_cmp` compares two values as [`f64::total_cmp`] does.
+    #[inline(always)]
+    pub fn total_cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.total_cmp(&other.0)
+    }
+}
+
+impl Eq for N64 {}
+
+impl Ord for N64 {
+    #[inline(always)]
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.total_cmp(other)
+    }
+}
+
+/// Each compare is one instruction, because the numeric order of two values is the total order.
+impl PartialOrd for N64 {
+    #[inline(always)]
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+
+    #[inline(always)]
+    fn lt(&self, other: &Self) -> bool {
+        self.0 < other.0
+    }
+
+    #[inline(always)]
+    fn le(&self, other: &Self) -> bool {
+        self.0 <= other.0
+    }
+
+    #[inline(always)]
+    fn gt(&self, other: &Self) -> bool {
+        self.0 > other.0
+    }
+
+    #[inline(always)]
+    fn ge(&self, other: &Self) -> bool {
+        self.0 >= other.0
+    }
+}
+
 /// `Order` is the direction a sort puts the values of a slice in.
 ///
 /// An ascending sort puts the smaller of two values at the lower place of the slice and the

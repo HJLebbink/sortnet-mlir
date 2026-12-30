@@ -2,11 +2,12 @@
 //! decision D21): [`sort`] splits the slice around pivots until a generated function holds
 //! each part. The `blocks` module holds the split of each feature set.
 
+use crate::N64;
 use crate::blocks::Splits;
 use crate::dropin::{Order, SortElement};
 use crate::order;
 use crate::padded::PaddedSort;
-use crate::raw::keys_of;
+use crate::raw::{Numbers, faster_numbers, floats_of, keys_of, units};
 
 /// The splits of one part before a sort without splits takes the part over: Rust's sort for keys
 /// alone, and [`heapsort`] for keys with values. Every split reads the whole part, so without a
@@ -25,12 +26,25 @@ pub(crate) trait Split: SortElement {
     /// order of the elements, which is the order of `total_cmp` for a float (design decision
     /// D3). The `turn` of a key returns the bits of the element.
     fn turn(key: Self::Key) -> Self::Key;
+
+    /// The type that the splits compare where `numbers` gives an answer: `N64` for `f64`. Such
+    /// values compare without the turn of the bits.
+    type Number: Copy + Ord;
+
+    /// `numbers` returns the values of `f64` as numbers where the slice sorts in less time as
+    /// numbers, with a value of type `V` beside each float ([`faster_numbers`]). Every other type
+    /// answers with nothing.
+    fn numbers<Cpu: Numbers, V>(cpu: Cpu, values: &mut [Self]) -> Option<&mut [Self::Number]>;
+
+    /// `bits_of` returns the bits of the values that `numbers` holds, which `turn` turns into
+    /// keys.
+    fn bits_of(numbers: &mut [Self::Number]) -> &mut [Self::Key];
 }
 
 /// `split_types!` writes the [`Split`] of each element type from the type and the function of
 /// the keys.
 macro_rules! split_types {
-    ($($ty:ident as $key:ident, $turn:expr;)*) => {$(
+    ($($ty:ident as $key:ident, $turn:expr, $number:ident $numbers:expr, $bits:expr;)*) => {$(
         impl Split for $ty {
             type Key = $key;
             #[inline(always)]
@@ -39,58 +53,90 @@ macro_rules! split_types {
                 let turn: fn($key) -> $key = $turn;
                 turn(key)
             }
+
+            type Number = $number;
+
+            #[inline(always)]
+            fn numbers<Cpu: Numbers, V>(
+                cpu: Cpu,
+                values: &mut [Self],
+            ) -> Option<&mut [$number]> {
+                let numbers: fn(Cpu, &mut [Self]) -> Option<&mut [$number]> = $numbers;
+                numbers(cpu, values)
+            }
+
+            #[inline(always)]
+            fn bits_of(numbers: &mut [$number]) -> &mut [$key] {
+                let bits: fn(&mut [$number]) -> &mut [$key] = $bits;
+                bits(numbers)
+            }
         }
     )*};
 }
 
 split_types! {
-    u8 as u8, |key| key;
-    i8 as i8, |key| key;
-    u16 as u16, |key| key;
-    i16 as i16, |key| key;
-    u32 as u32, |key| key;
-    i32 as i32, |key| key;
-    u64 as u64, |key| key;
-    i64 as i64, |key| key;
-    f32 as i32, |key| key ^ ((key >> 31) as u32 >> 1) as i32;
-    f64 as i64, |key| key ^ ((key >> 63) as u64 >> 1) as i64;
+    u8 as u8, |key| key, u8 |_, _| None, |bits| bits;
+    i8 as i8, |key| key, i8 |_, _| None, |bits| bits;
+    u16 as u16, |key| key, u16 |_, _| None, |bits| bits;
+    i16 as i16, |key| key, i16 |_, _| None, |bits| bits;
+    u32 as u32, |key| key, u32 |_, _| None, |bits| bits;
+    i32 as i32, |key| key, i32 |_, _| None, |bits| bits;
+    u64 as u64, |key| key, u64 |_, _| None, |bits| bits;
+    i64 as i64, |key| key, i64 |_, _| None, |bits| bits;
+    f32 as i32, |key| key ^ ((key >> 31) as u32 >> 1) as i32, i32 |_, _| None, |bits| bits;
+    f64 as i64, |key| key ^ ((key >> 63) as u64 >> 1) as i64, N64 faster_numbers::<_, V>, |numbers| keys_of(floats_of(numbers));
+    N64 as N64, |key| key, N64 |_, _| None, |bits| bits;
 }
 
 /// `sort` sorts `values` in `order` with the generated functions of the feature set that `cpu`
-/// proves. A generated function takes each part of at most `longest` values. The splits carry
-/// one `()` per value, and a vector of `()` allocates nothing.
+/// proves. A generated function takes each part of at most `longest` values.
+#[inline(never)]
 pub(crate) fn sort<Cpu: Splits<T::Key>, T: Split<Key: PaddedSort<Cpu>>>(
     cpu: Cpu,
     values: &mut [T],
     order: Order,
     longest: usize,
 ) {
-    let mut carried = vec![(); values.len()];
-    turned(cpu, values, &mut carried, order, |keys, carried| {
+    let carried = units(values.len());
+    turned(cpu, values, carried, order, |keys, carried| {
         rounds(cpu, keys, carried, longest, 0, None, |keys, _| {
             let sorted = T::Key::sort(cpu, keys, Order::Ascending);
             assert!(sorted, "a generated function holds {longest} values");
         });
-        false
     });
 }
 
+/// `sort_numbers` is [`sort`] for keys that need no turn.
+#[inline(never)]
+pub(crate) fn sort_numbers<Cpu: Splits<K>, K: Ord + PaddedSort<Cpu>>(
+    cpu: Cpu,
+    keys: &mut [K],
+    order: Order,
+    longest: usize,
+) {
+    rounds(cpu, keys, units(keys.len()), longest, 0, None, |keys, _| {
+        let sorted = K::sort(cpu, keys, Order::Ascending);
+        assert!(sorted, "a generated function holds {longest} values");
+    });
+    if order == Order::Descending {
+        keys.reverse();
+    }
+}
+
 /// `turned` sorts `values` in `order` with `sort`, which sorts the keys of the values in
-/// ascending order and moves the elements of `carried` with the keys. `sort` may answer that the
-/// keys already stand in the requested order, in which case the two slices stand where the
-/// slices have to stand and a descending order needs no reversal.
+/// ascending order and moves the elements of `carried` with the keys.
 pub(crate) fn turned<Cpu: Splits<T::Key>, T: Split, V>(
     cpu: Cpu,
     values: &mut [T],
     carried: &mut [V],
     order: Order,
-    sort: impl FnOnce(&mut [T::Key], &mut [V]) -> bool,
+    sort: impl FnOnce(&mut [T::Key], &mut [V]),
 ) {
     let keys = keys_of(values);
     cpu.turn(keys, T::turn);
-    let ordered = sort(keys, carried);
+    sort(keys, carried);
     cpu.turn(keys, T::turn);
-    if order == Order::Descending && !ordered {
+    if order == Order::Descending {
         keys.reverse();
         carried.reverse();
     }
@@ -113,18 +159,26 @@ pub(crate) fn rounds<Cpu: Splits<K>, K: Ord + PaddedSort<Cpu>, V: Copy>(
         if order::rises(keys) {
             return;
         }
-        if keys.len() <= longest {
+        if keys.len() <= longest && !splits_two::<Cpu, K, V>(keys) {
             finish(keys, values);
             return;
         }
-        let pivot = pivot(cpu, keys, floor);
+        let (pivot, low) = pivot(cpu, keys, floor);
         if floor == Some(pivot) {
             // No key is below the pivot, so the copies of the pivot are in place in front.
             let copies = cpu.split::<true, V>(keys, values, pivot);
             (keys, values) = (&mut keys[copies..], &mut values[copies..]);
             continue;
         }
-        let below = cpu.split::<false, V>(keys, values, pivot);
+        let below = if let Some(low) = low {
+            let (below, two) = cpu.split_two(keys, values, low, pivot);
+            if two {
+                return;
+            }
+            below
+        } else {
+            cpu.split::<false, V>(keys, values, pivot)
+        };
         let (front, back) = keys.split_at_mut(below);
         let (carried, behind) = values.split_at_mut(below);
         let (splits, over) = (splits + 1, Some(pivot));
@@ -144,6 +198,36 @@ pub(crate) fn rounds<Cpu: Splits<K>, K: Ord + PaddedSort<Cpu>, V: Copy>(
     } else {
         heapsort(keys, values);
     }
+}
+
+/// `listed` returns the longest part that goes to a generated function whatever the keys of type
+/// `K` are, with values of type `V`. A generated function of keys alone takes less time than a
+/// function of pairs, so a split pays later. Arm sorts pairs of 32-bit fields as integers of
+/// 64 bits, and with SVE2 the longest function, of 64 pairs, takes no more time than one split.
+const fn listed<K, V>() -> usize {
+    if size_of::<V>() == 0 {
+        640 / size_of::<K>()
+    } else if cfg!(target_arch = "aarch64") && size_of::<K>() == 4 {
+        64
+    } else {
+        32
+    }
+}
+
+/// `splits_two` returns whether `keys`, with values of type `V`, is a part that starts with
+/// eight keys of at most two different values, and that a generated function sorts in more time
+/// than one split takes. One split sorts a part of two different keys, and a generated function
+/// does the whole work of the size of the function. Random keys fail at the third key.
+#[inline(always)]
+pub(crate) fn splits_two<Cpu: Splits<K>, K: Ord + Copy, V>(keys: &[K]) -> bool {
+    if !Cpu::IN_REGISTERS || keys.len() <= const { listed::<K, V>() } {
+        return false;
+    }
+    let first = keys[0];
+    let Some(second) = keys[1..8].iter().find(|key| **key != first) else {
+        return true;
+    };
+    keys[1..8].iter().all(|key| *key == first || key == second)
 }
 
 /// `heapsort` sorts `keys` in ascending order and moves every value with the key at the place of
@@ -173,20 +257,26 @@ fn heapsort<K: Ord, V>(keys: &mut [K], values: &mut [V]) {
 }
 
 /// `pivot` returns the middle of [`SAMPLES`] keys that stand at even distances in `keys`. Where
-/// the middle is the smallest key of the sample, the next larger key of the sample is the pivot. A
-/// split at the smallest key of a part moves no key to the front, and one split at the larger of
-/// two keys sorts a part that holds the two keys alone. A middle that equals `floor` stays the
-/// pivot, because [`rounds`] then brings every copy of `floor` to the front.
-fn pivot<Cpu, K: Ord + PaddedSort<Cpu>>(cpu: Cpu, keys: &[K], floor: Option<K>) -> K {
+/// the middle is the smallest key of the sample, the next larger key of the sample is the
+/// pivot. A split at the smallest key of a part moves no key to the front, and one split at the
+/// larger of two keys sorts a part that holds the two keys alone. A middle that equals `floor`
+/// stays the pivot, because [`rounds`] then brings every copy of `floor` to the front. The
+/// second result is the smallest key of a sample that holds the pivot and one smaller key
+/// alone.
+fn pivot<Cpu, K: Ord + PaddedSort<Cpu>>(cpu: Cpu, keys: &[K], floor: Option<K>) -> (K, Option<K>) {
     let step = keys.len() / SAMPLES;
     let mut samples: [K; SAMPLES] = std::array::from_fn(|place| keys[step * place + step / 2]);
     let sorted = K::sort(cpu, &mut samples, Order::Ascending);
     assert!(sorted, "a generated function holds {SAMPLES} values");
-    let middle = samples[SAMPLES / 2];
-    let mut upper = samples[SAMPLES / 2..].iter();
-    match upper.find(|key| **key > samples[0]) {
-        Some(larger) if floor != Some(middle) => *larger,
-        _ => middle,
+    let (low, middle, high) = (samples[0], samples[SAMPLES / 2], samples[SAMPLES - 1]);
+    if floor == Some(middle) || low == high {
+        return (middle, None);
+    }
+    let first = samples.iter().position(|key| *key > low).unwrap_or(0);
+    if samples[first] == high {
+        (high, Some(low))
+    } else {
+        (samples[first.max(SAMPLES / 2)], None)
     }
 }
 
@@ -314,12 +404,18 @@ mod tests {
                 };
                 let middle = SAMPLES / 2;
                 let next = middle as u32 + 1;
-                assert_eq!(pivot(cpu, &part(0, |at| at as u32), None), middle as u32);
-                assert_eq!(pivot(cpu, &part(middle, |_| 2), None), 2);
-                assert_eq!(pivot(cpu, &part(SAMPLES - 1, |_| 2), None), 2);
-                assert_eq!(pivot(cpu, &part(middle + 1, |at| at as u32), None), next);
-                assert_eq!(pivot(cpu, &part(SAMPLES, |_| 2), None), 1);
-                assert_eq!(pivot(cpu, &part(SAMPLES - 1, |_| 2), Some(1)), 1);
+                assert_eq!(
+                    pivot(cpu, &part(0, |at| at as u32), None),
+                    (middle as u32, None)
+                );
+                assert_eq!(pivot(cpu, &part(middle, |_| 2), None), (2, Some(1)));
+                assert_eq!(pivot(cpu, &part(SAMPLES - 1, |_| 2), None), (2, Some(1)));
+                assert_eq!(
+                    pivot(cpu, &part(middle + 1, |at| at as u32), None),
+                    (next, None)
+                );
+                assert_eq!(pivot(cpu, &part(SAMPLES, |_| 2), None), (1, None));
+                assert_eq!(pivot(cpu, &part(SAMPLES - 1, |_| 2), Some(1)), (1, None));
             }
         };
     }

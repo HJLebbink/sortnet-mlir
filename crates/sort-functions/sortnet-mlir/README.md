@@ -53,23 +53,24 @@ the best feature set. The length of the slice decides the method of the sort:
 The longest slice that one network sorts depends on the feature set and the
 element type:
 
-| Feature set                | 8-bit types | 16-bit types | 32-bit types | 64-bit types |
-| -------------------------- | ----------: | -----------: | -----------: | -----------: |
-| AVX-512                    |         512 |          512 |          512 |          256 |
-| AVX2, NEON and SVE2        |         512 |          512 |          256 |           64 |
-| SSE4.2                     |         512 |          128 |           64 |           64 |
+| Feature set                 | 8-bit types | 16-bit types | 32-bit types | 64-bit types |
+| --------------------------- | ----------: | -----------: | -----------: | -----------: |
+| AVX-512                     |         512 |          512 |          512 |          256 |
+| AVX2, SSE4.2, NEON and SVE2 |         512 |          512 |          256 |           64 |
 
-Rust's sort takes over where the timings of the project show that Rust's sort
-needs less time: for example, for more than 64 values of `u64` or `i64` with
-SSE4.2. The result equals the result of Rust's sort in every case.
+Rust's sort takes over on a processor without any of the feature sets. The
+result equals the result of Rust's sort in every case.
 
-With AVX-512, a network reads and writes the slice in place with masked loads
-and stores. With the other feature sets, a network sorts 2 to 8 values in
-registers. A longer short slice is sorted in place, but for the values that fill no
-whole register: those values go through an array on the stack. No method touches
-memory outside the slice. A slice of more than 128 bytes that stands in order or in
-reverse order needs one read and no sort. With AVX-512, a slice of 65 to 127 bytes in order
-needs no sort either.
+2 to 8 values are sorted in registers, on every processor. With AVX-512, a longer
+short slice is read and written in place. With the other feature sets, a longer
+short slice is sorted in place, but for the values that fill no whole register, which
+go through an array on the stack. No method touches memory outside the slice. From 5 values on, a slice that stands in the requested order needs one read
+and no sort. From 21 values on, a slice in the reverse order is read once and
+reversed.
+
+On most processors, `f64` values sort in the least time where the slice holds no NaN
+and no `-0.0`. With a NaN or `-0.0` in the slice, the result still equals the order of
+`total_cmp`.
 
 ## Sorting keys with values
 

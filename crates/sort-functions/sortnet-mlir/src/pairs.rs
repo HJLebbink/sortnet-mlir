@@ -10,10 +10,11 @@ use std::ops::RangeInclusive;
 
 use crate::blocks::Splits;
 use crate::dropin::Order;
+use crate::order::{self, Looks, Neighbors};
 use crate::padded::{
     Cpu, First, PaddedSort, Padding, Second, cpu, featured, padded_lengths, padding, whole,
 };
-use crate::raw::{Parts, on_slices, packed};
+use crate::raw::{Numbers, Parts, keys_of, on_feature, on_slices, packed};
 use crate::short;
 use crate::split::{self, Split};
 
@@ -118,25 +119,35 @@ packed_keys!(u32 i32);
 
 /// `sort_packed` sorts at most [`LONGEST`] pairs as integers of 64 bits. A descending order
 /// reads the sorted integers from the back on, which writes the two slices turned and leaves
-/// both reversals of the caller undone.
+/// both reversals of the caller undone. `turn` turns each key before the sort and back behind the
+/// sort.
 #[inline]
-fn sort_packed<Cpu, K: PackedKey>(cpu: Cpu, keys: &mut [K], values: &mut [u32], order: Order)
-where
+fn sort_packed<Cpu, K: PackedKey>(
+    cpu: Cpu,
+    keys: &mut [K],
+    values: &mut [u32],
+    order: Order,
+    turn: impl Fn(K) -> K + Copy,
+) where
     u64: PaddedSort<Cpu>,
 {
     let mut array = [const { MaybeUninit::uninit() }; LONGEST];
-    let pairs = packed(&mut array, keys, values, K::pack);
+    let pairs = packed(&mut array, keys, values, |key, value| turn(key).pack(value));
+    let unpack = |pair: u64| {
+        let (key, value) = K::unpack(pair);
+        (turn(key), value)
+    };
     let sorted = u64::sort(cpu, pairs, Order::Ascending);
     assert!(sorted, "a generated function holds {LONGEST} values");
     match order {
         Order::Ascending => {
             for ((&mut pair, key), value) in pairs.iter_mut().zip(keys).zip(values) {
-                (*key, *value) = K::unpack(pair);
+                (*key, *value) = unpack(pair);
             }
         }
         Order::Descending => {
             for ((&mut pair, key), value) in pairs.iter_mut().rev().zip(keys).zip(values) {
-                (*key, *value) = K::unpack(pair);
+                (*key, *value) = unpack(pair);
             }
         }
     }
@@ -151,7 +162,17 @@ pub(crate) trait SortPairs<Cpu, V>: Split<Key = Self> + Ord {
     /// wants a descending order has to reverse neither slice.
     /// On x86-64 the sort is always ascending and the return is false,
     /// because the direct order made the pairs of 3 to 5 keys of 32 bits up to 10 % slower there.
-    fn sort_pairs(cpu: Cpu, keys: &mut [Self], values: &mut [V], order: Order) -> bool;
+    ///
+    /// `turn` makes a key from the bits of each element, and turns the key back behind the sort. The
+    /// last keys turn in the array of the sort, so no step loads a register from the stores of
+    /// single keys.
+    fn sort_pairs(
+        cpu: Cpu,
+        keys: &mut [Self],
+        values: &mut [V],
+        order: Order,
+        turn: impl Fn(Self) -> Self + Copy,
+    ) -> bool;
 }
 
 /// `sort_pairs!` writes the [`SortPairs`] of each key type for both feature sets: one line per
@@ -159,41 +180,57 @@ pub(crate) trait SortPairs<Cpu, V>: Split<Key = Self> + Ord {
 /// method of each count. A line with `packed` sorts the counts of [`Packs`] as [`PackedKey`]. The
 /// count behind `avx2` is a count that the generator writes for AVX2 alone.
 macro_rules! sort_pairs {
-    (@packed $token:ident $cpu:ident $keys:ident $values:ident $order:ident packed) => {
+    (@packed $token:ident $cpu:ident $keys:ident $values:ident $order:ident $turn:ident packed) => {
         if $token::packs($keys.len()) {
             let direct = !cfg!(sortnet_asm_x86);
-            sort_packed($cpu, $keys, $values, if direct { $order } else { Order::Ascending });
+            let order = if direct { $order } else { Order::Ascending };
+            sort_packed($cpu, $keys, $values, order, $turn);
             return direct;
         }
     };
-    (@packed $token:ident $cpu:ident $keys:ident $values:ident $order:ident) => {};
-    (@parts $token:ident $key:ident $value:ident $cpu:ident $keys:ident $values:ident $size:literal $ascending:ident) => {{
+    (@packed $token:ident $cpu:ident $keys:ident $values:ident $order:ident $turn:ident) => {};
+    (@parts $token:ident $key:ident $value:ident $cpu:ident $keys:ident $values:ident $turn:ident
+        $size:literal $ascending:ident) => {{
         featured! { $token
-            fn sort_parts(cpu: $token, keys: &mut [$key], values: &mut [$value]) {
+            fn sort_parts(
+                cpu: $token,
+                (keys, turn): (&mut [$key], impl Fn($key) -> $key + Copy),
+                values: &mut [$value],
+            ) {
                 const LAST: Padding = padding($key::MAX as u64, size_of::<$key>());
                 let count = keys.len();
                 assert_eq!(count, values.len(), "a value stands beside each key");
                 let (mut key_parts, mut value_parts) = (Parts::new(keys), Parts::new(values));
                 let keys = key_parts.open(cpu, &LAST);
                 let values = value_parts.open(cpu, &LAST);
+                // The padding is the largest key, which every turn keeps.
+                cpu.turn(keys.0, turn);
+                cpu.turn(keys.1, turn);
                 cpu.$ascending((&mut *keys.0, &mut *keys.1), (&mut *values.0, &mut *values.1));
                 if keys.1[count - 1 - keys.0.len()] == $key::MAX {
-                    leave_out_padding($size - count, $key::MAX, $key::MAX as _, (&*keys.0, &*keys.1), (values.0, values.1));
+                    let keys: (&[_], &[_]) = (&*keys.0, &*keys.1);
+                    let same = $key::MAX as _;
+                    leave_out_padding($size - count, $key::MAX, same, keys, (values.0, values.1));
                 }
+                cpu.turn(keys.0, turn);
+                cpu.turn(keys.1, turn);
                 key_parts.close(cpu);
                 value_parts.close(cpu);
             }
         }
         if $keys.len() == $size {
+            $cpu.turn($keys, $turn);
             $cpu.$ascending(whole($keys), whole($values));
+            $cpu.turn($keys, $turn);
         } else {
-            on_slices($cpu, sort_parts, $keys, $values)
+            on_slices($cpu, sort_parts, ($keys, $turn), $values)
         }
     }};
-    (@avx2 First $key:ident $value:ident $cpu:ident $keys:ident $values:ident $size:literal $ascending:ident) => {
+    (@avx2 First $key:ident $value:ident $cpu:ident $keys:ident $values:ident $turn:ident
+        $size:literal $ascending:ident) => {
         #[cfg(target_arch = "x86_64")]
         if $keys.len() > $size / 2 {
-            sort_pairs!(@parts First $key $value $cpu $keys $values $size $ascending);
+            sort_pairs!(@parts First $key $value $cpu $keys $values $turn $size $ascending);
             return false;
         }
     };
@@ -203,16 +240,26 @@ macro_rules! sort_pairs {
     })*) => {$(
         impl SortPairs<$cpu, $value> for $key {
             #[inline]
-            fn sort_pairs(cpu: $cpu, keys: &mut [$key], values: &mut [$value], order: Order) -> bool {
+            fn sort_pairs(
+                cpu: $cpu,
+                keys: &mut [$key],
+                values: &mut [$value],
+                order: Order,
+                turn: impl Fn($key) -> $key + Copy,
+            ) -> bool {
                 if keys.len() <= short::LONGEST {
                     let direct = !cfg!(sortnet_asm_x86);
+                    cpu.turn(keys, turn);
                     short::sort(keys, values, if direct { order } else { Order::Ascending });
+                    cpu.turn(keys, turn);
                     return direct;
                 }
-                sort_pairs!(@packed $cpu cpu keys values order $($packed)?);
-                $(sort_pairs!(@avx2 $cpu $key $value cpu keys values $wide $wide_ascending);)?
+                sort_pairs!(@packed $cpu cpu keys values order turn $($packed)?);
+                $(sort_pairs!(@avx2 $cpu $key $value cpu keys values turn $wide $wide_ascending);)?
                 match keys.len() {
-                    $(..=$size => sort_pairs!(@parts $cpu $key $value cpu keys values $size $ascending),)*
+                    $(..=$size => sort_pairs!(
+                        @parts $cpu $key $value cpu keys values turn $size $ascending
+                    ),)*
                     count => unreachable!("no generated function holds {count} pairs"),
                 }
                 false
@@ -228,15 +275,25 @@ macro_rules! sort_pairs {
 // A float key goes through the signed key of the same width.
 sort_pairs! {
     u32, u32 packed {
-        16, sort_kv_u32_u32_16_parts; 32, sort_kv_u32_u32_32_parts; 64, sort_kv_u32_u32_64_parts;
+        16, sort_kv_u32_u32_16_parts; 24, sort_kv_u32_u32_24_parts; 32, sort_kv_u32_u32_32_parts;
+        40, sort_kv_u32_u32_40_parts; 48, sort_kv_u32_u32_48_parts; 64, sort_kv_u32_u32_64_parts;
         avx2 128, sort_kv_u32_u32_128_parts;
     }
     i32, u32 packed {
-        16, sort_kv_i32_u32_16_parts; 32, sort_kv_i32_u32_32_parts; 64, sort_kv_i32_u32_64_parts;
+        16, sort_kv_i32_u32_16_parts; 24, sort_kv_i32_u32_24_parts; 32, sort_kv_i32_u32_32_parts;
+        40, sort_kv_i32_u32_40_parts; 48, sort_kv_i32_u32_48_parts; 64, sort_kv_i32_u32_64_parts;
         avx2 128, sort_kv_i32_u32_128_parts;
     }
-    u64, u64 { 16, sort_kv_u64_u64_16_parts; 32, sort_kv_u64_u64_32_parts; 64, sort_kv_u64_u64_64_parts; }
-    i64, u64 { 16, sort_kv_i64_u64_16_parts; 32, sort_kv_i64_u64_32_parts; 64, sort_kv_i64_u64_64_parts; }
+    u64, u64 {
+        12, sort_kv_u64_u64_12_parts; 16, sort_kv_u64_u64_16_parts; 20, sort_kv_u64_u64_20_parts;
+        24, sort_kv_u64_u64_24_parts; 32, sort_kv_u64_u64_32_parts; 40, sort_kv_u64_u64_40_parts;
+        48, sort_kv_u64_u64_48_parts; 64, sort_kv_u64_u64_64_parts;
+    }
+    i64, u64 {
+        12, sort_kv_i64_u64_12_parts; 16, sort_kv_i64_u64_16_parts; 20, sort_kv_i64_u64_20_parts;
+        24, sort_kv_i64_u64_24_parts; 32, sort_kv_i64_u64_32_parts; 40, sort_kv_i64_u64_40_parts;
+        48, sort_kv_i64_u64_48_parts; 64, sort_kv_i64_u64_64_parts;
+    }
 }
 
 /// `leave_out_padding` takes the `count` values of the padding out of the values of the keys that
@@ -287,19 +344,62 @@ pub(crate) fn sort_kv<K, V: Copy>(keys: &mut [K], values: &mut [V], order: Order
 where
     K: PairLengths<First> + PairLengths<Second>,
     K: Split<
-        Key: SortPairs<First, V> + SortPairs<Second, V> + PaddedSort<First> + PaddedSort<Second>,
-    >,
-    First: Splits<K::Key>,
-    Second: Splits<K::Key>,
+            Key: SortPairs<First, V>
+                     + SortPairs<Second, V>
+                     + PaddedSort<First>
+                     + PaddedSort<Second>,
+            Number: PaddedSort<First> + PaddedSort<Second>,
+        >,
+    K: Neighbors,
+    First: Splits<K::Key> + Splits<K::Number> + Looks<K>,
+    Second: Splits<K::Key> + Splits<K::Number> + Looks<K>,
 {
     match cpu() {
-        Some(Cpu::First(cpu)) => sort_on(cpu, keys, values, order),
-        Some(Cpu::Second(cpu)) => sort_on(cpu, keys, values, order),
+        Some(Cpu::First(cpu)) => on_feature(cpu, sort_first, (keys, values), (cpu, order)),
+        Some(Cpu::Second(cpu)) => on_feature(cpu, sort_second, (keys, values), (cpu, order)),
         None => false,
     }
 }
 
+macro_rules! routes {
+    ($($cpu:ident $name:ident $feature:literal;)*) => {$(
+        #[target_feature(enable = $feature)]
+        fn $name<K, V: Copy>((keys, values): (&mut [K], &mut [V]), (cpu, order): ($cpu, Order)) -> bool
+        where
+            K: Neighbors + PairLengths<$cpu>,
+            K: Split<Key: SortPairs<$cpu, V> + PaddedSort<$cpu>, Number: PaddedSort<$cpu>>,
+            $cpu: Splits<K::Key> + Splits<K::Number> + Looks<K> + Numbers,
+        {
+            if order::settle(cpu, keys, values, order) {
+                return true;
+            }
+            // The splits of numbers need no turn, and each part turns the keys of the part alone.
+            let (longest, parts) = (*K::LENGTHS.end(), K::PARTS);
+            if (keys.len() > longest || split::splits_two::<$cpu, K::Key, V>(keys_of(keys)))
+                && let Some(part) = parts
+                && let Some(numbers) = K::numbers::<_, V>(cpu, keys)
+            {
+                split::rounds(cpu, numbers, values, part, 0, None, |numbers, values| {
+                    let keys = K::bits_of(numbers);
+                    SortPairs::sort_pairs(cpu, keys, values, Order::Ascending, K::turn);
+                });
+                if order == Order::Descending {
+                    keys.reverse();
+                    values.reverse();
+                }
+                return true;
+            }
+            sort_on(cpu, keys, values, order)
+        }
+    )*};
+}
+#[cfg(target_arch = "x86_64")]
+routes! { First sort_first "avx2"; Second sort_second "sse4.2"; }
+#[cfg(target_arch = "aarch64")]
+routes! { First sort_first "neon"; Second sort_second "neon"; }
+
 /// `sort_on` is [`sort_kv`] on the feature set that `cpu` proves.
+#[inline(always)]
 fn sort_on<Cpu, K, V: Copy>(cpu: Cpu, keys: &mut [K], values: &mut [V], order: Order) -> bool
 where
     K: PairLengths<Cpu> + Split<Key: SortPairs<Cpu, V> + PaddedSort<Cpu>>,
@@ -313,19 +413,25 @@ where
     if keys.len() > longest && K::PARTS.is_none() {
         return false;
     }
-    // The rounds sort every part ascending and leave the reversal of a descending order to
-    // `turned`, because a round hands the parts of the round to `rounds` again. The direct sort
-    // answers for the whole count and may leave the slices turned itself.
-    let rounds_sort = |keys: &mut [K::Key], values: &mut [V]| {
-        SortPairs::sort_pairs(cpu, keys, values, Order::Ascending);
-    };
-    split::turned(cpu, keys, values, order, |keys, values| match K::PARTS {
-        Some(parts) if keys.len() > longest => {
-            split::rounds(cpu, keys, values, parts, 0, None, rounds_sort);
+    let ordered = match K::PARTS {
+        Some(parts)
+            if keys.len() > longest || split::splits_two::<Cpu, K::Key, V>(keys_of(keys)) =>
+        {
+            // The rounds sort every part ascending, because a round hands the parts of the round to
+            // `rounds` again.
+            split::turned(cpu, keys, values, Order::Ascending, |keys, values| {
+                split::rounds(cpu, keys, values, parts, 0, None, |keys, values| {
+                    SortPairs::sort_pairs(cpu, keys, values, Order::Ascending, |key| key);
+                });
+            });
             false
         }
-        _ => SortPairs::sort_pairs(cpu, keys, values, order),
-    });
+        _ => SortPairs::sort_pairs(cpu, keys_of(keys), values, order, K::turn),
+    };
+    if order == Order::Descending && !ordered {
+        keys.reverse();
+        values.reverse();
+    }
     true
 }
 
@@ -337,14 +443,15 @@ mod tests {
     use sortnet_testkit::timing::SEED;
     use sortnet_testkit::{Element, Order as Wanted, Rng, expected};
 
-    use super::sort_on;
+    use super::{on_feature, short, sort_first, sort_on, sort_second};
     use crate::dropin::Order;
     use crate::padded::{First, Second};
 
-    /// `shapes` returns six inputs of `length` keys: random keys, keys of two and of a hundred
-    /// distinct values, keys in order and in reverse order, and random keys of which a third is
-    /// the key that sorts last, which the padding of the generated sorts holds too.
-    fn shapes<K: Element + PaddingKey>(rng: &mut Rng, length: usize) -> [Vec<K>; 6] {
+    /// `shapes` returns seven inputs of `length` keys: random keys, keys of two and of a hundred
+    /// distinct values, keys in order and in reverse order, random keys of which a third is
+    /// the key that sorts last, which the padding of the generated sorts holds too, and keys that
+    /// are no NaN and not `-0.0`.
+    fn shapes<K: Element + PaddingKey>(rng: &mut Rng, length: usize) -> [Vec<K>; 7] {
         let mut drawn = |distinct: usize| -> Vec<K> {
             let set: Vec<K> = (0..distinct).map(|_| K::random(rng)).collect();
             (0..length).map(|_| *rng.pick(&set)).collect()
@@ -357,7 +464,8 @@ mod tests {
         for key in last.iter_mut().step_by(3) {
             *key = K::behind(Wanted::Ascending);
         }
-        [random, two, hundred, ordered, reversed, last]
+        let ordinary = (0..length).map(|_| K::ordinary(rng)).collect();
+        [random, two, hundred, ordered, reversed, last, ordinary]
     }
 
     /// `check` sorts pairs whose value is the place of the pair in the input, at both edges of
@@ -399,15 +507,22 @@ mod tests {
     }
 
     /// `every_pair!` runs [`check`] for the six pairs of the key-value drop-in sort on the
-    /// feature set `$cpu`, where the processor has the feature set.
+    /// feature set `$cpu`, where the processor has the feature set: the sort behind the check of
+    /// the order, and the whole route `$route`.
     macro_rules! every_pair {
-        ($cpu:ty) => {
+        ($cpu:ty, $route:ident) => {
             if let Some(cpu) = <$cpu>::detect() {
-                every_pair!(cpu, u32 u32, i32 u32, f32 u32, u64 u64, i64 u64, f64 u64);
+                every_pair!(cpu, $route, u32 u32, i32 u32, f32 u32, u64 u64, i64 u64, f64 u64);
             }
         };
-        ($cpu:ident, $($key:ident $value:ident),*) => {$(
+        ($cpu:ident, $route:ident, $($key:ident $value:ident),*) => {$(
             check::<$key, $value>(|keys, values, order| sort_on($cpu, keys, values, order));
+            check::<$key, $value>(|keys, values, order| {
+                if keys.len() <= short::LONGEST {
+                    return sort_on($cpu, keys, values, order);
+                }
+                on_feature($cpu, $route, (keys, values), ($cpu, order))
+            });
         )*};
     }
 
@@ -465,11 +580,11 @@ mod tests {
 
     #[test]
     fn every_pair_stays_together_on_the_first_feature_set() {
-        every_pair!(First);
+        every_pair!(First, sort_first);
     }
 
     #[test]
     fn every_pair_stays_together_on_the_second_feature_set() {
-        every_pair!(Second);
+        every_pair!(Second, sort_second);
     }
 }

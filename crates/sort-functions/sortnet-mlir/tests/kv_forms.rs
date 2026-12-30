@@ -13,15 +13,16 @@
 //!
 //! Each form adds what the array form has no need to answer for:
 //!
-//! - The pointer form moves only what the caller owns. The mask of the form reaches the
-//!   first `length` places of either slice, so a later place keeps the value that the caller
-//!   left there. The read fills every lane behind the first `length` places with the key
-//!   that sorts last, beside a carried value that nothing reads back. A pair of the caller
-//!   whose key equals the key of the filled lanes cannot be told apart from a filled lane, so
-//!   the carried value of the pair can come out as the value that a filled lane holds. Every
-//!   other pair keeps the carried value (`keeps_the_pairs`). One test walks every length from
-//!   0 to 256, and another test lays the two slices against a page that the operating system
-//!   never committed, so a read beside the pair stops the run.
+//! - The pointer form moves only what the caller owns. The form reaches the first `length`
+//!   places of either slice, so a later place keeps the value that the caller left there. The
+//!   read fills every lane behind the first `length` places with the key that sorts last, beside
+//!   a carried value that nothing reads back. A pair of the caller whose key equals the key of
+//!   the filled lanes cannot be told apart from a filled lane, so the carried value of the pair
+//!   can come out as the value that a filled lane holds. Every other pair keeps the carried value
+//!   (`keeps_the_pairs`). A form that ends with a whole store refuses a pair of slices that does
+//!   not reach the last register. One test walks every length from 9 to 256, and another test
+//!   lays the two slices against a page that the operating system never committed, so a move
+//!   beside the pair stops the run.
 //! - The multi form walks arrays of two kinds at once, and a key and the carried value of
 //!   the key need not be of equal width, so the two strides are separate. The strided method
 //!   therefore runs over a multi whose two strides differ: that is where a form that gave
@@ -60,6 +61,8 @@ const SHAPES: Shapes = Shapes {
 /// The longest array of the key-value family, and so the longest pair the pointer form
 /// of design decision D21 sorts.
 const LONGEST: usize = 256;
+/// The shortest pair that the listing of 16 pairs sorts at every width of the keys.
+const SHORTEST: usize = 9;
 
 /// The pointer form of one function, which sorts the pairs of the two slices.
 type Pointer<K, C> = Box<dyn Fn(&mut [K], &mut [C])>;
@@ -195,7 +198,7 @@ fn check_strided<K: Element, C: Element + TryFrom<usize>, const N: usize>(
 }
 
 /// `run` checks the four methods of one function on every kind of input, in `order`.
-fn run<K, C, const N: usize>(name: &str, order: Order, forms: Forms<K, C, N>)
+fn run<K, C, const N: usize>(name: &str, order: Order, shortest: usize, forms: Forms<K, C, N>)
 where
     K: Element + PaddingKey,
     C: Element + TryFrom<usize> + PaddingKey,
@@ -222,20 +225,32 @@ where
 
             check_strided(&what("strided"), order, arrays, &*strided);
         }
-        for length in [N, N - 1, N / 2, 1, 0] {
+        // The permute in front of a whole store depends on the length, so such a form sorts
+        // every length.
+        let lengths: Vec<usize> = match shortest {
+            0 => vec![N, N - 1, N / 2, 1, 0],
+            shortest => (shortest..=N).collect(),
+        };
+        for length in lengths {
             let pairs = (&arrays[0][..], &places[..]);
             check_pointer(&what("pointer"), order, N, pairs, length, &pointer);
         }
+    }
+    if let Some(length) = shortest.checked_sub(1) {
+        let (mut keys, mut carried) = (vec![K::zero_one(false); length], places[..length].to_vec());
+        let call = AssertUnwindSafe(|| pointer(&mut keys, &mut carried));
+        assert!(catch_unwind(call).is_err(), "{name} takes {length} pairs");
     }
 }
 
 /// `kv_form_functions!` makes one test per generated key-value function of design decision
 /// D18 whose two extra forms the run builds. The line names the pointer method and the
-/// three multi methods, the two element types, the length of each array, and the order
+/// three multi methods, the two element types, the length of each array, the shortest count of
+/// pairs of the pointer method, and the order
 /// (`xtask/src/bindings/lists.rs`).
 macro_rules! kv_form_functions {
     ($($ptr:ident, $back:ident, $aligned:ident, $strided:ident, $key:ty, $carried:ty,
-      $n:literal, $order:ident;)*) => {$(
+      $n:literal, $shortest:literal, $order:ident;)*) => {$(
         #[test]
         fn $ptr() {
             let Some(token) = token(stringify!($ptr)) else { return };
@@ -247,7 +262,7 @@ macro_rules! kv_form_functions {
                     token.$strided(keys, carried, stride, carried_stride)
                 }),
             );
-            run(stringify!($ptr), Order::$order, forms);
+            run(stringify!($ptr), Order::$order, $shortest, forms);
         }
     )*};
 }
@@ -257,11 +272,12 @@ include!(concat!(
     "/../../../generated/rust/kv_form_functions.rs"
 ));
 
-/// `sweep` sorts every length from 0 to [`LONGEST`] with the first listing of `listings` that
-/// holds the length. The listings stand shortest first, each behind the count of pairs, so the
-/// pick is the pick of the drop-in sort (`crates/sort-functions/sortnet-mlir/src/dropin.rs`).
-/// The caller owns `length` pairs at the front of an array of [`LONGEST`]. Two of the three
-/// kinds of keys hold the key of the filled lanes, once beside the edge values of the type.
+/// `sweep` sorts every length from [`SHORTEST`] to [`LONGEST`] with the first listing of
+/// `listings` that holds the length. The listings stand shortest first, each behind the count
+/// of pairs, so the pick is the pick of the drop-in sort
+/// (`crates/sort-functions/sortnet-mlir/src/dropin.rs`). The caller owns `length` pairs at the
+/// front of an array of [`LONGEST`]. Two of the three kinds of keys hold the key of the filled
+/// lanes, once beside the edge values of the type.
 fn sweep<K, C>(name: &str, order: Order, listings: &[(usize, Pointer<K, C>)])
 where
     K: Element + PaddingKey,
@@ -269,7 +285,7 @@ where
 {
     let mut rng = Rng::new(SEED);
     let (behind, edges) = (K::behind(order), K::edges());
-    for length in 0..=LONGEST {
+    for length in SHORTEST..=LONGEST {
         let (lanes, sort) = (listings.iter().find(|(size, _)| *size >= length))
             .expect("the longest listing holds the length");
         let mut carried = drawn(&mut rng, LONGEST, C::random);
@@ -302,7 +318,7 @@ where
 /// key widths and of each float key, which reaches the listing through the key map of design
 /// decision D3.
 #[test]
-fn the_pointer_form_sorts_every_length_from_zero_to_256_pairs() {
+fn the_pointer_form_sorts_every_length_from_9_to_256_pairs() {
     let Some(token) = token("the length sweep of the pointer form") else {
         return;
     };
@@ -383,29 +399,46 @@ fn the_multi_check_rejects_a_form_that_gives_both_arrays_one_stride() {
 /// The pointer form of design decision D21 moves exactly the pairs of the caller. The two
 /// slices end at the last committed byte, so a read beside the last pair stops the run. The
 /// shorter length needs the masked listing of a larger size, which is where a read beside the
-/// last pair would show.
+/// last pair would show. The listing of 16 pairs ends with a whole store at every length, so
+/// the slices of the form also start at the first committed byte.
 #[test]
-fn a_pointer_sort_reads_no_byte_past_the_last_pair_of_its_caller() {
-    fn check<K: Element, C: Element>(order: Order, sort: impl Fn(&mut [K], &mut [C])) {
+fn a_pointer_sort_moves_no_byte_beside_the_pairs_of_its_caller() {
+    fn check_at<K: Element, C: Element>(
+        order: Order,
+        lengths: &[usize],
+        sort: impl Fn(&mut [K], &mut [C]),
+    ) {
         let mut rng = Rng::new(SEED);
-        let mut key_pages = Pages::reserve_beside::<K>(16, Edge::End);
-        let mut carried_pages = Pages::reserve_beside::<C>(16, Edge::End);
-        for length in [16, 5] {
-            let keys = key_pages.slice_at::<K>(length, Edge::End);
-            let carried = carried_pages.slice_at::<C>(length, Edge::End);
-            keys.fill_with(|| K::random(&mut rng));
-            carried.fill_with(|| C::random(&mut rng));
-            let wanted = expected(keys, order);
-            sort(keys, carried);
-            let name = std::any::type_name::<K>();
-            assert!(agree(keys, &wanted), "{length} keys of {name}");
+        for edge in [Edge::Start, Edge::End] {
+            let mut key_pages = Pages::reserve_beside::<K>(16, edge);
+            let mut carried_pages = Pages::reserve_beside::<C>(16, edge);
+            for &length in lengths {
+                let keys = key_pages.slice_at::<K>(length, edge);
+                let carried = carried_pages.slice_at::<C>(length, edge);
+                keys.fill_with(|| K::random(&mut rng));
+                carried.fill_with(|| C::random(&mut rng));
+                let wanted = expected(keys, order);
+                sort(keys, carried);
+                let name = std::any::type_name::<K>();
+                assert!(agree(keys, &wanted), "{length} keys of {name}");
+            }
         }
+    }
+    fn check<K: Element, C: Element>(order: Order, sort: impl Fn(&mut [K], &mut [C])) {
+        check_at(order, &[16, 5], sort);
     }
     let Some(cpu) = token("the guard of the pointer form") else {
         return;
     };
     check::<u32, u32>(Order::Ascending, |keys, carried| {
         cpu.sort_kv_u32_u32_256_ptr(keys, carried)
+    });
+    let whole: Vec<usize> = (SHORTEST..=16).collect();
+    check_at::<u32, u32>(Order::Ascending, &whole, |keys, carried| {
+        cpu.sort_kv_u32_u32_16_ptr(keys, carried)
+    });
+    check_at::<i64, u64>(Order::Descending, &whole, |keys, carried| {
+        cpu.sort_kv_i64_u64_16_desc_ptr(keys, carried)
     });
     check::<u8, u16>(Order::Ascending, |keys, carried| {
         cpu.sort_kv_u8_u16_256_ptr(keys, carried)

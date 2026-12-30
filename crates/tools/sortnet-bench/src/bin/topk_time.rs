@@ -72,7 +72,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::Parser;
-use sortnet_mlir::Aligned;
+use sortnet_mlir::{Aligned, N64};
 use sortnet_testkit::timing::{self, Mode};
 use sortnet_testkit::{Element, End, Order, Rng, agree, columns, expected, keeps, kept};
 

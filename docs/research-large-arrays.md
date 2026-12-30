@@ -475,11 +475,11 @@ x86-simd-sort takes less time.
 
 ### The code
 
-`sort` of design decision D21 hands a slice to one of five sorts, in order:
+`sort` of design decision D21 hands a slice of more than 8 values to one of five sorts,
+in order:
 
 1. the check of `crates/sort-functions/sortnet-mlir/src/order.rs`, which settles
-   a slice of more than 128 bytes, and with AVX-512 a slice of 65 to 127 bytes, in the
-   requested order or in the opposite order;
+   a slice in the requested order or in the opposite order;
 2. the generated listing of the size that the model rates cheapest among the
    sizes that hold the slice, below the switch length of the type;
 3. the split rounds of `crates/sort-functions/sortnet-mlir/src/qsort.rs`, from
@@ -848,40 +848,36 @@ The tests:
 The split rounds and the generated listings spend equal work on an array in
 order and on a random array. Rust's `sort_unstable` walks an ordered array once
 and returns. The check in `crates/sort-functions/sortnet-mlir/src/order.rs`
-therefore stands in front of every other route, for more than 128 bytes of values
-and for more than 8 pairs, on every CPU feature set, and with AVX-512 also for 65 to
-127 bytes of values.
+therefore stands in front of every other route, from 9 values or pairs on, on every
+CPU feature set.
 
-- **The first values** answer for a random slice. The compares in both directions
-  make one answer, and one jump reads the answer. With AVX-512 the compares cover
-  17 values, in one or two masked registers per direction
-  (`crates/sort-functions/sortnet-mlir/src/neighbors.rs`). Below AVX-512 the
-  compares cover five values. One random slice in 60 passes five values, so a
-  processor predicts the jump. An empty `asm!` behind the answer keeps the compiler
-  from a jump per compare, which costs 7 ns on random `u32` values on an Intel Core
-  i9-11900K.
-- **A slice that is nearly in order** often passes five values and fails the read.
-  The two wrong guesses of the processor cost 6 to 10 ns at 12 to 32 pairs on an
-  Intel Core i9-11900K. Such a slice seldom passes 17 values, so with AVX-512 the
-  sort of 12 pairs of `u32` takes 18 ns in near order and 17 ns in random order.
-  The compares of 17 values with AVX2, SSE4.2, SVE2 or NEON save less time on slices
-  in near order and cost a random slice up to 27 % more time.
-- **The read** takes the slices that pass. A slice of at most 64 values has one
-  jump for 8 neighbors, and a longer slice one jump for 32 neighbors. The last
-  step starts 8 or 32 neighbors before the end, so the step reads a few
-  neighbors twice and leaves no neighbor unread.
-- **The instructions.** The compares of 17 values are intrinsics, because the
-  compiler compares unsigned keys one by one, with seven times the instructions. The
-  compiler builds the read once per CPU feature set from one loop without intrinsics. The loop has no closure of its own, because
-  the compiler builds a closure that stands alone without the registers of the
-  CPU feature set, and the read then takes twice the time.
-- **The floats** are compared on the keys of design decision D3.
-- **Short slices** get no check. Below AVX-512 the two wrong guesses of the processor
-  cost about as much as the sort. A generated AVX-512 function sorts one or two full
-  registers in 6 to 17 ns on an Intel Core i9-11900K, and the check costs up to 6 ns
-  on random values. The sort of a slice between one and two full registers takes 16 to
-  32 ns. The check costs up to 2 ns on such a slice of random values, and a slice in
-  order takes 4 to 7 ns.
+- **The first values** answer for a random slice. The compares of the first 17 values
+  make one answer, and one jump reads the answer. An empty `asm!` behind the answer
+  keeps the compiler from a jump per compare, which costs 7 ns on random `u32` values
+  on an Intel Core i9-11900K.
+- **A slice that is nearly in order** seldom passes 17 values, so the processor
+  predicts the jump. A look at five values lets such a slice pass more often than not,
+  and each wrong guess of the processor costs 3 to 5 ns.
+- **The read** takes the slices that pass, with one jump for 32 neighbors, and for 8
+  neighbors at the end. The last step starts 8 neighbors before the end, so the step
+  reads a few neighbors twice and leaves no neighbor unread.
+- **The instructions.** The compares are intrinsics for every feature set, because the
+  compiler compares the keys one by one. The steps stand in functions without
+  closures: the compiler builds a closure that stands alone without the registers of
+  the CPU feature set, and a look at 10 `f64` values then takes 150 ns.
+- **The place of the check.** The check is built into the one function that the drop-in
+  sort calls per feature set. A slice in order then costs one call: 10 `u32` values in
+  order take 4 ns with AVX2 on an Intel Xeon w5-2455X, and Rust's sort takes 6 ns.
+- **The floats** are compared as floats, with three instructions per register in place of
+  seven: a float below the next float, or with the bits of the next float, stands in the
+  order of `total_cmp`. A NaN, and `-0.0` beside `0.0`, fail such a compare. The keys of
+  design decision D3 then answer for a step behind the first 17 values, and a slice
+  that fails in the first 17 values goes to the sort.
+- **The reverse order** costs a second compare per register. Rust's sort inserts at most
+  20 values one by one, which takes longer on a slice in reverse order than a
+  generated function. Below AVX-512, the check therefore asks a slice of at most 20 values
+  alone for the requested order only.
+- **2 to 8 values** have the check in `short.rs`, from 5 values on.
 
 The check does not handle a part of one value. The rounds recognize such a
 part from a sample, as the section "A split round that stops on a part of one

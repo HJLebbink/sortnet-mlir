@@ -168,6 +168,21 @@ every layer. The hardware instructions give the numeric order, not the total
 order: one NaN or signed zero can land in the wrong place. A caller who needs
 the total order of `f16` or `bf16` takes the key map or Rust's sort.
 
+**`f64` compares with the hardware instructions where the values are numbers.** Below
+AVX-512, no instruction gives the minimum of two 64-bit integers, so one compare of two
+registers of keys takes a compare and two selects. The type `N64` of `sortnet-mlir-core`
+holds an `f64` that is no NaN and not `-0.0`. For such values the numeric order is the total
+order, and two equal values have equal bits, so `vminpd` and `vmaxpd` sort `N64` and keep
+every value. The generator writes the sorts of `N64` at every feature set that sorts the ten
+plain types. The drop-in sort of D21 reads a slice of `f64` for a NaN or `-0.0` once, and
+sorts the slice as `N64` where the read finds neither. SVE2 has the minimum and the maximum
+of 64-bit integers, so the drop-in sort keeps the integer keys there. Every feature set has
+the two instructions for 32-bit integers, so `f32` has no such type. A processor mode that
+reads subnormal numbers as zero makes two subnormal numbers equal, and a sort of `N64` could
+then lose one of the two. Rust forbids a program to set such a mode. On an Intel Xeon
+w5-2455X, 128 random `f64` values take 346 ns with AVX2, and take 542 ns through the integer
+keys.
+
 **Integer signedness is an attribute of the op**, because MLIR integer types
 carry no sign. The lowering then uses the native unsigned minimum and maximum,
 and saves the two sign flips per call that a signed sort would need. The float
@@ -378,9 +393,9 @@ for a function, once and not on every call (`docs/design-rules.md` rule 10):
   of 16 `u8` values at SSE4.2 2 % more time. A long sort takes at most 0.5 % more
   time. The sort of 512 `u16` values at AVX2 takes 16 to 21 % less time, and the
   sort of 512 `u32` values at SSE4.2 takes 20 % less time.
-- **The best feature set is not always the fastest code.** For the widest
-  arrays at SSE4.2, such as 128 `u64` values in 64 registers of 2 lanes, Rust's
-  sort is faster, and the picker takes Rust's sort for the widest arrays.
+- **The generated code is not always the fastest code.** With SSE4.2, Rust's
+  sort takes less time than the splits for pairs of 64-bit keys in near order, so
+  the drop-in sort hands more than 32 such pairs to Rust's sort.
 - **A zeroed register in front of `vpternlogd`.** `llc` sometimes reads a
   register that no instruction of the function wrote. xtask zeroes the register
   in the listing text, because no pass of the dialect can name the register.
@@ -641,11 +656,14 @@ integer, and moves the carried values once. The stable form exists for every
 key that fills at most half a machine word. `docs/stable-move-cost.md` holds
 the modelled cost of the move at every feature set.
 
-**The family.** Keys of 8 to 64 bits, floats among the keys, with carried
-values of 8 to 64 bits, at 16 to 256 keys, in both orders. AVX-512 holds every
-size, and AVX2, SSE4.2, NEON and SVE2 hold 16 to 64 keys. AVX2 also holds 128
-keys for `u32` and `i32` keys with `u32` values. AVX-512 also has the
-pointer form of D21 and the multi form of D17. A symbol reads
+**The family.** Keys of 8 to 64 bits, floats among the keys, with carried values of 8 to 64
+bits, at 16 to 256 keys, in both orders. AVX-512 holds every size, and AVX2, SSE4.2, NEON
+and SVE2 hold 16 to 64 keys. AVX2 also holds 128 keys for `u32` and `i32` keys with `u32`
+values. The pairs of the key-value drop-in sort also have counts between two powers of two,
+such as 24 and 48. The network of a key-value function has exactly as many inputs as the
+function has keys: the key of a padding lane can equal a key of the caller, and the lane
+would then trade the carried value of the lane for a carried value of the caller. AVX-512
+also has the pointer form of D21 and the multi form of D17. A symbol reads
 `sortnet_kv_<key>_<carried>_<n>_asc_avx512`.
 
 **The pointer form pads with the key that sorts last.** A pair of the caller
@@ -709,8 +727,7 @@ The caller needs to know neither the network sizes nor the alignment.
 | Length    | With AVX-512                                                                  | With AVX2, SSE4.2, SVE2 or NEON                                          |
 | --------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | 0 or 1    | Nothing                                                                       | Nothing                                                                  |
-| 2, 4, 8   | The masked AVX-512 listing of the size that `llvm-mca` models cheapest        | A network of compares in registers                                       |
-| 3, 5 to 7 | A network of compares in registers                                            | A network of compares in registers                                       |
+| 2 to 8    | A network of compares in registers, and for 8 values the masked listing       | A network of compares in registers                                       |
 | 9 to 512  | The masked AVX-512 listing of the size that `llvm-mca` models cheapest        | The padded sort up to the longest length of the type, then the splits    |
 | Above 512 | The split rounds, or a counting sort for 8-bit types                          | The splits, or a counting sort for 8-bit types                           |
 
@@ -720,53 +737,70 @@ sort for a long slice of an 8-bit type.
 - **The masked form.** Every AVX-512 sort has a second form, such as
   `sortnet_sort_u32_16_asc_ptr`, that takes the start of a slice and the length
   of the slice. The masked form reads the first `length` lanes with a masked
-  move and writes the lanes back with a masked move, at any alignment. The
-  lanes behind the mask hold the value that sorts last. No listing of another
-  CPU feature set has a masked form.
+  move, at any alignment. The lanes behind the mask hold the value that sorts
+  last. No listing of another CPU feature set has a masked form.
+- **The last store of the masked form** writes a whole register that ends at the
+  last value. One permute by the length brings the values of the last two
+  registers into place. A masked store covers the bytes of a whole register, also
+  behind the slice, and the first load of the next slice in memory then waits
+  until the store has reached the cache. On an Intel Xeon w5-2455X, 14 random
+  `u32` values take 9 ns with the whole store and 18 ns with a masked store,
+  where the slices stand behind each other. A slice has to reach the last
+  register for the whole store, so the binding refuses a shorter slice, and the
+  dispatcher sends a shorter slice to a smaller size. A size whose last register a
+  shorter slice of the dispatcher does not reach, such as 96 values of 32 bits,
+  keeps the masked store.
 - **The sort of 2 to 8 values** (`crates/sort-functions/sortnet-mlir/src/short.rs`)
   loads the values into registers, runs a sorting network of compares and
-  selects, and stores the values once. The two copies of the padded sort cost
-  more than the sort of so few values: on an Arm Cortex-X925, the listing of 4
-  `u64` values takes 1.19 ns and the padded sort 6.93 ns. The AVX2 row of `f32`
-  starts at 8 values instead of 9, because the AVX2 listing takes less time. The
-  networks also move a value with each key, for the key-value drop-in sort. With
-  AVX-512, the networks sort 3, 5, 6 and 7 values, with or without a value beside
-  each key: on an Intel Core i9-11900K, 6 `u64` values take 5.4 ns, and the masked
-  listing of 8 values takes 12.1 ns.
+  selects, and stores the values once. The networks also move a value with each
+  key, for the key-value drop-in sort. The two copies of the padded sort cost
+  more than the sort of so few values. The way to the network costs as much as
+  the network, so the length decides before any question about the processor. One
+  table holds a function per count, and one jump leads to the function. On an
+  Intel Xeon w5-2455X, 2 random `u64` values take 1.5 ns, and Rust's sort takes
+  4.6 ns. From 5 values on, the function first compares the neighbors, with
+  one jump for all compares, because Rust's sort reads a slice in order once.
 - **The parts form.** AVX2, SSE4.2, SVE2 and NEON have no masked form. Every size of two or
   more blocks of 32 bytes has a form with two arguments per array instead, such as
   `sortnet_sort_u32_64_asc_parts_avx2(front, last)`. The front is the first 56 values in the
   slice of the caller, and the last 8 values stand in a separate array. Both stand at any
-  alignment. The drop-in sort calls the smallest size that holds a slice, so every slice fills
-  the front.
+  alignment. The drop-in sort calls the smallest size that holds a slice, so every slice
+  fills the front.
 - **The padded sort** (`crates/sort-functions/sortnet-mlir/src/padded.rs`) copies the last
   values of a slice into an aligned array, fills the places behind the values with the value
   that sorts last, calls the parts form, and copies the last values back. A slice that fills
   the size needs no copy. A slice of at most 32 bytes goes through the aligned listing as a
-  whole. The copies move whole registers, and the AVX2 copy fills the array in registers of 32
-  bytes: a load that needs the bytes of two earlier stores waits until both stores reach the
-  cache, which costs more than the sort of a short array. The compiler builds both copies into
-  one function per size, where the sizes of the copies are constants: a call for 12 pairs of
-  `u32` takes 359 instructions with AVX2, of which the listing has 139.
+  whole. The copies move whole registers, and the AVX2 copy fills the array in registers of
+  32 bytes: a load that needs the bytes of two earlier stores waits until both stores reach
+  the cache, which costs more than the sort of a short array. The compiler builds both
+  copies into one function per size, where the sizes of the copies are constants: a call for
+  12 pairs of `u32` takes 359 instructions with AVX2, of which the listing has 139.
 - **The lengths of the padded sort** stand in one table in `padded.rs`, one row
   per element type, for each feature set. The rows come from timings of every
-  length against Rust's sort. With AVX2, SVE2 and NEON, one listing sorts up to
-  512 values of 8 or 16 bits, 256 values of 32 bits, and 64 values of 64 bits.
-  SSE4.2 has shorter rows for the types of 16 and 32 bits.
-- **The splits** (`crates/sort-functions/sortnet-mlir/src/split.rs`) divide a
-  longer slice around pivots until the padded sort holds each part. The table of
-  the lengths names the longest part of each type. The longest part is 128 values
-  of 32 bits, because two listings of 128 values and a split take less time than
-  the listing of 256 values. A pivot is the middle of 16 values of the part, or
-  the next larger of the 16 values where the middle is the smallest: a split at
-  the smallest value of a part moves nothing to the front.
-  Floats turn into the integer keys of D3 before
-  the splits and back after the splits, because one integer compare costs less
-  than one `total_cmp` for every value of every split. Both passes over the
-  floats run in the registers of the CPU feature set. A part in order
-  needs no more splits: the check for order below reads every part. A part split
-  64 times goes to Rust's sort. With SSE4.2, the 64-bit integers have no splits, because
-  Rust's sort takes less time on values in near order.
+  length against Rust's sort. One listing sorts up to 512 values of 8 or 16
+  bits, 256 values of 32 bits, and 64 values of 64 bits.
+- **The splits** (`crates/sort-functions/sortnet-mlir/src/split.rs`) divide a longer slice
+  around pivots until the padded sort holds each part. The table of the lengths names the
+  longest part of each type. With AVX2 and SSE4.2, the longest part is the longest listing.
+  With SVE2 and NEON, the longest part is 256 values of 16 bits, 128 values of 32 bits, or
+  64 values of 64 bits, because on a Cortex-X925 two listings of 128 values of 32 bits and a
+  split take less time than the listing of 256 values. A pivot is the middle of 16 values of
+  the part, or the next larger of the 16 values where the middle is the smallest: a split at
+  the smallest value of a part moves nothing to the front. `f64` values without a NaN and
+  without `-0.0` split as `N64` (D3), with the float compares of the processor. Other floats
+  turn into the integer keys of D3 before the splits and back after the splits, in the
+  registers of the CPU feature set. A part in order needs no more splits. A part split 64
+  times goes to Rust's sort.
+- **Few different values.** A generated function does all work on every input, and
+  one split sorts a part of two different values. Two rules use the difference:
+  - Where the 16 values of the pivot hold two different values, the split also
+    looks for a third value. Without a third value, both sides hold one value
+    alone, and no step reads the sides again.
+  - A part whose first eight values hold at most two different values is split
+    again, also where a generated function holds the part. Random values fail at
+    the third value. The rule starts at 33 pairs, at 641 bytes of values alone,
+    and with AVX-512 at 65 values. SVE2 and NEON sort 64 pairs of 32-bit fields in
+    the time of one split, so the rule starts at 65 such pairs there.
 - **A split in registers** (`crates/sort-functions/sortnet-mlir/src/blocks.rs`)
   reads 8 registers a step from the side with less free room. A compare and one
   table of shuffles bring the lanes below the pivot to the front of each
@@ -815,21 +849,22 @@ sort for a long slice of an 8-bit type.
   512 with the listings. The 64-bit types switch at 257 and stop at 256, which
   the timings on the Intel Core i9-11900K favor. `u16` and `i16` need AVX-512
   VBMI2. A part split 64 times goes to Rust's sort.
-- **The check for order** (`crates/sort-functions/sortnet-mlir/src/order.rs`)
-  stands in front of every route, for more than 128 bytes of values alone, with
-  AVX-512 also for 65 to 127 bytes, and for more than 8 pairs. A slice in order
-  stays, a slice in reverse order is reversed, and any other slice goes on. Rust's sort reads a slice in order once, so a sort
-  without the check loses to Rust's sort on every slice in order. The compares of
-  the first values answer for a random slice, with one jump for all compares: 17
-  values with AVX-512 (`neighbors.rs`), and five values below AVX-512. A slice
-  that passes is read in registers, with one jump for 8 or 32 neighbors. A slice
-  that is nearly in order seldom passes 17 values, but often passes five values and
-  fails the read, which costs two wrong guesses of the processor: 6 to 10 ns for 12
-  to 32 pairs on an Intel Core i9-11900K. Below AVX-512 the compares of 17 values
-  cost a random slice up to 27 % more time, so the check reads five values there.
-  Fewer values get no check: a generated AVX-512 function sorts 16 `u32` values in
-  6 ns and 16 `u64` values in 10 ns on an Intel Core i9-11900K, and the check would
-  cost up to 6 ns on random values.
+- **The check for order** (`crates/sort-functions/sortnet-mlir/src/order.rs`) stands in
+  front of every route from 9 values or pairs on. A slice in order stays, a slice in reverse
+  order is reversed, and any other slice goes on. Rust's sort reads a slice in order once,
+  so a sort without the check loses to Rust's sort on every slice in order. The compares of
+  the first 17 values answer for a random slice, with one jump for all compares. A slice
+  that is nearly in order seldom passes 17 values, so the processor predicts the jump. Fewer
+  compares would let such a slice pass more often, and one wrong guess of the processor
+  takes more time than the other compares. The compares are intrinsics for every feature set
+  (`neighbors.rs` for AVX-512, `raw/look.rs` for the others), because the compiler compares
+  the values one by one. The first floats are compared as floats: a float below the next
+  float, or with the bits of the next float, stands in the order of D3, and the integer keys
+  take twice the instructions. A slice that opens with a NaN, or with `-0.0` beside `0.0`,
+  goes to the sort. Behind the first values, the keys of D3 answer where the float compare
+  finds a wrong neighbor, so a long slice in order with a NaN at the end needs one read.
+  Below AVX-512, a slice of at most 20 values alone is not asked for the reverse order:
+  Rust's sort inserts value by value there, which takes longer than a generated function.
 - **The counting sort** of `u8` and `i8` builds a histogram in one pass and
   needs no CPU feature. From 2,000 values the counting sort spreads the
   increments over eight banks of counters.
@@ -838,22 +873,23 @@ sort for a long slice of an 8-bit type.
 sort a slice of keys and the slice of the values, for the pairs of D25, in both
 orders. 2 pairs take one compare-exchange on every processor.
 
-- **With AVX-512,** 3, 5, 6 and 7 pairs take the networks of `short.rs`, 4 pairs
-  and 8 to 256 pairs the masked listings, and more pairs the split rounds, which
-  move each value under the mask of the key. The 64-bit keys with `u64` values
-  take the rounds from 129 pairs, which split down to 128. To keep every pair
-  despite the padding rule of D18, the dispatcher saves and restores the pairs
-  whose key equals the padding key.
-- **With AVX2, SSE4.2, SVE2 and NEON,** the networks of `short.rs` sort 3 to 8
-  pairs in registers. For 9 to 64 pairs,
-  `crates/sort-functions/sortnet-mlir/src/pairs.rs` runs the parts form of 16, 32
-  and 64 pairs on the two slices, as the padded sort does. With AVX2, 65 to
-  128 pairs of 32-bit keys run a listing of 128 pairs. When the last key of the result
-  equals the padding key, the sort takes the values of the padding out of the values of
-  the equal keys. One compare after the listing costs less than a read of every key in
-  front of the listing. The splits divide a longer call in place: a register of values moves
-  with the shuffle of the register of the keys, so the sort allocates nothing. A
-  part split 64 times goes to a heapsort of the two slices.
+- **3 to 8 pairs** take the networks of `short.rs`. With AVX-512, 8 pairs take the
+  masked listing of 8 pairs.
+- **With AVX-512,** 9 to 256 pairs take the masked listings, and more pairs the split
+  rounds, which move each value under the mask of the key. The function of 48 pairs of
+  64-bit keys sorts 33 to 48 pairs in about 30 % less time than the function of 64 pairs.
+  The 64-bit keys with `u64` values take the rounds from 129 pairs, which split down to 128.
+  To keep every pair despite the padding rule of D18, the dispatcher saves and restores the
+  pairs whose key equals the padding key.
+- **With AVX2, SSE4.2, SVE2 and NEON,** `crates/sort-functions/sortnet-mlir/src/pairs.rs`
+  runs the parts form of 12 to 64 pairs on the two slices, as the padded sort does. The keys
+  of a float turn into the integer keys of D3 inside the function that copies the last
+  pairs. With AVX2, 65 to 128 pairs of 32-bit keys run a listing of 128 pairs. When the last
+  key of the result equals the padding key, the sort takes the values of the padding out of
+  the values of the equal keys. One compare after the listing costs less than a read of
+  every key in front of the listing. The splits divide a longer call in place: a register of
+  values moves with the shuffle of the register of the keys, so the sort allocates nothing.
+  A part split 64 times goes to a heapsort of the two slices.
 - **Pairs as integers of 64 bits.** A key and a value of 32 bits fit into one
   `u64` with the key in the high half. With SVE2 and NEON, the padded sort of
   `u64` sorts 9 to 64 such pairs: 16 pairs take 14 ns on an Arm Cortex-X925, and
@@ -1034,12 +1070,12 @@ D21 call:
 | AVX2, SSE4.2, NEON, SVE2  | parts   | Both orders, up to 512 values of 8 or 16 bits, 256 of 32 bits, 64 of 64 bits | Ascending, the four pairs with integer keys, every size      |
 
 A size of at most 32 bytes is in with the aligned form, because the parts form starts at two
-blocks of 32 bytes. Plain sorts are in for both orders, because a descending listing is faster than
-an ascending sort and a reversal. One listing with the direction as an argument
+blocks of 32 bytes. Plain sorts are in for both orders, because a descending listing is
+faster than an ascending sort and a reversal. One listing with the direction as an argument
 would cost about one instruction per layer, so no such listing exists.
-`xtask/src/release.rs` holds the rule. `cargo xtask package` applies the rule
-both to the listings that the command copies and to the bindings that the
-command writes, so the package declares exactly what the package carries.
+`xtask/src/release.rs` holds the rule. `cargo xtask package` applies the rule both to the
+listings that the command copies and to the bindings that the command writes, so the package
+declares exactly what the package carries.
 
 **When the release is faster.** The baselines are x86-simd-sort built with the
 compiler that makes x86-simd-sort fastest (GCC on x86-64 Linux), and Rust's

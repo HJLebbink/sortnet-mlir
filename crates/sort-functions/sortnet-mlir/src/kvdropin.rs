@@ -77,29 +77,10 @@ pub fn sort_kv<Key: KvElement>(keys: &mut [Key], values: &mut [Key::Value], orde
         return;
     }
     #[cfg(sortnet_padded)]
-    if Key::settle_pairs(keys, values, order) {
+    if Key::sort_few_pairs(keys, values, order) {
         return;
     }
-    #[cfg(sortnet_asm_x86)]
-    if let Some(cpu) = avx512() {
-        // The rounds are asked for first. Inside the window of a pair the listing of 256
-        // pairs is the route the rounds beat, so the listing must not get the pair first.
-        // The rounds are asked only above the largest count a narrower listing holds, which
-        // is where the rounds can answer at all.
-        if keys.len() > kv_dispatch::SECOND_LARGEST_KV_GENERATED
-            && Key::sort_long_pairs(cpu, keys, values, order, Key::ROUNDS_LARGEST)
-        {
-            return;
-        }
-        if Key::sort_generated(cpu, keys, values, order) {
-            return;
-        }
-    }
-    #[cfg(sortnet_padded)]
-    if Key::sort_padded_pairs(keys, values, order) {
-        return;
-    }
-    Key::sort_reference(keys, values, order);
+    Key::sort_many_pairs(keys, values, order);
 }
 
 /// `compare_exchange` puts the two pairs of a call in order: the pair whose key sorts
@@ -262,11 +243,16 @@ pub trait KvElement: Copy + private::Sealed {
         window: usize,
     ) -> bool;
 
-    /// `settle_pairs` returns whether `keys` stood in order or in reverse order, and has then
-    /// put the pairs in `order` (the `order` module).
+    /// `sort_few_pairs` sorts from 3 to 8 pairs in registers and returns whether the function sorted
+    /// the pairs (the `short` module). With AVX-512, a masked listing sorts 8 pairs in less time.
     #[cfg(sortnet_padded)]
     #[doc(hidden)]
-    fn settle_pairs(keys: &mut [Self], values: &mut [Self::Value], order: Order) -> bool;
+    fn sort_few_pairs(keys: &mut [Self], values: &mut [Self::Value], order: Order) -> bool;
+
+    /// `sort_many_pairs` sorts more than 8 pairs: with the functions of the best CPU feature
+    /// set that the processor has, or with Rust's sort.
+    #[doc(hidden)]
+    fn sort_many_pairs(keys: &mut [Self], values: &mut [Self::Value], order: Order);
 }
 
 mod private {
@@ -370,8 +356,7 @@ macro_rules! sort_kv_pairs {
                 values: &mut [Self::Value],
                 order: Order,
             ) -> bool {
-                crate::short::sort_partial(keys, values, order)
-                    || kv_dispatch::$dispatch(cpu, keys, values, order)
+                kv_dispatch::$dispatch(cpu, keys, values, order)
             }
 
             #[cfg(sortnet_asm_x86)]
@@ -387,8 +372,39 @@ macro_rules! sort_kv_pairs {
 
             #[cfg(sortnet_padded)]
             #[inline(always)]
-            fn settle_pairs(keys: &mut [Self], values: &mut [Self::Value], order: Order) -> bool {
-                crate::order::settle(keys, values, order)
+            fn sort_few_pairs(keys: &mut [Self], values: &mut [Self::Value], order: Order) -> bool {
+                #[cfg(sortnet_asm_x86)]
+                if keys.len() == crate::short::LONGEST
+                    && let Some(cpu) = avx512()
+                {
+                    return Self::sort_generated(cpu, keys, values, order);
+                }
+                crate::short::sort_few(keys, values, order)
+            }
+
+            #[inline(never)]
+            fn sort_many_pairs(keys: &mut [Self], values: &mut [Self::Value], order: Order) {
+                #[cfg(sortnet_asm_x86)]
+                if let Some(cpu) = avx512() {
+                    if crate::order::settle(cpu, keys, values, order) {
+                        return;
+                    }
+                    // The rounds are asked first where the rounds can beat a listing: inside
+                    // the window of a pair, and on two different keys.
+                    if keys.len() > crate::qsort::LISTED
+                        && Self::sort_long_pairs(cpu, keys, values, order, Self::ROUNDS_LARGEST)
+                    {
+                        return;
+                    }
+                    if Self::sort_generated(cpu, keys, values, order) {
+                        return;
+                    }
+                }
+                #[cfg(sortnet_padded)]
+                if Self::sort_padded_pairs(keys, values, order) {
+                    return;
+                }
+                Self::sort_reference(keys, values, order);
             }
         }
 

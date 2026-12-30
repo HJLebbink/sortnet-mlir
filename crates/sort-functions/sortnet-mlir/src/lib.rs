@@ -120,7 +120,7 @@ use sortnet_mlir_avx512::drop_in;
 // float types. The package keeps the names private, because version 0.1.0 offers the drop-in sorts
 // alone (design decision D25).
 #[cfg(not(sortnet_packaged))]
-pub use sortnet_mlir_core::{Aligned, BF16, F16};
+pub use sortnet_mlir_core::{Aligned, BF16, F16, N64};
 #[cfg(all(not(sortnet_packaged), target_arch = "x86_64"))]
 pub use {
     sortnet_mlir_avx2::Avx2, sortnet_mlir_avx102::Avx102, sortnet_mlir_avx512::Avx512,
@@ -130,7 +130,7 @@ pub use {
 pub use {sortnet_mlir_neon::Neon, sortnet_mlir_sve2::Sve2};
 
 #[cfg(sortnet_packaged)]
-use core_copy::Aligned;
+use core_copy::{Aligned, N64};
 #[cfg(all(sortnet_packaged, target_arch = "x86_64"))]
 use {sortnet_mlir_avx2::Avx2, sortnet_mlir_avx512::Avx512, sortnet_mlir_sse42::Sse42};
 #[cfg(all(sortnet_packaged, target_arch = "aarch64"))]

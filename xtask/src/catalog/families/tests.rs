@@ -345,7 +345,9 @@ fn the_parameter_check_builds_a_count_the_family_table_does_not_hold() {
 /// [`KV_PAIRS`] at each count of [`KV_LENGTHS`] and in each order, at every CPU
 /// feature set that builds the key of the function and holds the count of the
 /// function. A pair the key-value drop-in sort takes holds the short counts of
-/// [`KV_SHORT_LENGTHS`] at AVX-512 beside the rest. Every key is an integer or a
+/// [`KV_SHORT_LENGTHS`] at AVX-512 beside the rest, and the counts of [`kv_between_lengths`].
+/// No candidate network is wider than the function, because the key of a padding
+/// lane can equal a key of the caller. Every key is an integer or a
 /// float the hardware cannot compare, which is the key the key map of design
 /// decision D3 turns into an integer before the apply. The catalog offers the
 /// multi form of design decision D17 and the pointer form of design decision D21
@@ -356,7 +358,12 @@ fn the_key_value_family_holds_one_function_per_pair_and_size() {
     let functions = fixtures::key_values();
     let mut expected = Vec::new();
     for pair in KV_PAIRS {
-        for length in KV_LENGTHS.iter().chain(kv_short_lengths(pair)) {
+        let between = [top_avx512(), kv_avx2()].map(|set| kv_between_lengths(set, pair));
+        let others = kv_short_lengths(pair)
+            .iter()
+            .chain(between.into_iter().flatten());
+        let lengths: BTreeSet<&u16> = KV_LENGTHS.iter().chain(others).collect();
+        for length in lengths {
             for order in Order::ALL {
                 let (key, carried) = (pair.0.name(), pair.1.name());
                 let ending = end_words(order).0;
@@ -387,6 +394,11 @@ fn the_key_value_family_holds_one_function_per_pair_and_size() {
             function.extra_forms,
             "{symbol} lacks the multi and the pointer form"
         );
+        let mut variants = function.candidates.iter().flat_map(|list| list.iter());
+        assert!(
+            variants.all(|variant| variant.network.inputs() == length),
+            "{symbol} has a network with padding lanes"
+        );
         if function.order == Order::Ascending {
             let twin = fixtures::descending_twin(functions, function);
             assert_eq!(function.candidates.len(), twin.candidates.len(), "{symbol}");
@@ -407,16 +419,15 @@ fn the_families_of_one_feature_set_stand_at_the_avx512_row() {
     assert_eq!(top_avx512().token, "Avx512");
 }
 
-/// The four feature sets below AVX-512 hold the three shortest counts of the
-/// family, and AVX-512 holds all five. Design decision D18 records that every pair
-/// of the family spills from eight keys up on a machine of 16 registers, so a
-/// 128-key or 256-key array at one of the four feature sets below AVX-512 would be
-/// slow code. AVX2 holds 128 keys for the two pairs of [`KV_AVX2_PAIRS`], whose
-/// function takes less time than the splits. The two feature sets of the 16-bit
-/// floats hold none of the family,
-/// because the two feature sets build no compare for the keys of the family. A pair
-/// the key-value drop-in sort takes holds the short counts of the pair at AVX-512
-/// alone.
+/// The four feature sets below AVX-512 hold the three shortest counts of the family, and
+/// AVX-512 holds all five. The pairs of the key-value drop-in sort also hold the counts of
+/// [`kv_between_lengths`]. Design decision D18 records that every pair of the
+/// family spills from eight keys up on a machine of 16 registers, so a 128-key or 256-key array
+/// at one of the four feature sets below AVX-512 would be slow code. AVX2 holds 128 keys for
+/// the two pairs of [`KV_AVX2_PAIRS`], whose function takes less time than the splits. The two
+/// feature sets of the 16-bit floats hold none of the family, because the two feature sets
+/// build no compare for the keys of the family. A pair the key-value drop-in sort takes holds
+/// the short counts of the pair at AVX-512 alone.
 #[test]
 fn the_key_value_family_stops_at_64_keys_below_the_avx512_feature_set() {
     for feature_set in FEATURE_SETS.iter() {
@@ -425,6 +436,7 @@ fn the_key_value_family_stops_at_64_keys_below_the_avx512_feature_set() {
             if std::ptr::eq(feature_set, top_avx512()) {
                 wanted.extend(kv_short_lengths(pair));
             }
+            wanted.extend(kv_between_lengths(feature_set, pair));
             if std::ptr::eq(feature_set, kv_avx2()) && KV_AVX2_PAIRS.contains(&pair) {
                 wanted.push(KV_AVX2_LENGTH);
             }

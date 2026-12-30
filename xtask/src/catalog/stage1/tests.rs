@@ -36,7 +36,11 @@ fn padded_sort(element: Element, form: Form) -> String {
 /// into bits, not the plain key.
 #[test]
 fn the_padding_bits_of_a_masked_read_map_to_the_key_that_sorts_last() {
-    for element in Element::ALL {
+    // A type that the hardware compares pads with an infinity, which has no key.
+    let keyed = Element::ALL
+        .into_iter()
+        .filter(|element| element.hardware().is_none());
+    for element in keyed {
         for order in Order::ALL {
             let bits = element.last_bits(order);
             assert_eq!(

@@ -55,6 +55,46 @@ fn front_of(element: Element, length: u16, lengths: impl Iterator<Item = u16>) -
     Some(shortest / register * register).filter(|front| (1..length).contains(front))
 }
 
+/// The bits of the register of the pointer form.
+pub(in crate::catalog) const MASKED_BITS: u16 = 512;
+
+/// `whole_stores` returns how the pointer form writes `length` values of `bits` bits in whole
+/// stores: the lanes of the last store, and the count of values in front of the lanes that only
+/// a longer slice fills. More values than a register go out in whole registers, and fewer
+/// values in two halves of the narrowest register that holds `length` values.
+pub(in crate::catalog) fn whole_stores(bits: u16, length: u16) -> (u16, u16) {
+    let lanes = MASKED_BITS / bits;
+    if length > lanes {
+        (lanes, (length - 1) / lanes * lanes)
+    } else {
+        let half = length.next_power_of_two() / 2;
+        (half, half)
+    }
+}
+
+/// `masked_above` returns the count of values that a slice of the pointer form of a sort of
+/// `length` values exceeds, where the pointer form can write whole stores. A masked store
+/// covers the bytes of a whole register, also behind the last value of the slice. The first
+/// load of a sort of the bytes behind the slice then waits until the store has reached the
+/// cache, which takes more time than the sort of 10 values. The last store of the pointer form
+/// therefore ends at the last value, and stands on values of two registers, so the slice has to
+/// reach the last register. `types` holds the types of the arrays, and `lengths` the sizes of
+/// the family. The drop-in sort takes a smaller size for a shorter slice, so the family needs a
+/// size at the start of the last register.
+fn masked_above(types: &[Element], length: u16, lengths: impl Iterator<Item = u16>) -> Option<u16> {
+    let smaller = lengths.filter(|&size| size < length).max()?;
+    let above = types
+        .iter()
+        .map(|element| whole_stores(element.bits(), length).1)
+        .max()?;
+    let bytes = types
+        .iter()
+        .map(|element| whole_stores(element.bits(), length).0 * element.bits() / 8)
+        .min()?;
+    // A store of fewer bytes than a word of the processor saves nothing.
+    (above <= smaller && bytes >= 8).then_some(above)
+}
+
 /// `functions` returns every sort function, sorted by symbol: one for each
 /// length the catalog covers, element type and order.
 pub(crate) fn functions(inputs: &mut Inputs) -> Result<Vec<Function>, String> {
@@ -86,6 +126,7 @@ pub(crate) fn functions(inputs: &mut Inputs) -> Result<Vec<Function>, String> {
             for order in Order::ALL {
                 functions.push(Function {
                     front: front_of(element, length, every_length.iter().copied()),
+                    above: masked_above(&[element], length, every_length.iter().copied()),
                     ..Function::base(
                         ListingKind::Sort { element, length },
                         order,
@@ -601,6 +642,28 @@ pub(crate) fn kv_largest_lengths() -> (u16, u16) {
 /// above one register of the widest key type are slow code, so the family stops at 64
 /// keys at the narrow feature sets.
 pub(crate) const KV_NARROW_LENGTHS: [u16; 3] = [16, 32, 64];
+
+/// `kv_between_lengths` returns the counts of `pair` between the powers of two at `feature_set`, for
+/// the pairs of the key-value drop-in sort (design decision D21). A function does the whole work of
+/// the count of the function, so 35 pairs in the function of 64 pairs take the time of 64 pairs.
+///
+/// Below AVX-512, every count fills whole registers of 32 bytes, which the parts form needs. A float
+/// key of the drop-in sort goes through the integer key of the width of the float there, so no float
+/// pair has such a count. At AVX-512, 48 pairs of two 64-bit fields take about 30 % less time than 64
+/// pairs. 24 and 40 pairs have no network in rows of 8 lanes, and 48 pairs of two 32-bit fields save
+/// one register of eight: such a function takes as much time as the next power of two.
+fn kv_between_lengths(feature_set: &FeatureSet, pair: (Element, Element)) -> &'static [u16] {
+    if !kv_family_at(feature_set) {
+        return &[];
+    }
+    match (pair, feature_set.masked_move) {
+        ((Element::U32 | Element::I32, Element::U32), false) => &[24, 40, 48],
+        ((Element::U64 | Element::I64, Element::U64), false) => &[12, 20, 24, 40, 48],
+        ((Element::U64 | Element::I64 | Element::F64, Element::U64), true) => &[48],
+        _ => &[],
+    }
+}
+
 /// The pairs that AVX2 also sorts at [`KV_AVX2_LENGTH`] keys. The keys and the values of such a
 /// pair fill 32 registers, and the function takes less time than two functions of 64 pairs and
 /// a split (design decision D21). Pairs of two 64-bit fields fill 64 registers and take more
@@ -667,8 +730,27 @@ fn kv_at(feature_set: &FeatureSet, pair: (Element, Element), length: u16) -> boo
             || (std::ptr::eq(feature_set, kv_avx2())
                 && length == KV_AVX2_LENGTH
                 && KV_AVX2_PAIRS.contains(&pair))
+            || kv_between_lengths(feature_set, pair).contains(&length)
             || (std::ptr::eq(feature_set, top_avx512())
                 && kv_short_lengths(pair).contains(&length)))
+}
+
+/// `without_padding` returns the networks of `list` that have `length` inputs. A wider network
+/// sorts padding lanes beside the keys. The key of a padding lane can equal a key of the
+/// caller, and the padding lane would then trade the carried value of the lane for the carried
+/// value of the caller.
+fn without_padding(list: &[Variant], length: u16) -> Result<Arc<[Variant]>, String> {
+    let exact: Vec<Variant> = list
+        .iter()
+        .filter(|variant| variant.network.inputs() == length)
+        .cloned()
+        .collect();
+    match exact.is_empty() {
+        true => Err(format!(
+            "no network of {length} inputs for a key-value sort of {length} keys"
+        )),
+        false => Ok(Arc::from(exact)),
+    }
 }
 
 /// `kv_functions` returns the key-value functions of the family: one for each pair
@@ -690,12 +772,25 @@ fn kv_at(feature_set: &FeatureSet, pair: (Element, Element), length: u16) -> boo
 pub(crate) fn kv_functions(inputs: &mut Inputs) -> Result<Vec<Function>, String> {
     let mut functions = Vec::new();
     for pair @ (key, carried) in KV_PAIRS {
-        for &length in KV_LENGTHS.iter().chain(kv_short_lengths(pair)) {
+        // The sizes that a slice of the drop-in sort chooses from, with and without a masked move.
+        let sizes = |feature_set: &'static FeatureSet| {
+            let shorter = match feature_set.masked_move {
+                true => kv_short_lengths(pair),
+                false => &[],
+            };
+            let between = kv_between_lengths(feature_set, pair);
+            KV_LENGTHS.iter().chain(shorter).chain(between).copied()
+        };
+        let every_length: BTreeSet<u16> = sizes(top_avx512()).chain(sizes(kv_avx2())).collect();
+        for length in every_length {
             let feature_sets = feature_sets_where(|candidate| kv_at(candidate, pair, length));
             if feature_sets.is_empty() {
                 continue;
             }
-            let candidates = inputs.candidate_lists(length, key, &feature_sets)?;
+            let mut candidates = inputs.candidate_lists(length, key, &feature_sets)?;
+            for list in &mut candidates {
+                *list = without_padding(list, length)?;
+            }
             for order in Order::ALL {
                 // The splits sort the parts of every pair of slices in ascending order, so the
                 // drop-in sort calls no descending function. Keys and values of one width share
@@ -708,7 +803,8 @@ pub(crate) fn kv_functions(inputs: &mut Inputs) -> Result<Vec<Function>, String>
                 };
                 let (sets, lists) = (feature_sets.clone(), candidates.clone());
                 functions.push(Function {
-                    front: front_of(key, length, KV_LENGTHS.into_iter()).filter(|_| calls),
+                    front: front_of(key, length, sizes(kv_avx2())).filter(|_| calls),
+                    above: masked_above(&[key, carried], length, sizes(top_avx512())),
                     ..Function::base(kind, order, true, sets, lists)
                 });
             }
@@ -759,7 +855,12 @@ pub(super) fn packed_key(key: Element) -> Element {
         // A 64-bit key has no stable form, and the two 16-bit floats build at the two
         // feature sets that offer the hardware compare of the two floats alone
         // (design decisions D6 and D18). The table above holds no such key.
-        Element::U64 | Element::I64 | Element::F64 | Element::F16 | Element::BF16 => {
+        Element::U64
+        | Element::I64
+        | Element::F64
+        | Element::N64
+        | Element::F16
+        | Element::BF16 => {
             unreachable!("the stable key-value family holds no {} key", key.name())
         }
     }

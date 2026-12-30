@@ -3,11 +3,11 @@
 //! needs to know neither the generated sizes nor the 64-byte alignment of design
 //! decision D6.
 //!
-//! A slice of two values or more goes to the generated AVX-512 sort that `llvm-mca`
+//! A slice of nine values or more goes to the generated AVX-512 sort that `llvm-mca`
 //! models with the fewest cycles of the sizes that hold the slice, when the processor
 //! has AVX-512. `cargo xtask gen` compares the listings of one type and one order and
 //! writes the size of each length into the dispatcher. The dispatcher reads and writes
-//! exactly the values of the slice, with masked moves. The slice needs no copy into an
+//! exactly the values of the slice. The slice needs no copy into an
 //! aligned array, and no place behind the values is read or written (design decision
 //! D4). From the switch length of the element type, the slice goes to the split rounds
 //! of the long-list sort instead, and a generated listing finishes every part the
@@ -16,18 +16,21 @@
 //! above the largest listing the two types go to the counting sort of the `counting`
 //! module, which needs no CPU feature at all.
 //!
-//! On a processor without AVX-512, the `short` module sorts at most 8 values in registers.
-//! A longer slice goes to the generated sorts of AVX2, SSE4.2, SVE2 or NEON. The `padded`
-//! module holds the lengths and the copy of the values that fill no whole register, and the
-//! `split` module divides a longer slice into parts of such a length. The `order` module takes
-//! a slice that stands in order or in reverse order in front of every route.
-//! Every other case goes to the counting sort or to Rust's sort.
+//! The `short` module sorts at most 8 values in registers, on every processor. The `order` module
+//! then takes a slice that stands in order or in reverse order in front of every route. On a
+//! processor without AVX-512, a longer slice goes to the generated sorts of AVX2, SSE4.2, SVE2 or
+//! NEON. The `padded` module holds the lengths and the copy of the values that fill no whole
+//! register, and the `split` module divides a longer slice into parts of such a length. Every other
+//! case goes to the counting sort or to Rust's sort.
 
-#[cfg(sortnet_asm_x86)]
-use crate::Avx512;
+use crate::N64;
 use crate::counting;
+#[cfg(sortnet_padded)]
+use crate::raw::units;
+#[cfg(sortnet_padded)]
+use crate::short;
 #[cfg(sortnet_asm_x86)]
-use crate::qsort;
+use crate::{Avx512, order, qsort};
 #[cfg(sortnet_asm_x86)]
 use std::sync::OnceLock;
 
@@ -55,29 +58,17 @@ pub fn sort<T: SortElement>(values: &mut [T], order: Order) {
         return;
     }
     #[cfg(sortnet_padded)]
-    if T::settle(values, order) {
+    if T::sort_few(values, order) {
         return;
     }
-    #[cfg(sortnet_asm_x86)]
-    if let Some(cpu) = avx512()
-        && (T::sort_generated(cpu, values, order) || T::sort_long(cpu, values, order))
-    {
-        return;
-    }
-    #[cfg(sortnet_padded)]
-    if T::sort_padded(values, order) {
-        return;
-    }
-    if T::sort_counting(values, order) {
-        return;
-    }
-    T::sort_reference(values, order);
+    T::sort_many(values, order);
 }
 
 /// `avx512` returns the AVX-512 token of the processor. The first call tests the
 /// processor once per process, not once per call, because a sort of sixteen values
 /// is short next to a CPUID instruction (design decision D6).
 #[cfg(sortnet_asm_x86)]
+#[inline]
 pub(crate) fn avx512() -> Option<Avx512> {
     static TOKEN: OnceLock<Option<Avx512>> = OnceLock::new();
     *TOKEN.get_or_init(Avx512::detect)
@@ -93,11 +84,16 @@ pub trait SortElement: Copy + private::Sealed {
     #[doc(hidden)]
     fn sort_reference(values: &mut [Self], order: Order);
 
-    /// `settle` returns whether `values` stood in order or in reverse order, and has then put
-    /// the values in `order` (the `order` module).
+    /// `sort_few` sorts at most 8 values and returns whether the slice is that short (the `short`
+    /// module).
     #[cfg(sortnet_padded)]
     #[doc(hidden)]
-    fn settle(values: &mut [Self], order: Order) -> bool;
+    fn sort_few(values: &mut [Self], order: Order) -> bool;
+
+    /// `sort_many` sorts more than 8 values: with the functions of the best CPU feature set
+    /// that the processor has, or with a sort that needs no feature.
+    #[doc(hidden)]
+    fn sort_many(values: &mut [Self], order: Order);
 
     /// `sort_generated` sorts `values` with the generated AVX-512 sort that
     /// `llvm-mca` models with the fewest cycles of the sizes that hold the slice, and
@@ -166,15 +162,34 @@ macro_rules! element_sort {
 
             #[cfg(sortnet_padded)]
             #[inline(always)]
-            fn settle(values: &mut [Self], order: Order) -> bool {
-                crate::order::settle::<_, ()>(values, &mut [], order)
+            fn sort_few(values: &mut [Self], order: Order) -> bool {
+                short::sort_few(values, units(values.len()), order)
+            }
+
+            #[inline(never)]
+            fn sort_many(values: &mut [Self], order: Order) {
+                #[cfg(sortnet_asm_x86)]
+                if let Some(cpu) = avx512()
+                    && (order::settle::<_, _, ()>(cpu, values, &mut [], order)
+                        || <Self as qsort::Rounds>::sort_numbers(cpu, values, order)
+                        || values.len() > qsort::LISTED && Self::sort_long(cpu, values, order)
+                        || Self::sort_generated(cpu, values, order))
+                {
+                    return;
+                }
+                #[cfg(sortnet_padded)]
+                if Self::sort_padded(values, order) {
+                    return;
+                }
+                if Self::sort_counting(values, order) {
+                    return;
+                }
+                Self::sort_reference(values, order);
             }
 
             #[cfg(sortnet_asm_x86)]
             fn sort_generated(cpu: Avx512, values: &mut [Self], order: Order) -> bool {
-                crate::short::sort_partial(values, &mut [(); crate::short::LONGEST], order)
-                    || (values.len() < <$ty as qsort::Rounds>::SWITCH
-                        && dispatch::$dispatch(cpu, values, order))
+                values.len() < <$ty as qsort::Rounds>::SWITCH && dispatch::$dispatch(cpu, values, order)
             }
 
             #[cfg(sortnet_asm_x86)]

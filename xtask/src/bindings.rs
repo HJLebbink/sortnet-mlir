@@ -279,6 +279,7 @@ pub(crate) fn feature_set_rs(
         ("Aligned", built.iter().any(aligned)),
         ("BF16", sorts("BF16")),
         ("F16", sorts("F16")),
+        ("N64", sorts("N64")),
     ]
     .into_iter()
     .filter_map(|(name, used)| used.then_some(name))

@@ -482,7 +482,7 @@ mod tests {
     use crate::sorts::Line;
 
     /// Every row of the module passes the check of the row, no two rows share the columns that
-    /// identify a measurement, and every function of the family has a row at AVX-512. A run
+    /// identify a measurement, and every listing of the family at AVX-512 has a row. A run
     /// stops at the first row that fails, so one repetition of every row is the whole test.
     #[test]
     fn a_run_of_every_row_ends() {
@@ -492,7 +492,13 @@ mod tests {
         if Avx512::detect().is_some() {
             let listings = (bench.printed.iter())
                 .filter(|row| row.contains(" sortnet-kv-") && !row.contains("-dropin-"));
-            assert_eq!(listings.count(), 2 * FAMILY_FUNCTIONS.len());
+            // Some counts between two powers of two have no listing at AVX-512.
+            let family = include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../generated/rust/kv_functions.rs"
+            ));
+            let held = family.lines().filter(|line| line.contains("[avx512 "));
+            assert_eq!(listings.count(), 2 * held.count());
         }
         #[cfg(sortnet_asm_arm)]
         assert!(!bench.printed.is_empty());

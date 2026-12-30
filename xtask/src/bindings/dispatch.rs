@@ -85,6 +85,8 @@ impl DropInPlan {
         for element in dispatched_elements(functions) {
             // The cycles one call costs in the model, by size, one map per end of the order.
             let mut modelled = [BTreeMap::new(), BTreeMap::new()];
+            // The lengths up to the count of a size go to a smaller size ([`Function::above`]).
+            let mut above = BTreeMap::new();
             for function in functions
                 .iter()
                 .filter(|function| function.element() == element && has_drop_in(function))
@@ -98,8 +100,15 @@ impl DropInPlan {
                     )
                 })?;
                 modelled[end_of(function.order)].insert(function.length(), cost);
+                above.insert(function.length(), function.above().unwrap_or(0));
             }
-            let ends = modelled.map(|costs| by_length(|length| cheapest(&costs, length)));
+            let ends = modelled.map(|costs| {
+                by_length(|length| {
+                    let mut costs = costs.clone();
+                    costs.retain(|size, _| above[size] < length);
+                    cheapest(&costs, length)
+                })
+            });
             taken.insert(element.name(), ends);
         }
         Ok(DropInPlan { taken })
@@ -162,7 +171,7 @@ impl DropInPlan {
 pub(crate) fn dispatch_rs(functions: &[Function], plan: &DropInPlan) -> String {
     let mut text = dispatch_header(
         "use crate::dropin::Order;\n\
-         use crate::{{drop_in, Avx512}};\n",
+         use crate::{{drop_in, Avx512, N64}};\n",
     );
     for element in dispatched_elements(functions) {
         // Only the sizes a picker calls need a function that sorts that size alone, which

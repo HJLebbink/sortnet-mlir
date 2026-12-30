@@ -38,7 +38,7 @@
 use std::collections::HashSet;
 use std::process::ExitCode;
 
-use sortnet_mlir::{Aligned, BF16, F16};
+use sortnet_mlir::{Aligned, BF16, F16, N64};
 use sortnet_testkit::timing::{self, Mode, REPETITIONS};
 use sortnet_testkit::{Element, Order, Rng, columns, order_word};
 
