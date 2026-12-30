@@ -334,7 +334,7 @@ fn fewest_groups(own: &[u64], taken: &[u64], free: &[Vec<u64>]) -> Vec<Vec<usize
     let mut first = vec![0_usize; sets];
     groups[0] = 0;
     for set in 1..sets {
-        let lowest = set & set.wrapping_neg();
+        let lowest = set.isolate_lowest_one();
         let rest = set ^ lowest;
         let mut sub = rest;
         loop {
