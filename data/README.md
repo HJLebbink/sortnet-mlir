@@ -129,13 +129,13 @@ every input if and only if the network sorts every input made of 0s and 1s. Run
 the checks with `cargo test -p sortnet-network`. The tests are in
 `crates/tools/sortnet-network/tests/data_files.rs`.
 
-| Networks                 | Check                                                                                    |
-| ------------------------ | ---------------------------------------------------------------------------------------- |
-| `sort-002` to `sort-032` | All `2^n` inputs of 0s and 1s. The check proves the networks correct.                    |
-| `sort-034` to `sort-128` | `2^26` random inputs of 0s and 1s, drawn at 13 densities of 1s from 1/128 to 127/128     |
-| `sort-034` to `sort-128` | 100,000 random integer inputs                                                            |
-| All                      | Each file reads back to the exact text of the file                                       |
+Each file passes two checks:
 
-The random checks cannot prove a network correct. The networks above 32 inputs
-rest on the source of each network: Dobbelaere's list, and for `sort-128.txt`
-the construction from two 64-input sorters and a Batcher merge.
+- The proof follows every state of 0s and 1s that the network can reach, and
+  proves the network correct.
+- The file reads back to the exact text of the file.
+
+A network of 64 inputs has `2^64` inputs of 0s and 1s, but most of the inputs
+lead to equal values after a few layers. The proof follows the different values
+alone, and takes half a second for all files.
+`crates/tools/sortnet-network/src/reach.rs` explains the proof.

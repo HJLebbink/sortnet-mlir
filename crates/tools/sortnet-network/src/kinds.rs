@@ -5,6 +5,7 @@
 use crate::check;
 use crate::error::CheckError;
 use crate::network::Network;
+use crate::reach;
 use crate::select;
 
 /// A network that sorts every input.
@@ -12,11 +13,12 @@ use crate::select;
 pub struct SortingNetwork(Network);
 
 impl SortingNetwork {
-    /// `prove` tests every input of 0s and 1s, which by the zero-one principle
-    /// proves that the network sorts every input. The proof fails with a counter
-    /// example, or when the network has more than `MAX_PROOF_INPUTS` inputs.
+    /// `prove` follows every state of 0s and 1s that the network can reach, which by
+    /// the zero-one principle proves that the network sorts every input. The proof
+    /// works at any size, and fails with a counter example, or when the network
+    /// reaches too many states to follow.
     pub fn prove(network: Network) -> Result<SortingNetwork, CheckError> {
-        check::every_zero_one(&network)?;
+        reach::every_state(&network)?;
         Ok(SortingNetwork(network))
     }
 

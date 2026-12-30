@@ -2,11 +2,10 @@
 //! the broken rule. Each test guards one rule that the reader or a check
 //! enforces.
 
-use sortnet_network::check::{self, MAX_PROOF_INPUTS};
 use sortnet_network::data::{self, DataNetwork};
 use sortnet_network::{
     CheckError, DataError, MergeNetwork, Network, NetworkError, Pair, ParseError, ParseProblem,
-    Rng, SortingNetwork,
+    SortingNetwork,
 };
 use sortnet_testkit::data::{count, pair, plain};
 
@@ -138,44 +137,39 @@ fn a_file_name_must_state_the_kind_and_the_input_count() {
 
 #[test]
 fn a_network_that_misses_a_compare_fails_its_proof_with_a_true_counter_example() {
-    let network = plain("sort-016.txt");
-    for index in [0, 30, network.compare_count() - 1] {
-        let broken = without_compare(&network, index);
-        let error = SortingNetwork::prove(broken.clone()).expect_err("the network is broken");
-        let CheckError::UnsortedZeroOne { input, output } = error else {
-            panic!("compare {index}: {error}");
-        };
-        let mut values = input;
-        broken.apply(&mut values);
-        assert_eq!(values, output, "compare {index}");
-        assert!(values.windows(2).any(|w| w[0] && !w[1]), "compare {index}");
+    for name in [
+        "sort-016.txt",
+        "sort-034.txt",
+        "sort-064.txt",
+        "sort-128.txt",
+    ] {
+        let network = plain(name);
+        for index in [0, 30, network.compare_count() - 1] {
+            let broken = without_compare(&network, index);
+            let error = SortingNetwork::prove(broken.clone()).expect_err("the network is broken");
+            let CheckError::UnsortedZeroOne { input, output } = error else {
+                panic!("{name}, compare {index}: {error}");
+            };
+            let mut values = input;
+            broken.apply(&mut values);
+            assert_eq!(values, output, "{name}, compare {index}");
+            assert!(
+                values.windows(2).any(|w| w[0] && !w[1]),
+                "{name}, compare {index}"
+            );
+        }
     }
 }
 
+/// One pass from the lowest to the highest position leaves half of all inputs of 0s and 1s apart.
 #[test]
-fn a_proof_refuses_more_than_32_inputs() {
-    let network = Network::new(MAX_PROOF_INPUTS + 1, vec![]).expect("a network without compares");
+fn a_proof_gives_up_on_a_network_that_reaches_too_many_states() {
+    let pass = (1..20).map(|hi| pair(hi - 1, hi));
+    let network = Network::from_compares(20, pass).expect("a valid network");
     assert_eq!(
         SortingNetwork::prove(network),
-        Err(CheckError::TooWideToProve {
-            inputs: MAX_PROOF_INPUTS + 1
-        })
+        Err(CheckError::TooManyStates { inputs: 20 })
     );
-}
-
-#[test]
-fn the_random_checks_find_a_missing_compare_in_a_wide_network() {
-    let network = plain("sort-064.txt");
-    let broken = without_compare(&network, network.compare_count() - 1);
-    let mut rng = Rng::new(1);
-    assert!(matches!(
-        check::random_zero_one(&broken, &mut rng, 1 << 16),
-        Err(CheckError::UnsortedZeroOne { .. })
-    ));
-    assert!(matches!(
-        check::random_integers(&broken, &mut rng, 100_000),
-        Err(CheckError::UnsortedIntegers { .. })
-    ));
 }
 
 #[test]

@@ -117,8 +117,7 @@ fn the_second_candidates_of_one_register_sort_every_input() {
 /// network of the rule (design decision D22):
 ///
 /// - The network of 56 inputs with fewer layers joins every sort that offers the first
-///   network of 56 inputs. The network is past the reach of a proof, so the random checks of
-///   `crates/tools/sortnet-network/tests/data_files.rs` show that the network sorts.
+///   network of 56 inputs.
 /// - The second network of six inputs joins the sorts of a 64-bit type at a 512-bit register
 ///   alone, where a layer of a network costs one write to a mask register.
 #[test]

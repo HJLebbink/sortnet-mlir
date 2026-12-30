@@ -5,6 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::check::MAX_PROOF_INPUTS;
+use crate::reach::MAX_STATES;
 
 /// A rule of the network shape that a pair, a layer or a network breaks.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -161,13 +162,20 @@ pub enum DataError {
 /// A network that fails a check, or a check that cannot run.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CheckError {
-    /// A proof tests every input of 0s and 1s, which is feasible only up to
-    /// [`MAX_PROOF_INPUTS`] inputs.
+    /// The proof of a selection tests every input of 0s and 1s, which is feasible only
+    /// up to [`MAX_PROOF_INPUTS`] inputs.
     #[error(
-        "a proof tests every input of 0s and 1s, which is feasible up to {MAX_PROOF_INPUTS} \
+        "the proof of a selection tests every input of 0s and 1s, which is feasible up to {MAX_PROOF_INPUTS} \
          inputs; this network has {inputs}"
     )]
     TooWideToProve { inputs: u16 },
+    /// The proof of a sorting network follows the states that the network can reach, and
+    /// a group of joined positions has more than [`MAX_STATES`] states.
+    #[error(
+        "the network of {inputs} inputs reaches more than {MAX_STATES} states of 0s and 1s on one \
+         group of positions, which is too many to follow"
+    )]
+    TooManyStates { inputs: u16 },
     /// The network turns the input of 0s and 1s into an output that is not sorted.
     #[error(
         "the network turns the input {} into {}, which is not sorted",
@@ -175,9 +183,6 @@ pub enum CheckError {
         ZeroOne(output)
     )]
     UnsortedZeroOne { input: Vec<bool>, output: Vec<bool> },
-    /// The network leaves the input of integers unsorted.
-    #[error("the network leaves the input {input:?} unsorted")]
-    UnsortedIntegers { input: Vec<i32> },
     /// A merging network needs two parts that are not empty.
     #[error("{inputs} inputs cannot split into two parts at {left}")]
     Split { left: u16, inputs: u16 },

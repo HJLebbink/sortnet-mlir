@@ -28,8 +28,8 @@ GPUs.
   what Rust's `sort_unstable` returns. On the Intel Xeon w5-2455X, the drop-in
   sort takes 7.80 ns for a slice of 16 random `u32` values, Rust's sort takes
   123.63 ns, and x86-simd-sort takes 23.24 ns.
-- **Verified.** An exhaustive test proves every network of up to 32 inputs, and
-  the tests compare every generated function with Rust's sort.
+- **Verified.** A test proves that every network sorts, and the tests compare
+  every generated function with Rust's sort.
 - **Explained.** [docs/design.md](docs/design.md) states every design decision
   of the project and the reason for each decision.
 
@@ -360,8 +360,7 @@ sorts every input. The tests build on the zero-one principle:
 
 | What is checked                   | How                                                                                             |
 | --------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Network files of up to 32 inputs  | All `2^n` inputs of 0s and 1s, which proves each network                                        |
-| Network files of 34 to 128 inputs | `2^26` random inputs of 0s and 1s, and 100,000 random integer inputs                            |
+| Every network file                | Every state of 0s and 1s that the network can reach, which proves each network                  |
 | Every generated function          | Returns what Rust's sort returns for every input of 0s and 1s up to 16 values, for edge values such as NaN, and for random values |
 | The drop-in sort                  | Every element type, ascending and descending order, and every length from 0 to 600. Guard values on both sides of the slice show any write outside the slice |
 | The dialect                       | The FileCheck tests in `dialect/test/`                                                          |

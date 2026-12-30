@@ -540,16 +540,8 @@ fn second_candidates(root: &Path) -> Result<SecondNetwork, String> {
     for (second, file) in SECOND_CANDIDATES {
         let network = read_sorter(&root.join(file))?.network().clone();
         let inputs = network.inputs();
-        // A proof tests every input of 0s and 1s, which reaches 32 inputs
-        // (`sortnet_network::check::MAX_PROOF_INPUTS`). A wider second network
-        // keeps the promise that the file of the network states, the way
-        // [`sorters`] takes every file of `data/`, and rests on the random checks
-        // of `crates/tools/sortnet-network/tests/data_files.rs`, which read the
-        // whole folder.
-        if inputs <= sortnet_network::check::MAX_PROOF_INPUTS {
-            SortingNetwork::prove(network.clone())
-                .map_err(|e| format!("{file} does not sort every input: {e}"))?;
-        }
+        SortingNetwork::prove(network.clone())
+            .map_err(|e| format!("{file} does not sort every input: {e}"))?;
         let source = Source::File {
             path: file.to_string(),
         };

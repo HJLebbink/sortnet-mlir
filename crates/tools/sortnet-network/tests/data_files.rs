@@ -4,15 +4,10 @@
 
 use std::path::PathBuf;
 
-use sortnet_network::check::{self, MAX_PROOF_INPUTS};
 use sortnet_network::data::{self, DataFile, DataNetwork};
 use sortnet_network::{Network, Rng, SortingNetwork};
 use sortnet_testkit::data::folder;
 use sortnet_testkit::timing::SEED;
-
-/// 2^20 words of 64 inputs, so 2^26 random inputs of 0s and 1s per network.
-const RANDOM_WORDS: u64 = 1 << 20;
-const RANDOM_INTEGER_INPUTS: u64 = 100_000;
 
 fn data_files() -> Vec<(PathBuf, DataFile)> {
     let dir = folder();
@@ -44,48 +39,16 @@ fn every_file_writes_back_to_its_exact_text() {
     }
 }
 
-/// Every network of `data/` with at most [`MAX_PROOF_INPUTS`] inputs is proven
-/// with the zero-one principle, which tests every input of 0s and 1s. That
-/// covers `sort-002` to `sort-028` and `sort-032`, and the two networks of six
-/// inputs. The proof of `sort-028` runs over all 2^28 inputs of `sort-028`.
+/// Every sorting network of `data/` is proven with the zero-one principle, up to the network of 128
+/// inputs.
 #[test]
-fn every_sorting_network_up_to_32_inputs_is_proven() {
+fn every_sorting_network_is_proven() {
     for (path, file) in data_files() {
         if let DataNetwork::Sorting(sorting) = &file.network {
-            let network = sorting.network().clone();
-            if network.inputs() <= MAX_PROOF_INPUTS {
-                SortingNetwork::prove(network)
-                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            }
+            SortingNetwork::prove(sorting.network().clone())
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         }
     }
-}
-
-/// The networks wider than [`MAX_PROOF_INPUTS`] take random inputs instead of a
-/// proof: `sort-034`, `sort-040`, `sort-044`, `sort-048`, `sort-052`,
-/// `sort-056`, `sort-056-layers`, `sort-064` and `sort-128`. A random check finds
-/// a wrong network, but a random check does not prove a right network. The files
-/// rest on the source named in `data/README.md`.
-#[test]
-fn every_wider_sorting_network_passes_the_random_checks() {
-    std::thread::scope(|scope| {
-        for (path, file) in data_files() {
-            scope.spawn(move || {
-                let DataNetwork::Sorting(sorting) = &file.network else {
-                    return;
-                };
-                let network = sorting.network();
-                if network.inputs() > MAX_PROOF_INPUTS {
-                    let mut rng = Rng::new(SEED);
-                    check::random_zero_one(network, &mut rng, RANDOM_WORDS)
-                        .and_then(|()| {
-                            check::random_integers(network, &mut rng, RANDOM_INTEGER_INPUTS)
-                        })
-                        .unwrap_or_else(|e| panic!("{} (seed {SEED:#X}): {e}", path.display()));
-                }
-            });
-        }
-    });
 }
 
 #[test]

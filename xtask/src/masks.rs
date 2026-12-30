@@ -27,18 +27,12 @@
 
 use std::collections::BTreeSet;
 
-use sortnet_network::check::{MAX_PROOF_INPUTS, ones};
+use sortnet_network::check::ones;
 use sortnet_network::{Network, Pair, SortingNetwork};
 
 /// The largest input count the search takes. The search follows the inputs of 0s
-/// and 1s that reach each layer, which are `2` to the power of the input count,
-/// and proves the network that the search writes with every one of the inputs.
+/// and 1s that reach each layer, which are `2` to the power of the input count.
 const MAX_INPUTS: u16 = 26;
-
-// The search proves the network that the search writes with every input of 0s and
-// 1s, which the network library does up to [`MAX_PROOF_INPUTS`] alone. The check of
-// the width below relies on the bound, so a constant check holds the bound.
-const _: () = assert!(MAX_INPUTS <= MAX_PROOF_INPUTS);
 
 /// The largest layer count the search takes. The split of the layers into groups
 /// walks the parts of a set of layers, which costs `3` to the power of the layer

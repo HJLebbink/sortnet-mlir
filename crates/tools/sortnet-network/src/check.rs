@@ -1,29 +1,24 @@
-//! Checks that a network sorts or merges, based on the zero-one principle: a
-//! network sorts every input if the network sorts every input of 0s and 1s.
+//! The checks on inputs of 0s and 1s. By the zero-one principle, a network sorts
+//! every input if the network sorts every input of 0s and 1s. The module `reach`
+//! proves a sorting network, and the check of a merge stands here.
 //!
 //! The 0/1 checks run 64 inputs at once. Each position holds one `u64` word,
 //! and bit `k` of every word belongs to input `k`. A compare-exchange of two
 //! 0/1 values is then an AND (the smaller value) and an OR (the larger one).
 
 use std::ops::{BitAnd, BitOr};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
 
 use crate::error::CheckError;
 use crate::groups::sorted_run_input;
 use crate::network::{Network, Pair};
-use crate::rng::Rng;
 
-/// The largest input count that a proof accepts. A proof tests all `2^n`
-/// inputs of 0s and 1s, which takes about a second for 32 inputs.
+/// The largest input count that the proof of a selection accepts, because the proof tests all
+/// `2^n` inputs of 0s and 1s.
 pub const MAX_PROOF_INPUTS: u16 = 32;
-
-/// How many words a thread checks between two looks at the stop flag.
-const STOP_CHECK_INTERVAL: u64 = 4096;
 
 /// `INPUTS_PER_WORD` is how many inputs of 0s and 1s one word holds: bit `k` of every word
 /// belongs to input `k`, so one pass over the compares tests the inputs.
-const INPUTS_PER_WORD: usize = 64;
+pub(crate) const INPUTS_PER_WORD: usize = 64;
 
 /// `ones` returns which of the 64 inputs of word `word` hold a 1 at `position`, where input
 /// `x` stands in word `x / 64`, at bit `x % 64`. The six lowest positions repeat inside every
@@ -45,73 +40,12 @@ pub fn ones(position: usize, word: u64) -> u64 {
 }
 
 /// `proof_width` rejects a network whose every input of 0s and 1s cannot be
-/// tested. Every proof of the module starts with the check, so the limit is stated
-/// once.
+/// tested.
 pub(crate) fn proof_width(inputs: u16) -> Result<(), CheckError> {
     if inputs > MAX_PROOF_INPUTS {
         return Err(CheckError::TooWideToProve { inputs });
     }
     Ok(())
-}
-
-pub(crate) fn every_zero_one(network: &Network) -> Result<(), CheckError> {
-    let inputs = network.inputs();
-    proof_width(inputs)?;
-    let positions = usize::from(inputs);
-    let compares: Vec<Pair> = network.compares().collect();
-    // Input x lives in word x / 64, at bit x % 64. Below 6 positions, one word
-    // repeats every input, which a check may test more than once.
-    let words: u64 = 1 << positions.saturating_sub(6);
-    let threads = thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(usize::try_from(words).unwrap_or(usize::MAX)) as u64;
-    let stop = AtomicBool::new(false);
-    let found = thread::scope(|scope| {
-        let handles: Vec<_> = (0..threads)
-            .map(|t| {
-                let (compares, stop) = (&compares, &stop);
-                let range = (words * t / threads)..(words * (t + 1) / threads);
-                scope.spawn(move || search_words(positions, compares, range, stop))
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|handle| handle.join().expect("a proof thread does not panic"))
-            .find_map(|found| found)
-    });
-    match found {
-        Some(input) => Err(unsorted(&compares, input)),
-        None => Ok(()),
-    }
-}
-
-/// `search_words` checks the inputs of the words in `range` and returns the
-/// first unsorted input, or `None`. The search returns early when another thread has
-/// found one.
-fn search_words(
-    positions: usize,
-    compares: &[Pair],
-    range: std::ops::Range<u64>,
-    stop: &AtomicBool,
-) -> Option<Vec<bool>> {
-    let mut values = [0_u64; MAX_PROOF_INPUTS as usize];
-    let values = &mut values[..positions];
-    for word in range {
-        if word % STOP_CHECK_INTERVAL == 0 && stop.load(Ordering::Relaxed) {
-            return None;
-        }
-        for (position, value) in values.iter_mut().enumerate() {
-            *value = ones(position, word);
-        }
-        run_words(compares, values);
-        let unsorted = unsorted_bits(values);
-        if unsorted != 0 {
-            stop.store(true, Ordering::Relaxed);
-            let input = (word << 6) | u64::from(unsorted.trailing_zeros());
-            return Some((0..positions).map(|p| (input >> p) & 1 == 1).collect());
-        }
-    }
-    None
 }
 
 pub(crate) fn every_merge_input(network: &Network, left: u16) -> Result<(), CheckError> {
@@ -187,63 +121,6 @@ pub(crate) fn sorts_two_runs(
     Ok(())
 }
 
-/// `random_zero_one` tests `64 * words` random inputs of 0s and 1s. Unlike a
-/// proof, the test works for any input count, but the test cannot show that no unsorted
-/// input exists. The test fails with the first unsorted input the test finds.
-///
-/// Each word of 64 inputs draws the bits at one of 13 densities of 1s, from
-/// 1/128 to 127/128. Bits drawn at density 1/2 alone would give almost every
-/// input about as many 1s as 0s, and a fault that shows only with few 1s, or
-/// with few 0s, would never be found.
-pub fn random_zero_one(network: &Network, rng: &mut Rng, words: u64) -> Result<(), CheckError> {
-    let compares: Vec<Pair> = network.compares().collect();
-    let positions = usize::from(network.inputs());
-    let mut input = vec![0_u64; positions];
-    let mut values = vec![0_u64; positions];
-    for _ in 0..words {
-        let choice = rng.next_u64();
-        // The AND of k random words has density 1/2^k; the OR has 1 - 1/2^k.
-        let draws = 1 + choice % 7;
-        let sparse = (choice >> 8) & 1 == 1;
-        input.fill_with(|| {
-            (1..draws).fold(rng.next_u64(), |bits, _| {
-                if sparse {
-                    bits & rng.next_u64()
-                } else {
-                    bits | rng.next_u64()
-                }
-            })
-        });
-        values.copy_from_slice(&input);
-        run_words(&compares, &mut values);
-        let wrong = unsorted_bits(&values);
-        if wrong != 0 {
-            let bit = wrong.trailing_zeros();
-            let input = input.iter().map(|word| (word >> bit) & 1 == 1).collect();
-            return Err(unsorted(&compares, input));
-        }
-    }
-    Ok(())
-}
-
-/// `random_integers` tests `count` inputs of random `i32` values. The test fails
-/// with the first input that the network leaves unsorted.
-pub fn random_integers(network: &Network, rng: &mut Rng, count: u64) -> Result<(), CheckError> {
-    let positions = usize::from(network.inputs());
-    let mut input = vec![0_i32; positions];
-    let mut values = vec![0_i32; positions];
-    for _ in 0..count {
-        // The low 32 bits of each draw, read as a signed value.
-        input.fill_with(|| rng.next_u64() as u32 as i32);
-        values.copy_from_slice(&input);
-        network.apply(&mut values);
-        if !values.is_sorted() {
-            return Err(CheckError::UnsortedIntegers { input });
-        }
-    }
-    Ok(())
-}
-
 /// `exchange` applies one compare-exchange to two values of 0 or 1, or to two words of 64
 /// such values: afterwards the lower position holds the smaller of the two and the higher
 /// position the larger.
@@ -268,7 +145,7 @@ pub(crate) fn unsorted(compares: &[Pair], input: Vec<bool>) -> CheckError {
 }
 
 /// `run_words` runs every compare on 64 inputs of 0s and 1s at once.
-fn run_words(compares: &[Pair], values: &mut [u64]) {
+pub(crate) fn run_words(compares: &[Pair], values: &mut [u64]) {
     for &compare in compares {
         exchange(values, compare);
     }

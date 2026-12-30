@@ -10,6 +10,7 @@ mod groups;
 mod kinds;
 mod matrix;
 mod network;
+mod reach;
 mod rng;
 mod select;
 #[cfg(test)]

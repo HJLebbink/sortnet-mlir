@@ -85,8 +85,8 @@ of each function and writes the network into the IR as an attribute.
 - **A composed network carries a proof.** `SortingNetwork::matrix` builds the
   matrix network through `GroupSorter`
   (`crates/tools/sortnet-network/src/groups.rs`). `GroupSorter` proves each
-  merge of two sorted groups of a and b positions on (a + 1) × (b + 1) inputs,
-  which `docs/design-rules.md` rule 1 asks for above 32 inputs.
+  merge of two sorted groups of a and b positions on (a + 1) × (b + 1) inputs
+  (`docs/design-rules.md` rule 1).
 
 The networks choose the compares, and the lowering of D5 chooses the
 instructions.

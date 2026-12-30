@@ -1,11 +1,9 @@
 //! `SortingNetwork::matrix` builds a sorting network for registers × lanes.
 //! Each merge round is proved on the groups of the round, so the result is a
-//! `SortingNetwork` at any size. Up to 32 inputs a proof still tests every
-//! input of 0s and 1s; above that, random inputs check the network, as for the
-//! large networks in `data/`.
+//! `SortingNetwork` at any size. A proof of the whole network checks the construction a
+//! second time.
 
-use sortnet_network::{Network, NetworkError, Rng, SortingNetwork};
-use sortnet_network::{check, data};
+use sortnet_network::{Network, NetworkError, SortingNetwork, data};
 use sortnet_testkit::data::{count, sorter};
 
 /// `built` returns the matrix network of `lanes` lanes over the columns of `data/<name>`.
@@ -16,7 +14,7 @@ fn built(name: &str, lanes: u16) -> Network {
 }
 
 #[test]
-fn shapes_up_to_32_inputs_sort() {
+fn the_shapes_sort() {
     let one = Network::new(1, Vec::new()).expect("one input needs no compare");
     let one = SortingNetwork::prove(one).expect("one input is always sorted");
     let one = one.matrix(count(16)).expect("one register of 16 lanes");
@@ -33,20 +31,7 @@ fn shapes_up_to_32_inputs_sort() {
         ("sort-010.txt", 2, 20),
         ("sort-012.txt", 2, 24),
         ("sort-017.txt", 1, 17),
-    ] {
-        let network = built(name, lanes);
-        assert_eq!(network.inputs(), inputs);
-        SortingNetwork::prove(network).unwrap_or_else(|e| panic!("{name} x {lanes}: {e}"));
-    }
-}
-
-/// The shapes the lowering is interested in, which no proof of every 0/1 input can reach. The
-/// construction has to carry a proof to hand back a `SortingNetwork` here. Random
-/// inputs check the promise again.
-#[test]
-fn the_vector_shapes_return_a_sorting_network() {
-    let mut rng = Rng::new(17);
-    for (name, lanes, inputs) in [
+        // The shapes of the wide arrays.
         ("sort-004.txt", 16, 64),
         ("sort-008.txt", 8, 64),
         ("sort-012.txt", 8, 96),
@@ -56,12 +41,11 @@ fn the_vector_shapes_return_a_sorting_network() {
         ("sort-020.txt", 16, 320),
         ("sort-024.txt", 16, 384),
         ("sort-028.txt", 16, 448),
+        ("sort-064.txt", 8, 512),
     ] {
         let network = built(name, lanes);
         assert_eq!(network.inputs(), inputs);
-        check::random_zero_one(&network, &mut rng, 1 << 14)
-            .and_then(|()| check::random_integers(&network, &mut rng, 20_000))
-            .unwrap_or_else(|e| panic!("{name} x {lanes}: {e}"));
+        SortingNetwork::prove(network).unwrap_or_else(|e| panic!("{name} x {lanes}: {e}"));
     }
 }
 
@@ -100,8 +84,7 @@ fn a_shape_has_the_expected_size() {
     }
 }
 
-/// The layers do not depend on the accompanying proof, so the shape that a proof
-/// of every 0/1 input can still reach keeps the exact compares of the shape: the
+/// The smallest shape of two scales has the documented compares: the
 /// 2-input sorter in every lane, then one layer across the registers and one layer
 /// inside the registers for scale 2, and one layer across and two layers inside for
 /// scale 4.

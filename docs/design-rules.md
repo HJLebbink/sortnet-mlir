@@ -68,19 +68,20 @@ a check. Do not add `From<Network> for SortingNetwork` or `DerefMut`: either
 addition makes the promise without the check. A function that only reads the
 layers takes `&Network`.
 
-**Known limitation.** The zero-one principle says that a network sorts every
-input if the network sorts every input of zeros and ones. Testing all inputs of
-zeros and ones is feasible up to about 32 inputs. Above 32 inputs, random
-inputs can find a fault but cannot prove the absence of a fault. A
-`SortingNetwork` above 32 inputs therefore comes only from `data/`, whose
-source proved the network, or from a construction with a proof, such as
-Batcher's merge. A construction proves more than 32 inputs with the per-group
-proof of `GroupSorter`. `GroupSorter` checks each merge round on the two
-groups that the round joins. The check takes `(a + 1) * (b + 1)` inputs for
-groups of `a` and `b` positions, where a check of every input of zeros and
-ones takes 2 to the power of `a + b`. `SortingNetwork::matrix` builds the
-matrix sorter with the per-group proof, so a matrix network of 64 or 128
-positions carries a promise that no random check could give.
+**How a proof reaches large networks.** The zero-one principle says that a
+network sorts every input if the network sorts every input of zeros and ones.
+`SortingNetwork::prove` follows the states of zeros and ones that the network can
+reach, which are few after some layers (`crates/tools/sortnet-network/src/reach.rs`).
+The proof covers every network of `data/` and every matrix network. A network
+that reaches too many states gets an error in place of a promise.
+
+A construction carries the per-group proof of `GroupSorter`. `GroupSorter` checks
+each merge round on the two groups that the round joins. The check takes
+`(a + 1) * (b + 1)` inputs for groups of `a` and `b` positions, where a check of
+every input of zeros and ones takes 2 to the power of `a + b`.
+`SortingNetwork::matrix` builds the matrix sorter with the per-group proof. The
+proof of a `SelectionNetwork` tests every input of zeros and ones, and ends at 32
+inputs.
 
 ## 2. Validate once, at the edge
 
@@ -329,9 +330,9 @@ matches every variant.
 ## 12. Random input comes from one seeded generator
 
 **Pattern: seam**, a place where a test can change what the code does
-without editing the code. Tests and benchmarks draw random input: integer
-arrays for networks above 32 inputs, arrays for the execution checks, and
-the benchmark input. A failure helps only if the failure can be repeated.
+without editing the code. Tests and benchmarks draw random input: small random
+networks for the check of the proof, arrays for the execution checks, and the
+benchmark input. A failure helps only if the failure can be repeated.
 
 - **All random input comes from one generator type**, created from an
   explicit seed.
