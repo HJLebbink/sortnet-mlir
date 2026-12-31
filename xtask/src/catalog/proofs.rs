@@ -354,6 +354,11 @@ fn a_planted_fault_has_no_proof() {
         ("kv_u32_u32_16_asc_avx512", "vpcmpneqd", "vpcmpeqd"),
         ("sort_u32_16_asc_neon", "umin", "smin"),
         ("sort_u64_16_asc_sve2", "\tptrue\tp0.d, vl2\n", ""),
+        (
+            "sort_u64_16_asc_sve2",
+            "\tumin\tz",
+            "\tmov\tv0.16b, v0.16b\n\tumin\tz",
+        ),
     ] {
         let stem = format!("sortnet_{stem}");
         let (function, listing) = found(&stem);

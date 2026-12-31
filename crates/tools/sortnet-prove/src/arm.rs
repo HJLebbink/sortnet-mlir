@@ -225,6 +225,8 @@ struct Machine<'a> {
     compared: Option<(i64, i64)>,
     /// Whether the predicate register names both lanes of 64 bits.
     predicate: bool,
+    /// The target of `movprfx`, where the last instruction was `movprfx`.
+    prefixed: Option<usize>,
 }
 
 /// `run` runs the listing `text` with `arguments` in the registers of the calling convention, and
@@ -243,6 +245,7 @@ pub(crate) fn run(
         memory,
         compared: None,
         predicate: false,
+        prefixed: None,
     };
     machine.general[STACK_POINTER] = register_of(machine.values, machine.memory.stack());
     machine.general[..arguments.len()].copy_from_slice(arguments);
@@ -282,6 +285,23 @@ impl<'a> Machine<'a> {
         let name = instruction.name;
         let text = self.text;
         let operands = text.operands(instruction);
+        if let Some(prefixed) = self.prefixed.take() {
+            // The next instruction works on the target of `movprfx` in place, and reads the target
+            // as the first source alone. The processor promises nothing for other instructions.
+            let is_target = |operand: &Operand| {
+                let Operand::Vector { register, .. } = operand else {
+                    return false;
+                };
+                *register == prefixed
+            };
+            let ([target, Operand::Predicate, first, second] | [target, first, second]) = operands
+            else {
+                return Err(unknown(name));
+            };
+            if !is_target(target) || !is_target(first) || is_target(second) {
+                return Err(unknown(name));
+            }
+        }
         match (name, operands) {
             ("ret", []) => return Ok(Flow::Return),
             ("b.ge" | "b.lt", [Operand::Label(label)]) => {
@@ -300,6 +320,7 @@ impl<'a> Machine<'a> {
                 };
                 let bytes = self.on_vectors(name, &operands[0], sources)?;
                 self.write_vector(register, &bytes);
+                self.prefixed = (name == "movprfx").then_some(register);
             }
         }
         Ok(Flow::Next)
