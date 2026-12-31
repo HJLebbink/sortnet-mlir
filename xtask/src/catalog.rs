@@ -43,6 +43,9 @@ mod packed;
 mod banners;
 
 #[cfg(test)]
+mod proofs;
+
+#[cfg(test)]
 mod stage1_snapshot;
 
 #[cfg(test)]

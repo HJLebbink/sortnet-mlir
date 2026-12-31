@@ -16,7 +16,7 @@ as "design decision D20" or "(D20)". The numbers stay fixed.
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Fast         | Measured on an Intel Xeon w5-2455X against the fastest known CPU and GPU code (D9)                                                     |
 | Lean code    | On AVX-512, a layer on one register takes 3 compute instructions (permute, minimum, masked maximum) and up to 3 that load constants    |
-| Correct      | Every network passes the zero-one check. Every function returns what Rust's `sort_unstable` returns, and for floats what `total_cmp` gives |
+| Correct      | Every network has a proof (`docs/design-rules.md` rule 1), and so has every CPU listing (D30). Every function returns what Rust's `sort_unstable` returns, and for floats what `total_cmp` gives |
 | Readable     | The dialect, the IR that the passes write and all code follow `docs/code-style.md`                                                     |
 | Maintainable | A new LLVM release follows `docs/development.md`, with code changes only for MLIR API changes                                          |
 
@@ -1192,3 +1192,50 @@ A separate dialect project becomes worth the work when an outside pipeline
 wants to call `sortnet.apply`, or when the dialect serves two backends. The
 dialect would then get a separate repository with a pinned LLVM release, CTest
 tests and a README of the text format, before any plugin or C API.
+
+## D30. The proof of the listings
+
+**Every CPU listing has a proof that covers every input.** The tests that run a
+listing see every input of 0s and 1s up to 16 values, and samples above. The
+proof reads the text of the listing, so the proof covers the passes of the
+dialect, `llc` and the changes that `xtask` makes to the text. The crate
+`crates/tools/sortnet-prove` holds the method, and the module
+`xtask/src/catalog/proofs.rs` proves every file of `generated/asm/` in the test
+run of `xtask`. The proof needs no LLVM and no processor of the feature set, so
+every machine proves the listings of all seven feature sets.
+
+1. **A model of the processor runs the listing once,** with a name in place of
+   each value of the caller. A register byte is then a known number, a byte of a
+   named value, or a byte of the smaller or the larger one of two values. No jump
+   of a listing depends on the values, so one run covers every input. The stable
+   key-value sorts read the carried values at a place that the compares choose, and
+   the model follows every place. The model stops at an instruction that the model
+   does not know.
+2. **The minima and maxima behind the answer are the compares of a network.** The
+   proof rebuilds the network from the answer alone, and does not read the network
+   that the generator started from.
+3. **`sortnet-network` proves the rebuilt network** (`docs/design-rules.md`
+   rule 1), and the answer at each place has to be the value of the rank of the
+   place. Many listings hold one network, for other types, orders and feature
+   sets, and each network is proved once.
+
+- **What the proof shows beside the order:** the listing writes no byte outside
+  the arrays and the stack of the function, and reads no other array of the caller.
+  An aligned move finds an aligned address. An array that the function only reads keeps the values. The function
+  gives back the registers that the calling convention keeps.
+- **Key-value functions (D18):** a carried value leaves beside the key that the
+  carried value entered with. Both carried values of a compare follow one test, so
+  two equal keys lose no value. A pair whose key equals the padding key of the
+  pointer form is the exception that D18 states.
+- **The pointer form** has a proof for every length that the binding accepts. The
+  lanes behind the values count as values of the network, and the answer of a
+  shorter slice has to be the answer of the whole array, so one proof of the network
+  serves all lengths.
+- **The multi form** runs on two arrays. The loop repeats one body, and the proof
+  does not cover the count of the arrays by itself.
+- **What the proof takes for granted:** the model of each instruction, and
+  `sortnet-network`. Two tests plant faults that the proof has to find: a wrong bit,
+  lane, sign, address or register, and a listing without one of the instructions,
+  for each instruction in turn.
+- **Floats** rank as D3 says. Where a listing compares with the float instructions
+  of the type, the proof holds for values that are no NaN and not `-0.0`.

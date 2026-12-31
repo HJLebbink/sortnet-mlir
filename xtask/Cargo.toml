@@ -18,5 +18,8 @@ anstream = "1.0"
 # `cargo xtask package` puts the crate folder back after Ctrl+C.
 ctrlc = "3.5"
 
+[dev-dependencies]
+sortnet-prove = { path = "../crates/tools/sortnet-prove" }
+
 [lints]
 workspace = true

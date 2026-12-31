@@ -393,6 +393,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sortnet-prove"
+version = "0.1.0"
+dependencies = [
+ "sortnet-network",
+ "thiserror",
+]
+
+[[package]]
 name = "sortnet-select"
 version = "0.1.0"
 dependencies = [
@@ -484,5 +492,6 @@ dependencies = [
  "sortnet-cli",
  "sortnet-draw",
  "sortnet-network",
+ "sortnet-prove",
  "sortnet-testkit",
 ]

@@ -33,9 +33,11 @@ unreachable_pub = "warn"
 wildcard_enum_match_arm = "warn"
 undocumented_unsafe_blocks = "warn"
 
-# The proof of a 32-input network tests 2^32 inputs. The proofs of every
-# network in data/ take 1.1 s optimized and 9.7 s unoptimized.
+# The proof of a network of 64 inputs follows 14 million pairs of states.
 [profile.dev.package.sortnet-network]
+opt-level = 3
+
+[profile.dev.package.sortnet-prove]
 opt-level = 3
 
 # The debug data of variables takes more memory to write than the code of the two packages with
