@@ -18,7 +18,7 @@ impl SortingNetwork {
     /// works at any size, and fails with a counter example, or when the network
     /// reaches too many states to follow.
     pub fn prove(network: Network) -> Result<SortingNetwork, CheckError> {
-        reach::every_state(&network)?;
+        reach::sorts(&network)?;
         Ok(SortingNetwork(network))
     }
 
@@ -80,15 +80,15 @@ pub struct SelectionNetwork {
 }
 
 impl SelectionNetwork {
-    /// `prove` tests every input of 0s and 1s, which proves that `outputs` hold
-    /// the largest values of the inputs of the network: a network moves the largest
-    /// values onto the channels for every input exactly when, for every input of
-    /// 0s and 1s, the channels hold as many 1s as possible. The proof fails with a
-    /// counter example, or when the network has more than `MAX_PROOF_INPUTS`
-    /// inputs.
+    /// `prove` follows every state of 0s and 1s that the network can reach, which
+    /// proves that `outputs` hold the largest values of the inputs of the network: a
+    /// network moves the largest values onto the channels for every input exactly when,
+    /// for every input of 0s and 1s, the channels hold as many 1s as possible. The proof
+    /// works at any size, and fails with a counter example, or when the network
+    /// reaches too many states to follow.
     pub fn prove(network: Network, outputs: Vec<u16>) -> Result<SelectionNetwork, CheckError> {
         let outputs = select::channels(outputs, network.inputs())?;
-        select::every_zero_one(&network, &outputs)?;
+        reach::selects(&network, &outputs)?;
         Ok(SelectionNetwork::trusted(network, outputs))
     }
 

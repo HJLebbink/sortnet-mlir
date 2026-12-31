@@ -1,6 +1,6 @@
 //! The checks on inputs of 0s and 1s. By the zero-one principle, a network sorts
 //! every input if the network sorts every input of 0s and 1s. The module `reach`
-//! proves a sorting network, and the check of a merge stands here.
+//! proves a sorting network and a selection, and the check of a merge stands here.
 //!
 //! The 0/1 checks run 64 inputs at once. Each position holds one `u64` word,
 //! and bit `k` of every word belongs to input `k`. A compare-exchange of two
@@ -11,10 +11,6 @@ use std::ops::{BitAnd, BitOr};
 use crate::error::CheckError;
 use crate::groups::sorted_run_input;
 use crate::network::{Network, Pair};
-
-/// The largest input count that the proof of a selection accepts, because the proof tests all
-/// `2^n` inputs of 0s and 1s.
-pub const MAX_PROOF_INPUTS: u16 = 32;
 
 /// `INPUTS_PER_WORD` is how many inputs of 0s and 1s one word holds: bit `k` of every word
 /// belongs to input `k`, so one pass over the compares tests the inputs.
@@ -37,15 +33,6 @@ pub fn ones(position: usize, word: u64) -> u64 {
         None if word >> (position - INSIDE.len()) & 1 == 1 => u64::MAX,
         None => 0,
     }
-}
-
-/// `proof_width` rejects a network whose every input of 0s and 1s cannot be
-/// tested.
-pub(crate) fn proof_width(inputs: u16) -> Result<(), CheckError> {
-    if inputs > MAX_PROOF_INPUTS {
-        return Err(CheckError::TooWideToProve { inputs });
-    }
-    Ok(())
 }
 
 pub(crate) fn every_merge_input(network: &Network, left: u16) -> Result<(), CheckError> {

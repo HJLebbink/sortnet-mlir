@@ -1,17 +1,12 @@
 //! `SortingNetwork::selection` moves the largest values of a matrix of
 //! registers onto the channels of a `SelectionNetwork`, in any order. The
 //! construction proves every merge round on the two candidates of the round, so
-//! the result carries the promise of the `SelectionNetwork` at any size. Up to 32
-//! inputs a proof still tests every input of 0s and 1s; above that, random values
-//! check the channels against a sorted copy, as for the large networks in `data/`.
+//! the result carries the promise of the `SelectionNetwork` at any size. The test of the
+//! shapes proves the promise a second time, from the network alone.
 
 use sortnet_network::data::{self, DataFile, DataNetwork};
-use sortnet_network::{Needs, Network, Order, Rng, SelectionNetwork};
+use sortnet_network::{Needs, Network, SelectionNetwork};
 use sortnet_testkit::data::{count, sorter};
-
-/// The seed every random check of the file starts from. A failure names the seed, so
-/// the run repeats from the same sequence.
-const SEED: u64 = 0x2026_1117;
 
 /// `built` returns the selection that keeps the values `group` sorts, over
 /// `registers` registers of `lanes` lanes.
@@ -21,58 +16,15 @@ fn built(group: &str, registers: u16, lanes: u16) -> SelectionNetwork {
         .unwrap_or_else(|e| panic!("{group}, {registers} x {lanes}: {e}"))
 }
 
-/// `keeps_the_end` runs random inputs through `selection` in both orders and checks that the
-/// channels of the selection hold, as a multiset, the values at one end of a sorted copy
-/// of the input: the largest values of an ascending run, and the smallest of a descending run,
-/// which turns every compare around. The inputs hold values of the whole range, three values
-/// with many ties, and two values at five densities. The check says nothing about the other
-/// values.
-fn keeps_the_end(selection: &SelectionNetwork) {
-    let inputs = usize::from(selection.network().inputs());
-    let top = usize::from(selection.top());
-    let mut rng = Rng::new(SEED);
-    let mut check = |shape: &str, draw: &dyn Fn(u64) -> u64| {
-        for round in 0..320_000 / inputs {
-            let input: Vec<u64> = (0..inputs).map(|_| draw(rng.next_u64())).collect();
-            let mut sorted = input.clone();
-            sorted.sort_unstable();
-            for (order, wanted) in [
-                (Order::Ascending, &sorted[inputs - top..]),
-                (Order::Descending, &sorted[..top]),
-            ] {
-                // The compares never read the carried vector. `apply_carried` is the only run
-                // of the library that takes an order.
-                let mut values = input.clone();
-                let network = selection.network();
-                network.apply_carried(&mut values, &mut vec![(); inputs], order);
-                let outputs = selection.outputs().iter();
-                let mut kept: Vec<u64> = outputs.map(|&at| values[usize::from(at)]).collect();
-                kept.sort_unstable();
-                assert_eq!(
-                    kept, wanted,
-                    "{top} of {inputs} with {shape}, {order:?}, round {round}, seed {SEED:#X}"
-                );
-            }
-        }
-    };
-    check("any values", &|bits| bits);
-    check("ties", &|bits| bits % 3);
-    let size = inputs as u64;
-    for ones in [1, size / 8, size / 2, size - size / 8, size - 1] {
-        check(&format!("{ones} ones"), &|bits| {
-            u64::from(bits % size < ones)
-        });
-    }
-}
-
 /// The channels of a selection are the highest lanes of the last register, so the highest
 /// positions of the network. The shapes are 2 of 4 registers of 4 lanes, 4 of 8 registers of 4
 /// lanes, and the two layouts of 512 values at AVX-512: `u32` in 32 registers of 16 lanes and
 /// `u64` in 64 registers of 8 lanes, the way the lowering holds an array
-/// (`SortingNetwork::matrix`). The promise of the descending run is the promise that the top-k
-/// family of design decision D24 puts on the smallest forms.
+/// (`SortingNetwork::matrix`). The proof also holds for the smallest values, the promise that
+/// the top-k family of design decision D24 puts on the smallest forms: a compare that turns
+/// around swaps the roles of 0 and 1.
 #[test]
-fn a_selection_keeps_one_end_of_the_values_on_the_last_positions() {
+fn a_selection_keeps_the_largest_values_on_the_last_positions() {
     for (group, registers, lanes, top) in [
         ("sort-002.txt", 4, 4, 2),
         ("sort-004.txt", 8, 4, 4),
@@ -85,7 +37,8 @@ fn a_selection_keeps_one_end_of_the_values_on_the_last_positions() {
         assert_eq!(selection.top(), top);
         let last: Vec<u16> = (inputs - top..inputs).collect();
         assert_eq!(selection.outputs(), last);
-        keeps_the_end(&selection);
+        SelectionNetwork::prove(selection.network().clone(), last)
+            .unwrap_or_else(|e| panic!("{group}, {registers} x {lanes}: {e}"));
     }
 }
 

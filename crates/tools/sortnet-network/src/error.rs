@@ -4,7 +4,6 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use crate::check::MAX_PROOF_INPUTS;
 use crate::reach::MAX_STATES;
 
 /// A rule of the network shape that a pair, a layer or a network breaks.
@@ -162,15 +161,8 @@ pub enum DataError {
 /// A network that fails a check, or a check that cannot run.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CheckError {
-    /// The proof of a selection tests every input of 0s and 1s, which is feasible only
-    /// up to [`MAX_PROOF_INPUTS`] inputs.
-    #[error(
-        "the proof of a selection tests every input of 0s and 1s, which is feasible up to {MAX_PROOF_INPUTS} \
-         inputs; this network has {inputs}"
-    )]
-    TooWideToProve { inputs: u16 },
-    /// The proof of a sorting network follows the states that the network can reach, and
-    /// a group of joined positions has more than [`MAX_STATES`] states.
+    /// The proof of a network follows the states that the network can reach, and a group of
+    /// joined positions has more than [`MAX_STATES`] states.
     #[error(
         "the network of {inputs} inputs reaches more than {MAX_STATES} states of 0s and 1s on one \
          group of positions, which is too many to follow"

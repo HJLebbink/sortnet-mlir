@@ -362,7 +362,8 @@ sorts every input. The tests build on the zero-one principle:
 | --------------------------------- | ----------------------------------------------------------------------------------------------- |
 | Every network file                | Every state of 0s and 1s that the network can reach, which proves each network                  |
 | Every generated function          | Returns what Rust's sort returns for every input of 0s and 1s up to 16 values, for edge values such as NaN, and for random values |
-| The drop-in sort                  | Every element type, ascending and descending order, and every length from 0 to 600. Guard values on both sides of the slice show any write outside the slice |
+| Every generated merge             | Returns the merged values for every pair of sorted halves of 0s and 1s, which covers every input |
+| The drop-in sort                  | Every element type, ascending and descending order, and every length from 0 to 1,100. Reserved pages and guard values on both sides of the slice show any access outside the slice |
 | The dialect                       | The FileCheck tests in `dialect/test/`                                                          |
 | The GPU kernels                   | Run on a GTX 1630 and compared with the reference sort                                          |
 

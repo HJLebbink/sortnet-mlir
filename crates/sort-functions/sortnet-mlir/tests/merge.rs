@@ -10,12 +10,14 @@
 //! descending end asks for two descending arrays and answers with the descending merge, the
 //! network with every compare taken the other way round (design decision D3).
 //!
-//! The inputs are every pair of sorted halves of 0s and 1s up to 8 values in each array,
-//! the edge values of the type, one value filling both arrays, random values, and the two
-//! inputs the family exists for: an answer that crosses from one array to the other at every
-//! step, and two arrays whose values do not overlap at all. Every random input comes from
-//! the one seeded generator, and every assertion names the seed (`docs/design-rules.md`
-//! rule 12).
+//! The inputs are every pair of sorted halves of 0s and 1s, the edge values of the type, one
+//! value filling both arrays, random values, and the two inputs the family exists for: an answer
+//! that crosses from one array to the other at every step, and two arrays whose values do not
+//! overlap at all. The halves of 0s and 1s cover the whole zero-one principle of a merge: a
+//! sorted half of 0s and 1s is some 0s followed by some 1s, so the count of 1s alone determines
+//! the half (`crates/tools/sortnet-network/src/check.rs`). The other inputs show a compare that
+//! reads the sign or the bits of a value wrong. Every random input comes from the one seeded
+//! generator, and every assertion names the seed (`docs/design-rules.md` rule 12).
 //!
 //! Three further checks hold the promise of the form beyond the answer. Neither of the two
 //! arrays a function reads changes. Each of the three arrays ends at the last committed byte
@@ -29,46 +31,31 @@ use sortnet_testkit::{Element, Order, Rng, agree, drawn, edge_input, expected, s
 
 /// Random inputs per function and kind of draw.
 const RANDOM_INPUTS: usize = 1_000;
-/// Pairs of sorted halves of 0s and 1s per function above the exhaustive size, where
-/// every pair of the two counts would be too many to walk.
-const ZERO_ONE_INPUTS: usize = 600;
 /// Inputs of each of the two shapes the family exists for.
 const SHAPE_INPUTS: usize = 100;
-/// `MAX_EXHAUSTIVE` is the largest count of values in each of the two arrays for which a
-/// check takes every pair of sorted halves of 0s and 1s. The pairs cover the whole zero-one
-/// principle of a merge: a sorted part of 0s and 1s is some 0s followed by some 1s, so the count
-/// of 1s alone determines the part (`crates/tools/sortnet-network/src/check.rs`).
-const MAX_EXHAUSTIVE: usize = 8;
 
 /// `Merge` is the merge function of one CPU feature set: the function reads the `HALF`
 /// values of each of the two arrays and writes the `LENGTH` merged values into the third.
 type Merge<T, const HALF: usize, const LENGTH: usize> =
     Box<dyn Fn(&Aligned<[T; HALF]>, &Aligned<[T; HALF]>, &mut Aligned<[T; LENGTH]>)>;
 
-/// `inputs` returns the pairs of sorted halves that a merge in `order` is checked on, each
-/// with a name.
-fn inputs<T: Element, const HALF: usize>(order: Order) -> Vec<(&'static str, [[T; HALF]; 2])> {
-    let mut rng = Rng::new(SEED);
-    let mut inputs = Vec::new();
-    // The 1s of a sorted half stand at the end for the ascending order and at the start for
-    // the descending order.
-    let zero_one = |ones: usize| -> [T; HALF] {
+/// `zero_one` returns the sorted halves of 0s and 1s in which the two halves hold `ones` 1s. The
+/// 1s of a sorted half stand at the end for the ascending order and at the start for the
+/// descending order.
+fn zero_one<T: Element, const HALF: usize>(order: Order, ones: [usize; 2]) -> [[T; HALF]; 2] {
+    ones.map(|ones| {
         std::array::from_fn(|place| match order {
             Order::Ascending => T::zero_one(HALF - place <= ones),
             Order::Descending => T::zero_one(place < ones),
         })
-    };
-    if HALF <= MAX_EXHAUSTIVE {
-        for ones in 0..(HALF + 1).pow(2) {
-            let halves = [ones / (HALF + 1), ones % (HALF + 1)];
-            inputs.push(("0 and 1", halves.map(zero_one)));
-        }
-    } else {
-        for _ in 0..ZERO_ONE_INPUTS {
-            let halves = [(); 2].map(|()| zero_one(rng.below(HALF + 1)));
-            inputs.push(("0 and 1", halves));
-        }
-    }
+    })
+}
+
+/// `inputs` returns the pairs of sorted halves that a merge in `order` is checked on beside the
+/// halves of 0s and 1s, each with a name.
+fn inputs<T: Element, const HALF: usize>(order: Order) -> Vec<(&'static str, [[T; HALF]; 2])> {
+    let mut rng = Rng::new(SEED);
+    let mut inputs = Vec::new();
     let split = |run: &[T]| -> [[T; HALF]; 2] {
         let halves = run.as_chunks().0;
         [halves[0], halves[1]]
@@ -109,7 +96,7 @@ fn run<T: Element, const HALF: usize, const LENGTH: usize>(
         return;
     }
     let [mut firsts, mut seconds, mut answers] = [(); 3].map(|()| Pages::reserve());
-    for (kind, halves) in inputs::<T, HALF>(order) {
+    let mut check = |kind: &str, halves: [[T; HALF]; 2]| {
         let wanted = expected(halves.as_flattened(), order);
         for (feature_set, merge) in merges {
             answers.fill(FILL);
@@ -132,6 +119,14 @@ fn run<T: Element, const HALF: usize, const LENGTH: usize>(
                 "{name} at {feature_set} wrote beside the answer"
             );
         }
+    };
+    for first in 0..=HALF {
+        for second in 0..=HALF {
+            check("0 and 1", zero_one(order, [first, second]));
+        }
+    }
+    for (kind, halves) in inputs(order) {
+        check(kind, halves);
     }
 }
 

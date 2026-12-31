@@ -40,7 +40,7 @@ of pairs, but each kind promises something else:
 | `Network`          | The network applies the compares. Nothing about the result.       | Anything, including pruning                                          |
 | `SortingNetwork`   | The network sorts every input.                                    | Reading `data/sort-*.txt`, or a check that proves the promise        |
 | `MergeNetwork`     | The network sorts every input whose two parts are sorted.         | `MergeNetwork::batcher`, or reading a merging file                   |
-| `SelectionNetwork` | The network moves the `top` largest values onto the top channels. | `selection` appends proved rounds, `prove` tests the zero-one inputs |
+| `SelectionNetwork` | The network moves the `top` largest values onto the top channels. | `selection` appends proved rounds, or a check that proves the promise |
 | `GroupSorter`      | The network sorts each group of positions.                        | `columns` copies a sorter onto the groups, `merge` adds a proved round |
 
 A pruned network sorts only the inputs that meet some known facts. A pruned
@@ -70,18 +70,17 @@ layers takes `&Network`.
 
 **How a proof reaches large networks.** The zero-one principle says that a
 network sorts every input if the network sorts every input of zeros and ones.
-`SortingNetwork::prove` follows the states of zeros and ones that the network can
-reach, which are few after some layers (`crates/tools/sortnet-network/src/reach.rs`).
-The proof covers every network of `data/` and every matrix network. A network
+`SortingNetwork::prove` and `SelectionNetwork::prove` follow the states of zeros and
+ones that the network can reach, which are few after some layers
+(`crates/tools/sortnet-network/src/reach.rs`). The proof covers every network of
+`data/`, every matrix network and every selection network of the project. A network
 that reaches too many states gets an error in place of a promise.
 
 A construction carries the per-group proof of `GroupSorter`. `GroupSorter` checks
 each merge round on the two groups that the round joins. The check takes
 `(a + 1) * (b + 1)` inputs for groups of `a` and `b` positions, where a check of
 every input of zeros and ones takes 2 to the power of `a + b`.
-`SortingNetwork::matrix` builds the matrix sorter with the per-group proof. The
-proof of a `SelectionNetwork` tests every input of zeros and ones, and ends at 32
-inputs.
+`SortingNetwork::matrix` builds the matrix sorter with the per-group proof.
 
 ## 2. Validate once, at the edge
 

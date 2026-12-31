@@ -3,8 +3,7 @@
 //! The construction states what the rounds prove through [`Selector`], the way
 //! `SortingNetwork::matrix` does through `GroupSorter`: every merge round is
 //! proved on the two candidates of the round before the network takes the round,
-//! so the result carries the promise of a `SelectionNetwork` at any size, with no
-//! check of all the 0/1 inputs. The check is out of reach above 32 positions.
+//! so the result carries the promise of a `SelectionNetwork` at any size.
 //!
 //! A candidate is a set of channels that holds the largest values of the
 //! positions that the candidate draws from. The construction starts with one candidate per
@@ -302,41 +301,6 @@ pub(crate) fn needs(network: &Network, outputs: &[u16]) -> Vec<Needs> {
     answer
 }
 
-/// `every_zero_one` tests every input of 0s and 1s of `network`, which by the
-/// zero-one principle proves that the `channels` hold the largest values: a
-/// network moves the largest values onto the channels for every input exactly
-/// when, for every input of 0s and 1s, the channels hold as many 1s as
-/// possible, the smaller of the channel count and the number of 1s in the input.
-/// `every_zero_one` fails with a counter example, or when the network has more
-/// than [`check::MAX_PROOF_INPUTS`] inputs.
-///
-/// `every_zero_one` assumes `channels` holds distinct positions below the input
-/// count, which [`channels`] checks.
-pub(crate) fn every_zero_one(network: &Network, channels: &[u16]) -> Result<(), CheckError> {
-    let inputs = usize::from(network.inputs());
-    check::proof_width(network.inputs())?;
-    let top = channels.len();
-    let mut input = vec![false; inputs];
-    let mut values = vec![false; inputs];
-    for bits in 0..(1_u64 << inputs) {
-        for (position, bit) in input.iter_mut().enumerate() {
-            *bit = (bits >> position) & 1 == 1;
-        }
-        values.copy_from_slice(&input);
-        network.apply(&mut values);
-        let found = channels.iter().filter(|&&p| values[usize::from(p)]).count();
-        let wanted = top.min(bits.count_ones() as usize);
-        if found != wanted {
-            return Err(CheckError::MissingZeroOne {
-                input: input.clone(),
-                found,
-                wanted,
-            });
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,8 +364,9 @@ mod tests {
             .expect("one register of two lanes");
         assert_eq!(selection.network().inputs(), 2);
         assert_eq!(selection.outputs(), [0, 1]);
-        every_zero_one(selection.network(), selection.outputs())
-            .expect("the single block keeps the larger value");
+        let outputs = selection.outputs().to_vec();
+        SelectionNetwork::prove(selection.network().clone(), outputs)
+            .expect("the single block keeps both values");
     }
 
     /// `rejected` returns the error of the round `layers` on `blocks` blocks of two lanes.
