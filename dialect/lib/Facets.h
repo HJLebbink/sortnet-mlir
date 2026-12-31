@@ -26,9 +26,12 @@ namespace mlir::sortnet::facets {
 /// keys. `ElementKind` answers what a comparison of two keys is.
 class ElementKind {
 public:
-  explicit ElementKind(ApplyOp op)
+  /// `selectsDoubles` asks for a compare and a select where the keys are 64-bit
+  /// floats.
+  explicit ElementKind(ApplyOp op, bool selectsDoubles = false)
       : keyType(op.getInput().getType().getElementType()),
-        signedness(op.getSignedness()) {}
+        signedness(op.getSignedness()),
+        selects(selectsDoubles && keyType.isF64()) {}
 
   /// `bits` is the width of one key.
   [[nodiscard]] unsigned bits() const {
@@ -61,8 +64,14 @@ public:
   /// lowers each form to one instruction of the type, such as `vminbf16`.
   /// Without the flag LLVM surrounds each op with a comparison and two masked
   /// moves, and a float layer costs half again what an integer layer costs.
+  ///
+  /// Where `selectsDoubles` holds, a layer of 64-bit floats takes a compare and
+  /// a select in place of the float form (`docs/llvm-workarounds.md`).
   [[nodiscard]] Value minimum(OpBuilder &builder, Location loc, Value a,
                               Value b) const {
+    if (selects) {
+      return selected(builder, loc, arith::CmpFPredicate::OLT, a, b);
+    }
     if (isFloat()) {
       return arith::MinNumFOp::create(builder, loc, a, b,
                                       arith::FastMathFlags::nnan);
@@ -72,6 +81,9 @@ public:
   }
   [[nodiscard]] Value maximum(OpBuilder &builder, Location loc, Value a,
                               Value b) const {
+    if (selects) {
+      return selected(builder, loc, arith::CmpFPredicate::OGT, a, b);
+    }
     if (isFloat()) {
       return arith::MaxNumFOp::create(builder, loc, a, b,
                                       arith::FastMathFlags::nnan);
@@ -83,6 +95,16 @@ public:
 private:
   Type keyType;
   Signedness signedness;
+  bool selects;
+
+  /// `selected` returns `a` in each lane where `predicate` holds for `a` and
+  /// `b`, and `b` in every other lane. The x86 minimum and maximum compute the
+  /// pair of ops, so LLVM needs no flag to take one instruction.
+  static Value selected(OpBuilder &builder, Location loc,
+                        arith::CmpFPredicate predicate, Value a, Value b) {
+    const Value first = arith::CmpFOp::create(builder, loc, predicate, a, b);
+    return arith::SelectOp::create(builder, loc, first, a, b);
+  }
 };
 
 /// `width` returns how many keys the vector holds that `op` sorts.

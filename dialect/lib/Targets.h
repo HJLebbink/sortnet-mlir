@@ -139,6 +139,15 @@ constexpr CpuTarget armTarget{
   return width == RegisterWidth::Bits512;
 }
 
+/// `selectsDoubles` tells whether the whole-vector lowering for registers of
+/// `width` may build a compare and a select for 64-bit floats in place of
+/// `arith.minnumf` and `arith.maxnumf` (`docs/llvm-workarounds.md`). Both
+/// widths that do belong to x86. At 128 bits, LLVM writes longer code for the
+/// select on Arm.
+[[nodiscard]] constexpr bool selectsDoubles(RegisterWidth width) {
+  return width == RegisterWidth::Bits256 || width == RegisterWidth::Bits512;
+}
+
 /// `orderGuardRegisters` returns the most registers of keys whose apply reads
 /// the order of the keys first when the apply carries the hint
 /// `expect = sorted`, at a register of `width`. Zero means no guard at that

@@ -54,7 +54,11 @@ def SortnetToVector : Pass<"sortnet-to-vector"> {
     matching maximum, chosen by the `signedness` of the op. A float vector
     takes `arith.minnumf` and `arith.maxnumf` with the `nnan` flag, which is
     the pair LLVM lowers to one hardware minimum and one hardware maximum of
-    the type, such as `vminbf16` (design decision D3).
+    the type, such as `vminbf16` (design decision D3). A vector of `f64` that
+    the pass lowers whole with `register-bits` 256 or 512 takes `arith.cmpf`
+    and `arith.select` for each of the two where a layer leaves a position
+    without a partner. LLVM lowers each compare and select to `vminpd` or
+    `vmaxpd` (docs/llvm-workarounds.md).
 
     With `register-bits` set to a register width, the pass lowers a vector wider
     than one register one register at a time. The pass then keeps the table of

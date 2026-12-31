@@ -1,8 +1,9 @@
 //===- Workarounds.h - The LLVM workarounds of the lowering ------*- C++
 //-*-===//
 //
-// The two temporary LLVM workarounds of `docs/llvm-workarounds.md`, which says
-// when to remove each. Both workarounds answer one question about one layer. A
+// Two of the temporary LLVM workarounds of `docs/llvm-workarounds.md`, which
+// says when to remove each. Both workarounds answer one question about one
+// layer, and `Facets.h` holds the third, the float compare. A
 // path reaches the permute workaround through the pass option, and the mask
 // workaround through the mask policy of `MaskPolicy.h`. The module chooses no
 // lowering.
@@ -192,10 +193,9 @@ constexpr int64_t permuteLaneBits = 128;
 // LLVM lowers a select in a 512-bit register whose mask keeps the
 // minimum in one 256-bit half and the maximum in the other half as a shuffle of
 // 128-bit lanes, `vshufi64x2`. LLVM then cannot fold the select into a masked
-// maximum, so the layer costs one instruction more per register. The cause is
-// the order in which `lowerV4X128Shuffle` in `X86ISelLowering.cpp` comes before
-// `lowerShuffleAsBlend`. An empty inline assembly statement that passes the
-// mask through a mask register hides the value of the mask from the lowering.
+// maximum, so the layer costs one instruction more per register. An empty
+// inline assembly statement that passes the mask through a mask register hides
+// the value of the mask from the lowering.
 //
 /// `hiddenHalfMask` returns the mask `bits` of one 512-bit register, made as a
 /// constant read through an empty inline assembly statement.

@@ -242,10 +242,11 @@ The signedness of the op alone picks the pair of ops.
 
 A float layer takes `arith.minnumf` and `arith.maxnumf` with the `nnan` flag.
 LLVM lowers the pair to one hardware minimum and one hardware maximum of the
-type. The pitfall: `ArithOps.td` declares both ops commutative, so neither op
-can give one result for the left operand of a pair and another result for the
-right operand. Design decision D3 holds the rule that keeps a NaN, or two zeros
-of opposite sign, away from a layer.
+type. Some layers of `f64` take a compare and a select instead
+(`docs/llvm-workarounds.md`). The pitfall: `ArithOps.td` declares both ops
+commutative, so neither op can give one result for the left operand of a pair
+and another result for the right operand. Design decision D3 holds the rule that
+keeps a NaN, or two zeros of opposite sign, away from a layer.
 
 ## `arith.select`, and the mask of the select
 

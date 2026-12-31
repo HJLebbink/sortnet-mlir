@@ -303,22 +303,16 @@ fn split_instruction(line: &str) -> Option<(&str, &str)> {
     Some((mnemonic, operands.split('#').next()?))
 }
 
-/// `zeroing` returns the listing lines that write a fresh value into a vector
-/// register, so that the instruction behind the lines does not wait for the value
-/// that a previous call left in the register. `vpxor xmmN, xmmN, xmmN`, the
-/// zeroing idiom that a compiler uses, does that for a register below 16 and
-/// clears the bits above 128 of `zmmN` along with the rest. The encoding of
-/// `vpxor` names only the first sixteen registers, and the assembler built into
-/// rustc rejects the four-register 512-bit form that would cover the rest. A
-/// register from 16 on therefore takes an unaligned load of the width of the
-/// register from the stack: the value that the load brings is whatever the stack
-/// holds, and no instruction reads that value, so only the write ever matters, and
-/// the write is what breaks the wait.
+/// `zeroing` returns the listing line that writes a zero into a vector register, so that the
+/// instruction behind the line does not wait for the value that a previous call left in the
+/// register. A processor reads no register for a zeroing `vpxor` or `vpxord`. The encoding of
+/// `vpxor xmmN, xmmN, xmmN` is two bytes shorter and clears the bits above 128 of `zmmN` along
+/// with the rest, but names only the first sixteen registers.
 fn zeroing(number: u8) -> String {
     if number < 16 {
         format!("\tvpxor\txmm{number}, xmm{number}, xmm{number}\n")
     } else {
-        format!("\tvmovdqu64\tzmm{number}, zmmword ptr [rsp]\n")
+        format!("\tvpxord\tzmm{number}, zmm{number}, zmm{number}\n")
     }
 }
 
@@ -1265,11 +1259,11 @@ mod tests {
         );
     }
 
-    /// The zeroing of a register from 16 on is a load from the stack, because
-    /// the encoding of `vpxor` names only the first sixteen registers and the
-    /// four-register 512-bit form is rejected by the assembler.
+    /// The zeroing of a register from 16 on reads no memory. A pointer form saves masks to the
+    /// stack in front of the all-ones instruction, and a wide load from the stack would wait
+    /// until every save has reached the cache.
     #[test]
-    fn a_high_register_gets_the_wide_zeroing() {
+    fn a_high_register_gets_a_zeroing_that_reads_no_memory() {
         let raw = "\t.text\n\
                    sortnet_sort_f32_256_desc_ptr:\n\
                    \tvmovups\tzmm5, zmmword ptr [rcx]\n\
@@ -1278,7 +1272,7 @@ mod tests {
                    \tret\n";
         let clean = x86(raw, "sortnet_sort_f32_256_desc_ptr");
         assert!(
-            clean.contains("\tvmovdqu64\tzmm30, zmmword ptr [rsp]\n\tvpternlogd\tzmm30"),
+            clean.contains("\tvpxord\tzmm30, zmm30, zmm30\n\tvpternlogd\tzmm30"),
             "{clean}"
         );
     }

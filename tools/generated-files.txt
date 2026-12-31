@@ -1,4 +1,4 @@
 # The digest of the published files of generated/, which names the archive that
 # `cargo xtask fetch` downloads. `cargo xtask archive` writes the digest.
 # See docs/development.md, section "First build and tests".
-f8b47476896dbee97b9ab4255cc59b6ca4e466e4
+ee324a1d24d3ff4ffb345215f36e087922b9d6f8

@@ -173,15 +173,16 @@ AVX-512, no instruction gives the minimum of two 64-bit integers, so one compare
 registers of keys takes a compare and two selects. The type `N64` of `sortnet-mlir-core`
 holds an `f64` that is no NaN and not `-0.0`. For such values the numeric order is the total
 order, and two equal values have equal bits, so `vminpd` and `vmaxpd` sort `N64` and keep
-every value. The generator writes the sorts of `N64` at every feature set that sorts the ten
-plain types. The drop-in sort of D21 reads a slice of `f64` for a NaN or `-0.0` once, and
-sorts the slice as `N64` where the read finds neither. SVE2 has the minimum and the maximum
-of 64-bit integers, so the drop-in sort keeps the integer keys there. Every feature set has
-the two instructions for 32-bit integers, so `f32` has no such type. A processor mode that
-reads subnormal numbers as zero makes two subnormal numbers equal, and a sort of `N64` could
-then lose one of the two. Rust forbids a program to set such a mode. On an Intel Xeon
-w5-2455X, 128 random `f64` values take 346 ns with AVX2, and take 542 ns through the integer
-keys.
+every value. Where LLVM would leave useless instructions, the pass builds a compare and a
+select for each of the two instructions (`docs/llvm-workarounds.md`). The generator writes
+the sorts of `N64` at every feature set that sorts the ten plain types. The drop-in sort of
+D21 reads a slice of `f64` for a NaN or `-0.0` once, and sorts the slice as `N64` where the
+read finds neither. SVE2 has the minimum and the maximum of 64-bit integers, so the drop-in
+sort keeps the integer keys there. Every feature set has the two instructions for 32-bit
+integers, so `f32` has no such type. A processor mode that reads subnormal numbers as zero
+makes two subnormal numbers equal, and a sort of `N64` could then lose one of the two. Rust
+forbids a program to set such a mode. On an Intel Xeon w5-2455X, 128 random `f64` values take
+346 ns with AVX2, and take 542 ns through the integer keys.
 
 **Integer signedness is an attribute of the op**, because MLIR integer types
 carry no sign. The lowering then uses the native unsigned minimum and maximum,

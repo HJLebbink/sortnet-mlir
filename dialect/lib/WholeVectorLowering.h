@@ -29,13 +29,21 @@ namespace mlir::sortnet::wholeVector {
 
 /// `lowerWholeVector` lowers `op` as one vector as wide as the array and leaves
 /// the split into registers to LLVM. `masks` is the mask policy the pass built
-/// for the run.
+/// for the run, and `selectsDoubles` is the answer of
+/// `targets::selectsDoubles` for the registers of the run. A network that pairs
+/// every position in every layer keeps the float minimum and maximum, because
+/// LLVM then finds nothing to compare with itself.
 [[nodiscard]] inline lowering::Lowered
 lowerWholeVector(OpBuilder &builder, ApplyOp op, PermuteChoice permute,
-                 const maskpolicy::MaskPolicy &masks) {
+                 const maskpolicy::MaskPolicy &masks, bool selectsDoubles) {
   NetworkAttr network = op.getNetwork();
   const facets::Direction order(op);
-  const facets::ElementKind keys(op);
+  // A layer names every position that the layer pairs.
+  const bool leavesPositions = llvm::any_of(
+      llvm::seq<size_t>(0, network.getLayerCount()), [&](size_t index) {
+        return int64_t(network.getLayer(index).size()) < facets::width(op);
+      });
+  const facets::ElementKind keys(op, selectsDoubles && leavesPositions);
   Value current = op.getInput();
   Value carried = op.getPayload();
   /// The select mask of every layer so far, out of which the policy fills the

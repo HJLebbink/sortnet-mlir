@@ -82,8 +82,9 @@ struct SortnetToVector : public impl::SortnetToVectorBase<SortnetToVector> {
       const auto lowerNetwork = [&](OpBuilder &at) {
         return paysToTrack(keys, facets::width(op), registerBits, lowering)
                    ? tracked::lowerTracked(at, op, lanes, avx512Permute, masks)
-                   : wholeVector::lowerWholeVector(at, op, avx512Permute,
-                                                   masks);
+                   : wholeVector::lowerWholeVector(
+                         at, op, avx512Permute, masks,
+                         targets::selectsDoubles(registerBits));
       };
       const lowering::Lowered lowered =
           orderguard::guards(op, registerBits)

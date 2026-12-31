@@ -1,15 +1,15 @@
 # LLVM workarounds
 
-The dialect works around two places where LLVM lowers vector code slower than
+The dialect works around three places where LLVM lowers vector code slower than
 LLVM could. LLVM 23.1.8, the newest release of `tools/mlir/llvm-releases.txt`,
-still needs both workarounds. Check each workaround at every new LLVM release,
+still needs every workaround. Check each workaround at every new LLVM release,
 and remove a workaround once LLVM no longer needs the workaround.
 
-**The quick check.** The quick form of each check lowers one network with
-`--sortnet-to-vector` and the conversion passes to the LLVM dialect, without the
-order pass, and compiles the result with the `llc` flags of the AVX-512 feature
-set. The pass runs with each answer of the option, and `llvm-mca` models each
-listing on Sapphire Rapids. The tables below give the result at LLVM 23.1.8 for
+**The quick check.** For the first two workarounds, the quick form of the check
+lowers one network with `--sortnet-to-vector` and the conversion passes to the
+LLVM dialect, without the order pass, and compiles the result with the `llc`
+flags of the AVX-512 feature set. The pass runs with each answer of the option,
+and `llvm-mca` models each listing on Sapphire Rapids. The tables below give the result at LLVM 23.1.8 for
 the dialect at commit `d6a7a9a`. The full check of each section decides the
 removal of a workaround.
 
@@ -102,3 +102,38 @@ well.
 The listings that `cargo xtask gen` writes at commit `d6a7a9a` hold no
 `vshufi64x2` with the immediate 228 in the sorts of 128 values of `u32` and of
 `u64`.
+
+## The compare of `f64` in `--sortnet-to-vector`
+
+**The problem.** A layer of `f64` values takes `arith.minnumf` and
+`arith.maxnumf` with the `nnan` flag, which says that no value is a NaN. While
+LLVM splits a wide vector into registers, LLVM can lose the flag. LLVM then adds
+a compare (`vcmpunordpd`) and a blend to the maximum, to handle a NaN that never
+comes. LLVM also keeps the maximum of a value with the same value, such as
+`vmaxpd ymm0, ymm0, ymm0`, which changes nothing. A layer asks for such a
+maximum at a position without a partner.
+
+**The workaround.** The whole-vector lowering leaves the split to LLVM. For
+registers of 256 and 512 bits, and for a network that leaves a position without
+a partner in some layer, the lowering builds the minimum as `a < b ? a : b` and
+the maximum as `a > b ? a : b` (`selected` in `dialect/lib/Facets.h`). `vminpd`
+and `vmaxpd` compute exactly the two selects, so the code needs no flag.
+`selectsDoubles` in `dialect/lib/Targets.h` names the widths. Three groups keep
+the flag:
+
+- **Registers of 128 bits.** LLVM writes longer code for the select on Arm.
+- **The tracked lowering.** Every op of the tracked lowering fits in one
+  register, so LLVM splits nothing.
+- **A network that pairs every position in every layer.** LLVM leaves no
+  useless instruction there.
+
+**The check.**
+
+1. Let `selectsDoubles` answer false at every width, and generate.
+2. Search the AVX2 and AVX-512 listings of `n64` for `vcmpunordpd`, and for a
+   `vminpd` or a `vmaxpd` whose two sources are one register.
+
+If the search finds no instruction and no row of
+`generated/instruction-counts.md` gets slower, delete `selectsDoubles` and
+`selected`, with the member `selects` of `ElementKind` and the arguments that
+hand over the answer.
