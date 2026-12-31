@@ -399,14 +399,14 @@ type, so a layer of 16-bit values arrives as bytes.
 
 The pitfall: the op verifies nothing about the operand types. The name is an
 opaque string to the verifier, which takes the operand and result types as
-given, so a wrong type passes every check of the project. `llc` then rejects
-the call, or assembles the call into code that computes nothing sensible. The
-guard is a check that names the intrinsic and the operand types, as the
-`PERMUTE` checks of `dialect/test/sortnet-to-vector.mlir` do. The suffix names
-the element and the width: `qi` for bytes, `hi` for 16-bit values, `256` for
-one half register and `512` for a whole register. The permute of
-`dialect/lib/Workarounds.h` uses three forms: bytes of a whole register, bytes
-of one half register, and 16-bit values of one half register.
+given, so a wrong type passes `mlir-opt`. `mlir-translate` then rejects the
+call, in a later step that names no pass. The guard is a check that names the
+intrinsic and the operand types, as the `PERMUTE` checks of
+`dialect/test/sortnet-to-vector.mlir` do. The suffix names the element and the
+width: `qi` for bytes, `hi` for 16-bit values, `256` for one half register and
+`512` for a whole register. The permute of `dialect/lib/Workarounds.h` uses
+three forms: bytes of a whole register, bytes of one half register, and 16-bit
+values of one half register.
 
 # 2. The C++ and TableGen forms in use
 

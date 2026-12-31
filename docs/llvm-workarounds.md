@@ -1,7 +1,7 @@
 # LLVM workarounds
 
 The dialect works around two places where LLVM lowers vector code slower than
-LLVM could. LLVM 23.1.7, the newest release of `tools/mlir/llvm-releases.txt`,
+LLVM could. LLVM 23.1.8, the newest release of `tools/mlir/llvm-releases.txt`,
 still needs both workarounds. Check each workaround at every new LLVM release,
 and remove a workaround once LLVM no longer needs the workaround.
 
@@ -9,7 +9,7 @@ and remove a workaround once LLVM no longer needs the workaround.
 `--sortnet-to-vector` and the conversion passes to the LLVM dialect, without the
 order pass, and compiles the result with the `llc` flags of the AVX-512 feature
 set. The pass runs with each answer of the option, and `llvm-mca` models each
-listing on Sapphire Rapids. The tables below give the result at LLVM 23.1.7 for
+listing on Sapphire Rapids. The tables below give the result at LLVM 23.1.8 for
 the dialect at commit `d6a7a9a`. The full check of each section decides the
 removal of a workaround.
 
@@ -43,7 +43,7 @@ cast of a 16-bit float is worth the two instructions of the cast, model the two
 16-bit float feature sets with and without the option. If the option gains
 nothing for the 16-bit floats, keep 16-bit floats out of `buildAvx512Permute`.
 
-**The quick check at LLVM 23.1.7.** A two-source permute is one of `vpermi2w`,
+**The quick check at LLVM 23.1.8.** A two-source permute is one of `vpermi2w`,
 `vpermt2w`, `vpermi2b` and `vpermt2b`.
 
 | Sort | `avx512-permute` | Two-source permutes | `vpermw` | Cycles per call |
@@ -64,10 +64,11 @@ equal listings.
 register and the maximum in the other half. LLVM lowers the select of such a
 layer as a shuffle of 128-bit lanes (`vshufi64x2`), so the masked maximum
 cannot absorb the select, and each such register costs one more instruction.
-Every AVX-512 sort of more than one register has one such layer. The cause in
-LLVM is the order of the tries in `lowerV8I64Shuffle` in
-`X86ISelLowering.cpp`: `lowerV8I64Shuffle` tries `lowerV4X128Shuffle` before
-`lowerShuffleAsBlend`.
+Every AVX-512 sort of more than one register has one such layer. LLVM writes
+the shuffle in `lowerV8I64Shuffle` in `X86ISelLowering.cpp`, which tries
+`lowerV4X128Shuffle` before `lowerShuffleAsBlend`. The order of the two tries is
+not the whole cause: an LLVM without the first try for a blend still writes the
+shuffle.
 
 **The workaround.** At the AVX-512 feature set, `cargo xtask gen` sets the pass
 option `avx512-hide-mask`. The pass then passes the masks of such layers
@@ -86,7 +87,7 @@ If the search finds no instruction and no row of
 Both lowering paths ask the policy of `MaskPolicy.h`, so remove the calls as
 well.
 
-**The quick check at LLVM 23.1.7.** Every row runs with
+**The quick check at LLVM 23.1.8.** Every row runs with
 `avx512-permute=intrinsic`.
 
 | Sort | `avx512-hide-mask` | `vshufi64x2` with 228 | Cycles per call |

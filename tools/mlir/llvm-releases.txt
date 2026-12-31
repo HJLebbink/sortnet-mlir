@@ -4,5 +4,5 @@
 # character is # hold no release. A run takes the newest release of this list
 # that the machine holds, and a folder of a release the list does not name is
 # never taken. xtask/src/toolchain.rs reads this file. See docs/development.md.
+23.1.8
 23.1.7
-23.1.6

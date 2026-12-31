@@ -423,7 +423,7 @@ float16!(BF16, 7, 127);
 // together. Like the Windows routine, `__chkstk` touches each page from the caller's
 // stack pointer down to `rsp - rax`, highest page first, and changes no register but the
 // flags. The caller then moves `rsp`. The code follows `___chkstk_ms` in LLVM's
-// compiler-rt (`lib/builtins/x86_64/chkstk.S`) of release 23.1.7, the release whose
+// compiler-rt (`lib/builtins/x86_64/chkstk.S`) of release 23.1.8, the release whose
 // `llc` lowers the listings that call the routine (design decision D13). Every
 // instruction of the copy stands in that file in the same order, with the AT&T
 // punctuation of the assembler there replaced by the Intel punctuation here.
