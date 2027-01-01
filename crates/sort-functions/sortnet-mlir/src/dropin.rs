@@ -37,22 +37,38 @@ use std::sync::OnceLock;
 
 #[cfg(sortnet_packaged)]
 pub use crate::core_copy::Order;
-/// `Order` is the direction a [`sort_unstable_with_order`] sorts in. The core crate holds the single definition,
-/// and the network library and the tools take the enum of the core crate too, so a check
-/// needs no step that turns one order into another.
 #[cfg(not(sortnet_packaged))]
 pub use sortnet_mlir_core::Order;
 
-/// `sort_unstable` sorts `values` in place in ascending order. The result equals
-/// what `values.sort_unstable()` returns for the integers, and what
-/// `values.sort_unstable_by(|a, b| a.total_cmp(b))` returns for the floats (design
-/// decision D3).
+/// `sort_unstable` sorts `values` in place in ascending order.
+///
+/// For integers, the result equals the result of `values.sort_unstable()`. For floats, the result
+/// equals the result of `values.sort_unstable_by(|a, b| a.total_cmp(b))`: negative NaN first,
+/// `-0.0` in front of `0.0`, and positive NaN last. The function allocates no memory on the heap.
+///
+/// # Examples
+///
+/// ```
+/// let mut values = [2.5f64, -1.0, f64::INFINITY, 0.0, -0.0];
+/// sortnet_mlir::sort_unstable(&mut values);
+/// assert_eq!(values, [-1.0, -0.0, 0.0, 2.5, f64::INFINITY]);
+/// ```
 pub fn sort_unstable<T: SortElement>(values: &mut [T]) {
     sort_unstable_with_order(values, Order::Ascending);
 }
 
 /// `sort_unstable_with_order` is [`sort_unstable`] with the order as an argument. A descending
 /// result is the ascending result reversed.
+///
+/// # Examples
+///
+/// ```
+/// use sortnet_mlir::{Order, sort_unstable_with_order};
+///
+/// let mut values = [3i16, -7, 12, 0];
+/// sort_unstable_with_order(&mut values, Order::Descending);
+/// assert_eq!(values, [12, 3, 0, -7]);
+/// ```
 pub fn sort_unstable_with_order<T: SortElement>(values: &mut [T], order: Order) {
     if values.len() < 2 {
         return;
@@ -74,9 +90,25 @@ pub(crate) fn avx512() -> Option<Avx512> {
     *TOKEN.get_or_init(Avx512::detect)
 }
 
-/// `SortElement` is the element type of [`sort_unstable_with_order`] and [`sort_unstable`]: one of the ten types that
-/// the generated sorts cover, or `usize` or `isize`, which sort with the code of the integer type
-/// of equal width. The trait is sealed, so a program cannot add a type to that list.
+/// `SortElement` names the types that [`sort_unstable`] and [`sort_unstable_with_order`] sort: `u8`,
+/// `u16`, `u32`, `u64`, `usize`, `i8`, `i16`, `i32`, `i64`, `isize`, `f32` and `f64`.
+///
+/// A generic function takes the trait as the bound of the type of the values. The trait is sealed,
+/// so a program cannot add a type.
+///
+/// # Examples
+///
+/// ```
+/// use sortnet_mlir::{SortElement, sort_unstable};
+///
+/// /// Returns the middle value of a slice that is not empty.
+/// fn median<T: SortElement>(values: &mut [T]) -> T {
+///     sort_unstable(values);
+///     values[values.len() / 2]
+/// }
+///
+/// assert_eq!(median(&mut [9u8, 1, 5]), 5);
+/// ```
 pub trait SortElement: Copy + private::Sealed {
     /// `sort_reference` sorts `values` the way Rust's sort does: `sort_unstable`
     /// for the integers and `sort_unstable_by(total_cmp)` for the floats, with

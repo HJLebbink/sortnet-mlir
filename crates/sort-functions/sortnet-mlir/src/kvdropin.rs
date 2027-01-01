@@ -46,14 +46,25 @@ use crate::dropin::avx512;
 use crate::raw::view::{Bits, SignedWord, Word, as_words, view};
 
 /// `sort_kv_unstable` sorts `keys` in place in ascending order, and moves the value of `values`
-/// that entered beside each key with the key. The keys come back as [`sort_unstable`] returns the
-/// keys, so a float key follows the order of `total_cmp` (design decision D3).
+/// that entered beside each key with the key.
 ///
-/// The sort is unstable: pairs with equal keys can come back in any order.
+/// The keys come back as [`sort_unstable`] returns the keys, so float keys follow the order of
+/// `total_cmp`. The sort is unstable: pairs with equal keys can come back in any order. Values of
+/// the width of the keys sort in the least time.
 ///
 /// # Panics
 ///
-/// The function panics when the two slices hold a different count of pairs.
+/// The function panics when the two slices differ in length.
+///
+/// # Examples
+///
+/// ```
+/// let mut prices = [2.5f32, -1.0, 7.0];
+/// let mut ids = [10u64, 11, 12];
+/// sortnet_mlir::sort_kv_unstable(&mut prices, &mut ids);
+/// assert_eq!(prices, [-1.0, 2.5, 7.0]);
+/// assert_eq!(ids, [11, 10, 12]);
+/// ```
 ///
 /// [`sort_unstable`]: crate::sort_unstable
 pub fn sort_kv_unstable<Key: KvElement<Value>, Value>(keys: &mut [Key], values: &mut [Value]) {
@@ -62,11 +73,21 @@ pub fn sort_kv_unstable<Key: KvElement<Value>, Value>(keys: &mut [Key], values: 
 
 /// `sort_kv_unstable_with_order` is [`sort_kv_unstable`] with the order as an argument.
 ///
-/// The sort is unstable: pairs with equal keys can come back in any order.
-///
 /// # Panics
 ///
-/// The function panics when the two slices hold a different count of pairs.
+/// The function panics when the two slices differ in length.
+///
+/// # Examples
+///
+/// ```
+/// use sortnet_mlir::{Order, sort_kv_unstable_with_order};
+///
+/// let mut keys = [3u64, 1, 4, 2];
+/// let mut values = [30u64, 10, 40, 20];
+/// sort_kv_unstable_with_order(&mut keys, &mut values, Order::Descending);
+/// assert_eq!(keys, [4, 3, 2, 1]);
+/// assert_eq!(values, [40, 30, 20, 10]);
+/// ```
 pub fn sort_kv_unstable_with_order<Key: KvElement<Value>, Value>(
     keys: &mut [Key],
     values: &mut [Value],
@@ -81,8 +102,23 @@ pub fn sort_kv_unstable_with_order<Key: KvElement<Value>, Value>(
 ///
 /// The keys are `u32`, `i32`, `f32`, `u64`, `i64`, `f64`, `usize` or `isize`. Every key type takes
 /// `u32`, `i32`, `u64`, `i64`, `usize` and `isize` values. A later version can add a pair of types,
-/// and every program that compiles today then still compiles (design decision D21). The trait is
-/// sealed, so a program cannot add a pair.
+/// and every program that compiles with one version still compiles then. The trait is sealed, so a
+/// program cannot add a pair.
+///
+/// # Examples
+///
+/// ```
+/// use sortnet_mlir::{KvElement, sort_kv_unstable};
+///
+/// /// Returns the positions of the keys in ascending order of the keys, and sorts the keys.
+/// fn argsort<Key: KvElement<usize>>(keys: &mut [Key]) -> Vec<usize> {
+///     let mut positions: Vec<usize> = (0..keys.len()).collect();
+///     sort_kv_unstable(keys, &mut positions);
+///     positions
+/// }
+///
+/// assert_eq!(argsort(&mut [30i32, 10, 20]), [1, 2, 0]);
+/// ```
 #[diagnostic::on_unimplemented(
     message = "the key-value sorts take no `{Value}` values beside `{Self}` keys",
     note = "a key is a `u32`, `i32`, `f32`, `u64`, `i64`, `f64`, `usize` or `isize`, and a value is a `u32`, `i32`, `u64`, `i64`, `usize` or `isize`"

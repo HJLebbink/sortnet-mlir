@@ -390,4 +390,25 @@ mod tests {
             text
         );
     }
+
+    /// The README of the crate repeats the rows of the drop-in sort from the README of the
+    /// repository, so a new run may not change one of the two files alone.
+    #[test]
+    fn the_readme_of_the_crate_repeats_rows_of_the_readme_of_the_repository() {
+        let read = |path: &str| {
+            crate::files::read_file(&crate::fixtures::root().join(path))
+                .unwrap_or_else(|e| panic!("{e}"))
+        };
+        let repository = read("README.md");
+        let known: Vec<&str> = repository.lines().collect();
+        let of_the_crate = read("crates/sort-functions/sortnet-mlir/README.md");
+        let timed: Vec<&str> = of_the_crate
+            .lines()
+            .filter(|line| line.starts_with("| `") && line.contains('±'))
+            .collect();
+        assert!(!timed.is_empty(), "the README of the crate shows no time");
+        for row in timed {
+            assert!(known.contains(&row), "README.md holds no row {row}");
+        }
+    }
 }

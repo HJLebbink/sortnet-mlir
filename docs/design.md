@@ -619,8 +619,8 @@ many arrays in one call.
   after another today. The loop over the arrays is an `scf.for` (D28).
 - **Generated on demand, not shipped.** `cargo xtask gen` writes the multi
   listings, and the tests run the multi listings at every feature set. No
-  package holds a multi listing (D20). The crate README says how to generate
-  the multi listings and how to point the build at the listings.
+  package holds a multi listing (D20). The README of the crate says how a
+  program takes the multi listings from a clone of the repository.
 
 ## D18. Key-value sorts, with the argsort as the main case
 

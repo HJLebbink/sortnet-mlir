@@ -1,5 +1,9 @@
 # sortnet-mlir
 
+[![crates.io](https://img.shields.io/crates/v/sortnet-mlir.svg)](https://crates.io/crates/sortnet-mlir)
+[![Documentation](https://img.shields.io/docsrs/sortnet-mlir)](https://docs.rs/sortnet-mlir)
+[![Tests](https://github.com/HJLebbink/sortnet-mlir/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/HJLebbink/sortnet-mlir/actions/workflows/test.yml)
+
 **Branch-free sorting networks for small arrays, generated through LLVM MLIR.**
 
 <img src="docs/images/sort-008-lanes4.svg" width="420" alt="The 8-input sorting network of data/sort-008.txt: 8 horizontal lines and 19 compares in 6 layers, drawn on 4 lanes">

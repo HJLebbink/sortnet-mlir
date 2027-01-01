@@ -115,13 +115,9 @@ impl PartialOrd for N64 {
     }
 }
 
-/// `Order` is the direction a sort puts the values of a slice in.
-///
-/// An ascending sort puts the smaller of two values at the lower place of the slice and the
-/// larger at the higher place. A descending sort is the ascending result reversed, so the
-/// larger of two values stands at the lower place. The sort functions and the reference sort
-/// that a check compares an answer with take one value of `Order` for the direction, so the
-/// library and the tools share one enum (rule 4 of `docs/design-rules.md`).
+/// `Order` is the order in which a sort puts the values of a slice.
+// The sort functions and the reference sort that a check compares an answer with take one value of
+// `Order`, so the library and the tools share one enum (rule 4 of `docs/design-rules.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
     /// The smallest value first.

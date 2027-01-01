@@ -1,45 +1,33 @@
 # sortnet-mlir
 
-**A drop-in sort for slices of integers and floats, built from branch-free
-sorting networks.**
+[![crates.io](https://img.shields.io/crates/v/sortnet-mlir.svg)](https://crates.io/crates/sortnet-mlir)
+[![Documentation](https://img.shields.io/docsrs/sortnet-mlir)](https://docs.rs/sortnet-mlir)
+[![Tests](https://github.com/HJLebbink/sortnet-mlir/actions/workflows/test.yml/badge.svg?branch=master)](https://github.com/HJLebbink/sortnet-mlir/actions/workflows/test.yml)
 
-`sort_unstable` of sortnet-mlir takes a slice of any length and returns what
-Rust's `sort_unstable` returns. A short slice goes to a sorting network: a
-fixed sequence of compare-and-exchange steps, with no branch that depends on
-the data. The crate holds the networks as ready assembly code for five CPU
-feature sets: AVX-512, AVX2 and SSE4.2 on x86-64, NEON and SVE2 on 64-bit Arm.
-A build of the crate needs no code generator and no LLVM.
+**A faster `sort_unstable` for slices of integers and floats.**
 
-On an Intel Xeon w5-2455X, the crate sorts a slice of 16 `u32` values in
-9.30 ns. Rust's `sort_unstable` takes 124.28 ns on equal slices.
-[Speed](#speed) has the table.
+`sort_unstable` of sortnet-mlir sorts a slice of any length in place, and returns what
+Rust's `sort_unstable` returns. A second function sorts keys, and moves a value with
+each key.
 
-## Installing
+- **Fast on short and on long slices.** From 16 to 1,000,000 random values, the crate
+  takes 66 to 93 % less time than Rust's sort on an Intel Xeon w5-2455X, and 30 to
+  89 % less time on an Arm Cortex-X925. [Speed](#speed) has the tables.
+- **One program for every processor.** The crate asks the processor at run time, and
+  runs AVX-512, AVX2, SSE4.2, SVE2 or NEON code. A program sets no feature and no
+  compiler flag.
+- **Ready to build.** The crate holds the sort functions as assembly code, and depends
+  on no other crate. A build needs no LLVM and no code generator.
+- **Proved.** A test proves for every assembly function of the crate that the function
+  gives the right answer for every input. [Correctness](#correctness) says more.
+
+## Usage
 
 ```sh
 cargo add sortnet-mlir
 ```
 
-The crate holds the sort functions as ready assembly code. A build needs Rust 1.100
-or later and nothing else: no LLVM, no code generator and no other crate. The first
-release build of version 1.0.0 takes about 15 seconds on an Intel Xeon w5-2455X,
-because the compiler assembles the code of three CPU feature sets. Cargo keeps the
-result, so later builds do not repeat the work.
-
-## What the crate offers
-
-| You need                                                                           | The crate has                                                                                 |
-| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| A sort of a slice of any length                                                    | `sort_unstable` and `sort_unstable_with_order`                                                |
-| A sort of keys with a value beside each key                                        | `sort_kv_unstable` and `sort_kv_unstable_with_order`                                          |
-| A sort of one fixed size, of many arrays in one call, a top-k selection or a merge | Nothing. [The full set of functions](#the-full-set-of-functions) says where the functions are |
-| A sort of `u128`, `bool`, `char`, strings or structures                            | Nothing. Use the sorts of the Rust standard library                                           |
-| A sort with a compare function, or a stable sort                                   | Nothing. Use the sorts of the Rust standard library                                           |
-
-## Sorting a slice
-
-`sort_unstable` sorts in ascending order, and `sort_unstable_with_order` takes the
-order as an argument:
+Sort a slice:
 
 ```rust
 use sortnet_mlir::{sort_unstable, sort_unstable_with_order, Order};
@@ -52,114 +40,123 @@ sort_unstable_with_order(&mut values, Order::Descending);
 assert_eq!(values, [9, 8, 7, 6, 5, 3, 2, 1]);
 ```
 
-The element types are `u8`, `u16`, `u32`, `u64`, `usize`, `i8`, `i16`, `i32`, `i64`,
-`isize`, `f32` and `f64`. `usize` and `isize` sort with the code of the integer type of
-equal width. Floats sort in the order of Rust's `total_cmp`, so every value
-comes back bit for bit, NaN and `-0.0` included.
-
-The crate asks the processor once for the CPU feature sets, and runs the code of
-the best feature set. The length of the slice decides the method of the sort:
-
-| Slice                   | Method                                                                           |
-| ----------------------- | -------------------------------------------------------------------------------- |
-| Short                   | The network of a generated size that holds the slice                             |
-| Long                    | The sort splits the slice around pivots, and a network sorts each part           |
-| Long, of `u8` or `i8`   | A counting sort, which needs no CPU feature                                      |
-
-The longest slice that one network sorts depends on the feature set and the
-element type:
-
-| Feature set                 | 8-bit types | 16-bit types | 32-bit types | 64-bit types |
-| --------------------------- | ----------: | -----------: | -----------: | -----------: |
-| AVX-512                     |         512 |          512 |          512 |          256 |
-| AVX2, SSE4.2, NEON and SVE2 |         512 |          512 |          256 |           64 |
-
-Rust's sort takes over on a processor without any of the feature sets. The
-result equals the result of Rust's sort in every case.
-
-2 to 8 values are sorted in registers, on every processor. With AVX-512, a longer
-short slice is read and written in place. With the other feature sets, a longer short
-slice is sorted in place, but for the values that fill no whole register, which go
-through an array on the stack. No method touches memory outside the slice. From 5
-values on, a slice that stands in the requested order needs one read and no sort. From
-21 values on, a slice in the reverse order is read once and reversed.
-
-On most processors, `f64` values sort in the least time where the slice holds no NaN
-and no `-0.0`. With a NaN or `-0.0` in the slice, the result still equals the order of
-`total_cmp`.
-
-## Sorting keys with values
-
-`sort_kv_unstable` sorts pairs of a key and a value by key. The keys stand in
-one slice and the values in a second slice. `sort_kv_unstable_with_order` takes the
-order as an argument. Both functions are unstable: pairs with equal keys can come back
-in any order.
+Sort keys with a value beside each key. The keys stand in one slice, and the values in
+a second slice:
 
 ```rust
-use sortnet_mlir::{sort_kv_unstable, sort_kv_unstable_with_order, Order};
+use sortnet_mlir::sort_kv_unstable;
 
-// An argsort: the values start as the positions of the keys.
-let mut keys = [2.5f32, -1.0, 7.0];
-let mut positions = [0usize, 1, 2];
-sort_kv_unstable(&mut keys, &mut positions);
-assert_eq!(positions, [1, 0, 2]);
-
-let mut keys = [3u64, 1, 4, 2, 5];
-let mut values = [30u64, 10, 40, 20, 50];
-sort_kv_unstable_with_order(&mut keys, &mut values, Order::Descending);
-assert_eq!(keys, [5, 4, 3, 2, 1]);
-assert_eq!(values, [50, 40, 30, 20, 10]);
+let mut prices = [2.5f32, -1.0, 7.0];
+let mut ids = [10u64, 11, 12];
+sort_kv_unstable(&mut prices, &mut ids);
+assert_eq!(prices, [-1.0, 2.5, 7.0]);
+assert_eq!(ids, [11, 10, 12]);
 ```
 
-The keys are `u32`, `i32`, `f32`, `u64`, `i64`, `f64`, `usize` or `isize`. Every key
-type takes `u32`, `i32`, `u64`, `i64`, `usize` and `isize` values. Values of the width
-of the keys sort in the least time, because the crate has assembly code for such pairs.
-For values of another width, the crate sorts a second array beside the keys, and then
-moves the values.
+Values that start as 0, 1, 2 and so on end as the positions of the sorted keys, which
+is an argsort:
 
-A later version can add a type of values. Every program that compiles with one version
-still compiles then.
+```rust
+use sortnet_mlir::{sort_kv_unstable_with_order, Order};
 
-The two slices must hold equal counts of elements, and the sort panics on
-unequal counts. A short count of pairs goes to a sorting network.
-A long count splits around pivots:
+let mut scores = [30u32, 90, 60];
+let mut positions = [0usize, 1, 2];
+sort_kv_unstable_with_order(&mut scores, &mut positions, Order::Descending);
+assert_eq!(positions, [1, 2, 0]);
+```
 
-- with AVX-512, AVX2, NEON and SVE2, for every key type;
-- with SSE4.2, for `u32`, `i32` and `f32` keys.
+[docs.rs](https://docs.rs/sortnet-mlir) describes the four functions.
 
-Rust's sort sorts the pairs in every other case.
+## Types
+
+| Functions                                         | Types                                                                                                |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `sort_unstable`, `sort_unstable_with_order`       | `u8`, `u16`, `u32`, `u64`, `usize`, `i8`, `i16`, `i32`, `i64`, `isize`, `f32` and `f64`              |
+| `sort_kv_unstable`, `sort_kv_unstable_with_order` | Keys: `u32`, `u64`, `usize`, `i32`, `i64`, `isize`, `f32` and `f64`                                  |
+|                                                   | Values beside every type of key: `u32`, `u64`, `usize`, `i32`, `i64` and `isize`                     |
+
+A later version can add types. Every program that compiles with one version still
+compiles then.
+
+The crate sorts no `u128`, `i128`, `bool`, `char`, strings or structures, takes no
+compare function, and has no stable sort. Use the sorts of the Rust standard library
+for such a sort.
+
+## What to expect
+
+- **Floats** sort in the order of Rust's `total_cmp`. Every value comes back bit for
+  bit, NaN and `-0.0` included.
+- **Equal keys.** Pairs with equal keys can come back in any order.
+- **Width of the values.** Values of the width of the keys sort in the least time, such as
+  `u32` values beside `f32` keys. Beside keys of another width, the values need an extra
+  copy.
+- **Memory.** `sort_unstable` allocates no memory on the heap. `sort_kv_unstable`
+  allocates room for the extra copy above 256 pairs, and for pairs that go to Rust's sort.
+- **Worst case.** No input makes the time grow with the square of the length. The crate
+  hands a part that stays long after 64 splits to Rust's sort.
+- **Slices in order.** From 9 values or pairs on, a slice that stands in the requested
+  order needs one read and no sort.
+- **Panics.** The sorts of keys with values panic when the two slices differ in length.
+- **Safety.** All four functions are safe to call. Inside, the crate uses `unsafe` code to
+  call the assembly functions.
+- **Requirements.** The crate needs Rust 1.100 or later and the standard library. The
+  first release build takes about 15 seconds on an Intel Xeon w5-2455X, because the
+  compiler assembles the code of three CPU feature sets. Cargo keeps the result.
 
 ## Speed
 
-The table compares `sort_unstable` of sortnet-mlir with Rust's `sort_unstable`
-on an Intel Xeon w5-2455X, which has AVX-512, at commit `625665cdc20d`. Each
-cell is the mean of 16 processes, in nanoseconds per ascending sort, followed by
-the standard deviation of the 16 processes. A process sorts many separate slices
-of random values, one after the other, and both sorts get equal slices.
+Each table compares `sort_unstable` of sortnet-mlir with the vectorized sort library of
+the processor and with Rust's sort. The libraries are Intel's
+[x86-simd-sort](https://github.com/intel/x86-simd-sort) and VQSort of Google's
+[Highway](https://github.com/google/highway). Each cell is the mean time of one sort
+over 16 processes, followed by the standard deviation. All three sorts get equal slices.
+Nearly sorted values are sorted values with one swap of two values for every 64 values.
 
-| Type  | Length |   sortnet-mlir | Rust `sort_unstable` |
-| ----- | -----: | -------------: | -------------------: |
-| `u32` |     16 |    9.30 ± 1.62 |        124.28 ± 6.58 |
-| `u32` |     64 |   33.13 ± 3.63 |       344.02 ± 47.86 |
-| `u32` |    128 |   77.20 ± 3.07 |       768.49 ± 34.08 |
-| `u64` |     16 |   14.99 ± 0.94 |        130.09 ± 7.59 |
-| `u64` |     64 |   77.08 ± 3.79 |       348.40 ± 44.17 |
-| `u64` |    128 | 187.17 ± 10.46 |       757.30 ± 41.61 |
-| `f32` |     16 |    9.47 ± 0.30 |        149.07 ± 5.59 |
-| `f32` |     64 |   36.53 ± 2.02 |       862.04 ± 48.20 |
-| `f32` |    128 |   87.60 ± 1.75 |      1905.29 ± 34.02 |
+**Intel Xeon w5-2455X, with AVX-512, at commit `625665cdc20d`**
 
-The repository holds every timed row, the method, and the comparison of the
-fixed-size functions with x86-simd-sort and with Highway's VQSort.
+| Type  |    Values | Input         | sortnet-mlir `sort_unstable` |       x86-simd-sort | Rust `sort_unstable` |
+| ----- | --------: | ------------- | ---------------------------: | ------------------: | -------------------: |
+| `u32` |        16 | random        |              10.11 ± 1.48 ns |     23.51 ± 4.15 ns |     136.85 ± 7.38 ns |
+| `u32` |       128 | random        |              78.56 ± 0.80 ns |     88.29 ± 4.68 ns |    799.79 ± 10.60 ns |
+| `u32` |     1,000 | random        |           1148.94 ± 60.84 ns |  1468.65 ± 48.75 ns |   7938.85 ± 57.66 ns |
+| `u32` | 1,000,000 | random        |           2366.41 ± 51.93 µs |  2885.63 ± 48.02 µs |  13132.82 ± 95.79 µs |
+| `u64` |        16 | random        |              15.85 ± 0.07 ns |     27.31 ± 0.67 ns |     134.27 ± 3.04 ns |
+| `u64` |       128 | random        |             193.93 ± 2.04 ns |    197.98 ± 7.21 ns |    812.33 ± 95.82 ns |
+| `u64` |     1,000 | random        |          2483.40 ± 104.44 ns | 3177.54 ± 210.11 ns |  8073.24 ± 978.86 ns |
+| `u64` | 1,000,000 | random        |           4687.68 ± 68.55 µs |  6044.61 ± 60.18 µs | 13803.73 ± 391.48 µs |
+| `f64` |       128 | random        |             140.40 ± 5.36 ns |   227.59 ± 38.76 ns |  1996.46 ± 211.24 ns |
+| `f64` | 1,000,000 | random        |           5254.38 ± 83.56 µs |  5638.71 ± 98.81 µs | 22692.81 ± 245.13 µs |
+| `u32` |       128 | sorted        |              10.70 ± 0.15 ns |     87.07 ± 3.98 ns |     53.74 ± 16.61 ns |
+| `u32` |       128 | nearly sorted |              83.81 ± 0.93 ns |     86.58 ± 2.22 ns |     541.58 ± 3.75 ns |
+
+**Arm Cortex-X925, with SVE2, at commit `625665cdc20d`**
+
+| Type  |    Values | Input         | sortnet-mlir `sort_unstable` |       Highway VQSort | Rust `sort_unstable` |
+| ----- | --------: | ------------- | ---------------------------: | -------------------: | -------------------: |
+| `u32` |        16 | random        |               8.88 ± 0.10 ns |      12.29 ± 0.18 ns |      82.75 ± 1.75 ns |
+| `u32` |       128 | random        |              73.01 ± 0.40 ns |     243.53 ± 1.40 ns |     479.95 ± 5.57 ns |
+| `u32` |     1,000 | random        |           1670.46 ± 13.34 ns |   3076.65 ± 14.65 ns |   5385.38 ± 35.10 ns |
+| `u32` | 1,000,000 | random        |          4162.81 ± 170.32 µs |  6292.47 ± 171.40 µs | 11075.80 ± 214.59 µs |
+| `u64` |        16 | random        |               9.09 ± 0.08 ns |      11.22 ± 0.07 ns |      69.82 ± 2.30 ns |
+| `u64` |       128 | random        |             213.00 ± 2.76 ns |     757.08 ± 6.16 ns |    472.46 ± 13.65 ns |
+| `u64` |     1,000 | random        |           2829.61 ± 39.14 ns |   7841.56 ± 37.78 ns |  5331.32 ± 104.29 ns |
+| `u64` | 1,000,000 | random        |          8101.86 ± 331.18 µs | 13927.18 ± 481.82 µs | 11532.61 ± 438.07 µs |
+| `f64` |       128 | random        |             235.23 ± 2.49 ns |     820.17 ± 5.18 ns |    658.90 ± 23.40 ns |
+| `f64` | 1,000,000 | random        |          8460.64 ± 395.73 µs | 14684.99 ± 657.12 µs | 13432.28 ± 445.76 µs |
+| `u32` |       128 | sorted        |               7.87 ± 0.17 ns |     237.49 ± 1.65 ns |      35.91 ± 2.70 ns |
+| `u32` |       128 | nearly sorted |              74.30 ± 0.31 ns |     249.67 ± 1.73 ns |     373.98 ± 1.87 ns |
+
+[bench/README.md](https://github.com/HJLebbink/sortnet-mlir/blob/master/bench/README.md)
+in the repository describes the method.
 
 ### Where another sort takes less time
 
-The drop-in sorts were timed at commit `625665cdc20d`, at 34 lengths from 2 to
-1,000,000, on six shapes of input, with and without values beside the keys. The
-table counts the cases in which a drop-in sort takes over 5 % more time than
-Rust's sort or the vectorized library sort of the processor.
+A wider run at commit `625665cdc20d` timed the sorts with and without values, at 34 lengths
+from 2 to 1,000,000, on six shapes of input. The table counts the cases in which
+sortnet-mlir takes over 5 % more time than the faster of Rust's sort and the sort
+library:
 
-| Processor           | Feature set | Library sort   | Timed cases | Slower cases |
+| Processor           | Feature set | Sort library   | Timed cases | Slower cases |
 | ------------------- | ----------- | -------------- | ----------: | -----------: |
 | Intel Xeon w5-2455X | AVX-512     | x86-simd-sort  |       2,448 |            5 |
 | Intel Xeon w5-2455X | AVX2        | x86-simd-sort  |       2,448 |           36 |
@@ -167,7 +164,9 @@ Rust's sort or the vectorized library sort of the processor.
 | Arm Cortex-X925     | SVE2        | Highway VQSort |       2,448 |           18 |
 | Arm Cortex-X925     | NEON        | Highway VQSort |       2,448 |           38 |
 
-Four groups hold 82 of the 105 slower cases on the Intel Xeon w5-2455X:
+On the Arm Cortex-X925, 51 of the 56 slower cases have 10 to 16 values or pairs, and the
+faster sort saves at most 15 ns. On the Intel Xeon w5-2455X, four groups hold 82 of the
+105 slower cases:
 
 | Input                                                                | Feature set    | Faster sort                  | The faster sort saves |
 | -------------------------------------------------------------------- | -------------- | ---------------------------- | --------------------- |
@@ -176,99 +175,82 @@ Four groups hold 82 of the 105 slower cases on the Intel Xeon w5-2455X:
 | More than 64 values of 64 bits, reversed or with few distinct values | SSE4.2         | Rust's sort                  | up to 14 %            |
 | 128 or more pairs with few distinct keys                             | AVX2           | x86-simd-sort or Rust's sort | up to 18 %            |
 
-A generated function does equal work on every input, and Rust's sort moves the one
-value that stands out of order. With SSE4.2, the crate hands more than 32 pairs with
-64-bit keys to Rust's sort, so the difference is the time of the checks before the
-call. On the Arm Cortex-X925, 51 of the 56 slower cases have 10 to 16 values or
-pairs, and VQSort or Rust's sort saves at most 15 ns there.
-
 ## Platforms
 
-| Target                   | Generated code                                                |
-| ------------------------ | ------------------------------------------------------------- |
-| x86-64 Windows and Linux | AVX-512, AVX2 or SSE4.2, the best that the processor has      |
-| 64-bit Arm Linux         | SVE2 or NEON, the best that the processor has                 |
-| Every other target       | None: Rust's sort, and the counting sort for a long slice of `u8` or `i8` |
+| Target                   | Code that runs                                                            |
+| ------------------------ | ------------------------------------------------------------------------- |
+| x86-64 Windows and Linux | AVX-512, AVX2 or SSE4.2, the best that the processor has                  |
+| 64-bit Arm Linux         | SVE2 or NEON, the best that the processor has                             |
+| Every other target       | Rust's sort, and a counting sort for a long slice of `u8` or `i8`         |
 
-A program names the crate once, for every target, and sets no feature and no
-compiler flag. The crate checks the processor at run time, so one binary runs
-on every processor of the target. The compiler builds the code of the target
-alone, and the linker keeps the functions that the program can reach.
+The crate builds on every target with the standard library, macOS included, so a program
+needs no condition for the target. The AVX-512 code needs the features of `x86-64-v4` and
+VBMI, the AVX2 code needs `x86-64-v3`, and the SSE4.2 code needs `x86-64-v2`. Rust's sort
+also runs on a processor without any of the feature sets, and sorts more than 32 pairs
+with 64-bit keys on a processor with SSE4.2 and without AVX2.
 
-| Feature set | Needs                                |
-| ----------- | ------------------------------------ |
-| AVX-512     | The `x86-64-v4` features and VBMI    |
-| AVX2        | The `x86-64-v3` features             |
-| SSE4.2      | The `x86-64-v2` features             |
-| SVE2        | SVE2                                 |
-| NEON        | Every 64-bit Arm processor has NEON  |
+## How the crate sorts
 
-## The full set of functions
+A sorting network is a fixed sequence of compare-and-exchange steps. No branch of a network
+depends on the data, so the processor guesses no branch wrong, and one vector instruction
+runs many steps at once. The length of the slice decides the method:
 
-The crate on crates.io holds the four sort functions and the code that the four
-functions run. The repository of sortnet-mlir has more functions, already generated:
+| Slice                 | Method                                                                 |
+| --------------------- | ---------------------------------------------------------------------- |
+| Short                 | One sorting network sorts the slice                                    |
+| Long                  | The crate splits the slice around pivots, and a network sorts each part |
+| Long, of `u8` or `i8` | A counting sort                                                        |
 
-- sorts of one fixed size, for every element type of the crate but `usize` and `isize`,
-  and for `f16` and `bf16`;
-- functions that sort many arrays in one call;
-- key-value sorts of one fixed size, also with the order of equal keys kept;
-- top-k selections and merges of two sorted arrays;
-- the code of two more CPU feature sets, AVX-512 FP16 and AVX10.2, which sort
-  16-bit floats.
+With AVX-512, one network sorts up to 512 values of 8, 16 or 32 bits, or 256 values of 64
+bits.
 
-To use the functions, take the crate from a clone of the repository. The steps need
-Rust, `git`, `curl` and `tar`, and no LLVM:
+No sorting network is written by hand in assembly code. A small dialect of MLIR, the
+compiler framework of the LLVM project, states each network as one operation, and LLVM
+compiles the operation for each CPU feature set. The
+[repository](https://github.com/HJLebbink/sortnet-mlir) holds the dialect, the generator
+and the design decisions. The networks come from
+[Bert Dobbelaere's list of sorting networks](https://bertdobbelaere.github.io/sorting_networks_extended.html).
 
-1. Clone the repository, and check out the tag of the crate version, such as `v1.0.0`:
+## Correctness
 
-   ```sh
-   git clone https://github.com/HJLebbink/sortnet-mlir
-   cd sortnet-mlir
-   git checkout v1.0.0
-   ```
+- **Every assembly function is proved.** A test reads the assembly code of each function,
+  rebuilds the sorting network from the instructions, and proves that the network sorts
+  every input. The proof also covers every access to memory. The proof relies on a model of
+  each processor instruction.
+- **The x86 functions of integer keys are proved twice.** The
+  [second proof](https://github.com/HJLebbink/sortnet-mlir/blob/master/proofs/README.md)
+  is written in Lean, a language for programs and proofs. Lean has checked that the
+  program behind the second proof accepts no wrong function.
+- **The Rust code around the functions is tested against Rust's sort,** for every type, in
+  both orders, and at every length from 0 to 1,100. Guard values and reserved pages on both
+  sides of the slice show any access outside the slice.
 
-2. Run `cargo xtask fetch`. The command downloads the generated code and the Rust
-   bindings of every function.
-3. Depend on the crate in the clone by path:
+The tests run on x86-64 Windows, x86-64 Linux, 64-bit Arm Linux and macOS.
 
-   ```toml
-   [dependencies]
-   sortnet-mlir = { path = "../sortnet-mlir/crates/sort-functions/sortnet-mlir" }
-   ```
+## More functions in the repository
 
-A capability token proves that the processor has a feature set, and offers the
-functions of the feature set as methods. A function of one fixed size takes an array
-that starts at a 64-byte boundary, which the wrapper `Aligned` ensures:
+The crate on crates.io holds the four functions above. The repository also has sorts of
+one fixed size, sorts of 16-bit floats, functions that sort many arrays in one call, stable
+sorts of a fixed count of pairs, top-k selections and merges. The functions are generated
+already, so a program can use the functions without LLVM:
 
-```rust
-use sortnet_mlir::{Aligned, Avx512};
-
-let mut values = Aligned([5u32, 3, 9, 1, 7, 2, 8, 6, 4, 0, 15, 11, 13, 12, 10, 14]);
-if let Some(cpu) = Avx512::detect() {
-    cpu.sort_u32_16_asc(&mut values);
-}
+```sh
+git clone https://github.com/HJLebbink/sortnet-mlir
+cd sortnet-mlir
+git checkout v1.0.0    # the tag of the crate version
+cargo xtask fetch      # downloads the generated code, with curl and tar
 ```
 
-The tokens are `Avx512`, `Avx512Fp16`, `Avx102`, `Avx2` and `Sse42` on x86-64, and
-`Neon` and `Sve2` on 64-bit Arm. In the clone, `cargo doc -p sortnet-mlir-avx512
---open` lists every function of one feature set.
+```toml
+[dependencies]
+sortnet-mlir = { path = "../sortnet-mlir/crates/sort-functions/sortnet-mlir" }
+```
 
-A function that the repository does not have, such as a sort of 14 values, needs the
-generator and the LLVM toolchain. The section "What the generator can add" of the
-README of the repository gives the steps.
-
-## How the code is generated
-
-No network is written in assembly or with intrinsics. A small MLIR dialect,
-`sortnet`, states each network as a single operation. A pass of the dialect
-translates the operation into the portable `vector` and `arith` dialects of
-MLIR, and LLVM compiles the result for each target. A better network or a new
-target therefore needs no hand-written code. The repository holds the dialect,
-the generator, the tests and the design decisions.
-
-The networks come from
-[Bert Dobbelaere's list of sorting networks](https://bertdobbelaere.github.io/sorting_networks_extended.html).
+The [README of the repository](https://github.com/HJLebbink/sortnet-mlir#call-one-generated-function)
+shows a call, lists the families of functions, and says how to generate a function that does
+not exist yet.
 
 ## License
 
-Licensed under the MIT license (`LICENSE-MIT`).
+MIT, see
+[LICENSE-MIT](https://github.com/HJLebbink/sortnet-mlir/blob/master/LICENSE-MIT).
