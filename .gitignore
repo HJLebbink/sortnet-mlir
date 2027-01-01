@@ -1,6 +1,7 @@
-# Build output of CMake and Cargo
+# Build output of CMake, of Cargo, and of Lake, the build tool of Lean
 /build/
 /target/
+.lake/
 
 # The local settings and notes of coding agents
 /.claude/

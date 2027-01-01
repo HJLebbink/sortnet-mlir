@@ -1240,3 +1240,28 @@ every machine proves the listings of all seven feature sets.
   for each instruction in turn.
 - **Floats** rank as D3 says. Where a listing compares with the float instructions
   of the type, the proof holds for values that are no NaN and not `-0.0`.
+
+## D31. A checker with a theorem
+
+**A second checker proves the x86 listings of integer keys, and a theorem covers the
+checker.** The proof of D30 rests on the Rust code of `sortnet-prove`. A fault in the Rust
+code could let a wrong listing pass, and no test rules such a fault out. The folder `proofs/`
+therefore holds a checker in Lean, a language whose compiler checks proofs about programs.
+
+- **The theorem says:** a listing that passes the check gives the right answer on the
+  machine of `proofs/SortnetProofs/Machine.lean`. The theorem covers every input, every
+  other byte of the caller, and the registers that the calling convention keeps. For the
+  multi form, the theorem covers every count of arrays and every stride, by induction over
+  the turns of the loop.
+- **An instruction is a list of effects.** The table in `proofs/SortnetProofs/X86.lean` gives
+  the effects, and the theorem holds for every list of effects. A new instruction needs a
+  line in the table and no new proof.
+- **A search stands outside the theorem.** The search proposes the network behind a listing,
+  and a wrong network makes the check fail.
+- **What the theorem takes for granted** is short enough to read: the machine, the table of
+  the instructions, the reader of the assembly text, and the statement of the promise.
+  `proofs/README.md` names each file.
+- **The coverage** is every AVX2, SSE4.2 and AVX-512 listing of integer keys without carried
+  values. D30 stays the proof of floats, key-value functions and Arm listings.
+- **Lean is no requirement of the project.** `cargo test` and `cargo xtask` run without Lean.
+  A maintainer runs the checker by hand, as `proofs/README.md` says.

@@ -1,0 +1,9 @@
+name = "sortnet-proofs"
+defaultTargets = ["SortnetProofs", "check"]
+
+[[lean_lib]]
+name = "SortnetProofs"
+
+[[lean_exe]]
+name = "check"
+root = "Main"

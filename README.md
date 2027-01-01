@@ -417,6 +417,7 @@ without `env.ps1`, so the first line is not needed.
 | [docs/llvm-workarounds.md](docs/llvm-workarounds.md)         | The LLVM workarounds, and when to remove each workaround    |
 | [docs/gpu-lowering.md](docs/gpu-lowering.md)                 | The GPU pass and the CUDA kernels                           |
 | [docs/benchmarking.md](docs/benchmarking.md)                 | From a network to a timed row                               |
+| [proofs/README.md](proofs/README.md)                         | The Lean proofs of the x86 listings of integer keys         |
 | `docs/research-*.md`                                         | Studies: long arrays, key-value sorts, top-k, CUDA mappings |
 
 ## License
