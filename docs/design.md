@@ -612,7 +612,7 @@ many arrays in one call.
   The Windows convention passes only four arguments in registers, and a full
   `memref` descriptor would need more.
 - **Names:** the suffix `_multi`, such as
-  `sortnet_sort_u32_16_asc_multi_avx512_v0_1`, and the Rust method
+  `sortnet_sort_u32_16_asc_multi_avx512_v1`, and the Rust method
   `sort_u32_16_asc_multi`. Each token offers `_multi`, `_multi_aligned` and
   `_multi_strided` over one listing.
 - **The method is not part of the API.** The function sorts the arrays one
@@ -700,10 +700,10 @@ feature. The other crates serve the repository only.
   root compiles each copied crate as a module. The command checks first that
   git reports no uncommitted change.
 - **The size limit.** crates.io refuses a package above 10 MiB, and `cargo
-  xtask package` refuses a package above 9 MiB. The package of version 0.1.0
+  xtask package` refuses a package above 9 MiB. The package of version 1.0.0
   takes 5.5 MiB.
 - **The four drop-in functions and their types are the whole interface** of
-  version 0.1.0. The tokens and `Aligned` are private in the package, because
+  version 1.0.0. The tokens and `Aligned` are private in the package, because
   a published name has to stay until the next incompatible version.
 - **Symbol names hold the version**, so a program can link two incompatible
   versions of the crate. A build script fails when the bindings name another
@@ -1082,7 +1082,7 @@ selection:
 
 **The first release replaces Rust's sort** on x86-64 and on AArch64 Linux,
 x86-simd-sort on x86-64, and Highway's VQSort on AArch64 Linux. The rule below says
-how fast the first release has to be. Version 0.1.0 holds drop-in sorts only, at
+how fast the first release has to be. Version 1.0.0 holds drop-in sorts only, at
 AVX-512, AVX2, SSE4.2, NEON and SVE2: the plain sorts of every element type but `f16`
 and `bf16`, and the key-value sorts of 32-bit and 64-bit keys with 32-bit and
 64-bit integer values (D21).

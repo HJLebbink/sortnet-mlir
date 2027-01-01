@@ -3,25 +3,25 @@ resolver = "3"
 members = ["crates/*/*", "xtask"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
 repository = "https://github.com/HJLebbink/sortnet-mlir"
 
-# The crates of the sort functions, which one program depends on through
-# `sortnet-mlir` (design decision D20). The version of a path dependency has to
-# name the version the package depends on, and it matches the workspace version
-# above: `cargo publish` refuses a package whose dependency names another.
+# The crates of the sort functions. `sortnet-mlir` alone goes to crates.io (design
+# decision D20): `cargo xtask package` copies the sources of the other crates into the
+# package and removes the lines that depend on the crates. Each line below names the
+# folder of a crate alone. Cargo asks for a version only in a crate that is published.
 [workspace.dependencies]
-sortnet-mlir-avx102 = { path = "crates/sort-functions/sortnet-mlir-avx102", version = "0.1.0" }
-sortnet-mlir-avx2 = { path = "crates/sort-functions/sortnet-mlir-avx2", version = "0.1.0" }
-sortnet-mlir-avx512 = { path = "crates/sort-functions/sortnet-mlir-avx512", version = "0.1.0" }
-sortnet-mlir-avx512fp16 = { path = "crates/sort-functions/sortnet-mlir-avx512fp16", version = "0.1.0" }
-sortnet-mlir-core = { path = "crates/sort-functions/sortnet-mlir-core", version = "0.1.0" }
-sortnet-mlir-neon = { path = "crates/sort-functions/sortnet-mlir-neon", version = "0.1.0" }
-sortnet-mlir-sse42 = { path = "crates/sort-functions/sortnet-mlir-sse42", version = "0.1.0" }
-sortnet-mlir-sve2 = { path = "crates/sort-functions/sortnet-mlir-sve2", version = "0.1.0" }
+sortnet-mlir-avx102 = { path = "crates/sort-functions/sortnet-mlir-avx102" }
+sortnet-mlir-avx2 = { path = "crates/sort-functions/sortnet-mlir-avx2" }
+sortnet-mlir-avx512 = { path = "crates/sort-functions/sortnet-mlir-avx512" }
+sortnet-mlir-avx512fp16 = { path = "crates/sort-functions/sortnet-mlir-avx512fp16" }
+sortnet-mlir-core = { path = "crates/sort-functions/sortnet-mlir-core" }
+sortnet-mlir-neon = { path = "crates/sort-functions/sortnet-mlir-neon" }
+sortnet-mlir-sse42 = { path = "crates/sort-functions/sortnet-mlir-sse42" }
+sortnet-mlir-sve2 = { path = "crates/sort-functions/sortnet-mlir-sve2" }
 
 # The lints that docs/design-rules.md relies on. Clippy's disallowed_methods
 # lint is on by default; clippy.toml will list the banned methods (rule 12).

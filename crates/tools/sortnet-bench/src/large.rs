@@ -330,9 +330,14 @@ pub(super) fn start() -> ExitCode {
 mod tests {
     use super::*;
 
-    /// `token` returns the AVX-512 token, which every generated sort needs.
-    fn token() -> Avx512 {
-        Avx512::detect().expect("the generated sorts need AVX-512")
+    /// `token` returns the AVX-512 token, which every generated sort needs, and says so on a
+    /// processor without AVX-512.
+    fn token() -> Option<Avx512> {
+        let token = Avx512::detect();
+        if token.is_none() {
+            eprintln!("no AVX-512: the block sort and the merges are not run");
+        }
+        token
     }
 
     /// Both merges return the sorted union of two sorted runs, whatever the cursors of the
@@ -340,6 +345,7 @@ mod tests {
     /// empty, a window gives every value to the output, and equal values stand in both runs.
     #[test]
     fn a_merge_of_two_sorted_runs_holds_the_sorted_union() {
+        let Some(cpu) = token() else { return };
         let step = |from: u32, by: usize, count| (from..).step_by(by).take(count).collect();
         let mut cases: Vec<[Vec<u32>; 2]> = vec![
             [step(0, 2, 40), step(1, 2, 33)],
@@ -349,7 +355,7 @@ mod tests {
             [step(0, 1, 40), Vec::new()],
         ];
         cases.extend((0..64).map(|skip| [step(skip, 1, 64 - skip as usize), step(0, 1, 64)]));
-        let network = merge_network::<u32, 16, 32>(token());
+        let network = merge_network::<u32, 16, 32>(cpu);
         for [left, right] in &cases {
             let mut wanted = [&left[..], right].concat();
             wanted.sort_unstable();
@@ -368,11 +374,10 @@ mod tests {
     /// value drawn from a few values stands in many runs.
     #[test]
     fn both_merges_sort_every_size_from_every_block() {
-        fn sorts<const B: usize>(values: &[u32])
+        fn sorts<const B: usize>(values: &[u32], cpu: Avx512)
         where
             u32: BlockSort<B>,
         {
-            let cpu = token();
             let size = values.len();
             let mut wanted = values.to_vec();
             wanted.sort_unstable();
@@ -392,13 +397,14 @@ mod tests {
             check("window 32", &merge_network::<u32, 32, 64>(cpu));
             check("window 64", &merge_network::<u32, 64, 128>(cpu));
         }
+        let Some(cpu) = token() else { return };
         let mut rng = Rng::new(timing::SEED);
         for size in [1, 128, 129, 704, 1_000, 2_000, 5_000, 10_000] {
             for draw in [u32::random, u32::small] {
                 let values: Vec<u32> = (0..size).map(|_| draw(&mut rng)).collect();
-                sorts::<128>(&values);
-                sorts::<256>(&values);
-                sorts::<512>(&values);
+                sorts::<128>(&values, cpu);
+                sorts::<256>(&values, cpu);
+                sorts::<512>(&values, cpu);
             }
         }
     }
@@ -407,13 +413,14 @@ mod tests {
     /// behind the values.
     #[test]
     fn the_block_sort_sorts_each_block_and_leaves_the_padding_behind_the_values() {
+        let Some(cpu) = token() else { return };
         let mut rng = Rng::new(timing::SEED);
         let mut array: Aligned<[u64; 1_024]> =
             Aligned(std::array::from_fn(|_| u64::random(&mut rng)));
         let mut wanted = array.0;
         wanted[1_000..].fill(u64::MAX);
         wanted.chunks_mut(256).for_each(u64::reference);
-        sort_blocks::<u64, 256>(&mut array.0, 1_000, token());
+        sort_blocks::<u64, 256>(&mut array.0, 1_000, cpu);
         assert_eq!(array.0, wanted);
     }
 }

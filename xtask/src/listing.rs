@@ -504,7 +504,7 @@ mod tests {
 
     /// `x86` returns the cleaned AVX-512 listing of `raw`, which defines `symbol`.
     fn x86(raw: &str, symbol: &str) -> String {
-        let renamed = format!("{symbol}_avx512_v0_1");
+        let renamed = format!("{symbol}_avx512_v1");
         clean_for(raw, symbol, &renamed, Arch::X86, Align::WIDE)
     }
 
@@ -521,7 +521,7 @@ mod tests {
 
     /// The name one listing defines, which holds the part of the crate version that
     /// tells two listings of one function apart.
-    const RENAMED: &str = "sortnet_sort_u64_16_asc_neon_v0_1";
+    const RENAMED: &str = "sortnet_sort_u64_16_asc_neon_v1";
 
     /// The AArch64 output of `llc` for one small function: a constant in
     /// `.rodata.cst16`, the code that reads the constant, and the directives an ELF
@@ -592,7 +592,7 @@ mod tests {
             Some(Align::WIDE.directive())
         );
 
-        const MULTI: &str = "sortnet_sort_u64_20_asc_multi_avx512_v0_1";
+        const MULTI: &str = "sortnet_sort_u64_20_asc_multi_avx512_v1";
         let x86 = x86(TWO_FUNCTIONS, "sortnet_sort_u64_20_asc_multi");
         assert_eq!(line_above_label(&x86, MULTI), Some(Align::WIDE.directive()));
         assert_eq!(
@@ -648,7 +648,7 @@ mod tests {
         assert!(
             arm.contains(
                 "\t.p2align\t4, 0x0\n\
-                 .Lsortnet_sort_u64_16_asc_neon_v0_1_CPI0_0:\n\
+                 .Lsortnet_sort_u64_16_asc_neon_v1_CPI0_0:\n\
                  \t.xword\t-1\n"
             ),
             "the alignment of the constant: {arm}"
@@ -680,7 +680,7 @@ mod tests {
         let clean = x86(WRITTEN_BEFORE, "sortnet_sort_u64_20_asc");
         assert!(
             clean
-                .contains("\t.globl\tsortnet_sort_u64_20_asc_avx512_v0_1\n\t.p2align\t6\nsortnet_sort_u64_20_asc_avx512_v0_1:\n"),
+                .contains("\t.globl\tsortnet_sort_u64_20_asc_avx512_v1\n\t.p2align\t6\nsortnet_sort_u64_20_asc_avx512_v1:\n"),
             "the directive stands between the global ask and the label: {clean}"
         );
     }
@@ -730,12 +730,12 @@ mod tests {
     fn a_coff_listing_opens_a_section_of_its_own_above_its_constants() {
         let raw = "\t.section\t.rdata,\"dr\"\n\t__ymm@0f0f0f0f0f0f0f0f:\n\t.text\n";
         let coff = x86(raw, "sortnet_sort_u32_16_asc");
-        let section = "\t.section .text$sortnet_sort_u32_16_asc_avx512_v0_1,\
-                       \"xr\",discard,sortnet_sort_u32_16_asc_avx512_v0_1\n";
+        let section = "\t.section .text$sortnet_sort_u32_16_asc_avx512_v1,\
+                       \"xr\",discard,sortnet_sort_u32_16_asc_avx512_v1\n";
         assert_eq!(
             coff,
             format!(
-                "{section}\t.Lsortnet_sort_u32_16_asc_avx512_v0_1_ymm_0f0f0f0f0f0f0f0f:\n{section}"
+                "{section}\t.Lsortnet_sort_u32_16_asc_avx512_v1_ymm_0f0f0f0f0f0f0f0f:\n{section}"
             ),
             "the constant and the code of a listing stand in its own section, and no \
              line leaves them in the text of the whole unit"
@@ -774,8 +774,8 @@ mod tests {
         assert_eq!(
             coff_sections(&clean),
             [
-                "sortnet_sort_u64_20_asc_multi_avx512_v0_1",
-                "sortnet_sort_u64_20_asc_multi_avx512_v0_1",
+                "sortnet_sort_u64_20_asc_multi_avx512_v1",
+                "sortnet_sort_u64_20_asc_multi_avx512_v1",
                 "sortnet_sort_u64_20_asc_ptr",
             ],
             "the sections of a listing of two functions, in the order they open: {clean}"
@@ -816,7 +816,7 @@ mod tests {
     /// section either: the function of the listing gives the section the name.
     #[test]
     fn the_section_of_a_listing_names_a_function_and_not_a_constant() {
-        const FUNCTION: &str = "sortnet_sort_f64_8_asc_avx512_v0_1";
+        const FUNCTION: &str = "sortnet_sort_f64_8_asc_avx512_v1";
         let raw = "\t.globl\t__real@7ff0000000000000\n\
                    __real@7ff0000000000000:\n\
                    \t.quad\t0x7ff0000000000000\n\
@@ -836,7 +836,7 @@ mod tests {
     /// calls the function.
     #[test]
     fn a_comment_behind_a_global_directive_names_no_section() {
-        const COFF: &str = "sortnet_sort_f32_2_asc_avx512_v0_1";
+        const COFF: &str = "sortnet_sort_f32_2_asc_avx512_v1";
         let raw = "\t.text\n\
                    \t.globl\tsortnet_sort_f32_2_asc\t# -- Begin function sortnet_sort_f32_2_asc\n\
                    \t.p2align\t4\n\
@@ -849,7 +849,7 @@ mod tests {
             "the section of a listing whose global directive carries a comment: {clean}"
         );
 
-        const ELF: &str = "sortnet_sort_f32_2_asc_multi_neon_v0_1";
+        const ELF: &str = "sortnet_sort_f32_2_asc_multi_neon_v1";
         let raw = "\t.text\n\
                    \t.globl\tsortnet_sort_f32_2_asc_multi\t// -- Begin function sortnet_sort_f32_2_asc_multi\n\
                    \t.p2align\t2\n\
@@ -1181,7 +1181,7 @@ mod tests {
     /// that opens no section or names no function.
     #[test]
     fn the_elf_line_of_a_section_names_the_function_the_coff_line_names() {
-        const ONE_FUNCTION: &str = "sortnet_sort_u32_16_asc_avx2_v0_1";
+        const ONE_FUNCTION: &str = "sortnet_sort_u32_16_asc_avx2_v1";
         let coff = format!("\t{COFF_SECTION}{ONE_FUNCTION},\"xr\",discard,{ONE_FUNCTION}");
         assert_eq!(
             elf_section(&coff),

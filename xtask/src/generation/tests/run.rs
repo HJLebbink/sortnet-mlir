@@ -170,6 +170,6 @@ fn the_name_of_a_listing_names_its_feature_set_once() {
     );
     assert_eq!(
         link_name("sortnet_topk_u32_32_k8_avx512", avx512),
-        "sortnet_topk_u32_32_k8_avx512_v0_1"
+        "sortnet_topk_u32_32_k8_avx512_v1"
     );
 }

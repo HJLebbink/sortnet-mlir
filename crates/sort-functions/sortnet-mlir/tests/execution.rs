@@ -20,7 +20,9 @@
 use sortnet_mlir::{Aligned, BF16, F16, N64};
 use sortnet_testkit::guard::{Edge, Pages};
 use sortnet_testkit::timing::SEED;
-use sortnet_testkit::{Element, Order, Rng, Shapes, agree, drawn, each_draw, expected};
+use sortnet_testkit::{
+    Element, Order, Rng, Shapes, agree, assert_refuses, drawn, each_draw, expected,
+};
 
 /// Random inputs per function and kind of draw.
 const RANDOM_INPUTS: usize = 3_000;
@@ -274,9 +276,9 @@ mod multi {
 }
 
 /// A stride with no room for an array would overlap two arrays, so the strided
-/// method refuses the stride instead of sorting one set of values twice over.
+/// method of every CPU feature set refuses the stride instead of sorting one set of values twice
+/// over.
 #[test]
-#[should_panic(expected = "has no room for an array of 16 values")]
 fn a_stride_with_no_room_for_an_array_panics() {
     let mut feature_sets: Vec<(&str, Multi<u32>)> = Vec::new();
     push_multi_feature_sets!(
@@ -288,11 +290,12 @@ fn a_stride_with_no_room_for_an_array_panics() {
         16,
         [avx512, avx2, sse42, neon, sve2]
     );
-    let (_, methods) = feature_sets
-        .first()
-        .expect("this processor runs the multi form at some feature set");
-    let mut values = [0_u32; 40];
-    (methods.strided)(&mut values, 8);
+    for (_, methods) in &feature_sets {
+        assert_refuses(
+            || (methods.strided)(&mut [0; 40], 8),
+            "has no room for an array of 16 values",
+        );
+    }
 }
 
 /// The guard values have teeth: a function that sorts every array right and

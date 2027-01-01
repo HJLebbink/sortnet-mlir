@@ -157,7 +157,7 @@ copies! {
 use sortnet_mlir_avx512::drop_in;
 
 // The names of the fixed-size functions: the capability tokens, the aligned array and the two 16-bit
-// float types. The package keeps the names private, because version 0.1.0 offers the drop-in sorts
+// float types. The package keeps the names private, because version 1.0.0 offers the drop-in sorts
 // alone (design decision D25).
 #[cfg(not(sortnet_packaged))]
 pub use sortnet_mlir_core::{Aligned, BF16, F16, N64};

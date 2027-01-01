@@ -371,7 +371,7 @@ mod gpu {
     #[test]
     #[ignore = "sorts 100000 arrays on the GPU of design decision D12"]
     fn a_kernel_that_keeps_the_wrong_end_of_every_compare_fails_the_check() {
-        let symbol = "sortnet_gpu_sort_u32_32_asc_sm75_v0_1";
+        let symbol = "sortnet_gpu_sort_u32_32_asc_sm75_v1";
         let original = text(symbol);
         let (wrong, exchanges) = wrong_selects(&original);
         assert!(

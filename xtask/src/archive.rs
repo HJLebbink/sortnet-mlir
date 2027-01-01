@@ -329,7 +329,7 @@ mod tests {
     const FILES: [(&str, &str); 3] = [
         ("asm/avx512/sort.s", "sort:\n\tretq\n"),
         ("rust/avx512.rs", "// bindings\n"),
-        ("rust/version.txt", "0.1.0\n"),
+        ("rust/version.txt", "1.0.0\n"),
     ];
 
     /// `repository` returns a `git` repository whose `generated/` holds [`FILES`]. Outside

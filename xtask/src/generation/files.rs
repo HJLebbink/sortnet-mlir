@@ -73,7 +73,7 @@ pub(crate) fn version_file() -> String {
 
 /// `link_name` returns the name that the listing of `symbol` at `feature_set`
 /// defines and that the bindings call, such as
-/// `sortnet_sort_u32_16_asc_avx512_v0_1`. The name holds the part of the
+/// `sortnet_sort_u32_16_asc_avx512_v1`. The name holds the part of the
 /// crate version that semver compares, so two incompatible versions of the
 /// crate link into one program without a duplicate symbol. xtask and the
 /// crate `sortnet-mlir` share the workspace version, and the build script of a

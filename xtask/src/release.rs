@@ -122,7 +122,7 @@ impl<'a> Scope<'a> {
 }
 
 /// `holds` answers whether the release holds `listing` (design decision D25). Version
-/// 0.1.0 holds the listings that the drop-in sorts call:
+/// 1.0.0 holds the listings that the drop-in sorts call:
 ///
 /// - at AVX-512, the masked plain sorts at the sizes that a dispatcher calls, and the
 ///   masked key-value sorts of the pairs of types that the key-value drop-in sort takes;

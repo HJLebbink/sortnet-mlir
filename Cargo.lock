@@ -285,7 +285,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sortnet-bench"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "cc",
  "clap",
@@ -297,7 +297,7 @@ dependencies = [
 
 [[package]]
 name = "sortnet-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anstyle",
  "clap",
@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "sortnet-draw"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sortnet-network",
  "sortnet-testkit",
@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "sortnet-mlir"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sortnet-mlir-avx102",
  "sortnet-mlir-avx2",
@@ -332,60 +332,60 @@ dependencies = [
 
 [[package]]
 name = "sortnet-mlir-avx102"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sortnet-mlir-core",
 ]
 
 [[package]]
 name = "sortnet-mlir-avx2"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sortnet-mlir-core",
 ]
 
 [[package]]
 name = "sortnet-mlir-avx512"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sortnet-mlir-core",
 ]
 
 [[package]]
 name = "sortnet-mlir-avx512fp16"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sortnet-mlir-core",
 ]
 
 [[package]]
 name = "sortnet-mlir-core"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "sortnet-mlir-neon"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sortnet-mlir-core",
 ]
 
 [[package]]
 name = "sortnet-mlir-sse42"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sortnet-mlir-core",
 ]
 
 [[package]]
 name = "sortnet-mlir-sve2"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sortnet-mlir-core",
 ]
 
 [[package]]
 name = "sortnet-network"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sortnet-mlir-core",
  "sortnet-testkit",
@@ -394,7 +394,7 @@ dependencies = [
 
 [[package]]
 name = "sortnet-prove"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sortnet-network",
  "thiserror",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "sortnet-select"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "clap",
  "sortnet-mlir",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "sortnet-testkit"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sortnet-mlir-core",
  "sortnet-network",
@@ -484,7 +484,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anstream",
  "clap",
