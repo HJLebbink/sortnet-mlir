@@ -6,7 +6,7 @@
 
 use sortnet_mlir::Aligned;
 #[cfg(sortnet_asm_x86)]
-use sortnet_mlir::KvElement;
+use sortnet_mlir::KvKey;
 use sortnet_testkit::carried::indices;
 #[cfg(sortnet_asm_x86)]
 use sortnet_testkit::key::KeyDomain;
@@ -23,12 +23,12 @@ impl<C: Element + TryFrom<usize> + TryInto<usize>> Carried for C {}
 /// value of the width of the key.
 #[cfg(sortnet_asm_x86)]
 pub trait PairKey:
-    KeyDomain + KvElement<Value: Carried> + XssKeyValue<Value = <Self as KvElement>::Value>
+    KeyDomain + KvKey<Value: Carried> + XssKeyValue<Value = <Self as KvKey>::Value>
 {
 }
 #[cfg(sortnet_asm_x86)]
 impl<K> PairKey for K where
-    K: KeyDomain + KvElement<Value: Carried> + XssKeyValue<Value = <K as KvElement>::Value>
+    K: KeyDomain + KvKey<Value: Carried> + XssKeyValue<Value = <K as KvKey>::Value>
 {
 }
 

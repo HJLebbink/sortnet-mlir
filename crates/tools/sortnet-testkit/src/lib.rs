@@ -383,7 +383,7 @@ macro_rules! integer_element {
         }
     )*};
 }
-integer_element!(i8, i16, i32, i64, u8, u16, u32, u64);
+integer_element!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
 
 macro_rules! float_element {
     ($ty:ty, $bits:ty, $quiet:expr) => {

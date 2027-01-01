@@ -11,34 +11,50 @@ feature sets: AVX-512, AVX2 and SSE4.2 on x86-64, NEON and SVE2 on 64-bit Arm.
 A build of the crate needs no code generator and no LLVM.
 
 On an Intel Xeon w5-2455X, the crate sorts a slice of 16 `u32` values in
-7.67 ns. Rust's `sort_unstable` takes 125.35 ns on equal slices.
+9.30 ns. Rust's `sort_unstable` takes 124.28 ns on equal slices.
 [Speed](#speed) has the table.
 
 ## Installing
 
-A program that uses a published release adds the crate with
-`cargo add sortnet-mlir`. A program that uses a checkout of the sortnet-mlir
-repository depends on the crate by path, after one run of the generator
-([The full set of functions](#the-full-set-of-functions)).
+```sh
+cargo add sortnet-mlir
+```
+
+The crate holds the sort functions as ready assembly code. A build needs Rust 1.100
+or later and nothing else: no LLVM, no code generator and no other crate. The first
+release build of version 1.0.0 takes about 15 seconds on an Intel Xeon w5-2455X,
+because the compiler assembles the code of three CPU feature sets. Cargo keeps the
+result, so later builds do not repeat the work.
+
+## What the crate offers
+
+| You need                                                                           | The crate has                                                                                 |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| A sort of a slice of any length                                                    | `sort_unstable` and `sort_unstable_with_order`                                                |
+| A sort of keys with a value beside each key                                        | `sort_kv_unstable` and `sort_kv_unstable_with_order`                                          |
+| A sort of one fixed size, of many arrays in one call, a top-k selection or a merge | Nothing. [The full set of functions](#the-full-set-of-functions) says where the functions are |
+| A sort of `u128`, `bool`, `char`, strings or structures                            | Nothing. Use the sorts of the Rust standard library                                           |
+| A sort with a compare function, or a stable sort                                   | Nothing. Use the sorts of the Rust standard library                                           |
 
 ## Sorting a slice
 
-`sort_unstable` sorts in ascending order, and `sort` takes the order as an
-argument:
+`sort_unstable` sorts in ascending order, and `sort_unstable_with_order` takes the
+order as an argument:
 
 ```rust
-use sortnet_mlir::{sort, sort_unstable, Order};
+use sortnet_mlir::{sort_unstable, sort_unstable_with_order, Order};
 
 let mut values = [5u32, 3, 9, 1, 7, 2, 8, 6];
 sort_unstable(&mut values);
 assert_eq!(values, [1, 2, 3, 5, 6, 7, 8, 9]);
 
-sort(&mut values, Order::Descending);
+sort_unstable_with_order(&mut values, Order::Descending);
 assert_eq!(values, [9, 8, 7, 6, 5, 3, 2, 1]);
 ```
 
-The element types are `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`,
-`f32` and `f64`. Floats sort in the order of Rust's `total_cmp`, so every value
+The element types are `u8`, `u16`, `u32`, `u64`, `usize`, `i8`, `i16`, `i32`, `i64`,
+`isize`, `f32` and `f64`. `usize` and `isize` sort with the code of the integer type of
+equal width. Floats sort in the order of Rust's `total_cmp`, so every value
 comes back bit for bit, NaN and `-0.0` included.
 
 The crate asks the processor once for the CPU feature sets, and runs the code of
@@ -75,29 +91,34 @@ and no `-0.0`. With a NaN or `-0.0` in the slice, the result still equals the or
 ## Sorting keys with values
 
 `sort_kv_unstable` sorts pairs of a key and a value by key. The keys stand in
-one slice and the values in a second slice. `sort_kv` takes the order as an
-argument. Pairs with equal keys can come back in any order.
+one slice and the values in a second slice. `sort_kv_unstable_with_order` takes the
+order as an argument. Both functions are unstable: pairs with equal keys can come back
+in any order.
 
 ```rust
-use sortnet_mlir::{sort_kv, sort_kv_unstable, Order};
+use sortnet_mlir::{sort_kv_unstable, sort_kv_unstable_with_order, Order};
 
 // An argsort: the values start as the positions of the keys.
 let mut keys = [2.5f32, -1.0, 7.0];
-let mut positions = [0u32, 1, 2];
+let mut positions = [0usize, 1, 2];
 sort_kv_unstable(&mut keys, &mut positions);
 assert_eq!(positions, [1, 0, 2]);
 
 let mut keys = [3u64, 1, 4, 2, 5];
 let mut values = [30u64, 10, 40, 20, 50];
-sort_kv(&mut keys, &mut values, Order::Descending);
+sort_kv_unstable_with_order(&mut keys, &mut values, Order::Descending);
 assert_eq!(keys, [5, 4, 3, 2, 1]);
 assert_eq!(values, [50, 40, 30, 20, 10]);
 ```
 
-| Keys                | Values |
-| ------------------- | ------ |
-| `u32`, `i32`, `f32` | `u32`  |
-| `u64`, `i64`, `f64` | `u64`  |
+The keys are `u32`, `i32`, `f32`, `u64`, `i64`, `f64`, `usize` or `isize`. Every key
+type takes `u32`, `i32`, `u64`, `i64`, `usize` and `isize` values. Values of the width
+of the keys sort in the least time, because the crate has assembly code for such pairs.
+For values of another width, the crate sorts a second array beside the keys, and then
+moves the values.
+
+A later version can add a type of values. Every program that compiles with one version
+still compiles then.
 
 The two slices must hold equal counts of elements, and the sort panics on
 unequal counts. A short count of pairs goes to a sorting network.
@@ -184,18 +205,39 @@ alone, and the linker keeps the functions that the program can reach.
 
 ## The full set of functions
 
-The package holds the four sort functions and the code that the four functions
-run. The generator of the repository writes far more:
+The crate on crates.io holds the four sort functions and the code that the four
+functions run. The repository of sortnet-mlir has more functions, already generated:
 
-- fixed-size sort functions for every element type at every generated size, in
-  ascending and in descending order;
+- sorts of one fixed size, for every element type of the crate but `usize` and `isize`,
+  and for `f16` and `bf16`;
 - functions that sort many arrays in one call;
-- stable key-value sorts, top-k selections and merges of sorted arrays;
+- key-value sorts of one fixed size, also with the order of equal keys kept;
+- top-k selections and merges of two sorted arrays;
 - the code of two more CPU feature sets, AVX-512 FP16 and AVX10.2, which sort
   16-bit floats.
 
+To use the functions, take the crate from a clone of the repository. The steps need
+Rust, `git`, `curl` and `tar`, and no LLVM:
+
+1. Clone the repository, and check out the tag of the crate version, such as `v1.0.0`:
+
+   ```sh
+   git clone https://github.com/HJLebbink/sortnet-mlir
+   cd sortnet-mlir
+   git checkout v1.0.0
+   ```
+
+2. Run `cargo xtask fetch`. The command downloads the generated code and the Rust
+   bindings of every function.
+3. Depend on the crate in the clone by path:
+
+   ```toml
+   [dependencies]
+   sortnet-mlir = { path = "../sortnet-mlir/crates/sort-functions/sortnet-mlir" }
+   ```
+
 A capability token proves that the processor has a feature set, and offers the
-functions of the feature set as methods. A fixed-size function takes an array
+functions of the feature set as methods. A function of one fixed size takes an array
 that starts at a 64-byte boundary, which the wrapper `Aligned` ensures:
 
 ```rust
@@ -207,24 +249,13 @@ if let Some(cpu) = Avx512::detect() {
 }
 ```
 
-The example builds against a checkout of the repository, not against the
-published package. To use the fixed-size functions:
+The tokens are `Avx512`, `Avx512Fp16`, `Avx102`, `Avx2` and `Sse42` on x86-64, and
+`Neon` and `Sve2` on 64-bit Arm. In the clone, `cargo doc -p sortnet-mlir-avx512
+--open` lists every function of one feature set.
 
-1. Check the repository out at the commit of the crate version that you use.
-   The symbol names of the generated code carry the crate version.
-2. Run `cargo xtask fetch` in the checkout. The command downloads the code and
-   the Rust bindings of every function into the folder `generated/`. To generate
-   the files instead, install the LLVM and MLIR toolchain that
-   `docs/development.md` of the repository describes, and run `cargo xtask gen`.
-3. Depend on the crate of the checkout by path:
-
-   ```toml
-   [dependencies]
-   sortnet-mlir = { path = "../sortnet-mlir/crates/sort-functions/sortnet-mlir" }
-   ```
-
-On AArch64 Linux, the three steps give the NEON and SVE2 functions, behind the
-`Neon` and `Sve2` tokens.
+A function that the repository does not have, such as a sort of 14 values, needs the
+generator and the LLVM toolchain. The section "What the generator can add" of the
+README of the repository gives the steps.
 
 ## How the code is generated
 

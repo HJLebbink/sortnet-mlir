@@ -93,5 +93,5 @@ impl KeyDomain for sortnet_mlir_core::N64 {
     }
 }
 
-integer_key!(u8, i8, u16, i16, u32, i32, u64, i64);
+integer_key!(u8, i8, u16, i16, u32, i32, u64, i64, usize, isize);
 float_key!(f32 => u32 => i32, f64 => u64 => i64);

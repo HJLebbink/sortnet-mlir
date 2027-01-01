@@ -498,7 +498,7 @@ one bad block does not drop a pair of types.
 
 ### Outside the window
 
-`sort_kv` takes the rounds only above 128 pairs, the largest count of a
+The key-value drop-in sort takes the rounds only above 128 pairs, the largest count of a
 narrower listing, because the rounds can take less time only above 128 pairs.
 Every other count of 2 to 256 pairs of all six pairs of types therefore runs
 equal instructions with the window and without the window. The harness times

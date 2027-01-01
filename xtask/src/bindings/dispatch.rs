@@ -536,7 +536,7 @@ fn pair_name(key: Element, carried: Element) -> String {
 /// D21, before rustfmt: every [`KV_DROP_IN_PAIRS`] pair beside the dispatcher that the pair calls,
 /// the compare that orders the keys of the pair, and the two keys that sort last.
 /// `crates/sort-functions/sortnet-mlir/src/kvdropin.rs` includes the file as the list of the
-/// `KvElement` impls of `kvdropin.rs`.
+/// pairs of types of `kvdropin.rs`.
 pub(crate) fn kv_dispatch_stub_rs() -> String {
     let mut text = banner(Comment::Line("//"), None) + "\nsort_kv_pairs! {\n";
     for (key, carried) in KV_DROP_IN_PAIRS {

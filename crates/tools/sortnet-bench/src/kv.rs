@@ -65,7 +65,7 @@ use std::cmp::Reverse;
 
 use sortnet_mlir::Aligned;
 #[cfg(sortnet_asm_x86)]
-use sortnet_mlir::{Avx512, sort_kv};
+use sortnet_mlir::{Avx512, sort_kv_unstable_with_order};
 use sortnet_testkit::carried::{kept_every_pair, position, position_of};
 use sortnet_testkit::key::KeyDomain;
 use sortnet_testkit::timing::Mode;
@@ -449,7 +449,7 @@ fn dropin_rows<K: PairKey, const N: usize>(bench: &mut Bench, key: &str, value: 
             &format!("sortnet-kv-dropin-{value}-avx512"),
             order,
             Mode::Throughput,
-            |call| sort_kv(&mut call.keys.0, &mut call.carried.0, order),
+            |call| sort_kv_unstable_with_order(&mut call.keys.0, &mut call.carried.0, order),
         );
         bench.kv_row::<K, Tuples<K, <K as XssKeyValue>::Value, N>, N>(
             key,

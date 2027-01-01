@@ -49,7 +49,7 @@ use sortnet_bench::longlist::{ORDERS, Shared, TYPES, one_of, report_columns, run
 use sortnet_bench::pair::PairKey;
 use sortnet_bench::xss::Xss;
 use sortnet_bench::{by_length, by_type};
-use sortnet_mlir::{KvElement, Order, sort_kv};
+use sortnet_mlir::{KvKey, Order, sort_kv_unstable_with_order};
 use sortnet_testkit::carried::{indices, kept_every_pair, position_of};
 use sortnet_testkit::{Rng, expected, sorted, timing};
 
@@ -133,7 +133,7 @@ struct Settings {
 
 /// The two arrays one call of a row takes: the keys the call sorts and, beside each key, the
 /// place that key entered at.
-type Call<K, const N: usize> = ([K; N], [<K as KvElement>::Value; N]);
+type Call<K, const N: usize> = ([K; N], [<K as KvKey>::Value; N]);
 
 /// The program of a run: the token of the baseline and the settings.
 struct Table {
@@ -151,7 +151,7 @@ impl Table {
         (keys, values): &mut Call<K, N>,
     ) {
         match row {
-            Row::KvDropin => sort_kv(keys, values, order),
+            Row::KvDropin => sort_kv_unstable_with_order(keys, values, order),
             Row::Rust => K::sort_reference(keys, values, order),
             Row::Xss => K::keyvalue(self.xss, keys, values),
         }

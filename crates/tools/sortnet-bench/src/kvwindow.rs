@@ -46,7 +46,7 @@ use sortnet_bench::longlist::{ORDERS, Shared, TYPES, note, one_of, run_with_stac
 use sortnet_bench::pair::{Pair, PairKey};
 use sortnet_bench::xss::Xss;
 use sortnet_bench::{args, by_length, by_type};
-use sortnet_mlir::{Avx512, KvElement, Order, sort_kv};
+use sortnet_mlir::{Avx512, KvKey, Order, sort_kv_unstable_with_order};
 use sortnet_testkit::carried::{kept_every_pair, position_of};
 use sortnet_testkit::timing::{self, Mode};
 use sortnet_testkit::{Rng, expected, order_word};
@@ -105,7 +105,7 @@ const DEFAULT_ROWS: [Row; 3] = [Row::KvDropin, Row::Rust, Row::Xss];
 const MODES: [Mode; 2] = [Mode::Throughput, Mode::Latency];
 
 /// `LARGEST_COUNT` is the largest count of pairs the program holds an array for, the last count
-/// of the list of [`walk`].
+/// of the list of `walk`.
 const LARGEST_COUNT: usize = 1_000;
 
 /// Times the routes of the key-value drop-in sort for the counts of pairs of a window.
@@ -172,12 +172,12 @@ impl Table {
         &self,
         row: Row,
         order: Order,
-        call: &mut Pair<K, <K as KvElement>::Value, N>,
+        call: &mut Pair<K, <K as KvKey>::Value, N>,
     ) {
         let (keys, values) = (&mut call.keys.0, &mut call.carried.0);
         let sorted = match row {
             Row::KvDropin => {
-                sort_kv(keys, values, order);
+                sort_kv_unstable_with_order(keys, values, order);
                 true
             }
             Row::Rust => {

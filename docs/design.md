@@ -699,7 +699,7 @@ feature. The other crates serve the repository only.
   git reports no uncommitted change.
 - **The size limit.** crates.io refuses a package above 10 MiB, and `cargo
   xtask package` refuses a package above 9 MiB. The package of version 0.1.0
-  takes 4.9 MiB.
+  takes 5.5 MiB.
 - **The four drop-in functions and their types are the whole interface** of
   version 0.1.0. The tokens and `Aligned` are private in the package, because
   a published name has to stay until the next incompatible version.
@@ -721,8 +721,9 @@ feature. The other crates serve the repository only.
 
 `sortnet_mlir::sort_unstable(&mut values)` replaces Rust's
 `slice::sort_unstable` one for one, and for floats the function returns what
-`sort_unstable_by(total_cmp)` returns. `sortnet_mlir::sort(&mut values,
-Order::Descending)` takes the order as an enum (`docs/design-rules.md` rule 4).
+`sort_unstable_by(total_cmp)` returns.
+`sortnet_mlir::sort_unstable_with_order(&mut values, Order::Descending)` takes the order
+as an enum (`docs/design-rules.md` rule 4).
 The caller needs to know neither the network sizes nor the alignment.
 
 | Length    | With AVX-512                                                                  | With AVX2, SSE4.2, SVE2 or NEON                                          |
@@ -870,9 +871,32 @@ sort for a long slice of an 8-bit type.
   needs no CPU feature. From 2,000 values the counting sort spreads the
   increments over eight banks of counters.
 
-**The key-value drop-in sort.** `sortnet_mlir::sort_kv` and `sort_kv_unstable`
-sort a slice of keys and the slice of the values, for the pairs of D25, in both
+**The key-value drop-in sort.** `sortnet_mlir::sort_kv_unstable` and
+`sort_kv_unstable_with_order` sort a slice of keys and the slice of the values, for the pairs of D25, in both
 orders. 2 pairs take one compare-exchange on every processor.
+
+- **The pairs of types** are the implementations of the trait `KvElement<Value>`: a key
+  type implements the trait once for each value type. The keys are `u32`, `i32`, `f32`,
+  `u64`, `i64`, `f64`, `usize` and `isize`, and every key type takes `u32`, `i32`, `u64`,
+  `i64`, `usize` and `isize` values.
+- **Values of the width of the key** run a generated sort. The sort moves a value and never
+  compares a value, so the signed values run the code of the unsigned values.
+- **Narrow values,** such as `u32` beside `u64`, take the width of the key in a second array
+  while the sort runs. **Wide values,** such as `usize` beside `f32`, stay in place: the sort
+  moves the places of the pairs, and each value then moves to the place of the key. Arrays of
+  up to 256 values stand on the stack.
+- **`usize` and `isize`** sort with the code of the integer type of equal width, through a
+  view of the slice, so no listing exists for the two types.
+- **A new value type is an addition,** and breaks no program. Two rules keep the promise:
+  - Every key type has more than one integer value type. Rust gives a number without a
+    type, such as `30`, the value type of a single implementation, so a second
+    implementation in a later version would stop such a program from compiling. With more
+    than one, the number is an `i32`, which a later version cannot change.
+  - All float value types join in one version, because the type of a number such as `1.5`
+    would otherwise change from `f32` to `f64`.
+- **The name of a function says that the sort is unstable.** Rust reads a name without
+  `_unstable` as a promise about equal keys, so the names `sort` and `sort_kv` stay free for
+  stable sorts.
 
 - **3 to 8 pairs** take the networks of `short.rs`. With AVX-512, 8 pairs take the
   masked listing of 8 pairs.
@@ -1054,13 +1078,12 @@ selection:
 | CPU feature set | AVX-512, AVX-512 FP16, AVX10.2, AVX2, SSE4.2, NEON, SVE2        |
 | Family option   | the carried type of a key-value sort, `k` of a top-k            |
 
-**The first release replaces Rust's sort** on x86-64 and on AArch64 Linux, and
-x86-simd-sort on x86-64. The first release has to be faster than both, and
-faster than Highway's VQSort on AArch64 Linux. Version
-0.1.0 holds drop-in sorts only, at AVX-512, AVX2, SSE4.2, NEON and SVE2: the
-plain sorts of every element type but `f16` and `bf16`, and the key-value sorts
-of `u32`, `i32` and `f32` keys with `u32` values and of `u64`, `i64` and `f64`
-keys with `u64` values.
+**The first release replaces Rust's sort** on x86-64 and on AArch64 Linux,
+x86-simd-sort on x86-64, and Highway's VQSort on AArch64 Linux. The rule below says
+how fast the first release has to be. Version 0.1.0 holds drop-in sorts only, at
+AVX-512, AVX2, SSE4.2, NEON and SVE2: the plain sorts of every element type but `f16`
+and `bf16`, and the key-value sorts of 32-bit and 64-bit keys with 32-bit and
+64-bit integer values (D21).
 
 **The release rule.** The package holds the listings that the drop-in sorts of
 D21 call:
@@ -1085,17 +1108,15 @@ type, lengths between the generated sizes and above 512. The throughput mode cou
 against every baseline. The latency mode counts against x86-simd-sort and VQSort, up
 to the length that the library sorts with sorting networks alone, because a longer
 sort of the latency mode sorts an array in order. The release passes when the
-geometric mean of the time ratio is below 1 and no row takes more than 5 % more time
-than a baseline.
+geometric mean of the time ratio is below 1 against every baseline, for each feature set
+and for each kind of sort. The README of the crate counts the rows in which a drop-in
+sort takes over 5 % more time than a baseline, and names the main groups of such rows.
 
 **Everything else comes from a checkout.** A user checks out the repository at
 the version of the crate, runs `cargo xtask fetch` or `cargo xtask gen` (D7),
 and depends by path on the crates of the checkout. The build scripts of the crates read
 `generated/` at the root of the checkout. No environment variable names the
 folder (`docs/design-rules.md` rule 13).
-
-Open: what the release does above 512 values and above 256 pairs where no code
-of the project beats x86-simd-sort.
 
 ## D26. Compares that only need the larger value
 

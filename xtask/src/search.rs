@@ -160,11 +160,11 @@ fn candidate_rows<'a>(
 
 /// `timed_family` tells whether the search times the candidates of `family`, which is
 /// the question whether a drop-in sorter of design decision D21 calls a listing of the
-/// family. The value sorts reach `sort` and `sort_unstable`, and the key-value sorts
-/// reach `sort_kv` and `sort_kv_unstable` (`crates/sort-functions/sortnet-mlir/src`). No
-/// library code calls a listing of the stable key-value family, the top-k families or the
-/// merge family: only a test calls the listings of such a family, so a timing of the
-/// listings would decide nothing that the library ships.
+/// family. The value sorts reach `sort_unstable`, and the key-value sorts reach
+/// `sort_kv_unstable` (`crates/sort-functions/sortnet-mlir/src`). No library code calls a
+/// listing of the stable key-value family, the top-k families or the merge family: only a
+/// test calls the listings of such a family, so a timing of the listings would decide nothing that
+/// the library ships.
 fn timed_family(family: catalog::Kind) -> bool {
     match family {
         catalog::Kind::Sort | catalog::Kind::KeyValue => true,

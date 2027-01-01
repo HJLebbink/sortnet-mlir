@@ -57,7 +57,10 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
-use sortnet_mlir::{Aligned, BF16, F16, KvElement, N64, Order, SortElement, sort, sort_kv};
+use sortnet_mlir::{
+    Aligned, BF16, F16, KvKey, N64, Order, SortElement, sort_kv_unstable_with_order,
+    sort_unstable_with_order,
+};
 use sortnet_testkit::carried::{kept_every_pair, position, position_of};
 use sortnet_testkit::timing;
 use sortnet_testkit::{Element, Rng, agree, expected, order_word};
@@ -386,7 +389,7 @@ where
                     order,
                 };
                 checked(run, named(Row::Dropin), check, &array, |values| {
-                    sort(values, order)
+                    sort_unstable_with_order(values, order)
                 });
                 checked(run, named(Row::Rust), check, &array, |values| {
                     T::reference(values);
@@ -429,7 +432,7 @@ fn wanted_sizes(run: &Settings, element: &str, family: Family) -> Vec<usize> {
 /// `sort_pairs` orders the pairs by their key in `order`, which is what a caller of two
 /// slices does with Rust's comparison sort: one comparison of the two keys moves the whole
 /// pair. A float key compares as `total_cmp` compares two floats (design decision D3).
-fn sort_pairs<Key: KvElement, Value: Copy, const SIZE: usize>(
+fn sort_pairs<Key: KvKey, Value: Copy, const SIZE: usize>(
     pairs: &mut [(Key, Value); SIZE],
     order: Order,
 ) {
@@ -450,7 +453,7 @@ fn sort_pairs<Key: KvElement, Value: Copy, const SIZE: usize>(
 /// at a place is the key that the value there names.
 fn walk_kv<Key>(run: &Settings, element: &str)
 where
-    Key: Element + KvElement<Value: Carried>,
+    Key: Element + KvKey<Value: Carried>,
 {
     for size in wanted_sizes(run, element, Family::KeyValue) {
         eprintln!("{element} {size} key-value");
@@ -463,7 +466,7 @@ where
     /// `pairs` times every key-value row of one count of pairs of one pair of types.
     fn pairs<Key, const SIZE: usize>(run: &Settings, element: &str)
     where
-        Key: Element + KvElement<Value: Carried>,
+        Key: Element + KvKey<Value: Carried>,
     {
         let seed = run.shared.seed;
         let input: Option<[Key; SIZE]> = run.shared.check.then(|| {
@@ -486,7 +489,7 @@ where
                     input.as_ref(),
                     &keys,
                     |&keys| (keys, places),
-                    |(keys, carried)| sort_kv(keys, carried, order),
+                    |(keys, carried)| sort_kv_unstable_with_order(keys, carried, order),
                     |&(keys, carried)| (keys, carried.map(position_of)),
                 );
                 checked_pairs(
@@ -615,7 +618,7 @@ fn walk(run: &Settings) {
 /// `element`: the plain drop-in rows and the listing rows, then the key-value rows.
 fn walk_type<T>(run: &Settings, element: &str)
 where
-    T: Element + SortElement + VqsortElement + KvElement<Value: Carried>,
+    T: Element + SortElement + VqsortElement + KvKey<Value: Carried>,
 {
     if run.families.contains(&Family::Plain) {
         walk_plain::<T>(run, element);

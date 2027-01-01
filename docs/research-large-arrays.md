@@ -475,7 +475,7 @@ x86-simd-sort takes less time.
 
 ### The code
 
-`sort` of design decision D21 hands a slice of more than 8 values to one of five sorts,
+The drop-in sort of design decision D21 hands a slice of more than 8 values to one of five sorts,
 in order:
 
 1. the check of `crates/sort-functions/sortnet-mlir/src/order.rs`, which settles
@@ -489,7 +489,7 @@ in order:
 5. Rust's sort for every other slice.
 
 `crates/tools/sortnet-bench/src/bin/longsort.rs` is the only program that times
-the rounds. `longsort` enters at `sort`, the function of a caller, and times
+the rounds. `longsort` enters at `sort_unstable_with_order`, the function of a caller, and times
 the drop-in sort, Rust's `sort_unstable` and Intel's x86-simd-sort in both
 orders at 513, 640, 1,000, 2,000, 2,500, 3,000, 3,500, 4,000, 5,000, 10,000,
 100,000 and 1,000,000 values.

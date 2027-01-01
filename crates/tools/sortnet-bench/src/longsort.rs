@@ -37,7 +37,7 @@ use std::hint::black_box;
 use clap::Parser;
 use clap::builder::RangedU64ValueParser;
 
-use sortnet_mlir::{Order, SortElement, sort};
+use sortnet_mlir::{Order, SortElement, sort_unstable_with_order};
 use sortnet_testkit::{Element, Rng, order_word, timing};
 
 use crate::args::positive;
@@ -165,7 +165,7 @@ impl Table {
     /// caller of Rust's sort does.
     fn call<T: Element + SortElement + Sorts>(&self, row: Row, order: Order, values: &mut [T]) {
         match row {
-            Row::Dropin => sort(values, order),
+            Row::Dropin => sort_unstable_with_order(values, order),
             Row::Rust => {
                 T::reference(values);
                 if let Order::Descending = order {

@@ -89,7 +89,7 @@ impl XssElement for sortnet_mlir::F16 {}
 /// type of the value. The library takes the key type and the value type of a call separately, and
 /// the pair list below is that of the key-value drop-in sort of design decision D21: every value
 /// has the width of the key beside the value, so one mask of a pass moves a key and the value
-/// together. [`sortnet_mlir::KvElement`] names the six pairs, and the long key-value rows time the
+/// together. [`sortnet_mlir::KvKey`] names the six pairs, and the long key-value rows time the
 /// three sorts of one pair beside each other (`crates/tools/sortnet-bench/src/bin/kvlongsort.rs`).
 pub trait XssKeyValue: Sized {
     /// `Value` is the type of the value that stands beside a key.

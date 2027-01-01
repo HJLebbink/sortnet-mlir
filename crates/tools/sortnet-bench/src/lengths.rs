@@ -86,7 +86,7 @@ where
         "sortnet-sort",
         Order::Ascending,
         Mode::Throughput,
-        |values| sortnet_mlir::sort(&mut values.0[..length], Order::Ascending),
+        |values| sortnet_mlir::sort_unstable_with_order(&mut values.0[..length], Order::Ascending),
     );
     bench.measure_rust::<T, N>(element, length);
     bench.measure_library::<T, N>(element, length);

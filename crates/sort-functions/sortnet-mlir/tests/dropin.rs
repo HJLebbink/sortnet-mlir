@@ -11,7 +11,7 @@
 //! the slice moves the lanes of the slice alone, so no byte beside the slice may change there
 //! either (design decision D4).
 
-use sortnet_mlir::{Order, SortElement, sort, sort_unstable};
+use sortnet_mlir::{Order, SortElement, sort_unstable, sort_unstable_with_order};
 use sortnet_testkit::guard::{Edge, Pages};
 use sortnet_testkit::key::PaddingKey;
 use sortnet_testkit::timing::SEED;
@@ -33,16 +33,16 @@ fn draws(length: usize) -> usize {
     }
 }
 
-/// `check` compares the answers of [`sort`] in both orders and of [`sort_unstable`] with the
+/// `check` compares the answers of [`sort_unstable_with_order`] in both orders and of [`sort_unstable`] with the
 /// reference sort.
 fn check<T: Element + SortElement>(input: &[T]) {
     type Sort<T> = fn(&mut [T]);
     let sorts: [(&str, Order, Sort<T>); 3] = [
-        ("sort", Order::Ascending, |values| {
-            sort(values, Order::Ascending)
+        ("sort_unstable_with_order", Order::Ascending, |values| {
+            sort_unstable_with_order(values, Order::Ascending)
         }),
-        ("sort", Order::Descending, |values| {
-            sort(values, Order::Descending)
+        ("sort_unstable_with_order", Order::Descending, |values| {
+            sort_unstable_with_order(values, Order::Descending)
         }),
         ("sort_unstable", Order::Ascending, sort_unstable),
     ];
@@ -81,7 +81,7 @@ fn run<T: PaddingKey + SortElement>() {
             for order in [Order::Ascending, Order::Descending] {
                 for (edge, pages) in &mut rooms {
                     pages.check_sort(*edge, shape, input, order, |values, order| {
-                        sort(values, order);
+                        sort_unstable_with_order(values, order);
                         true
                     });
                 }
@@ -99,4 +99,4 @@ macro_rules! every_type {
         }
     )*};
 }
-every_type!(i8 i16 i32 i64 u8 u16 u32 u64 f32 f64);
+every_type!(i8 i16 i32 i64 isize u8 u16 u32 u64 usize f32 f64);

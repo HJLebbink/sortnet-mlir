@@ -16,7 +16,9 @@ use crate::dropin::Order;
 #[cfg(sortnet_asm_x86)]
 pub(crate) use crate::neighbors::Neighbors;
 use crate::padded::{Cpu, First, Second, cpu};
-use crate::raw::{Compared, either, keys_of, on_feature};
+#[cfg(sortnet_asm_x86)]
+use crate::raw::on_feature;
+use crate::raw::{Compared, either, keys_of};
 use crate::split::Split;
 #[cfg(not(sortnet_asm_x86))]
 pub(crate) use crate::split::Split as Neighbors;
@@ -70,30 +72,21 @@ pub(crate) trait Looks<T: Split>: Copy {
     fn look(self, keys: &[T::Key], order: Order, both: bool) -> Option<Order>;
 }
 
-/// `looks!` writes [`Looks`] for the feature sets below AVX-512, in a function with the
-/// instructions of the feature set.
+/// `looks!` writes [`Looks`] for the feature sets below AVX-512. Every sort that calls the look is a
+/// function with the instructions of the feature set, so the compiler builds the compares of the
+/// look into the sort. A function between the sort and the look would cost a call in front of every
+/// short slice, where the compiler leaves the function alone.
 macro_rules! looks {
-    ($($cpu:ty, $feature:literal;)*) => {$(
+    ($($cpu:ty)*) => {$(
         impl<T: Compared<$cpu>> Looks<T> for $cpu {
             #[inline(always)]
             fn look(self, keys: &[T::Key], order: Order, both: bool) -> Option<Order> {
-                #[inline]
-                #[target_feature(enable = $feature)]
-                fn look<T: Compared<$cpu>>(
-                    keys: &[T::Key],
-                    (cpu, order, both): ($cpu, Order, bool),
-                ) -> Option<Order> {
-                    T::look(cpu, keys, order, both)
-                }
-                on_feature(self, look::<T>, keys, (self, order, both))
+                T::look(self, keys, order, both)
             }
         }
     )*};
 }
-#[cfg(target_arch = "x86_64")]
-looks! { First, "avx2"; Second, "sse4.2"; }
-#[cfg(target_arch = "aarch64")]
-looks! { First, "neon"; Second, "neon"; }
+looks! { First Second }
 
 #[cfg(sortnet_asm_x86)]
 impl<T: Neighbors> Looks<T> for crate::Avx512 {

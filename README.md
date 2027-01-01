@@ -13,12 +13,24 @@ passes of the dialect translate the operation into vector code for seven CPU
 feature sets, from SSE4.2 to AVX-512 and SVE2, and into CUDA kernels for NVIDIA
 GPUs.
 
+## Three ways to use sortnet-mlir
+
+| You want to                                                       | You run                                          | You need                          |
+| ----------------------------------------------------------------- | ------------------------------------------------ | --------------------------------- |
+| Sort slices in a Rust program                                     | `cargo add sortnet-mlir`                         | Rust                              |
+| Call one generated function, such as a top-k selection or a merge | `cargo xtask fetch` in a clone of the repository | Rust, `git`, `curl` and `tar`     |
+| Generate a function that does not exist yet                       | `cargo xtask gen` in a clone of the repository   | Rust, CMake, Ninja, LLVM and MLIR |
+
+**Most programs need the first way alone.** The crate on crates.io holds the
+generated assembly code, ready to build. A build of the crate runs no generator
+and needs no LLVM.
+
 ## Highlights
 
 - **Fast.** On an Intel Xeon w5-2455X, the AVX-512 function sorts 16 `u32`
-  values in 5.07 ns. Intel's x86-simd-sort takes 21.55 ns for the same arrays.
-  On an Arm Cortex-X925, the SVE2 function takes 7.29 ns and Highway's VQSort
-  takes 11.66 ns. [Speed](#speed) has the tables.
+  values in 5.06 ns. Intel's x86-simd-sort takes 23.01 ns for equal arrays.
+  On an Arm Cortex-X925, the SVE2 function takes 7.08 ns and Highway's VQSort
+  takes 11.24 ns. [Speed](#speed) has the tables.
 - **Broad.** The generator covers 13 element types, 30 sizes, ascending and
   descending order, and seven CPU feature sets on x86-64 and 64-bit Arm.
 - **More than sorting.** The same pipeline generates key-value sorts, top-k
@@ -26,40 +38,66 @@ GPUs.
   one call.
 - **A drop-in sort.** `sort_unstable` takes a slice of any length and returns
   what Rust's `sort_unstable` returns. On the Intel Xeon w5-2455X, the drop-in
-  sort takes 7.80 ns for a slice of 16 random `u32` values, Rust's sort takes
-  123.63 ns, and x86-simd-sort takes 23.24 ns.
-- **Verified.** A test proves that every network sorts, and the tests compare
-  every generated function with Rust's sort.
+  sort takes 10.11 ns for a slice of 16 random `u32` values, Rust's sort takes
+  136.85 ns, and x86-simd-sort takes 23.51 ns.
+- **Verified.** A test proves that every network sorts and that every CPU listing
+  gives the right answer for every input. More tests compare every generated
+  function with Rust's sort.
 - **Explained.** [docs/design.md](docs/design.md) states every design decision
   of the project and the reason for each decision.
 
-## Quick start
+## Sort slices in a Rust program
 
-The drop-in sort takes a slice of any length:
+```sh
+cargo add sortnet-mlir
+```
+
+`sort_unstable` sorts a slice of any length. `sort_kv_unstable` sorts keys, and moves
+a value with each key. Each function has a second form that takes the order:
 
 ```rust
-use sortnet_mlir::{sort, sort_kv_unstable, sort_unstable, Order};
+use sortnet_mlir::{sort_kv_unstable, sort_unstable, sort_unstable_with_order, Order};
 
 let mut values = [5u32, 3, 9, 1, 7, 2, 8, 6];
 sort_unstable(&mut values);
 assert_eq!(values, [1, 2, 3, 5, 6, 7, 8, 9]);
 
-sort(&mut values, Order::Descending);
+sort_unstable_with_order(&mut values, Order::Descending);
 assert_eq!(values, [9, 8, 7, 6, 5, 3, 2, 1]);
 
 // An argsort: the values start as the positions of the keys.
 let mut keys = [2.5f32, -1.0, 7.0];
-let mut positions = [0u32, 1, 2];
+let mut positions = [0usize, 1, 2];
 sort_kv_unstable(&mut keys, &mut positions);
 assert_eq!(positions, [1, 0, 2]);
 ```
 
-The drop-in sort asks the processor for the CPU feature sets and runs the
-generated code of AVX-512, AVX2, SSE4.2, SVE2 or NEON. A generated function
-sorts a short slice. A longer slice is split around pivots, and a generated
-function sorts each part.
+The functions ask the processor for the CPU feature sets and run the generated
+code of AVX-512, AVX2, SSE4.2, SVE2 or NEON. A generated function sorts a short
+slice. A longer slice is split around pivots, and a generated function sorts each
+part. The
+[README of the crate](crates/sort-functions/sortnet-mlir/README.md) describes the
+four functions.
 
-The fixed-size functions take an array aligned to 64 bytes. A capability token
+## Call one generated function
+
+**The crate on crates.io leaves the functions of one fixed size out.** A clone of
+the repository has every function, and one command downloads the generated code:
+
+```sh
+git clone https://github.com/HJLebbink/sortnet-mlir
+cd sortnet-mlir
+cargo xtask fetch        # needs no LLVM
+```
+
+The program then depends on the crate in the clone:
+
+```toml
+[dependencies]
+sortnet-mlir = { path = "../sortnet-mlir/crates/sort-functions/sortnet-mlir" }
+```
+
+A function of one fixed size takes an array aligned to 64 bytes. A capability token
 proves that the processor has a feature set, and offers the functions of the
 feature set as methods:
 
@@ -72,11 +110,94 @@ if let Some(cpu) = Avx512::detect() {
 }
 ```
 
-The crate is not on crates.io yet. Until the first release, a program depends
-on the crate by path, from a checkout that holds the generated files (see
-[Building](#building)).
-[crates/sort-functions/sortnet-mlir/README.md](crates/sort-functions/sortnet-mlir/README.md)
-describes the whole API.
+In the clone, `cargo doc -p sortnet-mlir-avx512 --open` lists every function of one
+CPU feature set.
+
+## What is available
+
+| Family                 | What a function of the family does                          | Example                 | On crates.io |
+| ---------------------- | ----------------------------------------------------------- | ----------------------- | ------------ |
+| Drop-in sort           | Sorts a slice of any length                                 | `sort_unstable`         | yes          |
+| Drop-in key-value sort | Sorts any count of pairs of a key and a value by key        | `sort_kv_unstable`      | yes          |
+| Sort                   | Sorts an array of one size in place                         | `sort_u32_16_asc`       | no           |
+| Multi                  | Sorts many arrays of one size in one call                   | `sort_u32_16_asc_multi` | no           |
+| Key-value              | Sorts one count of pairs by key                             | `sort_kv_f32_u32_64`    | no           |
+| Stable key-value       | Sorts one count of pairs, and keeps the order of equal keys | `sort_kvs_f32_u32_64`   | no           |
+| Top-k                  | Writes the `k` largest values of an array, in any order     | `topk_u32_256_k8`       | no           |
+| Merge                  | Merges two sorted arrays into a third array                 | `merge_u32_64x64_asc`   | no           |
+
+After `cargo xtask fetch`, a clone of the repository has every family. The families
+cover the element types and the sizes below:
+
+| Family                 | Element types                                                                                                                      | Sizes                                    |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| Drop-in sort           | `u8` to `u64`, `i8` to `i64`, `usize`, `isize`, `f32`, `f64`                                                                       | Every length                             |
+| Drop-in key-value sort | `u32`, `i32`, `f32`, `u64`, `i64`, `f64`, `usize` or `isize` keys with `u32`, `i32`, `u64`, `i64`, `usize` or `isize` values       | Every count                              |
+| Sort and multi         | `u8` to `u64`, `i8` to `i64`, `f32`, `f64`, `N64`, `f16` and `bf16`                                                                | Up to 30 sizes from 2 to 512 values      |
+| Key-value              | Keys of 8 bits with `u8` or `u16` values, of 16 bits with `u16`, of 32 bits with `u8` or `u32`, and of 64 bits with `u32` or `u64` | 4 to 256 pairs                           |
+| Stable key-value       | The pairs of the family key-value with keys of 8, 16 and 32 bits                                                                   | 16 to 256 pairs                          |
+| Top-k                  | `u8` to `u64`, `i8` to `i64`, `f32`, `f64`                                                                                         | `k` is 4, 8 or 16, of 16 to 2,048 values |
+| Merge                  | `u8` to `u64`, `i8` to `i64`, `f32`, `f64`                                                                                         | Two arrays of 4 to 256 values each       |
+
+`N64` is an `f64` that is no NaN and not `-0.0`, which the processor sorts with float
+instructions. Every other float sort except `f16` and `bf16` follows the order of
+Rust's `total_cmp`, so every value comes back bit for bit, NaN and `-0.0` included.
+`f16` and `bf16` compare with the minimum and maximum instructions of the processor,
+and give the numeric order.
+
+A GPU pass lowers a sort of 16, 32 or 64 keys of 32 bits, or 64 keys of 64
+bits, to one CUDA kernel that sorts many arrays per launch.
+[docs/gpu-lowering.md](docs/gpu-lowering.md) describes the kernel.
+
+### What does not exist
+
+- **Other element types:** no function takes `u128`, `i128`, `bool`, `char`, strings or
+  structures. Only the drop-in sorts take `usize` and `isize`.
+- **A compare function of the caller:** every function sorts by the value of the key.
+- **A stable sort of any length:** the drop-in sorts can change the order of equal
+  keys. The stable key-value functions take one fixed count of pairs.
+- **Generated code for other targets:** the generated code runs on x86-64 Windows and
+  Linux, and on 64-bit Arm Linux. On every other target, macOS included, the drop-in
+  sorts run Rust's sort.
+
+### What the generator can add
+
+`cargo xtask gen` needs the LLVM toolchain (see [Building](#building)).
+
+| New                                 | Step before `cargo xtask gen`                                                                                                |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| A size that has no function         | Add a sorting network as `data/sort-NNN.txt`, where `NNN` is the size. [data/README.md](data/README.md) describes the format |
+| A better network for a size         | Add the network as a second file of the size, such as `data/sort-016-short.txt`. The generator keeps the faster code         |
+| Another type, family or feature set | Change the generator: the types and the families stand in `xtask/src/catalog/`                                               |
+
+To look at the code of one network without a change of the repository, run
+`cargo xtask lower data/sort-016.txt --element u32`. The command writes the assembly
+code for every CPU feature set that has the type.
+
+## Supported processors
+
+The drop-in sorts pick the feature set at run time. The tokens belong to the functions
+of one fixed size, so a program uses the tokens in a clone of the repository alone.
+
+| Feature set  | Processors                 | Element types                              | Token        |
+| ------------ | -------------------------- | ------------------------------------------ | ------------ |
+| AVX-512      | x86-64-v4 with VBMI        | `u8` to `u64`, `i8` to `i64`, `f32`, `f64` | `Avx512`     |
+| AVX2         | x86-64-v3                  | `u8` to `u64`, `i8` to `i64`, `f32`, `f64` | `Avx2`       |
+| SSE4.2       | x86-64-v2                  | `u8` to `u64`, `i8` to `i64`, `f32`, `f64` | `Sse42`      |
+| AVX-512 FP16 | x86-64 with AVX-512 FP16   | `f16`                                      | `Avx512Fp16` |
+| AVX10.2      | x86-64 with AVX10.2        | `f16`, `bf16`                              | `Avx102`     |
+| NEON         | Every 64-bit Arm processor | `u8` to `u64`, `i8` to `i64`, `f32`, `f64` | `Neon`       |
+| SVE2         | 64-bit Arm with SVE2       | `u8` to `u64`, `i8` to `i64`, `f32`, `f64` | `Sve2`       |
+
+The x86 functions run on Windows and Linux, and the Arm functions on Linux. The
+drop-in sort runs the functions of AVX-512, AVX2, SSE4.2, SVE2 or NEON, the first
+feature set that the processor has. Without AVX-512, the drop-in sort splits a
+long slice around pivots, and a generated function sorts each part. A counting
+sort takes a slice of more than 512 values of `u8` or `i8`. The key-value
+drop-in sort chooses the functions in the order of the drop-in sort. Rust's sort
+takes more than 32 pairs with 64-bit keys on a processor that has SSE4.2 and no
+AVX2. No test machine has AVX10.2, so the AVX10.2 functions are built but have
+not run on hardware.
 
 ## Speed
 
@@ -219,51 +340,6 @@ sort, Rust's `sort_unstable`, the key-value sorts, and the Arm rows of a
 Cortex-X925. [bench/README.md](bench/README.md) explains
 the method, and [docs/benchmarking.md](docs/benchmarking.md) follows one
 function from a network file to a timed row.
-
-## What sortnet-mlir generates
-
-| Family           | What a function of the family does                         | Example                 |
-| ---------------- | ---------------------------------------------------------- | ----------------------- |
-| Sort             | Sorts an array of one length in place                      | `sort_u32_16_asc`       |
-| Multi            | Sorts many arrays of one length in one call                | `sort_u32_16_asc_multi` |
-| Key-value        | Sorts pairs of a key and a value by key                    | `sort_kv_f32_u32_64`    |
-| Stable key-value | Sorts pairs by key, and keeps the order of equal keys      | `sort_kvs_f32_u32_64`   |
-| Top-k            | Writes the `k` largest values of an array, in any order    | `topk_u32_256_k8`       |
-| Merge            | Merges two sorted arrays into a third array                | `merge_u32_64x64_asc`   |
-
-The sort functions cover 13 element types (`u8` to `u64`, `i8` to `i64`, `f16`,
-`bf16`, `f32`, `f64` and `N64`) at up to 30 sizes from 2 to 512 values, in ascending
-and in descending order. `N64` is an `f64` that is no NaN and not `-0.0`, which the
-processor sorts with float instructions.
-Floats sort in the order of Rust's `total_cmp`, so every value comes back bit
-for bit, NaN and `-0.0` included. `f16` and `bf16` compare with the minimum and
-maximum instructions of the processor, and give the numeric order.
-
-A GPU pass lowers a sort of 16, 32 or 64 keys of 32 bits, or 64 keys of 64
-bits, to one CUDA kernel that sorts many arrays per launch.
-[docs/gpu-lowering.md](docs/gpu-lowering.md) describes the kernel.
-
-## Supported processors
-
-| Feature set  | Processors                 | Element types                              | Token        |
-| ------------ | -------------------------- | ------------------------------------------ | ------------ |
-| AVX-512      | x86-64-v4 with VBMI        | `u8` to `u64`, `i8` to `i64`, `f32`, `f64` | `Avx512`     |
-| AVX2         | x86-64-v3                  | `u8` to `u64`, `i8` to `i64`, `f32`, `f64` | `Avx2`       |
-| SSE4.2       | x86-64-v2                  | `u8` to `u64`, `i8` to `i64`, `f32`, `f64` | `Sse42`      |
-| AVX-512 FP16 | x86-64 with AVX-512 FP16   | `f16`                                      | `Avx512Fp16` |
-| AVX10.2      | x86-64 with AVX10.2        | `f16`, `bf16`                              | `Avx102`     |
-| NEON         | Every 64-bit Arm processor | `u8` to `u64`, `i8` to `i64`, `f32`, `f64` | `Neon`       |
-| SVE2         | 64-bit Arm with SVE2       | `u8` to `u64`, `i8` to `i64`, `f32`, `f64` | `Sve2`       |
-
-The x86 functions run on Windows and Linux, and the Arm functions on Linux. The
-drop-in sort runs the functions of AVX-512, AVX2, SSE4.2, SVE2 or NEON, the first
-feature set that the processor has. Without AVX-512, the drop-in sort splits a
-long slice around pivots, and a generated function sorts each part. A counting
-sort takes a slice of more than 512 values of `u8` or `i8`. The key-value
-drop-in sort chooses the functions in the order of the drop-in sort. Rust's sort
-takes more than 32 pairs with 64-bit keys on a processor that has SSE4.2 and no
-AVX2. No test machine has AVX10.2, so the AVX10.2 functions are built but have
-not run on hardware.
 
 ## How sortnet-mlir works
 

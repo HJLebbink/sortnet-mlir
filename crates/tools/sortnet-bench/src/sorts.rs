@@ -250,7 +250,7 @@ macro_rules! sort_functions {
                     "sortnet-sort",
                     order,
                     Mode::Throughput,
-                    |values| sortnet_mlir::sort(&mut values.0, Order::$order),
+                    |values| sortnet_mlir::sort_unstable_with_order(&mut values.0, Order::$order),
                 ));
                 for mode in [Mode::Throughput, Mode::Latency] {
                     // A target that assembles none of the listings of a function reads no

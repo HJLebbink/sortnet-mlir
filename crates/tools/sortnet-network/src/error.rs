@@ -162,7 +162,7 @@ pub enum DataError {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CheckError {
     /// The proof of a network follows the states that the network can reach, and a group of
-    /// joined positions has more than [`MAX_STATES`] states.
+    /// joined positions has more than `MAX_STATES` states.
     #[error(
         "the network of {inputs} inputs reaches more than {MAX_STATES} states of 0s and 1s on one \
          group of positions, which is too many to follow"

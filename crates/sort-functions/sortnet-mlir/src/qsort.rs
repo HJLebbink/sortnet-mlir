@@ -55,7 +55,7 @@
 use crate::Avx512;
 
 use crate::dropin::{LARGEST_GENERATED, Order, SortElement};
-use crate::kvdropin::KvElement;
+use crate::kvdropin::KvKey;
 use crate::kvdropin::kv_dispatch::{LARGEST_KV_GENERATED, SECOND_LARGEST_KV_GENERATED};
 
 /// The registers one round of the block loop reads, holds and stores. Eight is what
@@ -430,7 +430,7 @@ pub(crate) fn sort<T: Part>(token: Avx512, values: &mut [T], order: Order) -> bo
 /// pairs rather than the 512 values of the keys alone, because above the count no key-value
 /// listing exists to keep the pairs, and for the pair the listing of 256 pairs is the
 /// cheaper route at every count of the family.
-pub(crate) fn sort_pairs<T: Part + KvElement<Value = <T as Part>::Value>>(
+pub(crate) fn sort_pairs<T: Part + KvKey<Value = <T as Part>::Value>>(
     token: Avx512,
     keys: &mut [T],
     values: &mut [<T as Part>::Value],
@@ -455,8 +455,8 @@ pub(crate) fn sort_pairs<T: Part + KvElement<Value = <T as Part>::Value>>(
         order,
         0,
         stop,
-        <T as KvElement>::sort_generated,
-        <T as KvElement>::sort_reference,
+        <T as KvKey>::sort_generated,
+        <T as KvKey>::sort_reference,
     );
     true
 }
@@ -751,7 +751,7 @@ mod tests {
             let mut values = input.clone();
             assert!(!<T as Rounds>::sort(token, &mut values, order), "{what}");
             assert!(agree(&values, &input), "the rounds wrote {what}");
-            crate::sort(&mut values, order);
+            crate::sort_unstable_with_order(&mut values, order);
             assert!(agree(&values, &expected(&input, order)), "{what}");
         }
     }

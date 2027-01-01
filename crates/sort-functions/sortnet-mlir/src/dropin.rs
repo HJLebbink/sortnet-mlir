@@ -1,4 +1,4 @@
-//! The drop-in sort of design decision D21: [`sort`] and [`sort_unstable`] take a
+//! The drop-in sort of design decision D21: [`sort_unstable_with_order`] and [`sort_unstable`] take a
 //! slice of any length and sort the slice in place. A caller of the two functions
 //! needs to know neither the generated sizes nor the 64-byte alignment of design
 //! decision D6.
@@ -27,6 +27,7 @@ use crate::N64;
 use crate::counting;
 #[cfg(sortnet_padded)]
 use crate::raw::units;
+use crate::raw::view::{SignedWord, Word, as_words};
 #[cfg(sortnet_padded)]
 use crate::short;
 #[cfg(sortnet_asm_x86)]
@@ -36,7 +37,7 @@ use std::sync::OnceLock;
 
 #[cfg(sortnet_packaged)]
 pub use crate::core_copy::Order;
-/// `Order` is the direction a [`sort`] sorts in. The core crate holds the single definition,
+/// `Order` is the direction a [`sort_unstable_with_order`] sorts in. The core crate holds the single definition,
 /// and the network library and the tools take the enum of the core crate too, so a check
 /// needs no step that turns one order into another.
 #[cfg(not(sortnet_packaged))]
@@ -47,13 +48,12 @@ pub use sortnet_mlir_core::Order;
 /// `values.sort_unstable_by(|a, b| a.total_cmp(b))` returns for the floats (design
 /// decision D3).
 pub fn sort_unstable<T: SortElement>(values: &mut [T]) {
-    sort(values, Order::Ascending);
+    sort_unstable_with_order(values, Order::Ascending);
 }
 
-/// `sort` sorts `values` in place in `order`. A descending result is the ascending
-/// result reversed, so the function returns what [`sort_unstable`] returns in the
-/// other direction.
-pub fn sort<T: SortElement>(values: &mut [T], order: Order) {
+/// `sort_unstable_with_order` is [`sort_unstable`] with the order as an argument. A descending
+/// result is the ascending result reversed.
+pub fn sort_unstable_with_order<T: SortElement>(values: &mut [T], order: Order) {
     if values.len() < 2 {
         return;
     }
@@ -74,9 +74,9 @@ pub(crate) fn avx512() -> Option<Avx512> {
     *TOKEN.get_or_init(Avx512::detect)
 }
 
-/// `SortElement` is the element type of [`sort`] and [`sort_unstable`]: one of
-/// the ten types the generated sorts cover. The trait is sealed, so a program
-/// cannot add a type to that list.
+/// `SortElement` is the element type of [`sort_unstable_with_order`] and [`sort_unstable`]: one of the ten types that
+/// the generated sorts cover, or `usize` or `isize`, which sort with the code of the integer type
+/// of equal width. The trait is sealed, so a program cannot add a type to that list.
 pub trait SortElement: Copy + private::Sealed {
     /// `sort_reference` sorts `values` the way Rust's sort does: `sort_unstable`
     /// for the integers and `sort_unstable_by(total_cmp)` for the floats, with
@@ -132,8 +132,7 @@ pub trait SortElement: Copy + private::Sealed {
 }
 
 mod private {
-    /// `Sealed` keeps [`super::SortElement`] to the element types that the
-    /// generated sorts cover.
+    /// `Sealed` keeps [`super::SortElement`] to the element types that the crate sorts.
     pub trait Sealed {}
 }
 
@@ -212,6 +211,54 @@ macro_rules! element_sort {
 }
 
 include!(concat!(env!("OUT_DIR"), "/dispatch_stub.rs"));
+
+/// `pointer_sort!` writes the [`SortElement`] impl of an integer type of the width of a pointer:
+/// every method calls the method of the integer type of equal width.
+macro_rules! pointer_sort {
+    ($($ty:ty => $word:ty;)*) => {$(
+        impl SortElement for $ty {
+            fn sort_reference(values: &mut [Self], order: Order) {
+                <$word>::sort_reference(as_words(values), order);
+            }
+
+            #[cfg(sortnet_padded)]
+            #[inline(always)]
+            fn sort_few(values: &mut [Self], order: Order) -> bool {
+                <$word>::sort_few(as_words(values), order)
+            }
+
+            #[inline]
+            fn sort_many(values: &mut [Self], order: Order) {
+                <$word>::sort_many(as_words(values), order);
+            }
+
+            #[cfg(sortnet_asm_x86)]
+            fn sort_generated(cpu: Avx512, values: &mut [Self], order: Order) -> bool {
+                <$word>::sort_generated(cpu, as_words(values), order)
+            }
+
+            #[cfg(sortnet_asm_x86)]
+            fn sort_long(cpu: Avx512, values: &mut [Self], order: Order) -> bool {
+                <$word>::sort_long(cpu, as_words(values), order)
+            }
+
+            #[cfg(sortnet_padded)]
+            fn sort_padded(values: &mut [Self], order: Order) -> bool {
+                <$word>::sort_padded(as_words(values), order)
+            }
+
+            fn sort_counting(values: &mut [Self], order: Order) -> bool {
+                <$word>::sort_counting(as_words(values), order)
+            }
+        }
+
+        impl private::Sealed for $ty {}
+    )*};
+}
+pointer_sort! {
+    usize => Word;
+    isize => SignedWord;
+}
 
 /// The dispatcher that `cargo xtask gen` writes holds the generated sizes: one
 /// function per element type picks, for every length, the size whose listing the model

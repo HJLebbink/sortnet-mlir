@@ -1,11 +1,48 @@
-//! `sortnet_mlir` sorts small arrays with sorting networks. The build writes each
-//! network once in the MLIR dialect `sortnet`, lowers the network to MLIR's portable
-//! `vector` dialect, and compiles the result with LLVM for one target. The listings
-//! of that pipeline live in the crate of one CPU feature set (design decisions D6
-//! and D23). A program depends on the `sortnet_mlir` crate alone (design decision D20).
-//! The drop-in sorts ask the processor once and pick the CPU feature set.
+//! A drop-in sort for slices of integers and floats, built from branch-free sorting
+//! networks.
 //!
-//! [`sort`] and [`sort_unstable`] are the drop-in sort of design decision D21: both
+//! [`sort_unstable`] takes a slice of any length and returns exactly what Rust's own
+//! `sort_unstable` returns. [`sort_kv_unstable`] sorts keys, and moves a value with each key. Each
+//! function has a second form that takes the order:
+//!
+//! ```
+//! use sortnet_mlir::{Order, sort_kv_unstable, sort_unstable, sort_unstable_with_order};
+//!
+//! let mut values = [5u32, 3, 9, 1, 7, 2, 8, 6];
+//! sort_unstable(&mut values);
+//! assert_eq!(values, [1, 2, 3, 5, 6, 7, 8, 9]);
+//!
+//! sort_unstable_with_order(&mut values, Order::Descending);
+//! assert_eq!(values, [9, 8, 7, 6, 5, 3, 2, 1]);
+//!
+//! // An argsort: the values start as the positions of the keys.
+//! let mut keys = [2.5f32, -1.0, 7.0];
+//! let mut positions = [0usize, 1, 2];
+//! sort_kv_unstable(&mut keys, &mut positions);
+//! assert_eq!(positions, [1, 0, 2]);
+//! ```
+//!
+//! The crate holds the sort functions as ready assembly code for AVX-512, AVX2, SSE4.2, NEON
+//! and SVE2. A program sets no feature and no compiler flag: the crate asks the processor at run
+//! time and picks the best code. The x86 code runs on x86-64 Windows and Linux, and the Arm code
+//! on AArch64 Linux. On every other target the functions run Rust's sort, and a counting sort
+//! for a long slice of `u8` or `i8`.
+//!
+//! | Functions                                             | Element types                                                                                                                |
+//! | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+//! | [`sort_unstable`], [`sort_unstable_with_order`]       | `u8` to `u64`, `i8` to `i64`, `usize`, `isize`, `f32`, `f64`                                                                 |
+//! | [`sort_kv_unstable`], [`sort_kv_unstable_with_order`] | `u32`, `i32`, `f32`, `u64`, `i64`, `f64`, `usize` or `isize` keys with `u32`, `i32`, `u64`, `i64`, `usize` or `isize` values |
+//!
+//! Floats sort in the order of `total_cmp`. No function takes `u128`, strings,
+//! structures or a compare function, and no function is stable.
+//!
+//! # How a sort picks the code
+//!
+//! The build of the repository writes each network once in the MLIR dialect `sortnet`, and LLVM
+//! compiles the network for each CPU feature set (design decisions D6 and D23 of
+//! `docs/design.md` in the repository).
+//!
+//! [`sort_unstable`] and [`sort_unstable_with_order`] are the drop-in sort of design decision D21: both
 //! take a slice of any length and return exactly what Rust's own unstable sort
 //! returns. A slice of two values or more goes to the generated AVX-512 sort of the
 //! size that `llvm-mca` rates the cheapest of the sizes that hold the slice. Eight
@@ -21,7 +58,7 @@
 //! slice. Every other case goes to Rust's sort, and so does every length at which Rust's
 //! sort is faster.
 //!
-//! [`sort_kv`] and [`sort_kv_unstable`] sort keys that carry a value beside each
+//! [`sort_kv_unstable`] and [`sort_kv_unstable_with_order`] sort keys that carry a value beside each
 //! key. The two key-value functions take the two slices of one pair of slices and
 //! sort the two slices together, so that every key keeps the value that entered
 //! beside the key. A pair of two pairs or more goes to the generated masked
@@ -32,10 +69,6 @@
 //! the generated key-value sorts of AVX2, SSE4.2, SVE2 or NEON, in parts of at most 64
 //! pairs. Every other case goes to Rust's sort of the pairs, and so does every count of
 //! pairs at which Rust's sort is faster.
-//!
-//! The x86 sort functions exist on x86-64 Windows and Linux, and the Arm sort
-//! functions exist on AArch64 Linux. On every other target the drop-in sorts run Rust's
-//! sort and the counting sort.
 //!
 //! # What the package leaves out
 //!
@@ -50,12 +83,9 @@
 //! (`docs/design-rules.md` rule 10). No fixed-size function picks a feature set at run
 //! time. The tokens are part of a build of the repository, and no part of the package.
 //!
-//! To use the fixed-size functions, install the LLVM and MLIR toolchain that
-//! `docs/development.md` of the repository describes, check the repository out at the
-//! commit of the crate version, run `cargo xtask gen`, and depend on the crate of the
-//! checkout by path. For an Arm target, copy the folder `generated/` of the checkout to
-//! the machine that builds for AArch64 Linux. The `README.md` of the crate gives the
-//! steps one by one.
+//! To use the fixed-size functions, check the repository out at the tag of the crate
+//! version, run `cargo xtask fetch`, which downloads the generated files, and depend on the
+//! crate of the checkout by path. The `README.md` of the crate gives the steps one by one.
 
 #[cfg(sortnet_padded)]
 mod blocks;
@@ -74,6 +104,11 @@ mod pairs;
 mod qsort;
 #[cfg(any(sortnet_padded, sortnet_asm_x86))]
 mod raw;
+/// The steps of `raw.rs` that a target without listings needs.
+#[cfg(not(any(sortnet_padded, sortnet_asm_x86)))]
+mod raw {
+    pub(crate) mod view;
+}
 #[cfg(test)]
 mod shapes;
 #[cfg(sortnet_padded)]
@@ -81,8 +116,13 @@ mod short;
 #[cfg(sortnet_padded)]
 mod split;
 
-pub use dropin::{Order, SortElement, sort, sort_unstable};
-pub use kvdropin::{KvElement, sort_kv, sort_kv_unstable};
+pub use dropin::{Order, SortElement, sort_unstable, sort_unstable_with_order};
+pub use kvdropin::{KvElement, sort_kv_unstable, sort_kv_unstable_with_order};
+
+// The tests and the benchmark programs of the repository read the routes of a pair of types.
+#[cfg(not(sortnet_packaged))]
+#[doc(hidden)]
+pub use kvdropin::KvKey;
 
 // `cargo xtask package` writes one crate, with a copy of the sources of every crate that the drop-in
 // sorts need (design decision D20). The copy of a CPU feature set is a module with the name of the

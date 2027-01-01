@@ -1,4 +1,4 @@
-//! The key-value drop-in sort of design decision D21: [`sort_kv`] and
+//! The key-value drop-in sort of design decision D21: [`sort_kv_unstable_with_order`] and
 //! [`sort_kv_unstable`] take a slice of keys and the slice of values that stand
 //! beside the keys, and sort the two slices together so that every key keeps the
 //! value that entered beside the key. A caller of the two functions needs to know
@@ -25,8 +25,8 @@
 //! count just above the largest size a narrower listing holds is therefore a count
 //! the rounds sort more cheaply, because the rounds hand every leftover part to the
 //! listing of the size that holds the part. Where that spans the counts of one pair
-//! of types, [`KvElement::ROUNDS_LARGEST`] names the largest such count, measured
-//! one constant per pair, and [`sort_kv`] asks the rounds before the listing of 256
+//! of types, [`KvKey::ROUNDS_LARGEST`] names the largest such count, measured
+//! one constant per pair, and [`sort_kv_unstable_with_order`] asks the rounds before the listing of 256
 //! pairs.
 //!
 //! The masked read fills every lane behind the count with the key that sorts last
@@ -43,32 +43,144 @@ use crate::Avx512;
 use crate::dropin::Order;
 #[cfg(sortnet_asm_x86)]
 use crate::dropin::avx512;
+use crate::raw::view::{Bits, SignedWord, Word, as_words, view};
 
-/// `sort_kv_unstable` sorts `keys` in place in ascending order and moves the value
-/// of `values` that entered beside each key. The result equals what sorting the
-/// `(key, value)` pairs with `sort_unstable_by_key` returns for the integers, and
-/// what sorting the pairs with a compare of `total_cmp` returns for the floats
-/// (design decision D3).
+/// `sort_kv_unstable` sorts `keys` in place in ascending order, and moves the value of `values`
+/// that entered beside each key with the key. The keys come back as [`sort_unstable`] returns the
+/// keys, so a float key follows the order of `total_cmp` (design decision D3).
+///
+/// The sort is unstable: pairs with equal keys can come back in any order.
 ///
 /// # Panics
 ///
 /// The function panics when the two slices hold a different count of pairs.
-pub fn sort_kv_unstable<Key: KvElement>(keys: &mut [Key], values: &mut [Key::Value]) {
-    sort_kv(keys, values, Order::Ascending);
+///
+/// [`sort_unstable`]: crate::sort_unstable
+pub fn sort_kv_unstable<Key: KvElement<Value>, Value>(keys: &mut [Key], values: &mut [Value]) {
+    sort_kv_unstable_with_order(keys, values, Order::Ascending);
 }
 
-/// `sort_kv` sorts `keys` in place in `order` and moves the value of `values` that
-/// entered beside each key. A descending result is the ascending result reversed.
+/// `sort_kv_unstable_with_order` is [`sort_kv_unstable`] with the order as an argument.
+///
+/// The sort is unstable: pairs with equal keys can come back in any order.
 ///
 /// # Panics
 ///
 /// The function panics when the two slices hold a different count of pairs.
-pub fn sort_kv<Key: KvElement>(keys: &mut [Key], values: &mut [Key::Value], order: Order) {
-    assert_eq!(
-        keys.len(),
-        values.len(),
-        "a value stands beside its own key, so the two slices hold the same count of pairs"
-    );
+pub fn sort_kv_unstable_with_order<Key: KvElement<Value>, Value>(
+    keys: &mut [Key],
+    values: &mut [Value],
+    order: Order,
+) {
+    Key::sort_pairs_of(keys, values, order);
+}
+
+/// `KvElement` names the pairs of types that [`sort_kv_unstable`] and
+/// [`sort_kv_unstable_with_order`] sort: a key type implements `KvElement<Value>` for each type
+/// `Value` of the values beside the keys.
+///
+/// The keys are `u32`, `i32`, `f32`, `u64`, `i64`, `f64`, `usize` or `isize`. Every key type takes
+/// `u32`, `i32`, `u64`, `i64`, `usize` and `isize` values. A later version can add a pair of types,
+/// and every program that compiles today then still compiles (design decision D21). The trait is
+/// sealed, so a program cannot add a pair.
+#[diagnostic::on_unimplemented(
+    message = "the key-value sorts take no `{Value}` values beside `{Self}` keys",
+    note = "a key is a `u32`, `i32`, `f32`, `u64`, `i64`, `f64`, `usize` or `isize`, and a value is a `u32`, `i32`, `u64`, `i64`, `usize` or `isize`"
+)]
+pub trait KvElement<Value>: Copy + private::SortsPairs<Value> {}
+
+/// `room!` declares `$room`, a slice of `$count` values of the type `$ty`. A short slice stands on
+/// the stack, in an array that is not much longer, because the array is filled with zeros first.
+macro_rules! room {
+    ($room:ident, $ty:ty, $count:expr) => {
+        let (mut short, mut middle, mut long, mut heap);
+        let $room: &mut [$ty] = match $count {
+            0..=8 => {
+                short = [<$ty>::default(); 8];
+                &mut short[..$count]
+            }
+            9..=32 => {
+                middle = [<$ty>::default(); 32];
+                &mut middle[..$count]
+            }
+            33..=256 => {
+                long = [<$ty>::default(); 256];
+                &mut long[..$count]
+            }
+            _ => {
+                heap = vec![<$ty>::default(); $count];
+                &mut heap
+            }
+        };
+    };
+}
+
+/// `sort_any` is [`sort_kv_unstable_with_order`] for a key type of the generated key-value sorts
+/// and any integer type of the values. A generated sort moves a value of the width of the key, and
+/// never compares a value. So values of that width run the generated sort directly, and
+/// [`sort_mixed`] sorts the values of the other width.
+#[inline]
+fn sort_any<Key, Value>(keys: &mut [Key], values: &mut [Value], order: Order)
+where
+    Key: KvKey<Value: Bits>,
+    Value: Bits,
+{
+    match view(values) {
+        Some(values) => sort_all(keys, values, order),
+        None => sort_mixed(keys, values, order),
+    }
+}
+
+/// `sort_mixed` sorts keys beside values of another width than the keys have. Narrow values take
+/// the width of the keys while the sort runs. Beside wide values, the sort moves the places of the
+/// pairs, and each value then moves to the place that the key of the value took.
+fn sort_mixed<Key, Value>(keys: &mut [Key], values: &mut [Value], order: Order)
+where
+    Key: KvKey<Value: Bits>,
+    Value: Bits,
+{
+    assert_pairs(keys.len(), values.len());
+    let count = keys.len();
+    if count < 2 {
+        return;
+    }
+    if count == 2 {
+        compare_exchange(keys, values, order);
+        return;
+    }
+    if size_of::<Value>() < size_of::<Key::Value>() {
+        room!(wide, Key::Value, count);
+        for (wide, value) in wide.iter_mut().zip(&*values) {
+            *wide = Bits::narrow(value.widen());
+        }
+        sort_all(keys, wide, order);
+        for (value, wide) in values.iter_mut().zip(&*wide) {
+            *value = Bits::narrow(wide.widen());
+        }
+        return;
+    }
+    if u32::try_from(count).is_err() {
+        // A place above the range of `u32` has no room beside a key of 32 bits.
+        sort_pairs(keys, values, order, Key::ordered_by);
+        return;
+    }
+    room!(places, Key::Value, count);
+    for (at, place) in places.iter_mut().enumerate() {
+        *place = Bits::narrow(at as u64);
+    }
+    sort_all(keys, places, order);
+    room!(entered, Value, count);
+    entered.copy_from_slice(values);
+    for (value, place) in values.iter_mut().zip(&*places) {
+        *value = entered[place.widen() as usize];
+    }
+}
+
+/// `sort_all` is [`sort_kv_unstable_with_order`] for a pair of types of the generated key-value
+/// sorts.
+#[inline]
+fn sort_all<Key: KvKey>(keys: &mut [Key], values: &mut [Key::Value], order: Order) {
+    assert_pairs(keys.len(), values.len());
     if keys.len() < 2 {
         return;
     }
@@ -83,6 +195,15 @@ pub fn sort_kv<Key: KvElement>(keys: &mut [Key], values: &mut [Key::Value], orde
     Key::sort_many_pairs(keys, values, order);
 }
 
+/// `assert_pairs` stops a call whose two slices hold a different count of values.
+#[inline]
+fn assert_pairs(keys: usize, values: usize) {
+    assert_eq!(
+        keys, values,
+        "a value stands beside its own key, so the two slices hold the same count of pairs"
+    );
+}
+
 /// `compare_exchange` puts the two pairs of a call in order: the pair whose key sorts
 /// first in `order` goes to place 0, beside the value that entered beside that key,
 /// and the other pair goes to place 1. The step reads both places and writes both
@@ -92,7 +213,7 @@ pub fn sort_kv<Key: KvElement>(keys: &mut [Key], values: &mut [Key::Value], orde
 /// step reads and writes nothing beside the pairs and allocates nothing. No lane
 /// stands in for a pair, so a pair at the key that sorts last keeps the value that
 /// entered beside that pair without [`keep_the_pairs`].
-fn compare_exchange<Key: KvElement>(keys: &mut [Key], values: &mut [Key::Value], order: Order) {
+fn compare_exchange<Key: KvKey, Value: Copy>(keys: &mut [Key], values: &mut [Value], order: Order) {
     let stands = if cfg!(sortnet_asm_x86) {
         match order {
             Order::Ascending => Key::ordered_by(&keys[0], &keys[1]).is_le(),
@@ -141,7 +262,7 @@ pub(crate) fn keep_the_pairs<Key, Value, const ROOM: usize, Scratch, Listing>(
     scratch: Scratch,
     listing: Listing,
 ) where
-    Key: KvElement<Value = Value>,
+    Key: KvKey<Value = Value>,
     Value: Copy,
     Scratch: FnOnce() -> [Value; ROOM],
     Listing: FnOnce(&mut [Key], &mut [Value]),
@@ -165,17 +286,20 @@ pub(crate) fn keep_the_pairs<Key, Value, const ROOM: usize, Scratch, Listing>(
     values[first..].copy_from_slice(&saved[..kept]);
 }
 
-/// `KvElement` is the key type of [`sort_kv`] and [`sort_kv_unstable`], with the type
-/// of the value beside each key of the key type. The trait is sealed, so a program
-/// cannot add a pair to the list `cargo xtask gen` writes.
-pub trait KvElement: Copy + private::Sealed {
+/// `KvKey` is a key type of the generated key-value sorts, with the unsigned integer type of
+/// the value beside each key. The trait holds the routes of a sort of the pair of types, and the
+/// list of the pairs comes from `cargo xtask gen`. The tests and the benchmark programs of the
+/// repository read the trait. A package keeps the trait private, and no code of a package for Arm
+/// reads the window and the last key.
+#[cfg_attr(sortnet_packaged, allow(dead_code, unreachable_pub))]
+pub trait KvKey: KvElement<<Self as KvKey>::Value> {
     /// `Value` is the type of the value that stands beside a key.
     type Value: Copy;
 
     /// `ROUNDS_LARGEST` is the largest count of pairs of the pair of types that the
     /// split rounds of the long-list sort sort faster than the masked generated listing
     /// that holds the pairs. Zero names a pair of types whose listing is the route at
-    /// every count of the family, which is the case [`sort_kv`] measures (`qsort`,
+    /// every count of the family, which is the case [`sort_kv_unstable_with_order`] measures (`qsort`,
     /// `kv_dispatch::SECOND_LARGEST_KV_GENERATED`).
     #[doc(hidden)]
     const ROUNDS_LARGEST: usize;
@@ -228,7 +352,7 @@ pub trait KvElement: Copy + private::Sealed {
     /// `sort_long_pairs` sorts the two slices with the split rounds of the long-list
     /// sort and the generated key-value listings of the parts, and returns whether the
     /// rounds sorted the pairs. `window` is the largest count of pairs the rounds take
-    /// for the pair of types, which [`sort_kv`] passes as [`Self::ROUNDS_LARGEST`]: the
+    /// for the pair of types, which [`sort_kv_unstable_with_order`] passes as [`Self::ROUNDS_LARGEST`]: the
     /// rounds answer either for the window of pairs above the second largest size of
     /// [`Self::sort_generated`], or for every count above the largest size of the
     /// key-value family, which the listing declines. The key type is a type a compress
@@ -256,9 +380,11 @@ pub trait KvElement: Copy + private::Sealed {
 }
 
 mod private {
-    /// `Sealed` keeps [`super::KvElement`] to the pairs that the generated key-value sorts
-    /// cover.
-    pub trait Sealed {}
+    /// `SortsPairs` keeps [`super::KvElement`] to the pairs of types that the crate sorts.
+    pub trait SortsPairs<Value>: Sized {
+        /// `sort_pairs_of` is [`super::sort_kv_unstable_with_order`] for one pair of types.
+        fn sort_pairs_of(keys: &mut [Self], values: &mut [Value], order: super::Order);
+    }
 }
 
 /// `sort_pairs` sorts the two slices by the keys of the slices with Rust's own
@@ -297,17 +423,37 @@ fn sort_pairs<Key, Value, Compare>(
 /// logical processor, the fastest of three runs of 31 timed blocks of rows drawn as
 /// `crates/tools/sortnet-bench/src/kv.rs` draws the rows
 /// (`crates/tools/sortnet-bench/src/bin/kvwindow.rs`).
+#[cfg_attr(sortnet_packaged, allow(dead_code))]
 const ROUNDS_LARGEST_64: usize = 232;
 
-/// `sort_kv_pairs!` writes the [`KvElement`] impl of one pair of types: the dispatcher
-/// of the generated sizes of the pair, the compare that orders the keys of the pair,
-/// and the two keys that sort last. `cargo xtask gen` writes the call below into
-/// `generated/rust/kv_dispatch_stub.rs`, one line per pair of the key-value drop-in
-/// sort, each beside that dispatcher, so a pair cannot join the library here and be
-/// missing from the dispatchers there (design decision D21).
+/// `every_value!` writes the [`KvElement`] impls of one key type, one for each type of the values.
+/// `$keys` is the function that returns the keys as keys of a generated key-value sort.
+macro_rules! every_value {
+    ($key:ty, $keys:expr) => {
+        every_value! { $key, $keys; u32 i32 u64 i64 usize isize }
+    };
+    ($key:ty, $keys:expr; $($value:ty)*) => {$(
+        impl KvElement<$value> for $key {}
+        impl private::SortsPairs<$value> for $key {
+            #[inline]
+            fn sort_pairs_of(keys: &mut [Self], values: &mut [$value], order: Order) {
+                sort_any($keys(keys), values, order);
+            }
+        }
+    )*};
+}
+every_value! { usize, as_words::<usize, Word> }
+every_value! { isize, as_words::<isize, SignedWord> }
+
+/// `sort_kv_pairs!` writes the [`KvKey`] impl of one pair of types, and the [`KvElement`]
+/// impls of the key type. The [`KvKey`] impl holds the dispatcher of the generated sizes of
+/// the pair, the compare that orders the keys of the pair, and the two keys that sort last.
+/// `cargo xtask gen` writes the call below into `generated/rust/kv_dispatch_stub.rs`, one line per pair of
+/// the key-value drop-in sort, each beside that dispatcher, so a pair cannot join the library
+/// here and be missing from the dispatchers there (design decision D21).
 macro_rules! sort_kv_pairs {
     ($($key:tt, $value:tt => $dispatch:ident, $compare:expr, $asc:expr, $desc:expr),* $(,)?) => {$(
-        impl KvElement for $key {
+        impl KvKey for $key {
             type Value = $value;
 
             const ROUNDS_LARGEST: usize = if size_of::<$key>() == 8 {
@@ -408,7 +554,7 @@ macro_rules! sort_kv_pairs {
             }
         }
 
-        impl private::Sealed for $key {}
+        every_value! { $key, std::convert::identity }
     )*};
 }
 

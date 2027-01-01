@@ -1,6 +1,6 @@
 # Benchmark results
 
-`cargo xtask bench` times every generated sort function, the drop-in `sort` of
+`cargo xtask bench` times every generated sort function, the drop-in sort of
 the `sortnet-mlir` crate, and Rust's `sort_unstable`, and stores the results in
 `bench/results/` (design decision D9).
 
@@ -61,7 +61,7 @@ The values of `implementation`:
 | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
 | `sortnet-avx512`, `sortnet-avx2`, `sortnet-sse42`  | The generated listing of one x86 feature set                                                                                              | x86-64        |
 | `sortnet-neon`, `sortnet-sve2`                     | The generated listing of one Arm feature set (design decision D23)                                                                        | AArch64 Linux |
-| `sortnet-sort`                                     | The drop-in `sort` of the crate, which sorts the slice of the caller with the listings of the best feature set of the processor           | Both          |
+| `sortnet-sort`                                     | The drop-in sort of the crate, which sorts the slice of the caller with the listings of the best feature set of the processor           | Both          |
 | `rust-sort_unstable`                               | Rust's sort                                                                                                                               | Both          |
 | `x86-simd-sort`                                    | Intel's AVX-512 sort, `third_party/x86-simd-sort`                                                                                         | x86-64        |
 | `highway-vqsort`                                   | `VQSort` of Google Highway, in a run against a checkout in `third_party/highway` (see "The Google Highway baseline")                      | AArch64 Linux |
@@ -105,10 +105,10 @@ writes the fastest mean with at most four digits before the point.
 A run times the feature sets that the architecture has listings for, and Rust's
 sort as the baseline.
 
-- **x86-64** gets the three x86 feature sets, the drop-in `sort`, and
+- **x86-64** gets the three x86 feature sets, the drop-in sort, and
   x86-simd-sort.
 - **AArch64 Linux** gets NEON and SVE2 (design decision D23) and the drop-in
-  `sort`.
+  sort.
 
 The x86 tokens and the build of x86-simd-sort compile on x86-64 only, so one
 program builds on both architectures.

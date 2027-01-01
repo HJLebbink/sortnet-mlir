@@ -146,7 +146,7 @@ The rows:
 | `implementation`                            | What the row times                                                                              |
 | ------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | `sortnet-avx512` and the other feature sets | one generated listing, called through the token of the feature set                              |
-| `sortnet-sort`                              | the drop-in `sort` of design decision D21, which sorts the slice of the caller with the listings of the best feature set of the processor, in the throughput mode only |
+| `sortnet-sort`                              | the drop-in sort of design decision D21, which sorts the slice of the caller with the listings of the best feature set of the processor, in the throughput mode only |
 | `rust-sort_unstable`                        | Rust's sort, ascending and in the throughput mode only                                          |
 | `x86-simd-sort`                             | Intel's AVX-512 sort, which `crates/tools/sortnet-bench/build.rs` compiles with the `cc` crate  |
 
@@ -162,7 +162,7 @@ measure, and rewrites the text between the two markers in `README.md`.
   `llvm-config --version` once, for the `llvm` column, and stores `unknown` on a
   machine that holds no toolchain. The rows describe the listings on disk, so a
   stale `generated/` gives stale rows, not a fresh lowering.
-- **No run-time choice of code**, except that the drop-in `sort` picks the
+- **No run-time choice of code**, except that the drop-in sort picks the
   smallest generated size that holds the slice (design decision D21).
 - **No comparison of candidates at run time.** Only
   `crates/tools/sortnet-select` compares candidates, and

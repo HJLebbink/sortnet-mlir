@@ -33,6 +33,8 @@ use crate::split::Split;
 mod look;
 /// The floats that sort as numbers, and the read that looks for the other floats.
 mod numbers;
+/// The views of a slice as another integer type of equal width.
+pub(crate) mod view;
 
 pub(crate) use look::Compared;
 #[cfg(test)]
@@ -1375,7 +1377,7 @@ pub(crate) mod avx512 {
     use std::arch::x86_64::*;
     use std::convert::identity;
 
-    use crate::kvdropin::KvElement;
+    use crate::kvdropin::KvKey;
     use crate::neighbors::Neighbors;
     use crate::{Avx512, N64};
 
@@ -1384,7 +1386,7 @@ pub(crate) mod avx512 {
     /// the keys equal, which the integer key of design decision D3 gives a float type as well, so
     /// the answer says whether a pair of the caller could be mistaken for a lane the
     /// masked read filled. The token proves that the processor runs the compare.
-    pub(crate) fn any_key_holds<Key: KvElement>(_token: Avx512, keys: &[Key], last: &Key) -> bool {
+    pub(crate) fn any_key_holds<Key: KvKey>(_token: Avx512, keys: &[Key], last: &Key) -> bool {
         let (first, last) = (keys.as_ptr(), std::ptr::from_ref(last));
         // SAFETY: `Key` is one of the six key types of the pair list, so 4 or 8 bytes that are a
         // valid integer, and the token proves the instructions.
