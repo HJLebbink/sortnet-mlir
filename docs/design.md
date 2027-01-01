@@ -434,8 +434,10 @@ a generated file by hand. For the CPU, `gen` runs `sortnet-opt`,
   rule 8).
 - **The instruction counts and the listing tests** of
   `crates/sort-functions/sortnet-mlir/tests/` cover every function locally.
-
-Open: the execution tests of the x86 listings on Linux.
+- **GitHub runs the tests at every push** to `master`, on x86-64 Windows and Linux, on
+  64-bit Arm Linux, and on macOS, where the crate runs Rust's sort
+  (`.github/workflows/test.yml`). A run covers the feature sets of the processor that
+  GitHub gives the run.
 
 ## D8. MLIR tests
 

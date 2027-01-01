@@ -142,6 +142,9 @@ cargo xtask fetch                        # download the generated files
 cargo test --workspace                   # the Rust tests and the execution checks
 ```
 
+GitHub runs both commands at every push to `master`, on Windows, Linux, 64-bit Arm
+Linux and macOS (`.github/workflows/test.yml`).
+
 **With LLVM,** for a change of the dialect, the generator or a network. In
 PowerShell on Windows:
 
